@@ -319,7 +319,7 @@ task_new_escapes_the_folder() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   case $(last_call) in
-    *"\"folder\":\"$TMP/od\\\"d home/projects/demo\""*) ;;
+    *"\"folder\":\"$TMP/od\\\"d home/spaces/demo\""*) ;;
     *) fail "the folder was not escaped: $(last_call)" ;;
   esac
 }
@@ -896,9 +896,23 @@ task_start_several_repos() {
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
   [ "$(branch_of "$T/abc-1-x/api")" = feat/abc-1-x ] || fail "api worktree not on feat/abc-1-x"
   [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "web worktree not on feat/abc-1-x"
-  is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "CLAUDE.md not linked to the space doc"
-  is_link_to "$T/abc-1-x/AGENTS.md" ../../PROJECT.md || fail "AGENTS.md not linked to the space doc"
+  is_link_to "$T/abc-1-x/CLAUDE.md" ../../SPACE.md || fail "CLAUDE.md not linked to the space doc"
+  is_link_to "$T/abc-1-x/AGENTS.md" ../../SPACE.md || fail "AGENTS.md not linked to the space doc"
   [ -f "$T/abc-1-x/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
+}
+
+# A machine set up before keeps its spaces in projects/, each with a
+# PROJECT.md, so a task of several repos links that.
+task_start_several_repos_on_an_older_machine() {
+  P=$HOME/.config/entourage/projects
+  mkdir -p "$P"
+  task_demo api web
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "web worktree not on feat/abc-1-x"
+  is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "CLAUDE.md not linked to PROJECT.md"
+  is_link_to "$T/abc-1-x/AGENTS.md" ../../PROJECT.md || fail "AGENTS.md not linked to PROJECT.md"
+  [ -f "$T/abc-1-x/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
+  [ ! -e "$HOME/.config/entourage/spaces" ] || fail "made a spaces folder"
 }
 
 task_start_one_repo_has_no_links() {
@@ -1386,7 +1400,7 @@ task_start_ignores_a_parent_justfile() {
   printf 'setup:\n\techo\n' > "$ENTOURAGE_HOME/justfile"
   stub_just; stub_hc; task_demo api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ -d "$ENTOURAGE_HOME/projects/demo/tasks/abc-1-x/api" ] || fail "no worktree"
+  [ -d "$ENTOURAGE_HOME/spaces/demo/tasks/abc-1-x/api" ] || fail "no worktree"
   [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "ran a justfile from above the task: $(hc_calls)"
   case $out in *"setup     api skipped: no justfile"*) ;; *) fail "did not report the skip: $out" ;; esac
 }
@@ -1728,7 +1742,7 @@ task_start_several_targets() {
   [ "$(hc_calls)" = "send t9 (cd ./'api' && just setup) && (cd ./'web' && just setup coach) && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
   [ -d "$T/abc-1-x/api" ] && [ -d "$T/abc-1-x/web" ] || fail "missing a named repo's worktree"
   [ ! -e "$T/abc-1-x/docs" ] || fail "made a worktree for a repo that was not named"
-  is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "no space doc link for a task of several repos"
+  is_link_to "$T/abc-1-x/CLAUDE.md" ../../SPACE.md || fail "no space doc link for a task of several repos"
   [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x\"}" ] || fail "the tab is not in the task folder: $(last_call)"
 }
 
@@ -1902,7 +1916,7 @@ task_finish_removes_a_task_of_two_repos() {
   [ "$(worktrees_of "$API")" = 1 ] && [ "$(worktrees_of "$web")" = 1 ] || fail "git still lists a worktree"
   has_branch "$API" feat/abc-1-x && fail "the branch is still there in api"
   has_branch "$web" feat/abc-1-x && fail "the branch is still there in web"
-  [ -f "$P/demo/PROJECT.md" ] || fail "the space doc the links pointed to is gone"
+  [ -f "$P/demo/SPACE.md" ] || fail "the space doc the links pointed to is gone"
   [ "$(last_call)" = 'do tab.close {"id":"tbtask"}' ] || fail "did not close the task's tab last: $(last_call)"
 }
 
@@ -2335,7 +2349,8 @@ CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CARD_
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone
   task_start_opens_a_tab_one_repo task_start_opens_a_tab_several_repos task_start_selects_an_open_space
   task_start_needs_herdr_running task_start_repo_path_with_a_space task_start_keeps_the_task_when_the_tab_fails
-  task_start_several_repos task_start_one_repo_has_no_links task_start_undoes_a_failed_run
+  task_start_several_repos task_start_several_repos_on_an_older_machine
+  task_start_one_repo_has_no_links task_start_undoes_a_failed_run
   task_start_refuses_unknown_space task_usage_on_unknown_subcommand
   task_start_makes_a_worktree task_start_starts_from_the_latest_default_branch
   task_start_works_offline task_start_without_origin_uses_local_default task_start_refuses_no_repos

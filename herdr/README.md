@@ -15,7 +15,7 @@ layouts (whole-window arrangements of mods).
 | `mods/agent-settings/` | The Agents button at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, which a click changes. See [Agent settings](#agent-settings). |
 | `layouts/default.json` | Herdr's own layout, plus the layout dropdown, and the Agents button beside the tabs: the tab bar is a row of Herdr's `tabs` and `agent-settings`. |
 | `layouts/test.json` | `default` with the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces, plus the Cards and Steps panels and the CPU mod in the sidebar. |
-| `projects/template/` | The starting `PROJECT.md` for every new space. |
+| `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
 linked into `~/.claude/skills` (`CLAUDE_CONFIG_DIR` picks another `~/.claude`)
@@ -127,17 +127,22 @@ refreshes Herdr so it re-reads everything.
 
 A space is a group of repos that opens in Herdr as one space, the word Herdr
 uses for it too. Only the template is in this repo. Your own spaces are in
-`~/.config/entourage/projects` (`ENTOURAGE_HOME` picks another
+`~/.config/entourage/spaces` (`ENTOURAGE_HOME` picks another
 `~/.config/entourage`), one folder each:
 
 | In a space's folder | What it is |
 |---|---|
-| `PROJECT.md` | What the space is and what belongs in each repo. You write this. |
+| `SPACE.md` | What the space is and what belongs in each repo. You write this. |
 | `repos` | One repo path per line. `entourage space add` writes it; you can edit it. |
 | `teams` | The keys of the space's Linear teams, one per line, `#` for comments. `entourage space team` writes it; you can edit it. See [Seeing a space's cards](#seeing-a-spaces-cards). |
 | `links/` | Generated: a link to each repo, named after its folder. |
 | `tasks/` | One folder per task, holding a worktree of each repo. See [Tasks](#tasks). |
-| `CLAUDE.md`, `AGENTS.md` | Generated: links to `PROJECT.md`, so an agent started in the space reads it. |
+| `CLAUDE.md`, `AGENTS.md` | Generated: links to `SPACE.md`, so an agent started in the space reads it. |
+
+A machine set up before keeps `~/.config/entourage/projects` and `PROJECT.md`.
+While it has no `spaces` folder, entourage finds its spaces there, makes a
+new one there too and moves nothing. Each of those spaces has its doc under
+that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
 
 - **Make one:** `entourage space new <name>`, then
   `entourage space add <name> <path>` for each repo. The repo must already
@@ -157,7 +162,7 @@ uses for it too. Only the template is in this repo. Your own spaces are in
   JSON, under the key `spaces`, with each space's folder; the Entourage
   spaces, Cards and Steps panels read it.
 - **Check them:** `entourage status` reports a repo that has moved or gone,
-  and a `PROJECT.md` that is still the template. Delete the template's first
+  and a `SPACE.md` that is still the template. Delete the template's first
   line once you have filled it in.
 - **Remove a repo:** delete its line from `repos`; the next `open` drops its
   link. To remove a space, close it in Herdr and delete its folder.
@@ -641,7 +646,7 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   they were on.
 - **Where the tab starts:** in the worktree when the task has one repo; in
   the task folder when it has several. That folder has `CLAUDE.md` and
-  `AGENTS.md` links to the space's `PROJECT.md`.
+  `AGENTS.md` links to the space's `SPACE.md`.
 - **The agent starts in the tab.** Once the tab is open, `task start` types
   `entourage task build <space> <card>` into its shell, after setup when
   setup runs, so the agent starts on the card with no one typing there, and

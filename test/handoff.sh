@@ -243,7 +243,7 @@ status_notes_missing_sqlite() {
   "$E" install >/dev/null
   demo
   # Fill the doc in, so the space itself is not a problem.
-  printf '# demo\n' > "$P/demo/PROJECT.md"
+  printf '# demo\n' > "$P/demo/SPACE.md"
   out=$("$E" status) || true
   case $out in *sqlite3*) fail "noted sqlite3 though it is installed: $out" ;; esac
   export ENTOURAGE_SQLITE=no-such-sqlite3

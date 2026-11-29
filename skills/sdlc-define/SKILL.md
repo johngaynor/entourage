@@ -16,7 +16,7 @@ Define says what and why. How it will be built belongs to plan, and whether it i
 1. Get the card. If you weren't given a card ID, ask for one.
 2. Read the card with `entourage linear read <card ID>`: title, description, labels and comments.
 3. If the card already has a Specification section, don't write a second one. If the human has asked for it to be revised, revise it in place, with `--replace` (see section 4). Otherwise tell the human and ask whether they want it revised, and if they don't, hand off as `done` without changing it.
-4. Read the space's `PROJECT.md`, and look at only enough of the product, docs and code to use the right names and to know what exists today. Stop there. Working out the approach is plan's job, and doing it now tends to leak files and design into the Specification.
+4. Read the space's `SPACE.md`, or its `PROJECT.md` on a machine set up before (the space's `CLAUDE.md` links to whichever it has), and look at only enough of the product, docs and code to use the right names and to know what exists today. Stop there. Working out the approach is plan's job, and doing it now tends to leak files and design into the Specification.
 
 ## 1. Set the type
 

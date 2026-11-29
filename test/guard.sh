@@ -296,7 +296,7 @@ guard_runs_space_new_when_asked() {
   guard_machine
   as_worktree
   ENTOURAGE_LIVE=1 "$E" space new other >/dev/null 2>"$TMP/err" || fail "space new exited non-zero: $(cat "$TMP/err")"
-  [ -f "$P/other/PROJECT.md" ] || fail "made no space"
+  [ -f "$P/other/SPACE.md" ] || fail "made no space"
   is_trusted "$P/other" || fail "did not trust the space's folder"
 }
 
@@ -389,7 +389,7 @@ guard_says_which_copy_to_run() {
   live=${live#"${live%%[![:space:]]*}"}
   [ "$live" = "ENTOURAGE_LIVE=1 $REPO/cli/entourage space new other" ] || { fail "the last line is not the command to run: $out"; return; }
   eval "$live" >/dev/null 2>"$TMP/err" || fail "the command it gives exited non-zero: $live: $(cat "$TMP/err")"
-  [ -f "$P/other/PROJECT.md" ] || fail "the command it gives made no space: $live"
+  [ -f "$P/other/SPACE.md" ] || fail "the command it gives made no space: $live"
 }
 
 # A word with a space in it is quoted, so the command can be pasted.

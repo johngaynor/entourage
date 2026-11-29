@@ -24,8 +24,8 @@ setup() {
   echo x > "$REPO/herdr/mods/layout-switch/main.js"
   echo '{}' > "$REPO/herdr/layouts/default.json"
   echo '{}' > "$REPO/herdr/layouts/test.json"
-  mkdir -p "$REPO/herdr/projects/template"
-  cp "$ROOT/herdr/projects/template/PROJECT.md" "$REPO/herdr/projects/template/PROJECT.md"
+  mkdir -p "$REPO/herdr/spaces/template"
+  cp "$ROOT/herdr/spaces/template/SPACE.md" "$REPO/herdr/spaces/template/SPACE.md"
   cp -R "$ROOT/skills" "$REPO/skills"
   cp -R "$ROOT/prompts" "$REPO/prompts"
   cp -R "$ROOT/agents" "$REPO/agents"
@@ -40,7 +40,7 @@ setup() {
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset ENTOURAGE_HOME
-  P=$HOME/.config/entourage/projects
+  P=$HOME/.config/entourage/spaces
   mkdir -p "$APP/mods" "$APP/layouts" "$TMP/bin"
   # Stub herdr-app: logs calls, reports the "test" layout as shown, and names
   # the terminal of a tab it is asked to make. While $TMP/herdr-closed exists

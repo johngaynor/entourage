@@ -624,8 +624,8 @@ task_start() {
   # With several repos the session starts in the task folder, so the space's
   # doc is linked there for an agent to read.
   if [ "${#repos[@]}" -gt 1 ]; then
-    ln -s ../../PROJECT.md "$tdir/CLAUDE.md"
-    ln -s ../../PROJECT.md "$tdir/AGENTS.md"
+    ln -s "../../$SPACE_DOC" "$tdir/CLAUDE.md"
+    ln -s "../../$SPACE_DOC" "$tdir/AGENTS.md"
   fi
   UNDO_DIR=''
   trap - EXIT INT TERM
