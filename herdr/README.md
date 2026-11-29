@@ -132,20 +132,14 @@ uses for it too. Only the template is in this repo. Your own spaces are in
 - **Make one in Herdr:** click the `+` above the `projects` mod's list (on the
   `test` layout) and choose a repo's folder. A dialog suggests a name from the
   folder, lists the repo, and can add more. Create makes the space with
-  `entourage project new`, the old name of `entourage space new`, and shows
-  it; whatever the command refuses (a name in use, a folder that is not a
-  repo) is shown in the dialog.
+  `entourage space new` and shows it; whatever the command refuses (a name
+  in use, a folder that is not a repo) is shown in the dialog.
 - **Open it:** `entourage space open <name>` rebuilds the links and shows
   the space in Herdr, making Herdr's space for it if it is not open. Herdr's
   space has the space's folder as its folder.
 - **List them:** `entourage space ls`. `--json` prints the same list as
   JSON, under the key `projects`, with each space's folder; the `projects` mod
   reads it.
-- **The old name still works.** `entourage project …` is the old name of
-  `entourage space …`: each `entourage project` command runs its `space`
-  command, with the same output and exit code, and first prints a line on
-  stderr that names the `space` command to run instead. The mods still run
-  the old name.
 - **Check them:** `entourage status` reports a repo that has moved or gone,
   and a `PROJECT.md` that is still the template. Delete the template's first
   line once you have filled it in.
@@ -347,9 +341,9 @@ recording its merge moves it to Done, which takes it off the list (see
   minute while the window is visible, and when the refresh button above the
   list is clicked.
 - **It works nothing out itself.** The space comes from
-  `entourage project ls --json`, the old name of `entourage space ls --json`,
-  and the cards from `entourage task ls <space> --json`, so the panel and the
-  commands always agree. It needs what `task ls` needs: the Linear key and the
+  `entourage space ls --json` and the cards from
+  `entourage task ls <space> --json`, so the panel and the commands always
+  agree. It needs what `task ls` needs: the Linear key and the
   space's teams.
 - **On the sidebar's narrow rail**, each card shows as its number, and a click
   does what its button would.

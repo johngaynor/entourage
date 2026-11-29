@@ -303,14 +303,6 @@ check_spaces() {
   return "$problems"
 }
 
-# `entourage project …` is the old name of `entourage space …`, and runs
-# the same command. First it says so, in one line that names the space
-# command to run instead. The line goes on stderr, so what the command prints
-# on stdout, which a program may read, is the space command's.
-old_project_name() {
-  printf 'entourage: `project` is now `space`: run %s\n' "$(shell_words entourage space "$@")" >&2
-}
-
 cmd_space() {
   case ${1:-} in
     new) shift; space_new "$@" ;;

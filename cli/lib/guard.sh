@@ -39,8 +39,7 @@ is_worktree_copy() {
 is_read() {
   case ${1:-help} in
     help | -h | --help | status) return 0 ;;
-    # `project` is the old name of `space`, and runs the same commands.
-    space | project)
+    space)
       case ${2:-} in
         ls | list) return 0 ;;
         # With keys after the name it writes the space's teams.

@@ -60,9 +60,6 @@ each repo is for, and opens in Herdr as one space. A repo can be in several
 spaces. `space new` also marks the space's folder as trusted in Claude
 Code's own file (~/.claude.json), so an agent started there is not stopped
 by the trust question. It needs jq; without it Claude Code asks once.
-`entourage project` is the old name of `entourage space`, and still works:
-`entourage project ls` runs `entourage space ls`, with a note on stderr that
-names the space command to run instead.
 
 A task is one piece of work in a space, usually a Linear card.
 `task ls` lists the cards `task new` can be given: every card of the
@@ -378,8 +375,6 @@ case ${1:-help} in
   update) shift; cmd_update "$@" ;;
   status) shift; cmd_status "$@" ;;
   space) shift; cmd_space "$@" ;;
-  # The old name: the same command, with a note on stderr naming the new one.
-  project) shift; old_project_name "$@"; cmd_space "$@" ;;
   task) shift; cmd_task "$@" ;;
   linear) shift; cmd_linear "$@" ;;
   profile) shift; cmd_profile "$@" ;;

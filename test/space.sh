@@ -646,117 +646,55 @@ help_lists_space_commands() {
     fail "help lists the old name: $(cat "$TMP/old")"
 }
 
-# --- the old name -----------------------------------------------------------
+# --- no old name ------------------------------------------------------------
 
-# The calls twin_run makes, each under the name it is given: every space
-# command, with keys and without, and some that are refused. They run in
-# $HOME/code, which holds the repos api and web.
-twin_calls() {
-  local word=$1
-  twin_call "$word" new demo api
-  twin_call "$word" new other
-  twin_call "$word" add other web
-  twin_call "$word" open demo
-  twin_call "$word" ls
-  twin_call "$word" ls --json
-  twin_call "$word" team demo ABC lab
-  twin_call "$word" team demo
-  twin_call "$word" team other
-  twin_call "$word" new demo
-  twin_call "$word" add nope api
-  twin_call "$word" ls --bogus
-  twin_call "$word" nonsense
-  twin_call "$word"
+# There is no `entourage project` command: a machine starts with spaces. Each
+# of the space commands, under that word, is refused as a word entourage does
+# not know is, with the usage on stderr and exit 2, and makes nothing.
+project_is_not_a_command() {
+  local before sub code
+  make_repo "$HOME/code/api"
+  "$E" space new demo >/dev/null || fail "space new exited non-zero"
+  rm -f "$TMP/herdr-calls.log"
+  before=$(machine_snapshot)
+  for sub in "new other" "add demo $HOME/code/api" "open demo" "ls" "ls --json" "team demo ABC" "team demo" ""; do
+    # shellcheck disable=SC2086
+    "$E" project $sub >"$TMP/out" 2>"$TMP/err" && code=0 || code=$?
+    [ "$code" = 2 ] || fail "\`project $sub\` exited $code, not 2 as for a word entourage does not know"
+    [ ! -s "$TMP/out" ] || fail "\`project $sub\` printed: $(cat "$TMP/out")"
+    grep -q '^  entourage space new ' "$TMP/err" || fail "\`project $sub\` did not give the usage: $(cat "$TMP/err")"
+    ! grep -q 'is now `space`' "$TMP/err" || fail "\`project $sub\` printed a note for an old name"
+  done
+  [ "$(machine_snapshot)" = "$before" ] || fail "the project word changed the machine"
+  [ ! -s "$TMP/herdr-calls.log" ] || fail "the project word asked Herdr: $(cat "$TMP/herdr-calls.log")"
 }
 
-# One call: what it printed on stdout and on stderr, and how it exited, in
-# $TMP/<name>/<its number>.
-twin_call() {
-  local word=$1
-  shift
-  TWIN_N=$((TWIN_N + 1))
-  (cd "$HOME/code" && "$E" "$word" "$@") >"$TMP/$word/$TWIN_N.out" 2>"$TMP/$word/$TWIN_N.err"
-  echo "$?" >"$TMP/$word/$TWIN_N.code"
-}
-
-# Make every call under one name, on a machine as setup left it, then keep
-# what the machine is left as and what was asked of Herdr. Each name has a
-# machine of its own at the same HOME, so that paths read the same.
-TWIN_N=0
-twin_run() {
-  local word=$1
-  rm -rf "$HOME" "$TMP/herdr-calls.log"
-  cp -R "$TMP/clean-home" "$HOME"
-  make_repo "$HOME/code/api"; make_repo "$HOME/code/web"
-  mkdir -p "$TMP/$word"
-  TWIN_N=0
-  twin_calls "$word"
-  machine_snapshot >"$TMP/$word/machine"
-  cat "$TMP/herdr-calls.log" >"$TMP/$word/herdr" 2>/dev/null || : >"$TMP/$word/herdr"
-}
-
-# Every `entourage project …` does what its `entourage space …` does: the
-# same stdout, the same exit code, the same machine after it and the same
-# calls to Herdr. Its stderr is the space command's, after one line that
-# names the space command to run instead.
-old_project_name_matches_space() {
-  local n args note
-  cp -R "$HOME" "$TMP/clean-home"
-  twin_run space
-  twin_run project
-  [ "$TWIN_N" -gt 0 ] || { fail "made no calls"; return; }
-  n=0
-  while IFS= read -r args; do
-    n=$((n + 1))
-    cmp -s "$TMP/space/$n.out" "$TMP/project/$n.out" ||
-      fail "\`project $args\` printed otherwise: $(diff "$TMP/space/$n.out" "$TMP/project/$n.out")"
-    [ "$(cat "$TMP/project/$n.code")" = "$(cat "$TMP/space/$n.code")" ] ||
-      fail "\`project $args\` exited $(cat "$TMP/project/$n.code"), and \`space $args\` $(cat "$TMP/space/$n.code")"
-    note=$(head -n 1 "$TMP/project/$n.err")
-    case $note in
-      "entourage: \`project\` is now \`space\`: run entourage space${args:+ $args}") ;;
-      *) fail "\`project $args\` did not start its stderr with the note naming \`entourage space${args:+ $args}\`: $note" ;;
-    esac
-    tail -n +2 "$TMP/project/$n.err" | cmp -s - "$TMP/space/$n.err" ||
-      fail "\`project $args\` said otherwise on stderr: $(tail -n +2 "$TMP/project/$n.err" | diff "$TMP/space/$n.err" -)"
-    [ "$(grep -c 'is now `space`' "$TMP/space/$n.err")" = 0 ] || fail "\`space $args\` printed the note"
-  done <<'EOF'
-new demo api
-new other
-add other web
-open demo
-ls
-ls --json
-team demo ABC lab
-team demo
-team other
-new demo
-add nope api
-ls --bogus
-nonsense
-
-EOF
-  [ "$n" = "$TWIN_N" ] || fail "checked $n calls of $TWIN_N"
-  # Some of the calls were refused, and the rest were not.
-  grep -qx 1 "$TMP"/space/*.code || fail "no call was refused"
-  grep -qx 0 "$TMP"/space/*.code || fail "every call was refused"
-  cmp -s "$TMP/space/machine" "$TMP/project/machine" ||
-    fail "the old name left the machine otherwise: $(diff "$TMP/space/machine" "$TMP/project/machine")"
-  cmp -s "$TMP/space/herdr" "$TMP/project/herdr" ||
-    fail "the old name asked Herdr otherwise: $(diff "$TMP/space/herdr" "$TMP/project/herdr")"
-  grep -q 'space.new' "$TMP/space/herdr" || fail "\`space open\` asked nothing of Herdr: $(cat "$TMP/space/herdr")"
-  grep -qx 'ABC' "$TMP/space/8.out" || fail "\`space team demo\` printed: $(cat "$TMP/space/8.out")"
+# The Projects, Cards and Steps panels get their spaces from `space ls
+# --json`, and the Projects panel opens and makes one with `space open` and
+# `space new`. None of them runs `entourage project`, which is no command.
+the_panels_run_space() {
+  local mod f want
+  for mod in projects cards steps; do
+    f=$ROOT/herdr/mods/$mod/main.js
+    [ -f "$f" ] || { fail "there is no herdr/mods/$mod/main.js"; continue; }
+    grep -qF '["space", "ls", "--json"]' "$f" || fail "the $mod mod does not list the spaces with space ls --json"
+    ! grep -nF '["project"' "$f" >"$TMP/old" || fail "the $mod mod runs entourage project: $(cat "$TMP/old")"
+  done
+  f=$ROOT/herdr/mods/projects/main.js
+  for want in '["space", "open", p.name]' '["space", "open", name]' '["space", "new", name, ...this.repos]'; do
+    grep -qF -- "$want" "$f" || fail "the projects mod does not run $want"
+  done
 }
 
 # --- the words --------------------------------------------------------------
 
 # A group of repos is a space wherever entourage speaks of one: in its help,
 # its two READMEs, the skills, the prompts, the phase profiles and the
-# template. Project is left for a Linear project, for the old name
-# `entourage project`, for Claude Code's own `projects` key, and for the names
-# a later change renames: the projects/ folder, PROJECT.md, the projects mod
-# and the keys of the --json output. Each line that says project is read
-# without those, and a line that still says it is named.
+# template. Project is left for a Linear project, for Claude Code's own
+# `projects` key, and for the names a later change renames: the projects/
+# folder, PROJECT.md, the projects mod and the keys of the --json output.
+# There is no `entourage project` command to name. Each line that says
+# project is read without those, and a line that still says it is named.
 words_say_space() {
   local f name n
   "$E" help >"$TMP/help" || fail "help exited non-zero"
@@ -776,7 +714,6 @@ words_say_space() {
       -e 's/keys? `"?projects?"?`//g' \
       -e 's/\.projects//g' \
       -e 's/Linear projects?//g' \
-      -e 's/`entourage project[^`]*`//g' \
       "$f" | grep -n -i project | cut -d: -f1 | while IFS= read -r n; do
         printf '%s:%s: %s\n' "$name" "$n" "$(sed -n "${n}p" "$f")"
       done >>"$TMP/left"
@@ -809,4 +746,4 @@ CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_j
   space_team_keeps_the_old_teams_when_a_key_is_bad space_team_reads_a_hand_edited_file
   space_team_reads_a_teams_file_that_starts_with_a_bom space_team_says_when_the_teams_file_cannot_be_read
   space_team_refuses_what_is_not_a_team_key space_team_unknown_space
-  help_lists_space_commands old_project_name_matches_space words_say_space"
+  help_lists_space_commands project_is_not_a_command the_panels_run_space words_say_space"

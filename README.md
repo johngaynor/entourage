@@ -122,11 +122,6 @@ entourage space open my-space
 `space new` also takes the repos after the name, to do the first three
 lines in one: `entourage space new my-space ~/Dev/api ~/Dev/web`.
 
-`entourage project …` is the old name of `entourage space …`, and still
-works: each `entourage project` command runs its `space` command, with the
-same output and exit code, and first prints a line on stderr that names the
-`space` command to run instead.
-
 In Herdr, the `+` above the `projects` mod's list does the same without a
 terminal: choose a repo's folder, name the space, and it opens.
 

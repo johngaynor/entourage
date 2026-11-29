@@ -61,20 +61,14 @@ refused() {
 
 guard_refuses_install() { guard_machine; refused install; }
 guard_refuses_update() { guard_machine; refused update; refused update --no-pull; }
-# Each is refused under its old name too, `entourage project`.
-guard_refuses_space_new() { guard_machine; refused space new other; refused project new other; }
+guard_refuses_space_new() { guard_machine; refused space new other; }
 guard_refuses_space_add() {
   guard_machine
   plain_repo "$HOME/Dev/web"
   refused space add demo "$HOME/Dev/web"
-  refused project add demo "$HOME/Dev/web"
 }
-guard_refuses_space_open() { guard_machine; refused space open demo; refused project open demo; }
-guard_refuses_setting_a_spaces_teams() {
-  guard_machine
-  refused space team demo XYZ
-  refused project team demo XYZ
-}
+guard_refuses_space_open() { guard_machine; refused space open demo; }
+guard_refuses_setting_a_spaces_teams() { guard_machine; refused space team demo XYZ; }
 guard_refuses_task_new() { guard_machine; refused task new demo ABC-122; }
 guard_refuses_task_start() { guard_machine; refused task start demo ABC-122; }
 guard_refuses_task_build() {
@@ -106,13 +100,15 @@ guard_refuses_linear_move() {
 }
 
 # The guard lists what may run, so a command it does not know is refused,
-# such as one added after it.
+# such as one added after it. `project` is no command, so its ls is not a
+# read either.
 guard_refuses_a_command_it_does_not_know() {
   guard_machine
   refused linear nonsense ABC-122
   refused task nonsense demo
   refused space nonsense
   refused project nonsense
+  refused project ls
   refused nonsense
 }
 
@@ -148,9 +144,6 @@ status
 space ls
 space ls --json
 space team demo
-project ls
-project ls --json
-project team demo
 profile ls
 profile ls --json
 linear archive
@@ -209,24 +202,17 @@ guard_runs_the_reads_and_changes_nothing() {
     fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json' "$TMP/hc-calls.log")"
 }
 
-# The space commands that read run in a worktree, and so do their old names,
-# with the note that names the space command. Making a space is refused.
+# The space commands that read run in a worktree. Making a space is refused.
 guard_runs_the_space_reads() {
   guard_machine
   as_worktree
-  local out err before
+  local out before
   before=$(machine_snapshot)
   out=$("$E" space ls 2>"$TMP/err") || fail "space ls exited non-zero: $(cat "$TMP/err")"
   case $out in "demo"$'\n'"  $HOME/Dev/api") ;; *) fail "space ls printed: $out" ;; esac
   [ ! -s "$TMP/err" ] || fail "space ls said something on stderr: $(cat "$TMP/err")"
   out=$("$E" space team demo 2>"$TMP/err") || fail "space team exited non-zero: $(cat "$TMP/err")"
   [ "$out" = ABC ] || fail "space team printed: $out"
-  out=$("$E" project ls 2>"$TMP/err") || fail "project ls exited non-zero: $(cat "$TMP/err")"
-  case $out in "demo"$'\n'"  $HOME/Dev/api") ;; *) fail "project ls printed: $out" ;; esac
-  err=$(cat "$TMP/err")
-  case $err in *"entourage space ls"*) ;; *) fail "project ls did not name the space command: $err" ;; esac
-  out=$("$E" project team demo 2>/dev/null) || fail "project team exited non-zero"
-  [ "$out" = ABC ] || fail "project team printed: $out"
   [ "$(machine_snapshot)" = "$before" ] || fail "the reads changed the machine"
   [ ! -s "$TMP/herdr-calls.log" ] || fail "a read called Herdr: $(cat "$TMP/herdr-calls.log")"
   refused space new other

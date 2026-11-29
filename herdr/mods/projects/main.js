@@ -126,10 +126,10 @@ export default class Projects extends View {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await this.entourage(["project", "ls", "--json"], { fallback: true });
+        const r = await this.entourage(["space", "ls", "--json"], { fallback: true });
         const list = r.code === 0 ? parse(r.stdout) : null;
         if (list) this.projects = list;
-        this.error = list ? null : r.code === 0 ? OLD_CLI : said(r) || "entourage project ls failed";
+        this.error = list ? null : r.code === 0 ? OLD_CLI : said(r) || "entourage space ls failed";
       } catch (e) {
         this.error = `Could not run entourage: ${e?.message ?? e}`;
       }
@@ -151,7 +151,7 @@ export default class Projects extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["project", "open", p.name]);
+        const r = await this.entourage(["space", "open", p.name]);
         if (r.code !== 0) failed = said(r);
       } catch (e) {
         failed = String(e?.message ?? e);
@@ -282,8 +282,8 @@ export default class Projects extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["project", "new", name, ...this.repos]);
-        if (r.code !== 0) failed = said(r) || "entourage project new failed";
+        const r = await this.entourage(["space", "new", name, ...this.repos]);
+        if (r.code !== 0) failed = said(r) || "entourage space new failed";
       } catch (e) {
         failed = `Could not run entourage: ${e?.message ?? e}`;
       }
@@ -300,7 +300,7 @@ export default class Projects extends View {
       // dialog's to keep asking about: say so and leave it in the list.
       let unopened = null;
       try {
-        const r = await this.entourage(["project", "open", name]);
+        const r = await this.entourage(["space", "open", name]);
         if (r.code !== 0) unopened = said(r);
       } catch (e) {
         unopened = String(e?.message ?? e);
