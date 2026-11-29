@@ -235,8 +235,8 @@ It also asks Herdr what each card's agent is doing, and says so when the
 agent needs you or is not getting on with its step: waiting in its tab on a
 permission prompt, a question or a sign-in, hit an error, stopped without
 handing off, or not running. That shows in place of where the card stands,
-and as the last line of the card's own log. It is read from Herdr each time
-and never stored; with Herdr closed, `task log` shows what it always has. See
+and as the last line of the card's own log. It is read from herdr-core each
+time and never stored, so it shows with the Herdr app closed too. See
 [herdr/README.md](herdr/README.md#hand-offs).
 
 `task start` starts the work, once you have approved the card. It takes the

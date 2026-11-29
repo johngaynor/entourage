@@ -200,14 +200,15 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'ABC-2  Second card'*'build done, then review'*'Built the export.'*) ;; *) fail "the reads did not show the cards and the hand-off: $usual" ;; esac
   case $usual in *'open https://github.com/acme/api/pull/7'$'\n''[exit 2]'*) ;; *) fail "the watch did not show the open pull request: $usual" ;; esac
   case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
-  # `task log` asks Herdr whether it is running and what tabs it has open, and
-  # hc what each of a card's terminals is doing. Each of those only reads, and
-  # no read asks Herdr or hc for anything else.
+  # `task log` asks Herdr whether it is running and what tabs it has open,
+  # herdr-core which terminals are labelled with the space, and hc what each
+  # of a card's terminals is doing. Each of those only reads, and no read asks
+  # Herdr or hc for anything else.
   ! grep -Evx 'status|ls' "$TMP/herdr-calls.log" >/dev/null 2>&1 ||
     fail "a read asked Herdr for more than what it shows: $(grep -Evx 'status|ls' "$TMP/herdr-calls.log")"
   grep -qx 'get t1 --json' "$TMP/hc-calls.log" 2>/dev/null || fail "task log did not ask hc about the card's tab: $(hc_calls)"
-  ! grep -Evx 'get t1 --json' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
-    fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json' "$TMP/hc-calls.log")"
+  ! grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
+    fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo' "$TMP/hc-calls.log")"
 }
 
 # The space commands that read run in a worktree. Making a space is refused.

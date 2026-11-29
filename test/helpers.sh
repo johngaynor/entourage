@@ -238,6 +238,29 @@ herdr_tabs() {
       {id: "sp-demo", name: "demo", folder: $dir, tabs: $tabs}]}' > "$TMP/herdr-ls.json"
 }
 
+# The terminals herdr-core runs, which stub_core prints for `hc ls --json`,
+# labelled as `task new` and `task start` label an agent's terminal: one
+# argument per tab of demo's space, its name and its terminals, as
+# ABC-122:t1 or abc-122-fix-it:t2,t3, each labelled with the space, the card
+# and the tab. Another space has a terminal, ty, labelled with a tab named
+# ABC-122, whose agent hc says is blocked, so a card's agent is looked for
+# among its own space's terminals alone. hc_term, run after this, gives each
+# terminal's `hc get` the same labels.
+core_terminals() {
+  local spec terms='[]'
+  for spec in "$@"; do
+    terms=$(jq -c --arg name "${spec%%:*}" --arg terms "${spec#*:}" '
+      (($name | ascii_upcase | capture("^(?<c>[A-Z]+-[0-9]+)") | .c) // $name) as $card
+      | . + [$terms | splits(",") | select(. != "")
+        | {address: ., agent: "claude-code", state: "live",
+           labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $name}}]' <<< "$terms")
+  done
+  jq -n --argjson terms "$terms" '{terminals: ($terms + [{address: "ty", agent: "claude-code", state: "live",
+    labels: {"entourage.space": "other", "entourage.card": "ABC-122", "entourage.tab": "ABC-122"}}])}' > "$TMP/hc-ls.json"
+  printf '%s\n' '{"address":"ty","pid":4300,"state":"live","labels":{"entourage.space":"other","entourage.card":"ABC-122","entourage.tab":"ABC-122"},"foreground":{"pid":4301,"name":"2.1.332"},"status":{"app":"claude-code","state":"blocked","kind":"permission"},"status_ms":null,"reported":true}' \
+    > "$TMP/hc-get-ty.json"
+}
+
 # --- a worktree's copy ------------------------------------------------------
 
 # Make the case's copy of entourage a worktree's: its .git folder becomes a

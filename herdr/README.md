@@ -521,13 +521,18 @@ entourage task log <space> [<card>]
   and the one that comes next, or merged once its pull requests have) and
   for how long. A card with no hand-offs is
   not listed: `task ls` lists the cards in Linear.
-- **It says when a card's agent is stuck or has stopped.** A card's agent is
-  the one running its current phase. That is the write-up phase, in the tab
-  named after the card, until the work starts, then the build phase, in the
-  task's tab, named after its folder. The card's latest hand-off says
-  which, and the tab is found by its name in the space. For each
-  terminal in it, `hc` says what the agent last reported. When the tab has several, the most
-  urgent counts. What `task log` says:
+- **It says when a card's agent is stuck or has stopped,** with the Herdr
+  app open or closed. A card's agent is the one running its current phase.
+  That is the write-up phase, in the tab named after the card, until the
+  work starts, then the build phase, in the task's tab, named after its
+  folder. The card's latest hand-off says which, and the tab is found by its
+  name in the space. The space's tabs are read from herdr-core, which runs
+  each tab's terminal whether or not the app is open: each terminal that
+  `task new` or `task start` opened is labelled with the space and its tab.
+  While the app is open, its tabs in the space are read too, so a tab opened
+  before entourage labelled its terminals is still found. For each terminal
+  in the tab, `hc` says what the agent last reported. When the tab has
+  several, the most urgent counts. What `task log` says:
 
   | When | It shows |
   |---|---|
@@ -551,8 +556,9 @@ entourage task log <space> [<card>]
   `question`, `auth` or null), its `tab` (null when closed), its `label`,
   `for` and `seconds`. The card's own `state`, `for` and `seconds` keep
   their meaning. None of it is stored: it is read from Herdr each time, and
-  no row or step's time changes with it. With `hc` or `jq` missing, Herdr
-  not running, or Herdr unable to list its tabs, every card shows as before.
+  no row or step's time changes with it. With `hc` or `jq` missing, or with
+  neither herdr-core able to list its terminals nor the app open and able to
+  list its tabs, every card shows as before.
 - **They are kept in `~/.config/entourage/entourage.db`,** a SQLite file
   beside your spaces, on this machine only, each one with its space. It
   needs `sqlite3`, which macOS ships; `ENTOURAGE_SQLITE` picks another
