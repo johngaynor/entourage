@@ -8,12 +8,12 @@ machine running from a clone gets whatever `git pull` brings.
 
 Run the tests with `npm test`, or one area with `npm test -- task` (the areas
 are the files in `test/`: `install`, `space`, `task`, `skills`, `handoff`,
-`linear`, `runner`, `release`, `guard`, `after-merge`, `profile`). The
-`handoff` tests use the real `sqlite3` and `jq`, the `install`, `linear`,
-`task`, `skills` and `profile` tests the real `jq`, the `release` tests the
-real `git` and `jq`, the `guard` tests all three, the `after-merge` tests
-the real `git`, and the `runner` tests the real `perl`; they have to be in
-`/usr/bin` or `/bin`.
+`linear`, `runner`, `release`, `guard`, `after-merge`, `profile`, `host`).
+The `handoff` and `host` tests use the real `sqlite3` and `jq`, the
+`install`, `linear`, `task`, `skills` and `profile` tests the real `jq`, the
+`release` tests the real `git` and `jq`, the `guard` tests all three, the
+`after-merge` tests the real `git`, and the `runner` tests the real `perl`;
+they have to be in `/usr/bin` or `/bin`.
 No test reaches Linear: a
 stand-in `curl` answers from canned files. Cases run side by side, each in a
 process of its own, so a case must not depend on another case or on anything
@@ -61,9 +61,9 @@ being built. Which copy to run for what:
 - **`./cli/entourage` to try the change.** It runs the worktree's code against
   the real machine, so it runs only the commands that read: `help`, `status`,
   `space ls`, `space team <name>` with no teams, `profile ls`,
-  `linear archive` alone or with `--json`, `task ls`, `task log` and
-  `task watch`. Any other command stops before it does anything and says
-  so, and the hand-off store is opened read-only.
+  `linear archive` alone or with `--json`, `task ls`, `task log`,
+  `task watch`, `host` and `host report`. Any other command stops before it
+  does anything and says so, and the hand-off store is opened read-only.
 - **A test case to try a command that changes the machine.** Each case has a
   throwaway home and stand-ins for Herdr and Linear.
 - **`ENTOURAGE_LIVE=1 ./cli/entourage …` only when the human asks for it.** It

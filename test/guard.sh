@@ -291,6 +291,40 @@ linear_archive_is_refused_in_a_worktree() {
   refused linear archive nonsense
 }
 
+# Whether the host is recorded, and the report on its readings, are read in a
+# worktree as the usual copy reads them, and the readings are left as they
+# were.
+guard_lets_host_report_run() {
+  guard_machine
+  # Now is the same for both copies, so that their reports are too.
+  printf '#!/usr/bin/env bash\n[ "$*" != +%%s ] || { echo 1795953600; exit 0; }\nexec /bin/date "$@"\n' > "$TMP/bin/date"
+  chmod +x "$TMP/bin/date"
+  mkdir -p "$HOME/.config/entourage/host"
+  sqlite3 "$HOME/.config/entourage/host/readings.db" "create table readings (at integer not null, secs integer not null,
+    agents integer not null, cpu_busy real, mem_pressure integer, disk_free_pct real, cpu_self real);
+    insert into readings values (1795953540, 10, 1, 95, 1, 50, 0.3);" ||
+    fail "could not make readings to start from"
+  local usual worktree before
+  usual=$("$E" host 2>&1; "$E" host report 2>&1; "$E" host report 1h 2>&1)
+  as_worktree
+  before=$(machine_snapshot)
+  worktree=$("$E" host 2>&1; "$E" host report 2>&1; "$E" host report 1h 2>&1) || fail "a worktree's host report exited non-zero: $worktree"
+  [ "$(machine_snapshot)" = "$before" ] || fail "the host's reads changed the machine: $(diff <(printf '%s\n' "$before") <(machine_snapshot))"
+  [ "$worktree" = "$usual" ] || fail "a worktree's copy read otherwise: $(diff <(printf '%s\n' "$usual") <(printf '%s\n' "$worktree"))"
+  case $usual in "Recording is on"*'  recorded   10s of 7d 00h'*'  recorded   10s of 1h 00m'*) ;; *) fail "the reads did not show the reading: $usual" ;; esac
+}
+
+# Turning recording on or off makes or deletes the readings, and the
+# recorder writes them.
+guard_refuses_host_on() {
+  guard_machine
+  refused host on
+  refused host off
+  refused host record
+  refused host report 7d 1h
+  refused host nonsense
+}
+
 # --- asked, a worktree's copy acts on the machine ---------------------------
 
 guard_runs_space_new_when_asked() {
@@ -410,6 +444,7 @@ guard_refuses_task_handoff guard_refuses_linear_key guard_refuses_linear_type gu
 guard_refuses_linear_move guard_refuses_linear_slices
 guard_refuses_a_command_it_does_not_know
 profile_ls_runs_in_a_worktree profile_set_is_refused_in_a_worktree linear_archive_is_refused_in_a_worktree
+guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made
 guard_runs_the_reads_and_changes_nothing guard_runs_the_space_reads guard_opens_the_store_read_only
 guard_runs_space_new_when_asked guard_runs_task_start_when_asked guard_records_a_handoff_when_asked

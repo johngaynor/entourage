@@ -103,3 +103,9 @@ another command.
 
 The agent's host: the part of Herdr that runs each tab's terminal, and so the
 harness in it.
+
+## Host
+
+The machine entourage runs on, whose CPU, memory and disk `entourage host`
+records while agents are open. Alone, host means this machine. The agent's
+host is herdr-core, and is always called herdr-core.

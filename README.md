@@ -476,11 +476,47 @@ A git worktree of the repo, such as the one `task start` makes for one of
 entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `task ls`, `task log` and `task watch`.
+with `--json`), `task ls`, `task log`, `task watch`, `host` and
+`host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder
 it is run from, so an agent in the worktree records its hand-offs with it.
+
+## Recording the host
+
+entourage can record how hard the host, the machine it runs on, works while
+its agents are open, so that whether the machine holds the work back can be
+read afterwards. It is off until you turn it on, and works on macOS only.
+
+```sh
+entourage host on                 # turn recording on
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+entourage host off                # turn it off, and delete every reading
+entourage host                    # whether recording is on, and what it has
+```
+
+While it is on, `task new`, `task start` and `task build` start the
+recorder, a terminal in herdr-core called `entourage-host`. It takes a
+reading every 10 seconds while an agent is open, and stops once none is.
+Nothing starts it with the machine: after a restart it starts again with the
+next agent. A reading is numbers only: CPU (busy, system, and by core type),
+memory (pressure, used, swap and compressed) and disk (read, written and the
+home folder's disk free). It holds no app's name, command line, file, window
+title, prompt or reply, needs no admin rights, and is never sent off the
+machine. Readings are kept for 90 days, in
+`~/.config/entourage/host/readings.db`, and recording uses well under 1% of
+the CPU.
+
+`host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
+such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
+and disk it says how much of the recorded time it was at its limit: the CPU
+at least 90% busy across all cores, memory pressure at warning or critical,
+or under 10% of the home folder's disk free. Time with no reading, such as
+when no agent was open, is shown as missing, never as idle. It also says how
+much of the CPU recording used. See
+[herdr/README.md](herdr/README.md#recording-the-host) for what a reading
+holds.
 
 ## Releasing
 
