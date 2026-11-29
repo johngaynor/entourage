@@ -5,10 +5,13 @@
 # beside links to the real cli/, herdr/, skills/, prompts/, agents/ and
 # .claude/, which its cases' setup copies from. Every area starts with no cases, which the
 # runner refuses, so a case here writes the areas it wants and names them when
-# it runs the copy. A case in the copy can leave notes in $FAKE.
+# it runs the copy. A case in the copy can leave notes in $FAKE. The copy is
+# in $TMP/suite, or in the folder named; $R is the last one made. Copies made
+# in one case share its HOME, and so share the processors as runs on one
+# machine do.
 fake_suite() {
   local area d
-  R=$TMP/suite
+  R=${1:-$TMP/suite}
   mkdir -p "$R/test"
   cp "$ROOT/test/run.sh" "$ROOT/test/helpers.sh" "$R/test/"
   for d in cli herdr skills prompts agents .claude; do ln -s "$ROOT/$d" "$R/$d"; done
@@ -22,25 +25,137 @@ fake_suite() {
 # Run the copy. Its output, errors included, is in $out and its exit code in $code.
 run_suite() { out=$("$R/test/run.sh" "$@" 2>&1); code=$?; }
 
-# Two cases that each leave a note and wait for the other's. Only cases that
-# run at the same time can both find one. $FAKE_WAITS is how many tenths of a
-# second each waits.
+# Cases that each leave a note and wait for all the others'. Only cases that
+# run at the same time can all find theirs. $FAKE_WAITS is how many tenths of a
+# second each waits. With no names there are two, left and right.
 meeting_cases() {
-  cat > "$R/test/install.sh" <<'EOF'
+  local names=${*:-left right} c
+  {
+    cat <<'EOF'
 meet() {
-  local mine=$1 theirs=$2 n=0
-  : > "$FAKE/$mine"
-  until [ -e "$FAKE/$theirs" ]; do
+  local other n=0
+  : > "$FAKE/$case_name"
+  for other in $MEETING; do
+    until [ -e "$FAKE/$other" ]; do
+      n=$((n + 1))
+      [ "$n" -le "$FAKE_WAITS" ] || { fail "ran alone"; return; }
+      sleep 0.1
+    done
+  done
+}
+EOF
+    echo "MEETING='$names'"
+    for c in $names; do echo "$c() { meet; }"; done
+    echo "CASES='$names'"
+  } > "$R/test/install.sh"
+}
+
+# The machine has this many processors, as the runner sees it.
+stub_getconf() {
+  printf '#!/usr/bin/env bash\necho %s\n' "$1" > "$TMP/bin/getconf"
+  chmod +x "$TMP/bin/getconf"
+}
+
+# kit_cases <run> <kind>:<case>...: write cases of these kinds into the area
+# of the copy last made, for the run named <run>. Kinds:
+#   hold  notes $FAKE/held.<run>.<case>, then holds its slot until
+#         $FAKE/release is there. The note holds the folders a run that is
+#         killed leaves behind: the case's own, and its run's output folder,
+#         where the count file the runner gave the case is.
+#   busy  notes in $FAKE/most how many busy cases of every run are going, as
+#         it starts, then waits until $FAKE/go is there, and ends a moment
+#         later, noting <run> in $FAKE/ends
+#   note  notes $FAKE/ran.<run>.<case>
+# Each waits for at most ten seconds, then fails.
+kit_cases() {
+  local run=$1 kc names=
+  shift
+  mkdir -p "$FAKE/live"
+  {
+    cat <<'EOF'
+there() {
+  local n=0
+  until [ -e "$1" ]; do
     n=$((n + 1))
-    [ "$n" -le "$FAKE_WAITS" ] || { fail "ran alone"; return; }
+    [ "$n" -le 100 ] || { fail "waited too long for ${1##*/}"; return 1; }
     sleep 0.1
   done
 }
-left() { meet left right; }
-right() { meet right left; }
-CASES="left right"
-EOF
+RUN_OUT=
+case ${4:-} in */*) RUN_OUT=${4%/*} ;; esac
+hold() { printf '%s\n' "$TMP" "$RUN_OUT" > "$FAKE/held.$RUN.$case_name"; there "$FAKE/release"; }
+busy() {
+  local f n=0
+  : > "$FAKE/live/$RUN.$case_name"
+  for f in "$FAKE"/live/*; do n=$((n + 1)); done
+  echo "$n" >> "$FAKE/most"
+  there "$FAKE/go"
+  sleep 0.2
+  rm -f "$FAKE/live/$RUN.$case_name"
+  echo "$RUN" >> "$FAKE/ends"
 }
+note() { : > "$FAKE/ran.$RUN.$case_name"; }
+EOF
+    echo "RUN=$run"
+    for kc in "$@"; do
+      echo "${kc#*:}() { ${kc%%:*}; }"
+      names="$names ${kc#*:}"
+    done
+    echo "CASES='$names'"
+  } > "$R/test/install.sh"
+}
+
+# start_suite <folder> <name> [<jobs>]: start the copy in <folder> on its
+# install area in the background, as a run started in a terminal is: in a
+# process group of its own, which a case can stop as Ctrl-C or kill -9 in the
+# terminal would, and with Ctrl-C not ignored. A case here ignores it, as all
+# a run starts does, and bash cannot undo that for what it starts, so perl
+# makes the group and lets Ctrl-C through. <jobs> is its ENTOURAGE_TEST_JOBS;
+# with none it shares the processors. Its output, errors included, goes to
+# $TMP/<name>.out. $started is its process.
+start_suite() {
+  local as_from_a_terminal='setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die "$!\n"'
+  if [ -n "${3:-}" ]; then
+    ENTOURAGE_TEST_JOBS=$3 perl -e "$as_from_a_terminal" "$1/test/run.sh" install > "$TMP/$2.out" 2>&1 &
+  else
+    perl -e "$as_from_a_terminal" "$1/test/run.sh" install > "$TMP/$2.out" 2>&1 &
+  fi
+  started=$!
+}
+
+# end_suite <process> <name>: wait for a run start_suite started, for at most
+# thirty seconds, then kill it. Its output is in $out and its exit code in $code.
+end_suite() {
+  within 300 gone "$1" || { kill -9 -- "-$1"; fail "$2 was still going after thirty seconds"; }
+  wait "$1" 2>/dev/null
+  code=$?
+  out=$(cat "$TMP/$2.out")
+}
+
+# within <tenths> <command>...: run the command every tenth of a second until
+# it succeeds, for at most <tenths> tenths. Fails if it never does.
+within() {
+  local n=$1
+  shift
+  until "$@"; do
+    n=$((n - 1))
+    [ "$n" -gt 0 ] || return 1
+    sleep 0.1
+  done
+}
+
+# at_least <n> <pattern>: at least <n> files match the pattern.
+at_least() {
+  local f n=0
+  for f in $2; do [ ! -e "$f" ] || n=$((n + 1)); done
+  [ "$n" -ge "$1" ]
+}
+
+# gone <process>: the process has ended. -<process> is its process group.
+gone() { ! kill -0 -- "$1" 2>/dev/null; }
+
+# The folder in the case's HOME where the runs it starts share the processors.
+pool() { echo "$HOME/.config/entourage/test-runs"; }
 
 # With no area named, every area runs, in the runner's own order.
 runner_runs_every_area_by_default() {
@@ -199,9 +314,183 @@ runner_refuses_a_bad_job_count() {
   done
 }
 
+# A run that cannot write the pool still runs, as if it were alone.
+runner_runs_alone_when_it_cannot_share() {
+  fake_suite
+  echo 'a() { :; }; CASES=a' > "$R/test/install.sh"
+  mkdir -p "$HOME/.config/entourage"
+  echo 'not a folder' > "$(pool)"
+  run_suite install
+  [ "$code" = 0 ] || fail "exited $code: $out"
+  case $out in
+    *"could not write to $(pool)"*"PASS: a"*"all passed") ;;
+    *) fail "did not run, or did not say it cannot share: $out" ;;
+  esac
+}
+
+# Alone, a run takes every processor: three cases meet on three.
+runner_runs_one_case_per_processor_alone() {
+  stub_getconf 3
+  fake_suite
+  meeting_cases one two three
+  export FAKE_WAITS=50
+  run_suite install
+  [ "$code" = 0 ] || fail "the three cases did not all run at once: $out"
+}
+
+# Two runs that start together on two processors run no more than two cases
+# at a time between them, and each finishes cases while the other goes on.
+runner_shares_the_processors_between_runs() {
+  stub_getconf 2
+  local name a b
+  for name in a b; do
+    fake_suite "$TMP/$name"
+    kit_cases "$name" busy:one busy:two busy:three busy:four
+  done
+  start_suite "$TMP/a" a
+  a=$started
+  start_suite "$TMP/b" b
+  b=$started
+  # Hold the first cases until both runs are going and the slots are full.
+  within 100 at_least 2 "$(pool)/runs/*" || fail "both runs did not start"
+  within 100 at_least 2 "$FAKE/live/*" || fail "the first cases did not start"
+  : > "$FAKE/go"
+  end_suite "$a" a
+  [ "$code" = 0 ] || fail "the first run failed: $out"
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the second run failed: $out"
+  [ "$(sort -n "$FAKE/most" | tail -n 1)" = 2 ] || fail "more than two cases ran at once: $(tr '\n' ' ' < "$FAKE/most")"
+  awk '{ if (!($1 in first)) first[$1] = NR; last[$1] = NR }
+       END { exit !(first["a"] < last["b"] && first["b"] < last["a"]) }' "$FAKE/ends" ||
+    fail "one run finished all its cases before the other finished one: $(tr '\n' ' ' < "$FAKE/ends")"
+  ! at_least 1 "$(pool)/*/*" || fail "the runs left entries in the pool: $(ls "$(pool)"/*)"
+}
+
+# A run with ENTOURAGE_TEST_JOBS set runs that many cases at once even while
+# another run holds every slot.
+runner_runs_its_own_number_beside_other_runs() {
+  stub_getconf 2
+  local h j
+  fake_suite "$TMP/h"
+  kit_cases h hold:one hold:two
+  fake_suite "$TMP/j"
+  meeting_cases
+  export FAKE_WAITS=50
+  start_suite "$TMP/h" h
+  h=$started
+  within 100 at_least 2 "$FAKE/held.*" || fail "the first run did not hold both slots"
+  start_suite "$TMP/j" j 2
+  j=$started
+  end_suite "$j" j
+  [ "$code" = 0 ] || fail "the run with ENTOURAGE_TEST_JOBS=2 did not run two at once: $out"
+  : > "$FAKE/release"
+  end_suite "$h" h
+  [ "$code" = 0 ] || fail "the run holding the slots failed: $out"
+}
+
+# A case of a run with ENTOURAGE_TEST_JOBS set takes a processor from the runs
+# that share.
+runner_counts_a_run_of_its_own_number_for_the_others() {
+  stub_getconf 2
+  local j s
+  fake_suite "$TMP/j"
+  kit_cases j hold:one
+  fake_suite "$TMP/s"
+  kit_cases s busy:one busy:two busy:three
+  : > "$FAKE/go"
+  start_suite "$TMP/j" j 1
+  j=$started
+  within 100 at_least 1 "$FAKE/held.*" || fail "the run with ENTOURAGE_TEST_JOBS=1 did not start"
+  start_suite "$TMP/s" s
+  s=$started
+  end_suite "$s" s
+  [ "$code" = 0 ] || fail "the run that shares failed: $out"
+  [ "$(sort -n "$FAKE/most" | tail -n 1)" = 1 ] || fail "the run that shares ran more than one at once: $(tr '\n' ' ' < "$FAKE/most")"
+  : > "$FAKE/release"
+  end_suite "$j" j
+  [ "$code" = 0 ] || fail "the run with ENTOURAGE_TEST_JOBS=1 failed: $out"
+}
+
+# stop_a_run_holding_the_slots <signal> <group|main>: on two processors, start
+# run a, whose first two cases hold both slots and whose last two leave notes,
+# and run b, whose two cases meet. Then send the signal to a's process group,
+# as Ctrl-C or kill -9 in a terminal does, or to its main process alone. $a and
+# $b are the two runs.
+stop_a_run_holding_the_slots() {
+  local target
+  stub_getconf 2
+  fake_suite "$TMP/a"
+  kit_cases a hold:one hold:two note:three note:four
+  fake_suite "$TMP/b"
+  meeting_cases
+  export FAKE_WAITS=50
+  start_suite "$TMP/a" a
+  a=$started
+  within 100 at_least 2 "$FAKE/held.*" || fail "the first run did not hold both slots"
+  start_suite "$TMP/b" b
+  b=$started
+  within 100 at_least 2 "$(pool)/runs/*" || fail "the second run did not start"
+  target=$a
+  [ "$2" = main ] || target=-$a
+  { kill "-$1" -- "$target"; wait "$a"; } 2>/dev/null
+}
+
+# Remove the folders the stopped run left behind, once all of it has ended.
+remove_what_the_stopped_run_left() {
+  local note d
+  for note in "$FAKE"/held.*; do
+    [ ! -e "$note" ] || while read -r d; do
+      case $d in /*) rm -rf "$d" ;; esac
+    done < "$note"
+  done
+}
+
+# The cases the stopped run had going run to their end, and keep their slots
+# till then. Then the other run gets both, and none of the stopped run's other
+# cases starts.
+the_slots_come_back_when_its_cases_end() {
+  local f
+  : > "$FAKE/release"
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the second run did not get both slots: $out"
+  within 100 gone "-$a" || { kill -9 -- "-$a" 2>/dev/null; fail "the stopped run's workers did not end"; }
+  for f in "$FAKE"/ran.*; do
+    [ ! -e "$f" ] || fail "the stopped run started ${f##*.}"
+  done
+  remove_what_the_stopped_run_left
+}
+
+# kill -9 on the whole run kills the cases it had going, so the other run
+# takes their slots at once.
+runner_takes_the_slots_of_a_run_killed_with_kill_9() {
+  local a b
+  stop_a_run_holding_the_slots KILL group
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the second run did not get both slots: $out"
+  remove_what_the_stopped_run_left
+}
+
+runner_takes_the_slots_of_a_run_stopped_with_ctrl_c() {
+  local a b
+  stop_a_run_holding_the_slots INT group
+  the_slots_come_back_when_its_cases_end
+}
+
+runner_starts_no_cases_for_a_run_that_was_killed() {
+  local a b
+  stop_a_run_holding_the_slots KILL main
+  the_slots_come_back_when_its_cases_end
+}
+
 CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_listed
   runner_counts_failures_and_exits_non_zero runner_runs_only_the_areas_named
   runner_refuses_an_unknown_area runner_refuses_an_area_with_no_cases
   runner_refuses_an_area_that_does_not_load runner_notices_a_case_that_dies
   runner_keeps_a_case_to_itself runner_runs_cases_side_by_side
-  runner_runs_one_at_a_time_when_asked runner_refuses_a_bad_job_count"
+  runner_runs_one_at_a_time_when_asked runner_refuses_a_bad_job_count
+  runner_runs_alone_when_it_cannot_share runner_runs_one_case_per_processor_alone
+  runner_shares_the_processors_between_runs runner_runs_its_own_number_beside_other_runs
+  runner_counts_a_run_of_its_own_number_for_the_others
+  runner_takes_the_slots_of_a_run_killed_with_kill_9
+  runner_takes_the_slots_of_a_run_stopped_with_ctrl_c
+  runner_starts_no_cases_for_a_run_that_was_killed"
