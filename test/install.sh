@@ -37,6 +37,50 @@ update_removes_stale_links() {
   [ -L "$APP/mods/layout-switch" ] || fail "a live link was removed"
 }
 
+# The mod that lists the spaces was called projects, and is entourage-spaces
+# now: Herdr ships a mod of its own called spaces, its sidebar list, as a real
+# folder. On a machine set up before, an update drops the link to the old
+# folder, links the new one, and leaves Herdr's spaces mod as it is.
+update_swaps_the_projects_mod_for_entourage_spaces() {
+  [ ! -e "$ROOT/herdr/mods/projects" ] || fail "herdr/mods/projects is still in the repo"
+  [ -f "$ROOT/herdr/mods/entourage-spaces/main.js" ] || { fail "there is no herdr/mods/entourage-spaces/main.js"; return; }
+  cp -R "$ROOT/herdr/mods/entourage-spaces" "$REPO/herdr/mods/entourage-spaces"
+  # The link the old mod left, into a folder of the repo that is gone.
+  ln -s "$REPO/herdr/mods/projects" "$APP/mods/projects"
+  rm -rf "$APP/mods/spaces"; mkdir "$APP/mods/spaces"
+  echo herdr > "$APP/mods/spaces/main.js"; echo '{"title":"Spaces"}' > "$APP/mods/spaces/mod.json"
+  out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
+  [ ! -L "$APP/mods/projects" ] && [ ! -e "$APP/mods/projects" ] || fail "the projects mod's link is still there"
+  case $out in *"removed  mods/projects"*) ;; *) fail "update did not say it removed the projects mod: $out" ;; esac
+  is_link_to "$APP/mods/entourage-spaces" "$REPO/herdr/mods/entourage-spaces" || fail "entourage-spaces is not linked"
+  [ -d "$APP/mods/spaces" ] && [ ! -L "$APP/mods/spaces" ] || fail "Herdr's spaces mod is not a real folder any more"
+  [ "$(ls "$APP/mods/spaces" | tr '\n' ' ')" = "main.js mod.json " ] || fail "Herdr's spaces mod holds: $(ls "$APP/mods/spaces")"
+  [ "$(cat "$APP/mods/spaces/main.js")" = herdr ] || fail "Herdr's spaces mod was changed"
+  case $out in *mods/spaces*) fail "update did something with Herdr's spaces mod: $out" ;; esac
+}
+
+# The test layout places the Entourage spaces panel in the sidebar, where the
+# projects mod was, and only a layout places it. default keeps Herdr's own
+# list of spaces, the spaces mod.
+test_layout_places_entourage_spaces() {
+  jq -e '
+    def nodes: ., (.children[]? | nodes);
+    [nodes | select(.content.mod? == "entourage-spaces")] as $ours
+    | ($ours | length) == 1 and $ours[0].id == "entourage-spaces" and $ours[0].type == "block"
+      and ([nodes | select(.content.mod? == "projects" or .content.mod? == "spaces")] | length) == 0
+      and ([nodes | select(.id == "sidebar") | .. | objects | select(.content.mod? == "entourage-spaces")] | length) == 1' \
+    "$ROOT/herdr/layouts/test.json" >/dev/null ||
+    fail "test.json does not place entourage-spaces in the sidebar, once and with no projects or spaces mod"
+  jq -e '
+    def nodes: ., (.children[]? | nodes);
+    ([nodes | select(.content.mod? == "spaces")] | length) == 1
+      and ([nodes | select(.content.mod? == "entourage-spaces" or .content.mod? == "projects")] | length) == 0' \
+    "$ROOT/herdr/layouts/default.json" >/dev/null ||
+    fail "default.json does not keep Herdr's own spaces mod alone"
+  jq -e '.place == "none" and .title == "Entourage spaces"' "$ROOT/herdr/mods/entourage-spaces/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/entourage-spaces/mod.json is not titled Entourage spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/entourage-spaces/mod.json" 2>&1)"
+}
+
 update_leaves_other_links_alone() {
   mkdir -p "$TMP/elsewhere/mine"
   ln -s "$TMP/elsewhere/mine" "$APP/mods/mine"
@@ -404,7 +448,9 @@ status_says_the_settings_file_is_not_valid() {
 }
 
 CASES="install_links_everything install_is_repeatable works_through_the_path_link
-  update_links_a_new_mod update_removes_stale_links update_leaves_other_links_alone
+  update_links_a_new_mod update_removes_stale_links
+  update_swaps_the_projects_mod_for_entourage_spaces test_layout_places_entourage_spaces
+  update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
   fails_without_herdr fails_before_herdr_first_run npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home

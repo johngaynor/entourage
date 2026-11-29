@@ -26,7 +26,7 @@ space_new_refuses_bad_name() {
   [ ! -e "$HOME/.config/entourage/up" ] || fail "wrote outside the projects folder"
 }
 
-# What the projects mod runs: the space and its repos in one command.
+# What the Entourage spaces panel runs: the space and its repos in one command.
 space_new_takes_repos() {
   make_repo "$HOME/code/api"; make_repo "$HOME/my code/web app"; make_repo "$TMP/elsewhere/tools"
   out=$(cd "$HOME/code" && "$E" space new demo api "$HOME/my code/web app" "$TMP/elsewhere/tools") ||
@@ -242,10 +242,11 @@ space_ls_lists() {
   case $out in *demo*"$HOME/code/api"*) ;; *) fail "ls did not list the space and repo: $out" ;; esac
 }
 
-# What the projects mod reads: one line of JSON, each space with its folder.
+# What the Entourage spaces panel reads: one line of JSON, each space with
+# its folder, under the key spaces.
 space_ls_json_lists() {
   out=$("$E" space ls --json) || fail "ls --json exited non-zero with no spaces"
-  [ "$out" = '{"projects":[]}' ] || fail "empty listing is: $out"
+  [ "$out" = '{"spaces":[]}' ] || fail "empty listing is: $out"
   make_repo "$HOME/code/api"; make_repo "$HOME/code/we\"b"; make_repo "$HOME/code/back\\slash"
   "$E" space new demo >/dev/null
   "$E" space add demo "$HOME/code/api" >/dev/null
@@ -254,20 +255,20 @@ space_ls_json_lists() {
   "$E" space new alpha >/dev/null
   rm "$P/alpha/repos"
   out=$("$E" space ls --json) || fail "ls --json exited non-zero"
-  want=$(printf '{"projects":[{"name":"alpha","folder":"%s/alpha","repos":[]},{"name":"demo","folder":"%s/demo","repos":["%s/code/api","%s/code/we\\"b","%s/code/back\\\\slash"]}]}' "$P" "$P" "$HOME" "$HOME" "$HOME")
+  want=$(printf '{"spaces":[{"name":"alpha","folder":"%s/alpha","repos":[]},{"name":"demo","folder":"%s/demo","repos":["%s/code/api","%s/code/we\\"b","%s/code/back\\\\slash"]}]}' "$P" "$P" "$HOME" "$HOME" "$HOME")
   [ "$out" = "$want" ] || fail "listing is: $out"
   "$E" space ls --bogus >/dev/null 2>&1 && fail "accepted an unknown option"
 }
 
-# The projects mod asks for this list every 15 seconds, so names and paths
-# that need no escaping must not each start helper programs.
+# The Entourage spaces panel asks for this list every 15 seconds, so names
+# and paths that need no escaping must not each start helper programs.
 space_ls_json_starts_no_helpers_for_plain_paths() {
   make_repo "$HOME/code/api"
   "$E" space new demo >/dev/null; "$E" space add demo "$HOME/code/api" >/dev/null
   printf '#!/bin/sh\necho x >> "%s"\nexec /usr/bin/awk "$@"\n' "$TMP/awk-calls.log" > "$TMP/bin/awk"
   chmod +x "$TMP/bin/awk"
   out=$("$E" space ls --json) || fail "ls --json exited non-zero"
-  [ "$out" = "{\"projects\":[{\"name\":\"demo\",\"folder\":\"$P/demo\",\"repos\":[\"$HOME/code/api\"]}]}" ] || fail "listing is: $out"
+  [ "$out" = "{\"spaces\":[{\"name\":\"demo\",\"folder\":\"$P/demo\",\"repos\":[\"$HOME/code/api\"]}]}" ] || fail "listing is: $out"
   [ ! -e "$TMP/awk-calls.log" ] ||
     fail "started a helper $(grep -c x "$TMP/awk-calls.log") times for strings that need no escaping"
 }
@@ -669,20 +670,23 @@ project_is_not_a_command() {
   [ ! -s "$TMP/herdr-calls.log" ] || fail "the project word asked Herdr: $(cat "$TMP/herdr-calls.log")"
 }
 
-# The Projects, Cards and Steps panels get their spaces from `space ls
-# --json`, and the Projects panel opens and makes one with `space open` and
-# `space new`. None of them runs `entourage project`, which is no command.
+# The Entourage spaces, Cards and Steps panels get their spaces from `space
+# ls --json`, under its key spaces, and the Entourage spaces panel opens and
+# makes one with `space open` and `space new`. None of them runs `entourage
+# project`, which is no command, or reads a key called project or projects.
 the_panels_run_space() {
   local mod f want
-  for mod in projects cards steps; do
+  for mod in entourage-spaces cards steps; do
     f=$ROOT/herdr/mods/$mod/main.js
     [ -f "$f" ] || { fail "there is no herdr/mods/$mod/main.js"; continue; }
     grep -qF '["space", "ls", "--json"]' "$f" || fail "the $mod mod does not list the spaces with space ls --json"
     ! grep -nF '["project"' "$f" >"$TMP/old" || fail "the $mod mod runs entourage project: $(cat "$TMP/old")"
+    grep -qE '\)\??\.spaces([^A-Za-z0-9_]|$)' "$f" || fail "the $mod mod does not read the key spaces of space ls --json"
+    ! grep -nE '\.projects?([^A-Za-z0-9_]|$)' "$f" >"$TMP/old" || fail "the $mod mod reads a key called project: $(cat "$TMP/old")"
   done
-  f=$ROOT/herdr/mods/projects/main.js
-  for want in '["space", "open", p.name]' '["space", "open", name]' '["space", "new", name, ...this.repos]'; do
-    grep -qF -- "$want" "$f" || fail "the projects mod does not run $want"
+  f=$ROOT/herdr/mods/entourage-spaces/main.js
+  for want in '["space", "open", s.name]' '["space", "open", name]' '["space", "new", name, ...this.repos]'; do
+    grep -qF -- "$want" "$f" || fail "the entourage-spaces mod does not run $want"
   done
 }
 
@@ -690,11 +694,11 @@ the_panels_run_space() {
 
 # A group of repos is a space wherever entourage speaks of one: in its help,
 # its two READMEs, the skills, the prompts, the phase profiles and the
-# template. Project is left for a Linear project, for Claude Code's own
-# `projects` key, and for the names a later change renames: the projects/
-# folder, PROJECT.md, the projects mod and the keys of the --json output.
-# There is no `entourage project` command to name. Each line that says
-# project is read without those, and a line that still says it is named.
+# template. Project is left for a Linear project, and for the names a later
+# change renames: the projects/ folder and PROJECT.md. There is no
+# `entourage project` command to name, no projects mod and no --json key
+# called project. Each line that says project is read without those, and a
+# line that still says it is named.
 words_say_space() {
   local f name n
   "$E" help >"$TMP/help" || fail "help exited non-zero"
@@ -708,11 +712,6 @@ words_say_space() {
       -e 's/PROJECT\.md//g' \
       -e 's#[^[:space:]`"(]*/projects##g' \
       -e 's#projects/##g' \
-      -e 's/`?projects`? mod//g' \
-      -e 's/"projects?"//g' \
-      -e 's/`"?projects?"?` keys?//g' \
-      -e 's/keys? `"?projects?"?`//g' \
-      -e 's/\.projects//g' \
       -e 's/Linear projects?//g' \
       "$f" | grep -n -i project | cut -d: -f1 | while IFS= read -r n; do
         printf '%s:%s: %s\n' "$name" "$n" "$(sed -n "${n}p" "$f")"

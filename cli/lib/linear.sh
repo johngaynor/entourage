@@ -255,8 +255,7 @@ LIST_QUERY='query($teams: [String!], $types: [String!], $first: Int, $after: Str
 # Turn the pages Linear answered with (one line of JSON each, on stdin) into
 # the list: every open status, in Linear's order, with its cards. Teams often
 # share a status name; a status of one name and kind is one group, whichever
-# teams have it. $project (the space, which the JSON names under the key
-# project), $teams and $types are given by the caller.
+# teams have it. $space, $teams and $types are given by the caller.
 #   - Under each status the card changed last comes first. Cards changed at
 #     the same moment keep the order Linear gave them in.
 #   - Should a card come on two pages, the first copy is kept.
@@ -271,7 +270,7 @@ LIST_SHAPE='
       | sort_by([.value.updatedAt, -.key]) | reverse | map(.value)) as $cards
   | {
       missing: ($teams - [$first.teams.nodes[].key]),
-      project: $project,
+      space: $space,
       teams: $teams,
       statuses: [
         ($first.workflowStates.nodes + [$cards[].state])
@@ -295,13 +294,12 @@ LIST_SHAPE='
 
 # Print the open cards of some Linear teams as one line of JSON, grouped by
 # status:
-#   {"project":"demo","teams":["ABC"],"statuses":[
+#   {"space":"demo","teams":["ABC"],"statuses":[
 #     {"name":"Backlog","type":"backlog","cards":[{"id":"ABC-1","title":"…","url":"…"}]}]}
 # Every open status of the teams is there, with no cards when it has none.
-# The space is under the key project.
 #   linear_open_cards <space> <team key>...
 linear_open_cards() {
-  local project=$1 key teams vars data pages='' after='' more asked=0 list missing
+  local space=$1 key teams vars data pages='' after='' more asked=0 list missing
   shift
   linear_tools
   key=$(linear_saved_key) || exit 1
@@ -326,11 +324,11 @@ linear_open_cards() {
   # The pages go to jq on stdin, not as an argument: a long list of cards is
   # more than a command's arguments may hold.
   list=$(printf '%s' "$pages" |
-    jq -cs --arg project "$project" --argjson teams "$teams" --argjson types "$OPEN_TYPES" "$LIST_SHAPE" 2>/dev/null) ||
+    jq -cs --arg space "$space" --argjson teams "$teams" --argjson types "$OPEN_TYPES" "$LIST_SHAPE" 2>/dev/null) ||
     die "Linear's answer was not one entourage can read."
   missing=$(printf '%s' "$list" | jq -r '.missing | join(", ")')
   [ -z "$missing" ] ||
-    die "Linear has no team with the key $missing that the saved key can see. See the space's teams with: entourage space team $project"
+    die "Linear has no team with the key $missing that the saved key can see. See the space's teams with: entourage space team $space"
   printf '%s' "$list" | jq -c 'del(.missing)'
 }
 

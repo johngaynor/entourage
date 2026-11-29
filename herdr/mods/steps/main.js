@@ -1,10 +1,10 @@
 // The steps of the card whose tab is selected: what each step of its write-up
 // did, how long it took, and how long it waited on the human. With no card's
-// tab selected, the project's cards that have hand-offs, newest first, with
+// tab selected, the space's cards that have hand-offs, newest first, with
 // where each stands. A click on a card shows its steps, even when its tab is
 // closed.
 //
-// All of that is worked out by `entourage task log <project> [<card>] --json`.
+// All of that is worked out by `entourage task log <space> [<card>] --json`.
 // This mod draws the views that command returns and holds no rules about
 // hand-offs: every label and every length of time arrives as text.
 //
@@ -15,7 +15,7 @@ import { exec, spaces, theme, layout, window, checking, appHome } from "herdr";
 
 const LOOK_MS = 2000; // how often to see whether another card is selected
 const REREAD_MS = 6000; // how often to read what is shown again
-const PROJECTS_MS = 60000; // projects change rarely
+const SPACES_MS = 60000; // spaces change rarely
 const TIMEOUT_MS = 10000;
 // How this mod's own link into the repo that ships it ends.
 const LINKED_AT = "/herdr/mods/steps";
@@ -27,7 +27,7 @@ const CARD = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/;
 // of them open, so a mistake in a row fails the check: a list of cards and a
 // card's steps, with the way back from one to the other.
 const SAMPLE_CARDS = {
-  project: "demo",
+  space: "demo",
   cards: [
     { card: "ABC-3", state: "waiting on the human", waiting: "waiting on the human for 2m 05s", for: "2m 05s" },
     { card: "ABC-1", state: "plan done, then breakdown", waiting: null, for: "3d 04h" },
@@ -89,10 +89,10 @@ function selected() {
 export default class Steps extends View {
   init(_props, cx) {
     this.cmd = "entourage"; // the one on PATH, until that cannot start
-    this.projects = null; // the last listing of projects
-    this.projectsAt = 0;
+    this.listed = null; // the spaces entourage listed last
+    this.listedAt = 0;
     this.key = null; // what the view on hand was read for
-    this.project = null; // the entourage project of the shown space, or null
+    this.space = null; // the entourage space the shown Herdr space is, or null
     this.picked = null; // a card chosen from the list, and the tab it was chosen in
     this.view = null; // a card's steps, or the list of cards
     this.error = null;
@@ -142,32 +142,32 @@ export default class Steps extends View {
 
   // Read again when something else is to be shown, or what is on hand is
   // stale. Nothing is read while nobody can see the panel, and a space that
-  // is not an entourage project has nothing to read again.
+  // is not an entourage space has nothing to read again.
   look(cx) {
     if (this.busy || window()?.visible === false || narrow()) return;
     const now = this.shown();
-    const stale = Boolean(this.project) && Date.now() - this.readAt >= REREAD_MS;
+    const stale = Boolean(this.space) && Date.now() - this.readAt >= REREAD_MS;
     if (now.key === this.key && !stale) return;
     this.busy = true;
     cx.spawn(async (cx) => {
-      let project = null;
+      let space = null;
       let view = null;
       let error = null;
       try {
-        if (!this.projects || Date.now() - this.projectsAt > PROJECTS_MS) {
+        if (!this.listed || Date.now() - this.listedAt > SPACES_MS) {
           const r = await this.entourage(["space", "ls", "--json"]);
-          const list = r.code === 0 ? parse(r.stdout)?.projects : null;
+          const list = r.code === 0 ? parse(r.stdout)?.spaces : null;
           if (Array.isArray(list)) {
-            this.projects = list;
-            this.projectsAt = Date.now();
+            this.listed = list;
+            this.listedAt = Date.now();
           } else {
             error = r.code === 0 ? OLD_CLI : failure(r, "entourage space ls");
           }
         }
-        project = (this.projects ?? []).find((p) => p.folder === now.folder)?.name ?? null;
-        if (!error && project) {
+        space = (this.listed ?? []).find((s) => s.folder === now.folder)?.name ?? null;
+        if (!error && space) {
           const card = now.card ? [now.card] : [];
-          const r = await this.entourage(["task", "log", project, ...card, "--json"]);
+          const r = await this.entourage(["task", "log", space, ...card, "--json"]);
           const got = r.code === 0 ? parse(r.stdout) : null;
           if (got && Array.isArray(now.card ? got.steps : got.cards)) view = got;
           else error = r.code === 0 ? OLD_CLI : failure(r, "entourage task log");
@@ -176,7 +176,7 @@ export default class Steps extends View {
         error = `Could not run entourage: ${e?.message ?? e}`;
       }
       this.key = now.key;
-      this.project = project;
+      this.space = space;
       this.view = view;
       this.error = error;
       this.readAt = Date.now();
@@ -185,7 +185,7 @@ export default class Steps extends View {
       // shows has changed. A card's seconds change at every read, and only
       // the time drawn from them counts.
       const cards = view?.cards?.map(({ seconds, ...c }) => c);
-      const drawn = JSON.stringify([now.key, project, cards ? { ...view, cards } : view, error]);
+      const drawn = JSON.stringify([now.key, space, cards ? { ...view, cards } : view, error]);
       if (drawn !== this.drawn) {
         this.drawn = drawn;
         cx.notify();
@@ -275,17 +275,17 @@ export default class Steps extends View {
       rows();
     } else if (!read) items.push(note("Loading…", t.dim));
     else if (this.error) items.push(note(this.error, t.blocked));
-    else if (!this.project) items.push(note("This space is not an entourage project.", t.dim));
+    else if (!this.space) items.push(note("This space is not an entourage space.", t.dim));
     else if (now.card) {
       if (steps.length === 0) items.push(note(`No hand-offs recorded for ${now.card} yet.`, t.dim));
       else rows();
-    } else if (cards.length === 0) items.push(note("No hand-offs recorded in this project yet.", t.dim));
+    } else if (cards.length === 0) items.push(note("No hand-offs recorded in this space yet.", t.dim));
     else cards.forEach((c, i) => items.push(this.card(c, i, t)));
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().h(31).flex_none().pl(16).pr(14).items_center().justify_between()
         .text_size(11.5).text_color(t.dim)
         .child("Steps")
-        .child(div().child(now.card ?? (read ? this.project : null) ?? "")))
+        .child(div().child(now.card ?? (read ? this.space : null) ?? "")))
       .child(v_flex().id("step-list").flex_1().min_h(0).px(8).pb(14)
         .overflow_y_scrollbar().mode("always").children(items));
   }

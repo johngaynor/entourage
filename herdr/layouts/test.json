@@ -36,10 +36,10 @@
           "type": "column",
           "children": [
             {
-              "id": "projects",
+              "id": "entourage-spaces",
               "type": "block",
               "content": {
-                "mod": "projects"
+                "mod": "entourage-spaces"
               },
               "size": {
                 "weight": 1
