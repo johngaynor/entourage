@@ -1046,7 +1046,9 @@ shell, or written as a `NAME=value` line in entourage's env file,
   are the same files.
 - Herdr does not notice edits made through a link straight away. Run
   `entourage update --no-pull` to refresh it without pulling.
-- Run `herdr-app check herdr/mods/<name>` after editing a mod.
+- Run `herdr-app check herdr/mods/<name>` after editing a mod. The
+  `jsconfig.json` and `.d.ts` files it writes into the mod's folder are
+  git-ignored, and go with a task's worktree when the task finishes.
 - A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with

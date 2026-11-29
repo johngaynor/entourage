@@ -21,7 +21,13 @@ outside its own throwaway folder. To run one case at a time, set
 
 The `justfile` at the root has the `setup` recipe entourage asks every repo
 for. It installs nothing today, since the tests need nothing installed in the
-checkout; anything a new worktree comes to need goes there.
+checkout; anything a new worktree comes to need goes there. Its
+`made-by-setup` recipe lists the files `herdr-app check` writes into each mod
+folder it checks, `jsconfig.json` and the `.d.ts` files, so that
+`entourage task finish` removes them with a task's worktree instead of
+counting them as work. They are the patterns of `herdr/.gitignore`, seen from
+the repo's root, and a case in `test/task.sh` fails when that file has a
+pattern the recipe does not print.
 
 The CLI is `cli/entourage`, which sets the paths and sources the files in
 `cli/lib/`. A new file in `cli/lib/` must be added to the list in

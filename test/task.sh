@@ -2117,6 +2117,31 @@ give_ignores() {
   git -C "$repo" push -q origin main
 }
 
+# Give the repo entourage, made by task_demo, this checkout's own justfile,
+# .gitignore and herdr/.gitignore on its default branch, here and on its
+# origin, before its task is started.
+give_entourages_ignores() {
+  local repo=$HOME/Dev/entourage
+  mkdir -p "$repo/herdr"
+  cp "$ROOT/justfile" "$repo/justfile"
+  cp "$ROOT/.gitignore" "$repo/.gitignore"
+  cp "$ROOT/herdr/.gitignore" "$repo/herdr/.gitignore"
+  git -C "$repo" add justfile .gitignore herdr/.gitignore
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m ignores
+  git -C "$repo" push -q origin main
+}
+
+# Write what `herdr-app check` writes into a mod folder it checks, for the
+# mods cards and steps of entourage's worktree $1.
+herdr_check_wrote() {
+  local mod
+  for mod in cards steps; do
+    mkdir -p "$1/herdr/mods/$mod"
+    echo '{}' > "$1/herdr/mods/$mod/jsconfig.json"
+    echo 'export {};' > "$1/herdr/mods/$mod/gpui-kit.d.ts"
+  done
+}
+
 task_finish_removes_the_task() {
   finish_demo api
   local wt=$T/abc-1-x/api out
@@ -2238,6 +2263,51 @@ task_finish_without_just_keeps_ignored_files() {
   case $out in *api*"node_modules/pkg/index.js"*) ;; *) fail "did not name the ignored file: $out" ;; esac
   case $out in *"just is not installed"*) ;; *) fail "did not say why every ignored file counts: $out" ;; esac
   [ -f "$wt/node_modules/pkg/index.js" ] || fail "removed the ignored file"
+}
+
+# entourage's own repo says that what `herdr-app check` writes into a mod
+# folder is made again, so a task that checked its mods finishes, and says
+# nothing of those files.
+task_finish_removes_what_herdr_check_writes() {
+  stub_just; task_demo entourage; give_entourages_ignores
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  local wt=$T/abc-1-x/entourage out
+  herdr_check_wrote "$wt"
+  out=$("$E" task finish demo ABC-1 2>&1) || fail "task finish exited non-zero: $out"
+  [ ! -e "$T/abc-1-x" ] || fail "the task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
+  has_branch "$HOME/Dev/entourage" feat/abc-1-x && fail "the branch is still there"
+  case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what herdr-app check writes: $out" ;; esac
+}
+
+# Only what herdr-app check writes goes without a word: a note in entourage's
+# ignored docs/ is still work.
+task_finish_keeps_other_ignored_files_of_entourage() {
+  stub_just; task_demo entourage; give_entourages_ignores
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  local wt=$T/abc-1-x/entourage out
+  herdr_check_wrote "$wt"
+  mkdir -p "$wt/docs"; echo notes > "$wt/docs/notes.md"
+  out=$("$E" task finish demo ABC-1 2>&1) && fail "finished a task with a note in docs/"
+  case $out in *entourage*"docs/notes.md"*) ;; *) fail "did not name entourage and docs/notes.md: $out" ;; esac
+  case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what herdr-app check writes: $out" ;; esac
+  [ "$(cat "$wt/docs/notes.md" 2>/dev/null)" = notes ] || fail "the note is gone"
+}
+
+# What herdr/.gitignore ignores is what herdr-app check writes, so entourage's
+# made-by-setup has to print each of its patterns as seen from the repo's
+# root. A pattern added there alone would count as work at task finish.
+task_finish_knows_every_pattern_herdr_ignores() {
+  stub_just
+  local made line n=0
+  made=$(just --justfile "$ROOT/justfile" made-by-setup 2>&1) ||
+    { fail "entourage's justfile has no made-by-setup recipe: $made"; return; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    case ${line//[[:space:]]/} in '' | '#'*) continue ;; esac
+    n=$((n + 1))
+    printf '%s\n' "$made" | grep -qxF -- "herdr/$line" ||
+      fail "made-by-setup does not print herdr/$line, as herdr/.gitignore has it: $made"
+  done < "$ROOT/herdr/.gitignore"
+  [ "$n" -gt 0 ] || fail "found no pattern in herdr/.gitignore"
 }
 
 # A locked worktree may have something still working in it, and a worktree on
@@ -2594,6 +2664,8 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_removes_a_branch_with_no_commits task_finish_refuses_uncommitted_changes
   task_finish_refuses_unmerged_commits task_finish_refuses_ignored_files
   task_finish_removes_what_setup_makes task_finish_without_just_keeps_ignored_files
+  task_finish_removes_what_herdr_check_writes task_finish_keeps_other_ignored_files_of_entourage
+  task_finish_knows_every_pattern_herdr_ignores
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
