@@ -115,6 +115,15 @@ refreshes Herdr so it re-reads everything.
 - **Remove one from a machine:** delete its link in `~/.config/herdr-app/mods`
   or `layouts`. The next `entourage update` will link it again, so remove it
   from the repo to drop it everywhere.
+- **A folder left behind on a clone:** a mod is linked only while its folder
+  has a `mod.json`, and a skill only while its folder has a `SKILL.md`; a
+  folder without one is not linked, and `entourage status` does not list it.
+  When a mod is renamed or removed upstream, `git pull` can leave its folder
+  behind, holding only the `jsconfig.json` and `gpui-kit.d.ts` that
+  `herdr-app check` writes and git ignores. `entourage update` removes that
+  mod's link and says so, and leaves the folder, which you can delete by
+  hand. A machine installed through npm never has one, since npm replaces
+  the whole package.
 - **Herdr updates itself:** it replaces its own shipped mods and layouts on
   every start and leaves ours alone, because ours have different names. That
   is why the Entourage spaces panel is the `entourage-spaces` mod: `spaces` is
