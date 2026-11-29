@@ -100,6 +100,9 @@ branch_is_gone() { ! live_git rev-parse -q --verify "refs/heads/$1" >/dev/null |
 
 # --- a merged worktree goes in one call -------------------------------------
 
+# It removes the worktree and its branch. Then, with the live checkout on a
+# clean main that can fast-forward, it pulls, runs entourage update and
+# entourage status.
 after_merge_removes_a_merged_worktree_and_its_branch() {
   live_clone
   merged_worktree w1 feat/w1
@@ -109,6 +112,12 @@ after_merge_removes_a_merged_worktree_and_its_branch() {
   branch_is_gone feat/w1
   out_has 'Removed the worktree .claude/worktrees/w1'
   out_has 'Deleted branch feat/w1'
+  [ "$(live_git rev-parse HEAD)" = "$(origin_main)" ] || fail "the live checkout is not at origin/main"
+  grep -q 'layout.switch' "$TMP/herdr-calls.log" 2>/dev/null || fail "entourage update did not refresh Herdr"
+  # What entourage update and entourage status print.
+  out_has "Pulling $REPO"
+  out_has "Repo:  $REPO"
+  out_has 'Everything is in order.'
 }
 
 after_merge_removes_a_merged_worktree_with_a_detached_head() {
@@ -232,19 +241,9 @@ after_merge_takes_only_a_name_under_claude_worktrees() {
 
 # --- the live checkout ------------------------------------------------------
 
-after_merge_pulls_a_clean_main_then_updates_and_checks() {
-  live_clone
-  merged_worktree w1 feat/w1
-  after_merge w1
-  exited 0
-  [ "$(live_git rev-parse HEAD)" = "$(origin_main)" ] || fail "the live checkout is not at origin/main"
-  grep -q 'layout.switch' "$TMP/herdr-calls.log" 2>/dev/null || fail "entourage update did not refresh Herdr"
-  # What entourage update and entourage status print.
-  out_has "Pulling $REPO"
-  out_has "Repo:  $REPO"
-  out_has 'Everything is in order.'
-  worktree_is_gone w1
-}
+# A clean main that can fast-forward is pulled and updated: see
+# after_merge_removes_a_merged_worktree_and_its_branch. Any other is left
+# alone.
 
 after_merge_leaves_a_live_checkout_off_main_alone() {
   live_clone
@@ -309,7 +308,6 @@ CASES="after_merge_removes_a_merged_worktree_and_its_branch
   after_merge_run_outside_any_repo_changes_nothing
   after_merge_leaves_a_locked_worktree_alone
   after_merge_takes_only_a_name_under_claude_worktrees
-  after_merge_pulls_a_clean_main_then_updates_and_checks
   after_merge_leaves_a_live_checkout_off_main_alone
   after_merge_leaves_a_live_checkout_with_changes_alone
   after_merge_leaves_a_live_main_that_cannot_fast_forward_alone

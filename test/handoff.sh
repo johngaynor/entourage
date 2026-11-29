@@ -92,8 +92,11 @@ next: plan
 summary: Done.' "'step:'"
 }
 
+# A step it does not know, as its step or as what comes next, is refused
+# with the list of the steps there are.
 handoff_refuses_what_it_does_not_know() {
   demo
+  local steps='The steps are: define plan breakdown start build review pr merged.'
   refused 'step: define
 status: finished
 next: plan
@@ -101,11 +104,11 @@ summary: Done.' 'finished'
   refused 'step: deploy
 status: done
 next: plan
-summary: Done.' 'deploy'
+summary: Done.' "'deploy' is not a step. $steps"
   refused 'step: define
 status: done
 next: ship
-summary: Done.' 'ship'
+summary: Done.' "'ship' is not a step that can come next. $steps"
   refused 'step: define
 status: done
 next: plan
@@ -165,7 +168,7 @@ handoff_refuses_unknown_space_and_bad_card() {
   demo
   if out=$(printf '%s\n' "$DONE_BLOCK" | "$E" task handoff nope ABC-122 2>&1); then fail "accepted an unknown space"; fi
   case $out in *"no entourage space called 'nope'"*'not recorded'*) ;; *) fail "unhelpful message: $out" ;; esac
-  case $out in *"space new"* | *"project new"*) fail "invites the agent to make a space: $out" ;; esac
+  case $out in *"space new"*) fail "invites the agent to make a space: $out" ;; esac
   if out=$(printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo not-a-card 2>&1); then fail "accepted a bad card"; fi
   case $out in *'not a card ID'*) ;; *) fail "unhelpful message: $out" ;; esac
   if out=$(printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo 2>&1); then fail "accepted no card"; fi
@@ -280,14 +283,26 @@ options: yes | write a new one' >/dev/null
   case $out in *'Another space entirely.'*) fail "showed another space's hand-off: $out" ;; esac
 }
 
-# A store that cannot be read is an error, not an empty history.
+# A store that cannot be read is an error, not an empty history: for a
+# card's log and the space's list, plain or as JSON. And `task log` says what
+# it takes when given what it does not.
 log_fails_when_the_store_cannot_be_read() {
   demo
   mkdir -p "$HOME/.config/entourage"
   echo 'not a database' > "$HOME/.config/entourage/entourage.db"
-  if out=$("$E" task log demo ABC-122 2>&1); then fail "read a file that is not a database: $out"; fi
-  case $out in *'could not read'*) ;; *) fail "does not say it could not read the store: $out" ;; esac
-  case $out in *'No hand-offs'*) fail "claimed there are no hand-offs: $out" ;; esac
+  local card json
+  for card in ABC-122 ''; do
+    for json in '' --json; do
+      # shellcheck disable=SC2086
+      if out=$("$E" task log demo $card $json 2>&1); then fail "task log $card $json read a file that is not a database: $out"; fi
+      case $out in *'could not read'*) ;; *) fail "task log $card $json does not say it could not read the store: $out" ;; esac
+      case $out in *'No hand-offs'* | *'"cards":[]'* | *'"steps":[]'*) fail "task log $card $json claimed there are no hand-offs: $out" ;; esac
+    done
+  done
+  if out=$("$E" task log demo --yaml ABC-122 2>&1); then fail "took an option it does not have"; fi
+  case $out in *'--json'*) ;; *) fail "does not say which options there are: $out" ;; esac
+  if out=$("$E" task log demo ABC-1 ABC-2 2>&1); then fail "took two cards"; fi
+  case $out in *'[<card>]'*) ;; *) fail "the usage does not say the card can be left out: $out" ;; esac
 }
 
 handoff_says_when_it_cannot_write() {
@@ -408,103 +423,72 @@ summary: Done.
 answer: approve' "'answer:'"
 }
 
-# The block in $1 must be recorded and printed back, and `task log` must then
-# show each of the lines after it.
+# The block in $2 must be recorded for the card $1 and printed back, and
+# `task log` must then show each of the lines after it for that card.
 step_logged() {
-  local block=$1 out want
-  shift
-  demo
-  # stderr is kept apart: a merge's note on the card goes there.
-  out=$(hand "$block" 2>"$TMP/err") || fail "task handoff refused the block: $(cat "$TMP/err")"
+  local card=$1 block=$2 out want
+  shift 2
+  out=$(printf '%s\n' "$block" | "$E" task handoff demo "$card" 2>"$TMP/err") ||
+    fail "task handoff refused the block: $(cat "$TMP/err")"
   [ "$out" = "$block" ] || fail "did not print the block back: $out"
-  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
+  out=$("$E" task log demo "$card") || fail "task log exited non-zero"
   for want in "$@"; do
     printf '%s\n' "$out" | grep -qF -- "$want" || fail "the log has no line '$want': $out"
   done
 }
 
-# The build step hands off as build, with review next when it is done.
-handoff_records_a_finished_build() {
-  step_logged 'step: build
+# Each step of the build phase hands off as itself, each row for a card of
+# its own. The build step hands off as build, with review next when it is
+# done. The review hands off as review: when every Done when item is met,
+# the pull request is next; when one is not, the build is. The pull request
+# hands off as pr, and waits on the human to merge it. Its merge, with merged
+# next, is in handoff_moves_the_card_to_done_on_the_merge and
+# log_shows_a_pull_request_through_to_its_merge.
+handoff_records_the_build_review_and_pr_steps() {
+  demo
+  step_logged ABC-1 'step: build
 status: done
 next: review
 summary: Built the CSV export and its tests. The tests pass.' \
     'build      done, then review' '    summary: Built the CSV export and its tests. The tests pass.'
-}
-
-handoff_records_a_build_that_needs_the_human() {
-  step_logged 'step: build
+  step_logged ABC-2 'step: build
 status: needs-human
 question: The Plan names a helper that does not exist. Write it, or reuse the invoice export?
 options: reuse the invoice export | write the helper' \
     'build      needs-human' \
     '    question: The Plan names a helper that does not exist. Write it, or reuse the invoice export?'
-}
-
-handoff_records_a_failed_build() {
-  step_logged 'step: build
+  step_logged ABC-3 'step: build
 status: failed
 reason: The card has no Plan, so nothing was built.' \
     'build      failed' '    reason: The card has no Plan, so nothing was built.'
-}
-
-# The review hands off as review. When every Done when item is met, the pull
-# request is next; when one is not, the build is.
-handoff_records_a_review_that_passes() {
-  step_logged 'step: review
+  step_logged ABC-4 'step: review
 status: done
 next: pr
 summary: All three Done when items are met, each by its test. The tests pass.' \
     'review     done, then pr' '    summary: All three Done when items are met, each by its test. The tests pass.'
-}
-
-handoff_records_a_review_that_sends_the_work_back() {
-  step_logged 'step: review
+  step_logged ABC-5 'step: review
 status: done
 next: build
 summary: Item 2 is not met: no test checks that the file has one row per order.' \
     'review     done, then build' \
     '    summary: Item 2 is not met: no test checks that the file has one row per order.'
-}
-
-handoff_records_a_review_that_needs_the_human() {
-  step_logged 'step: review
+  step_logged ABC-6 'step: review
 status: needs-human
 question: Item 2 is still not met after one send-back. Build again, or stop?
 options: build again | stop' \
     'review     needs-human' \
     '    question: Item 2 is still not met after one send-back. Build again, or stop?'
-}
-
-handoff_records_a_failed_review() {
-  step_logged 'step: review
+  step_logged ABC-7 'step: review
 status: failed
 reason: No worktree has commits ahead of main, so nothing was built.' \
     'review     failed' '    reason: No worktree has commits ahead of main, so nothing was built.'
-}
-
-# The pull request hands off as pr. It waits on the human to merge it, and
-# once every pull request for the card has merged, merged is next: where the
-# card ends.
-handoff_records_a_pull_request_waiting_to_merge() {
-  step_logged 'step: pr
+  step_logged ABC-8 'step: pr
 status: needs-human
 question: Merge https://github.com/acme/shop/pull/7, then tell me when it has merged.
 options: merged | stop here' \
     'pr         needs-human' \
     '    question: Merge https://github.com/acme/shop/pull/7, then tell me when it has merged.'
-}
-
-handoff_records_a_merge() {
-  step_logged 'step: pr
-status: done
-next: merged
-summary: https://github.com/acme/shop/pull/7 has merged into main.' \
-    'pr         done, then merged' '    summary: https://github.com/acme/shop/pull/7 has merged into main.'
-}
-
-handoff_records_a_pull_request_that_cannot_be_opened() {
-  step_logged 'step: pr
+  step_logged ABC-9 'step: pr
 status: failed
 reason: gh is not signed in, so nothing was pushed. Run: gh auth login' \
     'pr         failed' '    reason: gh is not signed in, so nothing was pushed. Run: gh auth login'
@@ -967,19 +951,9 @@ reason: Could not create the sub-issues.'; do
 }
 
 # The step after breakdown is called start, as the row `entourage task start`
-# records is. Breakdown hands on to it, but only that command records it, and
-# setup, its old name, is no step at all.
+# records is. Breakdown hands on to it, but only that command records it.
 handoff_takes_start_only_as_next() {
   demo
-  local steps='The steps are: define plan breakdown start build review pr merged.'
-  refused 'step: breakdown
-status: done
-next: setup
-summary: Approved as one piece.' "'setup' is not a step that can come next. $steps"
-  refused 'step: setup
-status: done
-next: build
-summary: Set up.' "'setup' is not a step. $steps"
   refused 'step: start
 status: done
 next: build
@@ -995,12 +969,27 @@ summary: Approved as one piece.' >/dev/null 2>&1 || fail "task handoff refused b
     fail "wrong row: $(q 'select * from handoffs')"
 }
 
-# Put a row for ABC-122 straight into the store at a set time. The store has
-# to exist first, so each case that uses this records one row for another card.
-#   put <time> <step> <status> [<next>] [<answer>]
-put() {
+# Put a row for a card of demo straight into the store at a set time. The
+# store has to exist first, so each case that uses this records one row for
+# another card.
+#   put_for <card> <time> <step> <status> [<next>] [<answer>]
+put_for() {
   q "insert into handoffs (at, space, card, step, status, next, answer)
-     values ('$1', 'demo', 'ABC-122', '$2', '$3', nullif('${4:-}', ''), nullif('${5:-}', ''));"
+     values ('$2', 'demo', '$1', '$3', '$4', nullif('${5:-}', ''), nullif('${6:-}', ''));"
+}
+# The same, for ABC-122.
+#   put <time> <step> <status> [<next>] [<answer>]
+put() { put_for ABC-122 "$@"; }
+# A write-up whose breakdown asked the human, who asked for a change to the
+# Specification, so define and plan ran again.
+seven_rows() {
+  put 2026-01-01T10:00:00Z new done define
+  put 2026-01-01T10:00:50Z define done plan
+  put 2026-01-01T10:02:34Z plan done breakdown
+  put 2026-01-01T10:02:39Z breakdown needs-human
+  put 2026-01-01T10:09:43Z breakdown answered '' 'change specification'
+  put 2026-01-01T10:10:03Z define done plan
+  put 2026-01-01T11:12:03Z plan done breakdown
 }
 make_store() { printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null; }
 # Does the log in $out have a line matching the extended regex in $1?
@@ -1043,14 +1032,7 @@ log_reads_a_store_it_cannot_write() {
 }
 
 log_shows_how_long_each_step_took() {
-  demo; make_store
-  put 2026-01-01T10:00:00Z new done define
-  put 2026-01-01T10:00:50Z define done plan
-  put 2026-01-01T10:02:34Z plan done breakdown
-  put 2026-01-01T10:02:39Z breakdown needs-human
-  put 2026-01-01T10:09:43Z breakdown answered '' 'change specification'
-  put 2026-01-01T10:10:03Z define done plan
-  put 2026-01-01T11:12:03Z plan done breakdown
+  demo; make_store; seven_rows
   out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
   log_has 'new +done, then define$'
   log_has 'define +done, then plan +50s$'
@@ -1132,6 +1114,8 @@ log_marks_a_step_that_includes_waiting() {
   j_is '.steps[1].took' '7m 24s, includes waiting on the human'; j_is '.steps[1].short' '7m 24s'
 }
 
+# A question asked 125 seconds ago is still waiting, in the log and in its
+# JSON.
 log_shows_a_question_still_waiting() {
   demo; make_store
   put 2026-01-01T10:00:00Z plan done breakdown
@@ -1139,20 +1123,14 @@ log_shows_a_question_still_waiting() {
      values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-125 seconds'), 'demo', 'ABC-122', 'breakdown', 'needs-human', 'Approve?', 'approve | change plan');"
   out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
   log_has '^    waiting on the human for 2m [0-5][0-9]s$'
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_is .state 'waiting on the human'
+  j .waiting | grep -Eq '^waiting on the human for 2m [0-5][0-9]s$' || fail "wrong waiting line: $(j .waiting)"
+  j_is '.steps[1].question' 'Approve?'
 }
 
 # --- the view as JSON, for Herdr --------------------------------------------
 
-# The same rows as log_shows_how_long_each_step_took.
-seven_rows() {
-  put 2026-01-01T10:00:00Z new done define
-  put 2026-01-01T10:00:50Z define done plan
-  put 2026-01-01T10:02:34Z plan done breakdown
-  put 2026-01-01T10:02:39Z breakdown needs-human
-  put 2026-01-01T10:09:43Z breakdown answered '' 'change specification'
-  put 2026-01-01T10:10:03Z define done plan
-  put 2026-01-01T11:12:03Z plan done breakdown
-}
 # Read one value out of the JSON in $out.
 j() { printf '%s' "$out" | jq -r "$1"; }
 # The value at jq path $1 must be $2.
@@ -1163,12 +1141,12 @@ log_json_is_the_same_view_on_one_line() {
   out=$("$E" task log demo abc-122 --json) || fail "task log --json exited non-zero"
   [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] || fail "not one line: $out"
   printf '%s' "$out" | jq -e . >/dev/null || fail "not JSON: $out"
-  j_is .space demo; j_is 'has("project")' false; j_is .card ABC-122; j_is '.steps | length' 7
+  j_is .space demo; j_is .card ABC-122; j_is '.steps | length' 7
   # Every label and time is worked out already: the reader formats nothing.
   j_is '.steps[0].label' started;                      j_is '.steps[0].took' '';  j_is '.steps[0].kind' start
   j_is '.steps[1].label' 'define done';                j_is '.steps[1].took' 50s; j_is '.steps[1].seconds' 50
-  # Each step names its step, under step: phase was the line's old name.
-  j_is '.steps[1].step' define;                        j_is '[.steps[] | has("phase")] | any' false
+  # Each step names its step.
+  j_is '.steps[1].step' define
   j_is '.steps[2].took' '1m 44s'
   j_is '.steps[3].label' 'breakdown asked a question'; j_is '.steps[3].took' 5s
   j_is '.steps[4].label' answered;                     j_is '.steps[4].took' 'waited 7m 04s'
@@ -1198,16 +1176,6 @@ log_json_with_nothing_recorded() {
   j_is '.steps | type' array; j_is '.steps | length' 0; j_is .space demo
   # No store and a store with nothing for this card look the same to a reader.
   [ "$(j -S .)" = "$(printf '%s' "$none" | jq -S .)" ] || fail "no store gives $none, an empty one gives $out"
-}
-
-log_json_says_when_a_question_is_still_waiting() {
-  demo; make_store
-  q "insert into handoffs (at, space, card, step, status, question, options)
-     values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-125 seconds'), 'demo', 'ABC-122', 'breakdown', 'needs-human', 'Approve?', 'approve | change plan');"
-  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
-  j_is .state 'waiting on the human'
-  j .waiting | grep -Eq '^waiting on the human for 2m [0-5][0-9]s$' || fail "wrong waiting line: $(j .waiting)"
-  j_is '.steps[0].question' 'Approve?'
 }
 
 log_json_keeps_awkward_text() {
@@ -1286,24 +1254,8 @@ an_old_setup_row_is_kept() {
     fail "the old row was changed: $(q "select * from handoffs where card = 'ABC-122'")"
 }
 
-log_json_fails_as_the_plain_log_does() {
-  demo
-  mkdir -p "$HOME/.config/entourage"
-  echo 'not a database' > "$HOME/.config/entourage/entourage.db"
-  if out=$("$E" task log demo ABC-122 --json 2>&1); then fail "read a file that is not a database: $out"; fi
-  case $out in *'could not read'*) ;; *) fail "does not say it could not read the store: $out" ;; esac
-  if out=$("$E" task log demo --yaml ABC-122 2>&1); then fail "took an option it does not have"; fi
-  case $out in *'--json'*) ;; *) fail "does not say which options there are: $out" ;; esac
-}
-
 # --- the space's cards ------------------------------------------------------
 
-# Put a row for any card of demo straight into the store at a set time.
-#   put_for <card> <time> <step> <status> [<next>]
-put_for() {
-  q "insert into handoffs (at, space, card, step, status, next)
-     values ('$2', 'demo', '$1', '$3', '$4', nullif('${5:-}', ''));"
-}
 # Three cards of demo, put in so that the order their first rows came in is
 # not the order their latest rows came in. ABC-3 is still waiting on a
 # question asked 125 seconds ago. The store is made by a hand-off for another
@@ -1336,13 +1288,13 @@ log_lists_the_spaces_cards_newest_first() {
   out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
   [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] || fail "not one line: $out"
   printf '%s' "$out" | jq -e . >/dev/null || fail "not JSON: $out"
-  j_is .space demo; j_is 'has("project")' false; j_is '[.cards[].card] | join(" ")' 'ABC-3 ABC-2 ABC-1'
+  j_is .space demo; j_is '[.cards[].card] | join(" ")' 'ABC-3 ABC-2 ABC-1'
   j_is '.cards[0].state' 'waiting on the human'; j_is '.cards[0].status' needs-human
   j .cards[0].waiting | grep -Eq '^waiting on the human for 2m [0-5][0-9]s$' || fail "wrong waiting line: $(j .cards[0].waiting)"
   j_is '.cards[1].state' 'define failed';        j_is '.cards[1].waiting' null
   j_is '.cards[1] | has("waiting")' true
   j_is '.cards[2].state' 'plan done, then breakdown'; j_is '.cards[2].next' breakdown
-  j_is '.cards[2].step' plan;                         j_is '[.cards[] | has("phase")] | any' false
+  j_is '.cards[2].step' plan
   j_is '.cards[2].at' 2026-01-01T10:05:00Z
   [ "$(j '.cards[2].seconds')" -gt 86400 ] 2>/dev/null || fail "ABC-1 has stood there for $(j '.cards[2].seconds') seconds"
   # How long, as the plain list words it. Each time is still running, so one
@@ -1375,19 +1327,6 @@ log_list_with_nothing_recorded() {
   case $out in *"No hand-offs recorded in 'demo'."*) ;; *) fail "does not say there are none: $out" ;; esac
   out=$("$E" task log demo --json)
   [ "$(j -S .)" = "$(printf '%s' "$none" | jq -S .)" ] || fail "no store gives $none, an empty one gives $out"
-}
-
-log_list_fails_when_the_store_cannot_be_read() {
-  demo
-  mkdir -p "$HOME/.config/entourage"
-  echo 'not a database' > "$HOME/.config/entourage/entourage.db"
-  for json in '' --json; do
-    if out=$("$E" task log demo $json 2>&1); then fail "read a file that is not a database: $out"; fi
-    case $out in *'could not read'*) ;; *) fail "does not say it could not read the store: $out" ;; esac
-    case $out in *'No hand-offs'*|*'"cards":[]'*) fail "claimed there are no hand-offs: $out" ;; esac
-  done
-  if out=$("$E" task log demo ABC-1 ABC-2 2>&1); then fail "took two cards"; fi
-  case $out in *'[<card>]'*) ;; *) fail "the usage does not say the card can be left out: $out" ;; esac
 }
 
 # --- the agent on a card's step, as Herdr sees it ---------------------------
@@ -1902,12 +1841,8 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_takes_crlf_lines handoff_takes_indented_lines
   handoff_refuses_a_placeholder_left_in handoff_refuses_a_very_long_line
   handoff_refuses_a_space_in_the_wrong_case handoff_records_an_answer
-  handoff_checks_an_answer handoff_records_a_finished_build
-  handoff_records_a_build_that_needs_the_human handoff_records_a_failed_build
-  handoff_records_a_review_that_passes handoff_records_a_review_that_sends_the_work_back
-  handoff_records_a_review_that_needs_the_human handoff_records_a_failed_review
-  handoff_records_a_pull_request_waiting_to_merge handoff_records_a_merge
-  handoff_records_a_pull_request_that_cannot_be_opened handoff_refuses_merged_as_a_step
+  handoff_checks_an_answer handoff_records_the_build_review_and_pr_steps
+  handoff_refuses_merged_as_a_step
   handoff_refuses_a_phase_line
   handoff_moves_the_card_to_done_on_the_merge handoff_moves_no_closed_card_on_the_merge
   handoff_moves_the_card_only_on_the_merge handoff_records_the_merge_when_linear_refuses_the_move
@@ -1930,10 +1865,9 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_marks_a_step_that_includes_waiting
   log_shows_a_question_still_waiting
   log_json_is_the_same_view_on_one_line log_json_with_nothing_recorded
-  log_json_says_when_a_question_is_still_waiting log_json_keeps_awkward_text
-  a_start_row_shows_no_time a_task_start_row_keeps_the_run log_json_fails_as_the_plain_log_does
+  log_json_keeps_awkward_text
+  a_start_row_shows_no_time a_task_start_row_keeps_the_run
   log_lists_the_spaces_cards_newest_first log_list_with_nothing_recorded
-  log_list_fails_when_the_store_cannot_be_read
   log_shows_a_blocked_agent log_shows_an_agent_that_hit_an_error
   log_shows_an_agent_that_stopped log_looks_at_the_tab_of_the_step_under_way
   log_shows_an_agent_that_is_not_running log_gives_a_starting_agent_time

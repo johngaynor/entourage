@@ -76,19 +76,24 @@ merge_build_adds_one_as_a_number() {
   [ "$got" = 1.9.10-next.10 ] || fail "got '$got'"
 }
 
+# A release commit with no tag is refused, in a repo with no tags at all and
+# in one with an older tag only. The second is how it really happens: a
+# release commit pushed without --follow-tags. The older tags are there, and
+# counting from one of them would number the build as if the release had not
+# happened.
 merge_build_fails_without_the_release_tag() {
-  release_repo 0.4.0 untagged
-  refuses_naming v0.4.0
-}
-
-# How it really happens: a release commit pushed without --follow-tags. The
-# older tags are there, and counting from one of them would number the build
-# as if the release had not happened.
-merge_build_does_not_count_from_an_older_tag() {
-  release_repo 0.3.0
-  more_commits 2
-  bump_to 0.4.0 untagged
-  refuses_naming v0.4.0
+  local older
+  for older in '' 0.3.0; do
+    rm -rf "$TMP/pkg"
+    if [ -n "$older" ]; then
+      release_repo "$older"
+      more_commits 2
+    else
+      git init -q -b main "$TMP/pkg"
+    fi
+    bump_to 0.4.0 untagged
+    refuses_naming v0.4.0
+  done
 }
 
 # With the history cut short, the count stops where the clone does.
@@ -344,7 +349,6 @@ CASES="merge_build_at_the_release_commit_is_next_0
   merge_build_counts_from_the_tag_package_json_names
   merge_build_adds_one_as_a_number
   merge_build_fails_without_the_release_tag
-  merge_build_does_not_count_from_an_older_tag
   merge_build_fails_on_a_shallow_clone
   merge_build_refuses_a_version_that_is_not_a_release
   merge_build_refuses_a_number_with_a_leading_zero
