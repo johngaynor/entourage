@@ -134,7 +134,7 @@ since archiving a card archives its sub-issues with it.
 
 ## Spaces
 
-A space groups the repos that belong together, with a `PROJECT.md` saying
+A space groups the repos that belong together, with a `SPACE.md` saying
 what each repo is for, and opens in Herdr as one space, the word Herdr uses
 for it too. A repo is cloned once and can be in several spaces.
 
@@ -153,8 +153,11 @@ without a terminal: choose a repo's folder, name the space in the New space
 dialog, and it opens. The panel is the `entourage-spaces` mod, on the `test`
 layout; Herdr's own list of spaces is its `spaces` mod.
 
-Your spaces live in `~/.config/entourage/projects`, outside this repo, so
-they are never published and survive updates. See
+Your spaces live in `~/.config/entourage/spaces`, outside this repo, so
+they are never published and survive updates.
+A machine set up before keeps `~/.config/entourage/projects` and `PROJECT.md`:
+while it has no `spaces` folder, entourage finds its spaces where they are,
+makes a new one there too and moves nothing. See
 [herdr/README.md](herdr/README.md#spaces) for how a space is laid out.
 
 `space new` also marks the space's folder as trusted in Claude Code's own
@@ -272,7 +275,7 @@ words of its title, leaving out a, an and the. "Insert the task here" gives
 `feat/abc-122-insert-task-here`. Everything after the type names the task:
 
 ```
-~/.config/entourage/projects/my-space/
+~/.config/entourage/spaces/my-space/
   tasks/
     abc-122-insert-task-here/   one folder per task
       api/                      a worktree of api on feat/abc-122-insert-task-here

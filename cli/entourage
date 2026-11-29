@@ -61,7 +61,7 @@ Usage:
                                            that on or off (--json for programs)
   entourage help
 
-A space groups repos that belong together, with a PROJECT.md saying what
+A space groups repos that belong together, with a SPACE.md saying what
 each repo is for, and opens in Herdr as one space. A repo can be in several
 spaces. `space new` also marks the space's folder as trusted in Claude
 Code's own file (~/.claude.json), so an agent started there is not stopped
@@ -188,9 +188,11 @@ Herdr's folder is ~/.config/herdr-app (HERDR_APP_HOME picks another).
 Skills are linked into ~/.claude/skills, and agent profiles into
 ~/.claude/agents (CLAUDE_CONFIG_DIR picks another ~/.claude). The harness is
 claude (ENTOURAGE_HARNESS picks another command).
-Your spaces are in ~/.config/entourage/projects (ENTOURAGE_HOME picks
-another ~/.config/entourage). Hand-offs are recorded beside them, in
-entourage.db, with sqlite3 (ENTOURAGE_SQLITE picks another command).
+Your spaces are in ~/.config/entourage/spaces (ENTOURAGE_HOME picks
+another ~/.config/entourage), each with a SPACE.md.
+A machine set up before keeps ~/.config/entourage/projects and PROJECT.md.
+Hand-offs are recorded beside them, in entourage.db, with sqlite3
+(ENTOURAGE_SQLITE picks another command).
 
 A profile is a Claude Code agent definition: the tools a session has,
 whatever your own sessions have. claude starts with one, entourage-write-up
@@ -364,13 +366,21 @@ HERDR_INSTALL='curl -fsSL https://releases.herdr.dev/app/install.sh | sh'
 # What `update` reinstalls when entourage came from npm rather than a git clone.
 NPM_SPEC=${ENTOURAGE_NPM_SPEC:-@johngaynor/entourage}
 
-# The spaces. The folder keeps its old name for now.
-SPACES=$ENT_HOME/projects
+# The spaces, and the doc each one has: what the space is and what belongs
+# in each repo. A machine set up before spaces were made in spaces/ keeps
+# them in projects/, each with a PROJECT.md, for as long as it has no
+# spaces/; nothing is moved.
+if [ -d "$ENT_HOME/projects" ] && [ ! -e "$ENT_HOME/spaces" ]; then
+  SPACES=$ENT_HOME/projects SPACE_DOC=PROJECT.md
+else
+  SPACES=$ENT_HOME/spaces SPACE_DOC=SPACE.md
+fi
 # The model and effort each agent profile runs on (settings.sh). Not the env
 # file: a Herdr mod changes it, and the env file holds the Linear key.
 SETTINGS=$ENT_HOME/settings.json
-TEMPLATE=$REPO/herdr/projects/template
-# A PROJECT.md that still has this line has not been filled in.
+# What a new space starts from: SPACE.md, written to $SPACE_DOC.
+TEMPLATE=$REPO/herdr/spaces/template
+# A space's doc that still has this line has not been filled in.
 TEMPLATE_MARK='<!-- entourage:template -->'
 
 # --- the rest of the CLI ----------------------------------------------------
