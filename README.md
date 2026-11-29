@@ -445,10 +445,14 @@ a change or check what the reviewer found; see
 `update`, and at each `profile set` for one of them, and replaces or removes
 only a file it wrote: one of your own of the same name is left alone, and
 `entourage status` lists each as written, stale, missing or skipped. Run the CLI's tests with `npm test`. The cases run
-side by side, one per processor; `ENTOURAGE_TEST_JOBS=1 npm test` runs them
-one at a time. Once a pull request merges, `scripts/after-merge <name>`, run
-from the clone, removes the Claude Code worktree under `.claude/worktrees/`
-that the work was done in, deletes its branch and updates the clone; see
+side by side, one per processor. Test runs going at the same time on one
+machine share its processors, through `test-runs` in `~/.config/entourage`, so
+that together they still run one case per processor.
+`ENTOURAGE_TEST_JOBS=<n> npm test` runs n at a time however many other runs
+are going, and `ENTOURAGE_TEST_JOBS=1 npm test` runs them one at a time. Once
+a pull request merges, `scripts/after-merge <name>`, run from the clone,
+removes the Claude Code worktree under `.claude/worktrees/` that the work was
+done in, deletes its branch and updates the clone; see
 [CLAUDE.md](CLAUDE.md#after-a-pull-request-merges).
 
 A git worktree of the repo, such as the one `task start` makes for one of
