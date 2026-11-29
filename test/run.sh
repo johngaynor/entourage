@@ -11,7 +11,7 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-AREAS="install space task skills handoff linear runner release guard after-merge profile"
+AREAS="install space task skills handoff linear runner release guard after-merge profile host"
 # shellcheck source=/dev/null
 . "$HERE/helpers.sh"
 

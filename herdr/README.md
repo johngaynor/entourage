@@ -939,6 +939,109 @@ entourage linear archive [on|off|--json]
 - **In a worktree**, `./cli/entourage linear archive`, alone or with `--json`,
   reads as the installed copy does; `on` and `off` are refused.
 
+## Recording the host
+
+entourage can keep a record of how hard the host, the machine it runs on,
+works while its agents are open. Then whether the machine holds the work
+back can be read afterwards, without watching it happen. It is off until you
+turn it on, and works on macOS only.
+
+```sh
+entourage host                    # whether recording is on, and what it has
+entourage host on                 # turn recording on
+entourage host off                # turn it off, and delete every reading
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+```
+
+- **On and off.** `host on` makes `~/.config/entourage/host/`, with the
+  readings in `readings.db` there, and recording is on while that folder is
+  there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
+  and Herdr's `hc` are installed. `host off` stops the recorder and deletes
+  the folder, every reading with it. The hand-offs are kept elsewhere, in
+  `entourage.db`, so `host off` never touches one. Each says so when
+  recording is already on or off.
+- **The recorder** is one terminal in herdr-core, called `entourage-host`,
+  running `entourage host record`. `hc attach entourage-host` shows it.
+  `host on`, `task new`, `task start` and `task build` start it while
+  recording is on, so it starts with the first agent. hc lets one live
+  terminal hold a name, so there is never a second one. An agent never waits
+  on it: when it cannot start, the agent starts anyway, and nothing is said.
+  Its terminal has no `herdr.space` label, so the Herdr app never shows it as
+  a tab, and no parent, so it goes on when the tab that started it closes.
+- **Only while an agent is open.** Before each reading it asks herdr-core for
+  the terminals labelled with one of your spaces, and counts an agent open
+  while its terminal's shell has a child: once the agent ends, its tab holds
+  a login shell alone. With none open, it exits without a reading. It also
+  exits when the host folder has gone, and when `hc kill` hangs it up.
+- **Nothing starts with the machine.** There is no launchd agent, login item
+  or cron job, and the recorder's terminal has no `--keep`, so nothing brings
+  it back after a restart. It starts again with the next agent.
+- **A reading every 10 seconds** holds numbers only, each worked out from
+  the change since the reading before:
+
+  | Column | What it holds |
+  |---|---|
+  | `at`, `secs` | When it was taken, in seconds since 1970, and the seconds before it that it covers |
+  | `agents` | How many agents were open |
+  | `cpu_busy`, `cpu_system` | The share of all cores' time that was busy, and the share spent in the system |
+  | `cpu_p`, `cpu_e` | How busy the performance and the efficiency cores were, on a Mac that has both; empty on one that has not |
+  | `cpu_self` | The CPU recording itself used, every tool it ran included, as a share of all cores |
+  | `mem_pressure` | macOS's memory pressure: 1 normal, 2 warning, 4 critical |
+  | `mem_used_mb`, `compressed_mb` | Memory used, as Activity Monitor's Memory Used counts it, and the memory the compressor holds |
+  | `swap_used_mb`, `swap_ins`, `swap_outs` | Swap in use, and the pages swapped in and out |
+  | `disk_read_kb`, `disk_write_kb` | What every disk read and wrote |
+  | `disk_free_pct` | The share of the disk holding your home folder that is free |
+
+  It comes from macOS's own tools, run as you: one `osascript` that asks the
+  kernel for each core's ticks, `ps` for the agents' processes, `vm_stat`,
+  `sysctl`, `ioreg` and `df`, and bash's own count of the CPU the recorder
+  has used. A gap of over 30 seconds, such as the machine sleeping, gives no
+  reading: the next one starts from the new sample.
+- **What a reading never holds**: another app's name, a command line, a
+  file's contents, a window title, a prompt or a reply. Processes are known
+  by number alone, and whatever else a tool prints is never kept. Every
+  column is a number.
+- **Safe on a work computer.** It needs no admin rights and runs no `sudo`
+  or `powermetrics`. It sends nothing off the machine. Readings older than 90
+  days are deleted, when the recorder starts and every hour of readings. A
+  reading takes about a fifth of a second of CPU, so recording uses well under
+  1% of the CPU, all cores together, and `host report` says how much it used.
+
+`host report` takes the period it reports on:
+
+| Period | Covers |
+|---|---|
+| none | The last 7 days, as `7d` does |
+| `<n>d`, `<n>h` | That many days or hours back from now, like `7d` or `12h` |
+| `2026-11-29` | That day, from midnight in your time zone; today ends now |
+| `2026-11-01..2026-11-29` | Those two days and every day between them |
+
+Anything else, such as a day that does not exist like `2026-02-30`, is
+refused. It says how much of the period was recorded and how much was
+missing, then, for each of CPU, memory and disk, how long and how much of the
+recorded time it was at its limit. A line for each day follows, with the same
+figures.
+
+- **At its limit** means the CPU was at least 90% busy across all cores,
+  memory pressure was at warning or critical, or under 10% of the home
+  folder's disk was free.
+- **Time with no reading is shown as missing, never as idle.** That is the
+  time no agent was open, as well as when the machine slept or recording was
+  off. A period with no readings at all says so.
+
+```
+The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
+  recorded   9h 41m of 7d 00h
+  missing    6d 14h, shown as missing, not idle: no reading was taken then
+  CPU        at its limit 2h 03m, 21.2% of the recorded time (at least 90% busy across all cores)
+  memory     at its limit 0s, 0.0% of the recorded time (memory pressure at warning or critical)
+  disk       at its limit 0s, 0.0% of the recorded time (under 10% free on the disk holding the home folder)
+  recording  used 0.22% of the CPU, all cores together, on average
+```
+
+- **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`
+  read as the installed copy does; `on`, `off` and `record` are refused.
+
 ## What a repo provides
 
 entourage knows nothing about how a repo is built or run. A repo says so
@@ -1045,7 +1148,8 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
-  `--json`), `task ls`, `task log` and `task watch`. Any other command stops
+  `--json`), `task ls`, `task log`, `task watch`, `host` and `host report`.
+  Any other command stops
   before it changes anything, and says to run plain `entourage` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `ENTOURAGE_LIVE=1 ./cli/entourage …`. Plain `entourage` is never
