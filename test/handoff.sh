@@ -21,7 +21,7 @@ handoff_records_a_done_step() {
   out=$(hand "$DONE_BLOCK") || fail "task handoff exited non-zero"
   [ "$out" = "$DONE_BLOCK" ] || fail "did not print the block back: $out"
   [ "$(rows)" = 1 ] || fail "expected one row, got $(rows)"
-  got=$(q "select project || '|' || card || '|' || step || '|' || status || '|' || next || '|' || summary || '|' || flags from handoffs")
+  got=$(q "select space || '|' || card || '|' || step || '|' || status || '|' || next || '|' || summary || '|' || flags from handoffs")
   [ "$got" = 'demo|ABC-122|define|done|plan|Set the type to fix.|Not reproduced.' ] || fail "wrong row: $got"
   at=$(q 'select at from handoffs')
   re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
@@ -1019,6 +1019,20 @@ phase_store() {
     values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
 }
 
+# A store as the release before the space column leaves it: it has the step
+# and answer columns, and names each hand-off's space in a project column.
+# The same one row.
+project_store() {
+  mkdir -p "$HOME/.config/entourage"
+  sqlite3 "$(STORE)" "create table handoffs (
+    id integer primary key, at text not null, project text not null,
+    card text not null, step text not null, status text not null,
+    next text, summary text, flags text, question text, options text,
+    answer text, reason text);
+    insert into handoffs (at, project, card, step, status, next, summary)
+    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
+}
+
 # The store's columns, one per line.
 columns() { q "select name from pragma_table_info('handoffs')"; }
 # Has the store a column called $1?
@@ -1060,13 +1074,57 @@ log_reads_an_older_store_without_changing_it() {
   ! has_column answer || fail "task log added the answer column"
 }
 
+# The first hand-off into a store whose column for the space is still called
+# project renames it to space, and every hand-off it held still shows in the
+# card's log.
+an_older_store_gains_the_space_column() {
+  demo
+  local store
+  for store in older_store phase_store project_store; do
+    rm -f "$(STORE)"; "$store"
+    hand 'step: plan
+status: done
+next: breakdown
+summary: After the rename.' >/dev/null || fail "could not hand off into the $store"
+    has_column space || fail "the $store has no space column: $(columns)"
+    ! has_column project || fail "the $store still has a project column: $(columns)"
+    [ "$(q "select count(*) from handoffs where space = 'demo'")" = 2 ] ||
+      fail "expected the older row and the new one under space in the $store: $(q 'select * from handoffs')"
+    out=$("$E" task log demo ABC-122) || fail "task log failed after the rename of the $store: $out"
+    log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
+    case $out in *'From the older store.'*) ;; *) fail "did not show the older row of the $store: $out" ;; esac
+    log_has '^    summary: After the rename\.$'
+  done
+}
+
+# Reading never changes the store: one whose column for the space is still
+# called project is read by that column, even when the file cannot be
+# written, and is left as it was.
+log_reads_an_old_project_column_without_changing_it() {
+  demo
+  local store sum
+  for store in older_store phase_store project_store; do
+    rm -f "$(STORE)"; "$store"
+    chmod 444 "$(STORE)"
+    sum=$(cksum < "$(STORE)")
+    out=$("$E" task log demo) || fail "task log with no card failed on the $store, read-only: $out"
+    log_has '^ABC-122 +define done, then plan +for '
+    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store, read-only: $out"
+    j_is .space demo; j_is '.steps | length' 1
+    j_is '.steps[0].step' define; j_is '.steps[0].summary' 'From the older store.'
+    [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed the $store"
+    chmod 644 "$(STORE)"
+    has_column project && ! has_column space || fail "task log renamed the column of the $store: $(columns)"
+  done
+}
+
 # Two tasks can hand off into an older store at the same moment. Both try to
 # add the column or rename it, one loses, and its hand-off must still be
 # recorded.
 hand_offs_at_once_into_an_older_store_are_all_recorded() {
   demo
   local store i
-  for store in older_store phase_store; do
+  for store in older_store phase_store project_store; do
     rm -f "$(STORE)"; "$store"
     for i in 1 2 3 4 5 6; do
       printf 'step: plan\nstatus: done\nnext: breakdown\nsummary: Writer %s.\n' "$i" |
@@ -1076,6 +1134,8 @@ hand_offs_at_once_into_an_older_store_are_all_recorded() {
     [ "$(q "select count(*) from handoffs where step = 'plan'")" = 6 ] ||
       fail "expected six hand-offs into the $store, got $(q "select count(*) from handoffs where step = 'plan'")"
     [ "$(rows)" = 7 ] || fail "expected the older row and six more in the $store, got $(rows)"
+    [ "$(q "select count(*) from handoffs where space = 'demo'")" = 7 ] ||
+      fail "the $store does not keep all seven under space: $(columns)"
   done
 }
 
@@ -1147,7 +1207,7 @@ log_reads_the_same_before_and_after_the_rename() {
 # to exist first, so each case that uses this records one row for another card.
 #   put <time> <step> <status> [<next>] [<answer>]
 put() {
-  q "insert into handoffs (at, project, card, step, status, next, answer)
+  q "insert into handoffs (at, space, card, step, status, next, answer)
      values ('$1', 'demo', 'ABC-122', '$2', '$3', nullif('${4:-}', ''), nullif('${5:-}', ''));"
 }
 make_store() { printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null; }
@@ -1247,7 +1307,7 @@ log_marks_a_step_that_includes_waiting() {
 log_shows_a_question_still_waiting() {
   demo; make_store
   put 2026-01-01T10:00:00Z plan done breakdown
-  q "insert into handoffs (at, project, card, step, status, question, options)
+  q "insert into handoffs (at, space, card, step, status, question, options)
      values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-125 seconds'), 'demo', 'ABC-122', 'breakdown', 'needs-human', 'Approve?', 'approve | change plan');"
   out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
   log_has '^    waiting on the human for 2m [0-5][0-9]s$'
@@ -1314,7 +1374,7 @@ log_json_with_nothing_recorded() {
 
 log_json_says_when_a_question_is_still_waiting() {
   demo; make_store
-  q "insert into handoffs (at, project, card, step, status, question, options)
+  q "insert into handoffs (at, space, card, step, status, question, options)
      values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-125 seconds'), 'demo', 'ABC-122', 'breakdown', 'needs-human', 'Approve?', 'approve | change plan');"
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
   j_is .state 'waiting on the human'
@@ -1413,7 +1473,7 @@ log_json_fails_as_the_plain_log_does() {
 # Put a row for any card of demo straight into the store at a set time.
 #   put_for <card> <time> <step> <status> [<next>]
 put_for() {
-  q "insert into handoffs (at, project, card, step, status, next)
+  q "insert into handoffs (at, space, card, step, status, next)
      values ('$2', 'demo', '$1', '$3', '$4', nullif('${5:-}', ''));"
 }
 # Three cards of demo, put in so that the order their first rows came in is
@@ -1430,7 +1490,7 @@ three_cards() {
   put_for ABC-1 2026-01-01T10:05:00Z plan done breakdown
   put_for ABC-3 2026-01-01T10:30:00Z new done define
   put_for ABC-2 2026-01-01T11:00:00Z define failed
-  q "insert into handoffs (at, project, card, step, status, question, options)
+  q "insert into handoffs (at, space, card, step, status, question, options)
      values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-125 seconds'), 'demo', 'ABC-3', 'define', 'needs-human', 'Approve?', 'approve | change');"
 }
 
@@ -1715,7 +1775,7 @@ log_gives_a_starting_agent_time() {
   for step in new start; do
     next=define
     [ "$step" = new ] || next=build
-    q "insert into handoffs (at, project, card, step, status, next)
+    q "insert into handoffs (at, space, card, step, status, next)
        values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 seconds'), 'demo', 'ABC-122', '$step', 'done', '$next');"
     out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
     j_is .agent null; j_is .state started
@@ -1878,6 +1938,8 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_takes_start_only_as_next an_old_setup_row_is_kept
   an_older_store_gains_the_answer_column
   log_reads_an_older_store_without_changing_it
+  an_older_store_gains_the_space_column
+  log_reads_an_old_project_column_without_changing_it
   hand_offs_at_once_into_an_older_store_are_all_recorded
   an_older_store_has_its_phase_column_renamed
   log_reads_the_same_before_and_after_the_rename
