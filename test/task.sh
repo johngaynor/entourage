@@ -2092,23 +2092,46 @@ watch() {
   WATCH_ERR=$(cat "$TMP/watch-err")
 }
 
-# Between checks it sleeps by the age of the pull request: a minute while it
-# is under 10 minutes old, 5 minutes while it is under 70, then half an hour.
-# Each check asks gh once, in the worktree, for its branch's pull request.
-task_watch_sleeps_on_the_schedule() {
-  watch_demo api
-  local pair ago want
-  for pair in 300:60 1800:300 7200:1800; do
-    ago=${pair%%:*} want=${pair#*:}
+# Between checks it sleeps a minute, however long the pull request has been
+# open: 5 minutes, half an hour, 2 hours or 5 hours. Merged just after a
+# check, it is seen at the next one. Each check asks gh once in each
+# worktree for its branch's pull request; web, with no answer, has none, so
+# api's is the only one until both have one.
+task_watch_checks_every_minute() {
+  watch_demo api web
+  local ago
+  for ago in 300 1800 7200 18000; do
     gh_reset
     gh_answers api "$(pr_answer OPEN "$API_PR" "$ago")" "$(pr_answer MERGED "$API_PR" "$ago")"
     watch
     [ "$WATCH_CODE" = 0 ] || fail "opened ${ago}s ago, the watch exited $WATCH_CODE: $WATCH_OUT $WATCH_ERR"
-    [ "$(sleeps)" = "$want" ] || fail "opened ${ago}s ago, it slept '$(sleeps)', not $want"
-    [ "$(gh_count)" = 2 ] || fail "opened ${ago}s ago, gh was asked $(gh_count) times in two checks: $(gh_calls)"
+    [ "$WATCH_OUT" = "open $API_PR
+merged $API_PR" ] || fail "opened ${ago}s ago, it did not see the merge at the next check: $WATCH_OUT"
+    [ "$(sleeps)" = 60 ] || fail "opened ${ago}s ago, it slept '$(sleeps)', not 60"
+    [ "$(gh_count)" = 4 ] ||
+      fail "opened ${ago}s ago, gh was asked $(gh_count) times in two checks of two worktrees: $(gh_calls)"
   done
-  [ "$(gh_calls | sort -u)" = "api pr list --head feat/abc-1-x --state all --json url,state,mergeable,createdAt" ] ||
-    fail "did not ask gh for the branch's pull request in the worktree: $(gh_calls)"
+  [ "$(gh_calls | sort -u)" = "api pr list --head feat/abc-1-x --state all --json url,state,mergeable,createdAt
+web pr list --head feat/abc-1-x --state all --json url,state,mergeable,createdAt" ] ||
+    fail "did not ask gh for the branch's pull request in each worktree: $(gh_calls)"
+  # Two pull requests opened hours ago, open for two checks and merged at the
+  # third: a minute before each check, one call to gh for each pull request
+  # and a line for each, and it ends only once both have merged.
+  gh_reset
+  gh_answers api "$(pr_answer OPEN "$API_PR" 18000)" "$(pr_answer OPEN "$API_PR" 18000)" \
+    "$(pr_answer MERGED "$API_PR" 18000)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 7200)" "$(pr_answer OPEN "$WEB_PR" 7200)" \
+    "$(pr_answer MERGED "$WEB_PR" 7200)"
+  watch
+  [ "$WATCH_CODE" = 0 ] || fail "with two opened hours ago, exited $WATCH_CODE, not 0: $WATCH_OUT $WATCH_ERR"
+  [ "$WATCH_OUT" = "open $API_PR
+open $WEB_PR
+open $API_PR
+open $WEB_PR
+merged $API_PR
+merged $WEB_PR" ] || fail "with two opened hours ago, did not print each check: $WATCH_OUT"
+  [ "$(sleeps)" = "60 60" ] || fail "with two opened hours ago, it slept '$(sleeps)', not 60 60"
+  [ "$(gh_count)" = 6 ] || fail "gh was asked $(gh_count) times in three checks of two pull requests: $(gh_calls)"
 }
 
 # --once checks once and never sleeps: 2 while a pull request is open, 0 once
@@ -2129,7 +2152,7 @@ task_watch_once_checks_once() {
 }
 
 # With two repos, the second merging a check after the first, it ends only
-# once both have, with a line for each. The schedule counts from the newer.
+# once both have, with a line for each and a minute between the two checks.
 task_watch_ends_when_every_pull_request_has_merged() {
   watch_demo api web
   gh_answers api "$(pr_answer MERGED "$API_PR" 7200)"
@@ -2141,7 +2164,7 @@ open $WEB_PR
 merged $API_PR
 merged $WEB_PR" ] || fail "did not print each check: $WATCH_OUT"
   [ "$(gh_count)" = 4 ] || fail "gh was asked $(gh_count) times in two checks of two repos: $(gh_calls)"
-  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not 60 from the newer pull request"
+  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not 60 once"
 }
 
 # A pull request closed without merging ends it with 3, though another is
@@ -2292,7 +2315,7 @@ task_watch_stops_while_it_sleeps() {
   fi
 }
 
-WATCH_CASES="task_watch_sleeps_on_the_schedule task_watch_once_checks_once
+WATCH_CASES="task_watch_checks_every_minute task_watch_once_checks_once
   task_watch_ends_when_every_pull_request_has_merged task_watch_ends_when_a_pull_request_is_closed
   task_watch_ends_on_a_conflict task_watch_puts_a_closed_one_first
   task_watch_tries_again_when_gh_fails task_watch_reads_each_branchs_newest_pull_request

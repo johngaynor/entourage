@@ -35,8 +35,9 @@ Usage:
   entourage task finish <space> <card>     end a task whose work has merged: remove its worktrees,
                                            its branch in each repo and its folder, and close its tab
   entourage task watch <space> <card> [--once]
-                                           watch the card's pull requests on GitHub until every one
-                                           has merged, or one is closed or in conflict (--once: check once)
+                                           watch the card's pull requests on GitHub, checking every minute,
+                                           until every one has merged, or one is closed or in conflict
+                                           (--once: check once)
   entourage task handoff <space> <card>    record how a step ended: a handoff block on stdin
   entourage task log <space> [<card>] [--json]
                                            list a card's hand-offs and how long each step took,
@@ -153,9 +154,8 @@ Each skill also runs alone in an agent: `/sdlc-build ABC-122`,
 `task watch` asks GitHub, with gh, for the pull request of each worktree of
 the card's task, skipping one whose branch has none, and prints a line for
 each: merged, open, closed or conflict (open, and in conflict with its
-default branch), then its URL. It checks every minute for the first 10
-minutes after the newest was opened, every 5 minutes for the hour after that,
-then every 30 minutes, and ends once every one has merged (exit 0), one is
+default branch), then its URL. It checks every minute, however long the pull
+requests have been open, and ends once every one has merged (exit 0), one is
 closed without merging (exit 3) or one is in conflict (exit 4), a closed one
 first. With --once it checks once, and exits 2 while one is still open. It
 changes nothing.
