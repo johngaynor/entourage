@@ -109,6 +109,16 @@
               "size": {
                 "px": 104
               }
+            },
+            {
+              "id": "names",
+              "type": "block",
+              "content": {
+                "mod": "names"
+              },
+              "size": {
+                "px": 1
+              }
             }
           ],
           "size": {

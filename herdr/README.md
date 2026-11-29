@@ -13,7 +13,8 @@ layouts (whole-window arrangements of mods).
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/agent-settings/` | The Agents button at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, which a click changes. See [Agent settings](#agent-settings). |
-| `layouts/default.json` | Herdr's own layout, plus the layout dropdown, and the Agents button beside the tabs: the tab bar is a row of Herdr's `tabs` and `agent-settings`. |
+| `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names entourage gave them. See [Writing the card up](#writing-the-card-up). |
+| `layouts/default.json` | Herdr's own layout, plus the layout dropdown, and the Agents button beside the tabs: the tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `layouts/test.json` | `default` with the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces, plus the Cards and Steps panels and the CPU mod in the sidebar. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
@@ -166,7 +167,14 @@ that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
   in the dialog.
 - **Open it:** `entourage space open <name>` rebuilds the links and shows
   the space in Herdr, making Herdr's space for it if it is not open. Herdr's
-  space has the space's folder as its folder.
+  space has the space's folder as its folder. A Herdr space with that folder
+  is the space's; failing that, so is the one holding a terminal that
+  herdr-core labels `entourage.space=<name>`, as the app's space for agents
+  started while it was closed does (see
+  [Writing the card up](#writing-the-card-up)), so the space does not get a
+  second one. That second look needs `jq`. The app has to be open: with it
+  closed, `space open` says to open Herdr and run it again, and changes
+  nothing, not even the links.
 - **List them:** `entourage space ls`. `--json` prints the same list as
   JSON, under the key `spaces`, with each space's folder; the Entourage
   spaces, Cards and Steps panels read it.
@@ -273,10 +281,22 @@ entourage task new <space> <card>
     id is the one a terminal of the space already has: first one labelled
     `entourage.space=<space>`, then one whose folder is in the space's
     folder, as the app's own tabs there are. A space with neither gets a new
-    id, which the app shows as a new space. The tab's id is always new, and
-    the app shows the tab under its own name for it, not yet the card's, so
-    the Cards panel does not read Open for it. Finding the space's id needs
-    `jq`; without it, the id is new.
+    id, which the app shows as a new space. The tab's id is always new.
+    Finding the space's id needs `jq`; without it, the id is new.
+  - **The `names` mod names them**, once the app has taken them in. The app
+    calls a space or tab it makes of an id it does not know by its own names:
+    a space after where its first terminal is, a tab after its place. The
+    mod renames such a tab to its terminal's `entourage.tab` label, the
+    card, and such a space to its `entourage.space` label, the space's name.
+    It renames only a space or tab nobody has named, so a name you give
+    stays, and asks for each name once while it runs, so one you give
+    Herdr's own name again keeps it. It runs while a layout places it, and
+    both of entourage's layouts do, in the tab bar. The Cards panel finds a
+    card's tab in the Herdr space whose folder is the space's, as it always
+    has.
+  - **Closing or quitting the app stops no agent.** herdr-core keeps the
+    terminal running, and opening the app again shows the tab again, in the
+    same space.
 - **Each agent's terminal is labelled**, however it was opened:
   `entourage.space=<space>`, `entourage.card=<card>` and
   `entourage.tab=<card>`, the tab's name. `hc ls --label
@@ -685,8 +705,9 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
     itself, as `task new` does: with `hc run --bg --keep --no-parent`, in the
     folder the tab would start in, in the same login-shell wrapper, and with
     Herdr's own `herdr.space` and `herdr.tab` labels, so that opening the app
-    shows it as a tab of the space, though not yet under the task's name. It
-    prints the terminal's address and `hc attach <address>`.
+    shows it as a tab of the space, which the `names` mod names after the
+    task, as for `task new`. It prints the terminal's address and
+    `hc attach <address>`.
   - **Its terminal is labelled** `entourage.space=<space>`,
     `entourage.card=<card>` and `entourage.tab=<task>`, the tab's name,
     however it was opened. That is how `task finish` finds it with the app
