@@ -5,7 +5,7 @@
 # that is done stays in its team's lists until Linear's own auto-archive takes
 # it, months later. With archiving on, recording a card's merge archives the
 # card, once its move to Done has put it in a closed status, and every other
-# closed card of the project's teams: done, canceled or a duplicate. An
+# closed card of the space's teams: done, canceled or a duplicate. An
 # archived card is not deleted: it can still be opened by its ID, and
 # restored from its team's archive. Archiving is off unless the settings file
 # says "archive": true (settings.sh), which `linear archive on` writes.
@@ -48,7 +48,7 @@ archive_show() {
   if [ "$1" = json ]; then
     printf '{"file":"%s","archive":%s}\n' "$(json_str "$SETTINGS")" "$SET_ARCHIVE"
   elif [ "$SET_ARCHIVE" = true ]; then
-    say "Archiving is on: recording a card's merge archives it in Linear, and every other closed card of the project's teams. A card with a parent or sub-issues is left as it is."
+    say "Archiving is on: recording a card's merge archives it in Linear, and every other closed card of the space's teams. A card with a parent or sub-issues is left as it is."
     say "Turn it off with: entourage linear archive off"
   else
     say "Archiving is off: a merged card stays in Done in Linear."
@@ -74,7 +74,7 @@ archive_set() {
   [ "$ok" = 1 ] || die "could not change $SETTINGS, so it is as it was."
   settings_check
   if [ "$want" = true ]; then
-    say "Archiving is on now. The next merge recorded archives its card in Linear, and every other closed card of the project's teams."
+    say "Archiving is on now. The next merge recorded archives its card in Linear, and every other closed card of the space's teams."
   else
     say "Archiving is off now. A merged card stays in Done in Linear."
   fi
@@ -199,7 +199,7 @@ archive_card() {
     die "Linear did not say it archived the card."
 }
 
-# Archive the merged card and the other closed cards of the project's teams,
+# Archive the merged card and the other closed cards of the space's teams,
 # once the merge is recorded and the card moved to Done, when archiving is
 # on; with it off, Linear is asked nothing. The merge is recorded by now, so
 # this never stops: each part that can stop runs in a subshell of its own.
@@ -210,7 +210,7 @@ archive_card() {
 # reach, would fail every card after it the same way, and each archive call
 # waits for Linear, so going on could keep the hand-off for minutes. The next
 # merge tries again. It returns 1 when a card was not archived.
-#   linear_archive_note <project> <card ID, in upper case>
+#   linear_archive_note <space> <card ID, in upper case>
 linear_archive_note() {
   local project=$1 card=$2 key plan id why out teams shown list each c n=0 stopped='' rc=0 more noun line
   if ! settings_load; then
@@ -240,13 +240,13 @@ linear_archive_note() {
     say "The other closed cards were not archived in Linear: archiving stopped at $card, and the next merge tries again"
     return 1
   fi
-  # The other closed cards of the project's teams.
-  if ! teams=$( { dir=$(project_dir "$project") && project_teams "$dir"; } 2>&1); then
+  # The other closed cards of the space's teams.
+  if ! teams=$( { dir=$(space_dir "$project") && space_teams "$dir"; } 2>&1); then
     say "The other closed cards were not archived in Linear: $(first_sentence "$teams")"
     return 1
   fi
   if [ -z "$teams" ]; then
-    say "The other closed cards were not archived in Linear: project '$project' has no Linear team"
+    say "The other closed cards were not archived in Linear: space '$project' has no Linear team"
     return "$rc"
   fi
   teams=$(printf '%s\n' "$teams" | jq -Rcn '[inputs]')

@@ -2,7 +2,7 @@
 // statuses, with a button on each card that starts it.
 //
 // Which project a space is, and which cards are open, are the entourage
-// command's to say: `entourage project ls --json` and
+// command's to say: `entourage space ls --json` and
 // `entourage task ls <project> --json`. This mod draws what they answer and
 // holds no rules about projects or Linear. A card's button runs
 // `entourage task new <project> <card>`, which opens the card's tab in the
@@ -170,9 +170,9 @@ export default class Cards extends View {
   async read(folder) {
     if (folder === null) return { project: null };
     try {
-      const r = await this.entourage(["project", "ls", "--json"], { fallback: true });
+      const r = await this.entourage(["space", "ls", "--json"], { fallback: true });
       const projects = r.code === 0 ? parse(r.stdout)?.projects : null;
-      if (!Array.isArray(projects)) return { error: r.code === 0 ? OLD_CLI : failure(r, "entourage project ls") };
+      if (!Array.isArray(projects)) return { error: r.code === 0 ? OLD_CLI : failure(r, "entourage space ls") };
       const project = projects.find((p) => p.folder === folder);
       if (!project) return { project: null };
       const c = await this.entourage(["task", "ls", project.name, "--json"], { timeout: LIST_TIMEOUT_MS });

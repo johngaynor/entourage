@@ -155,13 +155,13 @@ export default class Steps extends View {
       let error = null;
       try {
         if (!this.projects || Date.now() - this.projectsAt > PROJECTS_MS) {
-          const r = await this.entourage(["project", "ls", "--json"]);
+          const r = await this.entourage(["space", "ls", "--json"]);
           const list = r.code === 0 ? parse(r.stdout)?.projects : null;
           if (Array.isArray(list)) {
             this.projects = list;
             this.projectsAt = Date.now();
           } else {
-            error = r.code === 0 ? OLD_CLI : failure(r, "entourage project ls");
+            error = r.code === 0 ? OLD_CLI : failure(r, "entourage space ls");
           }
         }
         project = (this.projects ?? []).find((p) => p.folder === now.folder)?.name ?? null;
