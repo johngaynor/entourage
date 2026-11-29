@@ -571,13 +571,7 @@ entourage task log <space> [<card>]
   beside your spaces, on this machine only, each one with its space. It
   needs `sqlite3`, which macOS ships; `ENTOURAGE_SQLITE` picks another
   command. Without it `task new` still starts the agent, the hand-offs are
-  not recorded, and `entourage status` says so. A store made by an older
-  entourage is brought up to date by the first hand-off recorded into it,
-  which keeps every hand-off it held; until then `task log` reads it as it
-  is and changes nothing. A store made before spaces keeps each hand-off's
-  space in a column of its old name, which that hand-off renames to
-  `space`. One made before the block's line was called `step:` keeps each
-  step in a column called `phase`, which it renames to `step`.
+  not recorded, and `entourage status` says so.
 - **The card stays in Linear.** The store records how a step ended, not what
   was written.
 - **The Steps panel shows it in Herdr.** Select a card's tab, the one `task

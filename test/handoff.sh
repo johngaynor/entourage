@@ -995,214 +995,6 @@ summary: Approved as one piece.' >/dev/null 2>&1 || fail "task handoff refused b
     fail "wrong row: $(q 'select * from handoffs')"
 }
 
-# A store as the version before answers made it: no column for them, one row.
-older_store() {
-  mkdir -p "$HOME/.config/entourage"
-  sqlite3 "$(STORE)" "create table handoffs (
-    id integer primary key, at text not null, project text not null,
-    card text not null, phase text not null, status text not null,
-    next text, summary text, flags text, question text, options text, reason text);
-    insert into handoffs (at, project, card, phase, status, next, summary)
-    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
-}
-
-# A store as the release before the rename leaves it: it has the answer
-# column, and names each hand-off's step in a phase column. The same one row.
-phase_store() {
-  mkdir -p "$HOME/.config/entourage"
-  sqlite3 "$(STORE)" "create table handoffs (
-    id integer primary key, at text not null, project text not null,
-    card text not null, phase text not null, status text not null,
-    next text, summary text, flags text, question text, options text,
-    answer text, reason text);
-    insert into handoffs (at, project, card, phase, status, next, summary)
-    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
-}
-
-# A store as the release before the space column leaves it: it has the step
-# and answer columns, and names each hand-off's space in a project column.
-# The same one row.
-project_store() {
-  mkdir -p "$HOME/.config/entourage"
-  sqlite3 "$(STORE)" "create table handoffs (
-    id integer primary key, at text not null, project text not null,
-    card text not null, step text not null, status text not null,
-    next text, summary text, flags text, question text, options text,
-    answer text, reason text);
-    insert into handoffs (at, project, card, step, status, next, summary)
-    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
-}
-
-# The store's columns, one per line.
-columns() { q "select name from pragma_table_info('handoffs')"; }
-# Has the store a column called $1?
-has_column() { columns | grep -qx "$1"; }
-
-# The first hand-off into an older store adds the column and keeps what was
-# there. Nothing reads the store first here, so only the hand-off can add it.
-an_older_store_gains_the_answer_column() {
-  demo; older_store
-  hand 'step: breakdown
-status: answered
-answer: approve' >/dev/null || fail "could not record an answer in an older store"
-  [ "$(q 'select count(*) from handoffs')" = 2 ] || fail "expected the old row and the new one: $(rows)"
-  [ "$(q "select answer from handoffs where status = 'answered'")" = approve ] || fail "the answer was not kept"
-  [ "$(q "select summary from handoffs where step = 'define'")" = 'From the older store.' ] || fail "lost the older row"
-}
-
-# Reading never changes the store: an older one is read as it is, even when
-# the file cannot be written. Its phase column is read as the step, and it
-# stays a phase column.
-log_reads_an_older_store_without_changing_it() {
-  demo
-  local store
-  for store in older_store phase_store; do
-    rm -f "$(STORE)"; "$store"
-    chmod 444 "$(STORE)"
-    out=$("$E" task log demo ABC-122) || fail "task log failed on the $store, read-only: $out"
-    case $out in *'From the older store.'*) ;; *) fail "did not show the older row of the $store: $out" ;; esac
-    log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
-    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store: $out"
-    j_is '.steps[0].step' define; j_is '.steps[0] | has("phase")' false
-    out=$("$E" task log demo --json) || fail "task log --json with no card failed on the $store: $out"
-    j_is '.cards[0].step' define; j_is '.cards[0] | has("phase")' false
-    chmod 644 "$(STORE)"
-    has_column phase && ! has_column step || fail "task log renamed the column of the $store: $(columns)"
-  done
-  rm -f "$(STORE)"; older_store
-  "$E" task log demo ABC-122 >/dev/null || fail "task log failed on the older store"
-  ! has_column answer || fail "task log added the answer column"
-}
-
-# The first hand-off into a store whose column for the space is still called
-# project renames it to space, and every hand-off it held still shows in the
-# card's log.
-an_older_store_gains_the_space_column() {
-  demo
-  local store
-  for store in older_store phase_store project_store; do
-    rm -f "$(STORE)"; "$store"
-    hand 'step: plan
-status: done
-next: breakdown
-summary: After the rename.' >/dev/null || fail "could not hand off into the $store"
-    has_column space || fail "the $store has no space column: $(columns)"
-    ! has_column project || fail "the $store still has a project column: $(columns)"
-    [ "$(q "select count(*) from handoffs where space = 'demo'")" = 2 ] ||
-      fail "expected the older row and the new one under space in the $store: $(q 'select * from handoffs')"
-    out=$("$E" task log demo ABC-122) || fail "task log failed after the rename of the $store: $out"
-    log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
-    case $out in *'From the older store.'*) ;; *) fail "did not show the older row of the $store: $out" ;; esac
-    log_has '^    summary: After the rename\.$'
-  done
-}
-
-# Reading never changes the store: one whose column for the space is still
-# called project is read by that column, even when the file cannot be
-# written, and is left as it was.
-log_reads_an_old_project_column_without_changing_it() {
-  demo
-  local store sum
-  for store in older_store phase_store project_store; do
-    rm -f "$(STORE)"; "$store"
-    chmod 444 "$(STORE)"
-    sum=$(cksum < "$(STORE)")
-    out=$("$E" task log demo) || fail "task log with no card failed on the $store, read-only: $out"
-    log_has '^ABC-122 +define done, then plan +for '
-    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store, read-only: $out"
-    j_is .space demo; j_is '.steps | length' 1
-    j_is '.steps[0].step' define; j_is '.steps[0].summary' 'From the older store.'
-    [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed the $store"
-    chmod 644 "$(STORE)"
-    has_column project && ! has_column space || fail "task log renamed the column of the $store: $(columns)"
-  done
-}
-
-# Two tasks can hand off into an older store at the same moment. Both try to
-# add the column or rename it, one loses, and its hand-off must still be
-# recorded.
-hand_offs_at_once_into_an_older_store_are_all_recorded() {
-  demo
-  local store i
-  for store in older_store phase_store project_store; do
-    rm -f "$(STORE)"; "$store"
-    for i in 1 2 3 4 5 6; do
-      printf 'step: plan\nstatus: done\nnext: breakdown\nsummary: Writer %s.\n' "$i" |
-        "$E" task handoff demo "ABC-$i" >/dev/null 2>&1 &
-    done
-    wait
-    [ "$(q "select count(*) from handoffs where step = 'plan'")" = 6 ] ||
-      fail "expected six hand-offs into the $store, got $(q "select count(*) from handoffs where step = 'plan'")"
-    [ "$(rows)" = 7 ] || fail "expected the older row and six more in the $store, got $(rows)"
-    [ "$(q "select count(*) from handoffs where space = 'demo'")" = 7 ] ||
-      fail "the $store does not keep all seven under space: $(columns)"
-  done
-}
-
-# The first hand-off into a store from before the rename renames its phase
-# column to step, and every row it held is still there. So it does for a
-# store that has no answer column yet, which gains one too.
-an_older_store_has_its_phase_column_renamed() {
-  demo
-  local store
-  for store in older_store phase_store; do
-    rm -f "$(STORE)"; "$store"
-    hand 'step: plan
-status: done
-next: breakdown
-summary: After the rename.' >/dev/null || fail "could not hand off into the $store"
-    has_column step || fail "the $store has no step column: $(columns)"
-    ! has_column phase || fail "the $store still has a phase column: $(columns)"
-    has_column answer || fail "the $store has no answer column: $(columns)"
-    [ "$(rows)" = 2 ] || fail "expected the older row and the new one in the $store, got $(rows)"
-    [ "$(q "select step || '|' || summary from handoffs order by id limit 1")" = 'define|From the older store.' ] ||
-      fail "lost the older row of the $store: $(q 'select * from handoffs')"
-    [ "$(q "select step || '|' || summary from handoffs order by id desc limit 1")" = 'plan|After the rename.' ] ||
-      fail "did not record the new row in the $store: $(q 'select * from handoffs')"
-  done
-}
-
-# Put a row for ABC-122 into a store from before the rename, at a set time.
-#   put_phase <time> <step> <status> [<next>]
-put_phase() {
-  q "insert into handoffs (at, project, card, phase, status, next)
-     values ('$1', 'demo', 'ABC-122', '$2', '$3', nullif('${4:-}', ''));"
-}
-
-# What task log and the Steps panel show for a card is the same after the
-# rename as before it: the rows recorded before it read as they did, both in
-# the plain log and in the JSON the panel draws.
-log_reads_the_same_before_and_after_the_rename() {
-  demo
-  local store before_text before_json
-  for store in older_store phase_store; do
-    rm -f "$(STORE)"; "$store"
-    put_phase 2026-01-01T10:01:44Z plan done breakdown
-    put_phase 2026-01-01T10:01:49Z breakdown needs-human
-    put_phase 2026-01-01T10:08:53Z breakdown answered
-    put_phase 2026-01-01T10:10:00Z breakdown done start
-    put_phase 2026-01-01T11:00:00Z start done build
-    put_phase 2026-01-01T11:20:00Z build done review
-    [ "$store" != phase_store ] || q "update handoffs set answer = 'approve' where status = 'answered'"
-    before_text=$("$E" task log demo ABC-122) || fail "task log failed on the $store"
-    before_json=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store"
-    out=$before_text
-    log_has '^2026-01-01T10:01:44Z  plan +done, then breakdown +1m 44s$'
-    log_has 'breakdown +answered +waited 7m 04s$'
-    log_has 'start +done, then build$'
-    log_has 'build +done, then review +20m 00s$'
-    # A hand-off for another card renames the column.
-    printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null || fail "could not hand off into the $store"
-    has_column step && ! has_column phase || fail "the $store was not renamed: $(columns)"
-    out=$("$E" task log demo ABC-122) || fail "task log failed after the rename of the $store"
-    [ "$out" = "$before_text" ] || fail "the log of the $store changed with the rename: was $before_text, is $out"
-    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed after the rename of the $store"
-    [ "$out" = "$before_json" ] || fail "the JSON of the $store changed with the rename: was $before_json, is $out"
-    j_is '.steps[3].kind' wait; j_is '.steps[5].kind' start; j_is '.steps[6].step' build
-  done
-  j_is '.steps[3].answer' approve
-}
-
 # Put a row for ABC-122 straight into the store at a set time. The store has
 # to exist first, so each case that uses this records one row for another card.
 #   put <time> <step> <status> [<next>] [<answer>]
@@ -1213,6 +1005,42 @@ put() {
 make_store() { printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null; }
 # Does the log in $out have a line matching the extended regex in $1?
 log_has() { printf '%s\n' "$out" | grep -Eq -- "$1" || fail "the log has no line like '$1': $out"; }
+
+# Two tasks can hand off at the same moment. Each hand-off must be recorded,
+# and what the store held before them kept.
+hand_offs_at_once_are_all_recorded() {
+  demo; make_store
+  local i
+  for i in 1 2 3 4 5 6; do
+    printf 'step: plan\nstatus: done\nnext: breakdown\nsummary: Writer %s.\n' "$i" |
+      "$E" task handoff demo "ABC-$i" >/dev/null 2>&1 &
+  done
+  wait
+  [ "$(q "select count(*) from handoffs where step = 'plan'")" = 6 ] ||
+    fail "expected six hand-offs at once, got $(q "select count(*) from handoffs where step = 'plan'")"
+  [ "$(rows)" = 7 ] || fail "expected the store's first row and six more, got $(rows)"
+  [ "$(q "select card || '|' || step || '|' || summary from handoffs order by id limit 1")" = 'ABC-1|define|Set the type to fix.' ] ||
+    fail "lost the store's first row: $(q 'select * from handoffs')"
+}
+
+# Reading never changes the store, and one that cannot be written is still
+# read: the card's log, its JSON and the space's JSON all show what it holds,
+# and the file is the same afterwards.
+log_reads_a_store_it_cannot_write() {
+  demo; make_store
+  put 2026-01-01T10:00:00Z define done plan
+  chmod 444 "$(STORE)"
+  local sum
+  sum=$(cksum < "$(STORE)")
+  out=$("$E" task log demo ABC-122) || fail "task log failed on a store it cannot write: $out"
+  log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store it cannot write: $out"
+  j_is '.steps | length' 1; j_is '.steps[0].step' define; j_is '.steps[0].next' plan
+  out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store it cannot write: $out"
+  j_is '[.cards[] | select(.card == "ABC-122") | .step] | join(" ")' define
+  [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed a store it cannot write"
+  chmod 644 "$(STORE)"
+}
 
 log_shows_how_long_each_step_took() {
   demo; make_store
@@ -1936,13 +1764,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_records_the_approval_when_linear_is_out_of_reach
   handoff_records_the_approval_when_linear_refuses_the_moves handoff_moves_the_card_only_on_approval
   handoff_takes_start_only_as_next an_old_setup_row_is_kept
-  an_older_store_gains_the_answer_column
-  log_reads_an_older_store_without_changing_it
-  an_older_store_gains_the_space_column
-  log_reads_an_old_project_column_without_changing_it
-  hand_offs_at_once_into_an_older_store_are_all_recorded
-  an_older_store_has_its_phase_column_renamed
-  log_reads_the_same_before_and_after_the_rename
+  hand_offs_at_once_are_all_recorded log_reads_a_store_it_cannot_write
   log_shows_how_long_each_step_took log_shows_how_long_each_review_took
   log_shows_a_pull_request_through_to_its_merge
   log_marks_a_step_that_includes_waiting
