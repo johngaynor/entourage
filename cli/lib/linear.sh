@@ -37,15 +37,15 @@ linear_tools() {
   done
 }
 
-# Ask Linear one thing and print the data it answers with, as one line of JSON.
-#   linear_ask <key> <query> [<the query's variables, as JSON>]
+# Put one question to Linear and print its answer as it came, then the HTTP
+# status on a last line of its own.
+#   linear_post <key> <query> [<the query's variables, as JSON>]
 # The key goes to curl on stdin, as a line of its config: other programs on
-# the machine can read a command's arguments, and cannot read its stdin. The
-# ways this fails are told apart, because what the human does next differs:
-# check the network, or replace the key. A rejected key also has an exit code
-# of its own, KEY_REJECTED; every other failure exits 1.
-linear_ask() {
-  local key=$1 query=$2 vars=${3:-} body out code=0 status said
+# the machine can read a command's arguments, and cannot read its stdin. It
+# stops, as die does, only when the question cannot be put together or Linear
+# cannot be reached. What Linear answered is for the caller to judge.
+linear_post() {
+  local key=$1 query=$2 vars=${3:-} body out code=0 said
   [ -n "$vars" ] || vars='{}'
   body=$(jq -cn --arg q "$query" --argjson v "$vars" '{query: $q, variables: $v}') ||
     die "could not put a question to Linear together."
@@ -62,6 +62,19 @@ linear_ask() {
     said=$(printf '%s\n' "$out" | grep -m 1 '^curl: ') || said=
     die "could not reach Linear${said:+ ($said)}. Check the network, then run this again."
   fi
+  printf '%s' "$out"
+}
+
+# Ask Linear one thing and print the data it answers with, as one line of JSON.
+#   linear_ask <key> <query> [<the query's variables, as JSON>]
+# It asks through linear_post. The ways this fails are told apart, because
+# what the human does next differs: check the network, or replace the key. A
+# rejected key also has an exit code of its own, KEY_REJECTED; every other
+# failure exits 1.
+linear_ask() {
+  local key=$1 out status said
+  # linear_post has said why on stderr when it stops.
+  out=$(linear_post "$@") || exit 1
   # curl ends what it prints with the HTTP status, on a line of its own.
   status=${out##*$'\n'}
   out=${out%$'\n'*}
@@ -145,6 +158,71 @@ linear_key_state() {
   printf '%s' "$data" |
     jq -r 'def plain: explode | map(if . < 32 or (. > 126 and . < 160) then 32 else . end) | implode;
       .viewer.name | strings | plain' 2>/dev/null || true
+}
+
+# The change that tells whether a key may change cards. Linear's API has no
+# field that says what a personal key may do, so it is asked to change a card
+# that cannot exist, the nil UUID, with nothing in the change. A key without
+# Write permission is refused for want of the write scope; a key with it is
+# told there is no such card. Nothing is changed either way.
+WRITE_QUERY='mutation { issueUpdate(id: "00000000-0000-0000-0000-000000000000", input: {}) { success } }'
+
+# What is said of a key that can read cards but not change them, by `status`
+# as a problem and by `linear key` once it has saved such a key.
+NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: entourage linear key"
+
+# How Linear's answer to WRITE_QUERY reads, as one word and what follows it:
+#   cannot  a refusal: an error of type or code forbidden, or one whose
+#           message names the write scope
+#   can     an error saying there is no such card
+#   error   another error; Linear's message for the first one follows
+#   none    no error at all
+# It prints nothing for what is not JSON. It needs PLAIN_DEF before it.
+WRITE_VERDICT='
+  def message: .message? | strings // "";
+  def kind: [.extensions.type?, .extensions.code?] | map(strings) | join(" ");
+  def said: message + " " + (.extensions.userPresentableMessage? | strings // "");
+  (if type == "object" then [.errors[]? | objects] else [] end) as $errors
+  | if any($errors[]; (kind | test("forbidden"; "i"))
+        or (message | test("scope"; "i") and test("write"; "i")))
+    then "cannot"
+    elif any($errors[]; said | test("not found|could not find"; "i")) then "can"
+    elif ($errors | length) > 0 then "error " + ($errors[0] | message | plain)
+    else "none" end'
+
+# Whether a key Linear knows may change cards, for `status` and `linear key`
+# to say. It asks WRITE_QUERY, and never stops: what it found is in how it
+# returns, as with linear_key_state.
+#   linear_key_writes <key>
+# It returns:
+#   0  the key can change cards
+#   1  it cannot
+#   3  that was not checked; why is on stderr, with any key in what Linear
+#      said shown as <the key>
+# Only Linear's own answer decides, at any HTTP status: a 403 that names the
+# write scope is a refusal, not a rejected key, since the key has said whose
+# it is by now.
+linear_key_writes() {
+  local key=$1 out status verdict
+  # linear_post prints nothing on stdout when it stops, only why on stderr.
+  if ! out=$(linear_post "$key" "$WRITE_QUERY" 2>&1); then
+    printf '%s\n' "$(first_sentence "$out")" >&2
+    return 3
+  fi
+  status=${out##*$'\n'}
+  out=${out%$'\n'*}
+  # What jq prints decides, not how it exits: jq 1.6 exits zero when it is
+  # given no JSON at all.
+  verdict=$(printf '%s' "$out" | jq -r "$PLAIN_DEF$WRITE_VERDICT" 2>/dev/null) || verdict=
+  case $verdict in
+    can) return 0 ;;
+    cannot) return 1 ;;
+    none) printf "Linear's answer did not say whether the key can change cards\n" >&2 ;;
+    'error '*) verdict=${verdict#error }
+      printf 'Linear answered with an error%s\n' "${verdict:+: ${verdict//"$key"/<the key>}}" >&2 ;;
+    *) printf 'something between this machine and Linear answered for it, with HTTP status %s\n' "$status" >&2 ;;
+  esac
+  return 3
 }
 
 # The kinds of status an open card is in, as Linear names them, in the order
@@ -349,12 +427,13 @@ git_repo_around() {
 }
 
 # Save the human's Linear API key as LINEAR_API_KEY in entourage's env file,
-# once Linear has said whose it is. The key is asked for or read from stdin,
+# once Linear has said whose it is, and say when the key cannot change cards
+# or that could not be checked. The key is asked for or read from stdin,
 # never taken as an argument, so that it stays out of the shell's history.
 linear_key() {
   # Every line the loader in cli/entourage would read as the key, one that
   # starts with the mark some editors put at the start of a file included.
-  local key='' data who tmp tty_was repo
+  local key='' data who tmp tty_was repo writes writes_rc=0
   local key_line=$'^(\357\273\277)?[[:space:]]*(export[[:space:]]+)?LINEAR_API_KEY[[:space:]]*='
   [ "$#" -eq 0 ] ||
     die "usage: entourage linear key (it asks for the key, or reads it from stdin; the key is never an argument)"
@@ -399,6 +478,9 @@ linear_key() {
   [ -n "$(printf '%s' "$data" | jq -r '.viewer.id | strings' 2>/dev/null)" ] ||
     die "Linear's answer did not say whose key it is, so the key was not saved. Something between this machine and Linear may be answering for it."
   who=$(printf '%s' "$data" | jq -r '.viewer.name // empty' 2>/dev/null) || who=
+  # Whether the key can change cards too. A key that cannot is still saved,
+  # since task ls and the Cards panel work with it, and it is said below.
+  writes=$(linear_key_writes "$key" 2>&1) || writes_rc=$?
 
   # The file is the human's too: every other line of it is kept, and the key
   # gets one line, in place of any it had. It is written beside itself and
@@ -426,6 +508,11 @@ linear_key() {
     die "could not write $ENV_FILE, so the key was not saved."
   fi
   say "Saved the Linear key of ${who:-a user with no name} in $ENV_FILE"
+  case $writes_rc in
+    0) ;;
+    1) say "  note      $NO_WRITE_WHY" ;;
+    *) say "  note      could not check whether the key can change cards${writes:+: $writes}" ;;
+  esac
   # A key exported in the shell wins over the file, so a different one there
   # would go on being used.
   if [ -n "$KEY_EXPORTED" ] && [ "${LINEAR_API_KEY:-}" != "$key" ]; then

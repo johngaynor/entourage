@@ -447,6 +447,9 @@ moved_answer() {
 # Linear's answer to a change that a key with Read permission alone may not
 # make, at HTTP 400.
 NO_WRITE='{"errors":[{"message":"Invalid scope: `write` required","extensions":{"type":"forbidden","code":"FORBIDDEN","statusCode":403,"userError":true,"userPresentableMessage":"You need the write scope to make this change."}}]}'
+# Linear's answer to a change of a card it does not have, which `status` and
+# `linear key` ask for to learn whether a key may change cards.
+NO_SUCH_CARD='{"errors":[{"message":"Entity not found: Issue","path":["issueUpdate"],"locations":[{"line":1,"column":12}],"extensions":{"type":"invalid input","code":"INPUT_ERROR","statusCode":400,"userError":true,"userPresentableMessage":"Could not find referenced Issue."}}],"data":null}'
 
 # The calls that asked Linear to change a card, one line each.
 changes_sent() { curl_calls | grep issueUpdate || true; }
