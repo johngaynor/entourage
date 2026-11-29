@@ -2,6 +2,7 @@
   "name": "@johngaynor/entourage",
   "version": "0.4.0",
   "description": "A software factory: agent skills and the Herdr setup to run them, installed with one command.",
+  "license": "MIT",
   "bin": {
     "entourage": "cli/entourage"
   },
