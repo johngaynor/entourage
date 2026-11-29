@@ -134,7 +134,7 @@ since archiving a card archives its sub-issues with it.
 
 ## Spaces
 
-A space groups the repos that belong together, with a `PROJECT.md` saying
+A space groups the repos that belong together, with a `SPACE.md` saying
 what each repo is for, and opens in Herdr as one space, the word Herdr uses
 for it too. A repo is cloned once and can be in several spaces.
 
@@ -153,8 +153,11 @@ without a terminal: choose a repo's folder, name the space in the New space
 dialog, and it opens. The panel is the `entourage-spaces` mod, on the `test`
 layout; Herdr's own list of spaces is its `spaces` mod.
 
-Your spaces live in `~/.config/entourage/projects`, outside this repo, so
-they are never published and survive updates. See
+Your spaces live in `~/.config/entourage/spaces`, outside this repo, so
+they are never published and survive updates.
+A machine set up before keeps `~/.config/entourage/projects` and `PROJECT.md`:
+while it has no `spaces` folder, entourage finds its spaces where they are,
+makes a new one there too and moves nothing. See
 [herdr/README.md](herdr/README.md#spaces) for how a space is laid out.
 
 `space new` also marks the space's folder as trusted in Claude Code's own
@@ -235,8 +238,8 @@ It also asks Herdr what each card's agent is doing, and says so when the
 agent needs you or is not getting on with its step: waiting in its tab on a
 permission prompt, a question or a sign-in, hit an error, stopped without
 handing off, or not running. That shows in place of where the card stands,
-and as the last line of the card's own log. It is read from Herdr each time
-and never stored; with Herdr closed, `task log` shows what it always has. See
+and as the last line of the card's own log. It is read from herdr-core each
+time and never stored, so it shows with the Herdr app closed too. See
 [herdr/README.md](herdr/README.md#hand-offs).
 
 `task start` starts the work, once you have approved the card. It takes the
@@ -272,7 +275,7 @@ words of its title, leaving out a, an and the. "Insert the task here" gives
 `feat/abc-122-insert-task-here`. Everything after the type names the task:
 
 ```
-~/.config/entourage/projects/my-space/
+~/.config/entourage/spaces/my-space/
   tasks/
     abc-122-insert-task-here/   one folder per task
       api/                      a worktree of api on feat/abc-122-insert-task-here
@@ -459,10 +462,14 @@ a change or check what the reviewer found; see
 `update`, and at each `profile set` for one of them, and replaces or removes
 only a file it wrote: one of your own of the same name is left alone, and
 `entourage status` lists each as written, stale, missing or skipped. Run the CLI's tests with `npm test`. The cases run
-side by side, one per processor; `ENTOURAGE_TEST_JOBS=1 npm test` runs them
-one at a time. Once a pull request merges, `scripts/after-merge <name>`, run
-from the clone, removes the Claude Code worktree under `.claude/worktrees/`
-that the work was done in, deletes its branch and updates the clone; see
+side by side, one per processor. Test runs going at the same time on one
+machine share its processors, through `test-runs` in `~/.config/entourage`, so
+that together they still run one case per processor.
+`ENTOURAGE_TEST_JOBS=<n> npm test` runs n at a time however many other runs
+are going, and `ENTOURAGE_TEST_JOBS=1 npm test` runs them one at a time. Once
+a pull request merges, `scripts/after-merge <name>`, run from the clone,
+removes the Claude Code worktree under `.claude/worktrees/` that the work was
+done in, deletes its branch and updates the clone; see
 [CLAUDE.md](CLAUDE.md#after-a-pull-request-merges).
 
 A git worktree of the repo, such as the one `task start` makes for one of

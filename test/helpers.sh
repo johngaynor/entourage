@@ -20,12 +20,15 @@ setup() {
   mkdir -p "$REPO/.git" "$REPO/cli" "$REPO/herdr/mods/cpu" "$REPO/herdr/mods/layout-switch" "$REPO/herdr/layouts"
   cp "$ROOT/cli/entourage" "$REPO/cli/entourage"
   cp -R "$ROOT/cli/lib" "$REPO/cli/lib"
+  # Every real mod has a mod.json, and a folder without one is not linked.
   echo x > "$REPO/herdr/mods/cpu/main.js"
+  echo '{}' > "$REPO/herdr/mods/cpu/mod.json"
   echo x > "$REPO/herdr/mods/layout-switch/main.js"
+  echo '{}' > "$REPO/herdr/mods/layout-switch/mod.json"
   echo '{}' > "$REPO/herdr/layouts/default.json"
   echo '{}' > "$REPO/herdr/layouts/test.json"
-  mkdir -p "$REPO/herdr/projects/template"
-  cp "$ROOT/herdr/projects/template/PROJECT.md" "$REPO/herdr/projects/template/PROJECT.md"
+  mkdir -p "$REPO/herdr/spaces/template"
+  cp "$ROOT/herdr/spaces/template/SPACE.md" "$REPO/herdr/spaces/template/SPACE.md"
   cp -R "$ROOT/skills" "$REPO/skills"
   cp -R "$ROOT/prompts" "$REPO/prompts"
   cp -R "$ROOT/agents" "$REPO/agents"
@@ -40,7 +43,7 @@ setup() {
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset ENTOURAGE_HOME
-  P=$HOME/.config/entourage/projects
+  P=$HOME/.config/entourage/spaces
   mkdir -p "$APP/mods" "$APP/layouts" "$TMP/bin"
   # Stub herdr-app: logs calls, reports the "test" layout as shown, and names
   # the terminal of a tab it is asked to make. While $TMP/herdr-closed exists
@@ -236,6 +239,29 @@ herdr_tabs() {
         {id: "tb-x1", name: "ABC-122", terminals: [{terminal: "tx", status: "blocked"}]},
         {id: "tb-x2", name: "abc-122-fix-it", terminals: [{terminal: "tx", status: "blocked"}]}]},
       {id: "sp-demo", name: "demo", folder: $dir, tabs: $tabs}]}' > "$TMP/herdr-ls.json"
+}
+
+# The terminals herdr-core runs, which stub_core prints for `hc ls --json`,
+# labelled as `task new` and `task start` label an agent's terminal: one
+# argument per tab of demo's space, its name and its terminals, as
+# ABC-122:t1 or abc-122-fix-it:t2,t3, each labelled with the space, the card
+# and the tab. Another space has a terminal, ty, labelled with a tab named
+# ABC-122, whose agent hc says is blocked, so a card's agent is looked for
+# among its own space's terminals alone. hc_term, run after this, gives each
+# terminal's `hc get` the same labels.
+core_terminals() {
+  local spec terms='[]'
+  for spec in "$@"; do
+    terms=$(jq -c --arg name "${spec%%:*}" --arg terms "${spec#*:}" '
+      (($name | ascii_upcase | capture("^(?<c>[A-Z]+-[0-9]+)") | .c) // $name) as $card
+      | . + [$terms | splits(",") | select(. != "")
+        | {address: ., agent: "claude-code", state: "live",
+           labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $name}}]' <<< "$terms")
+  done
+  jq -n --argjson terms "$terms" '{terminals: ($terms + [{address: "ty", agent: "claude-code", state: "live",
+    labels: {"entourage.space": "other", "entourage.card": "ABC-122", "entourage.tab": "ABC-122"}}])}' > "$TMP/hc-ls.json"
+  printf '%s\n' '{"address":"ty","pid":4300,"state":"live","labels":{"entourage.space":"other","entourage.card":"ABC-122","entourage.tab":"ABC-122"},"foreground":{"pid":4301,"name":"2.1.332"},"status":{"app":"claude-code","state":"blocked","kind":"permission"},"status_ms":null,"reported":true}' \
+    > "$TMP/hc-get-ty.json"
 }
 
 # --- a worktree's copy ------------------------------------------------------

@@ -23,6 +23,7 @@ works_through_the_path_link() {
 update_links_a_new_mod() {
   "$E" install >/dev/null
   mkdir "$REPO/herdr/mods/memory" && echo x > "$REPO/herdr/mods/memory/main.js"
+  echo '{}' > "$REPO/herdr/mods/memory/mod.json"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
   is_link_to "$APP/mods/memory" "$REPO/herdr/mods/memory" || fail "new mod not linked"
 }
@@ -35,6 +36,34 @@ update_removes_stale_links() {
   [ ! -L "$APP/mods/cpu" ] || fail "stale mod link left behind"
   [ ! -L "$APP/layouts/test.json" ] || fail "stale layout link left behind"
   [ -L "$APP/mods/layout-switch" ] || fail "a live link was removed"
+}
+
+# On a clone, git leaves a renamed or removed mod's folder behind when it
+# still holds the files herdr-app check writes, which herdr/.gitignore
+# ignores. update drops the link and leaves the folder.
+update_drops_a_mod_left_without_mod_json() {
+  "$E" install >/dev/null
+  rm "$REPO/herdr/mods/cpu/main.js" "$REPO/herdr/mods/cpu/mod.json"
+  echo '{}' > "$REPO/herdr/mods/cpu/jsconfig.json"
+  echo '// types' > "$REPO/herdr/mods/cpu/gpui-kit.d.ts"
+  out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
+  [ ! -L "$APP/mods/cpu" ] && [ ! -e "$APP/mods/cpu" ] || fail "the cpu mod's link is still there"
+  case $out in *"removed  mods/cpu (herdr/mods/cpu has no mod.json; the folder is left in the repo)"*) ;;
+    *) fail "update did not say it removed the cpu mod's link: $out" ;; esac
+  [ "$(ls "$REPO/herdr/mods/cpu" | tr '\n' ' ')" = "gpui-kit.d.ts jsconfig.json " ] ||
+    fail "the folder left in the repo holds: $(ls "$REPO/herdr/mods/cpu")"
+  is_link_to "$APP/mods/layout-switch" "$REPO/herdr/mods/layout-switch" || fail "a live mod's link was removed"
+}
+
+# What LAB-134 left on a machine: the projects mod's link, into a folder of
+# the repo that holds only a file herdr-app check wrote.
+status_does_not_call_a_mod_without_mod_json_linked() {
+  "$E" install >/dev/null
+  mkdir "$REPO/herdr/mods/projects" && echo '{}' > "$REPO/herdr/mods/projects/jsconfig.json"
+  ln -s "$REPO/herdr/mods/projects" "$APP/mods/projects"
+  out=$("$E" status)
+  case $out in *"linked     mods/projects"*) fail "status calls the projects mod linked: $out" ;; esac
+  case $out in *"linked     mods/cpu"*) ;; *) fail "status does not call the cpu mod linked: $out" ;; esac
 }
 
 # The mod that lists the spaces was called projects, and is entourage-spaces
@@ -194,6 +223,20 @@ update_removes_a_stale_skill_link() {
   [ -L "$SK/sdlc-define" ] || fail "a live skill link was removed"
 }
 
+# A skill folder left in the repo with no SKILL.md is not a skill any more:
+# update drops its link and leaves the folder.
+update_drops_a_skill_left_without_skill_file() {
+  "$E" install >/dev/null
+  rm "$REPO/skills/sdlc-plan/SKILL.md"
+  echo x > "$REPO/skills/sdlc-plan/notes.md"
+  out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
+  [ ! -L "$SK/sdlc-plan" ] && [ ! -e "$SK/sdlc-plan" ] || fail "the skill's link is still there"
+  case $out in *"removed  skills/sdlc-plan (skills/sdlc-plan has no SKILL.md; the folder is left in the repo)"*) ;;
+    *) fail "update did not say it removed the skill's link: $out" ;; esac
+  [ -f "$REPO/skills/sdlc-plan/notes.md" ] || fail "the folder left in the repo was changed"
+  is_link_to "$SK/sdlc-define" "$REPO/skills/sdlc-define" || fail "a live skill's link was removed"
+}
+
 someone_elses_skills_are_left_alone() {
   mkdir -p "$SK/mine" "$TMP/elsewhere/theirs"
   echo mine > "$SK/mine/SKILL.md"
@@ -217,6 +260,14 @@ a_folder_without_a_skill_file_is_not_linked() {
   mkdir "$REPO/skills/notes" && echo x > "$REPO/skills/notes/README.md"
   "$E" install >/dev/null || fail "install exited non-zero"
   [ ! -e "$SK/notes" ] || fail "linked a folder that has no SKILL.md"
+}
+
+a_mod_folder_without_mod_json_is_not_linked() {
+  mkdir "$REPO/herdr/mods/half-made" && echo x > "$REPO/herdr/mods/half-made/main.js"
+  "$E" install >/dev/null || fail "install exited non-zero"
+  [ ! -L "$APP/mods/half-made" ] && [ ! -e "$APP/mods/half-made" ] || fail "install linked a mod folder that has no mod.json"
+  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
+  [ ! -L "$APP/mods/half-made" ] && [ ! -e "$APP/mods/half-made" ] || fail "update linked a mod folder that has no mod.json"
 }
 
 honors_claude_config_dir() {
@@ -449,14 +500,17 @@ status_says_the_settings_file_is_not_valid() {
 
 CASES="install_links_everything install_is_repeatable works_through_the_path_link
   update_links_a_new_mod update_removes_stale_links
+  update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_entourage_spaces test_layout_places_entourage_spaces
   update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
   fails_without_herdr fails_before_herdr_first_run npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
   install_links_skills status_lists_skills update_links_a_new_skill
-  update_removes_a_stale_skill_link someone_elses_skills_are_left_alone
+  update_removes_a_stale_skill_link update_drops_a_skill_left_without_skill_file
+  someone_elses_skills_are_left_alone
   a_real_skill_folder_is_never_replaced a_folder_without_a_skill_file_is_not_linked
+  a_mod_folder_without_mod_json_is_not_linked
   honors_claude_config_dir install_links_the_profiles status_lists_the_profiles
   update_links_a_new_profile update_removes_a_stale_profile_link someone_elses_agents_are_left_alone
   install_makes_the_settings_file update_makes_a_missing_settings_file

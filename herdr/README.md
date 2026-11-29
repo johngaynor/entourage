@@ -15,7 +15,7 @@ layouts (whole-window arrangements of mods).
 | `mods/agent-settings/` | The Agents button at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, which a click changes. See [Agent settings](#agent-settings). |
 | `layouts/default.json` | Herdr's own layout, plus the layout dropdown, and the Agents button beside the tabs: the tab bar is a row of Herdr's `tabs` and `agent-settings`. |
 | `layouts/test.json` | `default` with the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces, plus the Cards and Steps panels and the CPU mod in the sidebar. |
-| `projects/template/` | The starting `PROJECT.md` for every new space. |
+| `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
 linked into `~/.claude/skills` (`CLAUDE_CONFIG_DIR` picks another `~/.claude`)
@@ -115,6 +115,15 @@ refreshes Herdr so it re-reads everything.
 - **Remove one from a machine:** delete its link in `~/.config/herdr-app/mods`
   or `layouts`. The next `entourage update` will link it again, so remove it
   from the repo to drop it everywhere.
+- **A folder left behind on a clone:** a mod is linked only while its folder
+  has a `mod.json`, and a skill only while its folder has a `SKILL.md`; a
+  folder without one is not linked, and `entourage status` does not list it.
+  When a mod is renamed or removed upstream, `git pull` can leave its folder
+  behind, holding only the `jsconfig.json` and `gpui-kit.d.ts` that
+  `herdr-app check` writes and git ignores. `entourage update` removes that
+  mod's link and says so, and leaves the folder, which you can delete by
+  hand. A machine installed through npm never has one, since npm replaces
+  the whole package.
 - **Herdr updates itself:** it replaces its own shipped mods and layouts on
   every start and leaves ours alone, because ours have different names. That
   is why the Entourage spaces panel is the `entourage-spaces` mod: `spaces` is
@@ -127,17 +136,22 @@ refreshes Herdr so it re-reads everything.
 
 A space is a group of repos that opens in Herdr as one space, the word Herdr
 uses for it too. Only the template is in this repo. Your own spaces are in
-`~/.config/entourage/projects` (`ENTOURAGE_HOME` picks another
+`~/.config/entourage/spaces` (`ENTOURAGE_HOME` picks another
 `~/.config/entourage`), one folder each:
 
 | In a space's folder | What it is |
 |---|---|
-| `PROJECT.md` | What the space is and what belongs in each repo. You write this. |
+| `SPACE.md` | What the space is and what belongs in each repo. You write this. |
 | `repos` | One repo path per line. `entourage space add` writes it; you can edit it. |
 | `teams` | The keys of the space's Linear teams, one per line, `#` for comments. `entourage space team` writes it; you can edit it. See [Seeing a space's cards](#seeing-a-spaces-cards). |
 | `links/` | Generated: a link to each repo, named after its folder. |
 | `tasks/` | One folder per task, holding a worktree of each repo. See [Tasks](#tasks). |
-| `CLAUDE.md`, `AGENTS.md` | Generated: links to `PROJECT.md`, so an agent started in the space reads it. |
+| `CLAUDE.md`, `AGENTS.md` | Generated: links to `SPACE.md`, so an agent started in the space reads it. |
+
+A machine set up before keeps `~/.config/entourage/projects` and `PROJECT.md`.
+While it has no `spaces` folder, entourage finds its spaces there, makes a
+new one there too and moves nothing. Each of those spaces has its doc under
+that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
 
 - **Make one:** `entourage space new <name>`, then
   `entourage space add <name> <path>` for each repo. The repo must already
@@ -157,7 +171,7 @@ uses for it too. Only the template is in this repo. Your own spaces are in
   JSON, under the key `spaces`, with each space's folder; the Entourage
   spaces, Cards and Steps panels read it.
 - **Check them:** `entourage status` reports a repo that has moved or gone,
-  and a `PROJECT.md` that is still the template. Delete the template's first
+  and a `SPACE.md` that is still the template. Delete the template's first
   line once you have filled it in.
 - **Remove a repo:** delete its line from `repos`; the next `open` drops its
   link. To remove a space, close it in Herdr and delete its folder.
@@ -521,13 +535,18 @@ entourage task log <space> [<card>]
   and the one that comes next, or merged once its pull requests have) and
   for how long. A card with no hand-offs is
   not listed: `task ls` lists the cards in Linear.
-- **It says when a card's agent is stuck or has stopped.** A card's agent is
-  the one running its current phase. That is the write-up phase, in the tab
-  named after the card, until the work starts, then the build phase, in the
-  task's tab, named after its folder. The card's latest hand-off says
-  which, and the tab is found by its name in the space. For each
-  terminal in it, `hc` says what the agent last reported. When the tab has several, the most
-  urgent counts. What `task log` says:
+- **It says when a card's agent is stuck or has stopped,** with the Herdr
+  app open or closed. A card's agent is the one running its current phase.
+  That is the write-up phase, in the tab named after the card, until the
+  work starts, then the build phase, in the task's tab, named after its
+  folder. The card's latest hand-off says which, and the tab is found by its
+  name in the space. The space's tabs are read from herdr-core, which runs
+  each tab's terminal whether or not the app is open: each terminal that
+  `task new` or `task start` opened is labelled with the space and its tab.
+  While the app is open, its tabs in the space are read too, so a tab opened
+  before entourage labelled its terminals is still found. For each terminal
+  in the tab, `hc` says what the agent last reported. When the tab has
+  several, the most urgent counts. What `task log` says:
 
   | When | It shows |
   |---|---|
@@ -551,19 +570,14 @@ entourage task log <space> [<card>]
   `question`, `auth` or null), its `tab` (null when closed), its `label`,
   `for` and `seconds`. The card's own `state`, `for` and `seconds` keep
   their meaning. None of it is stored: it is read from Herdr each time, and
-  no row or step's time changes with it. With `hc` or `jq` missing, Herdr
-  not running, or Herdr unable to list its tabs, every card shows as before.
+  no row or step's time changes with it. With `hc` or `jq` missing, or with
+  neither herdr-core able to list its terminals nor the app open and able to
+  list its tabs, every card shows as before.
 - **They are kept in `~/.config/entourage/entourage.db`,** a SQLite file
   beside your spaces, on this machine only, each one with its space. It
   needs `sqlite3`, which macOS ships; `ENTOURAGE_SQLITE` picks another
   command. Without it `task new` still starts the agent, the hand-offs are
-  not recorded, and `entourage status` says so. A store made by an older
-  entourage is brought up to date by the first hand-off recorded into it,
-  which keeps every hand-off it held; until then `task log` reads it as it
-  is and changes nothing. A store made before spaces keeps each hand-off's
-  space in a column of its old name, which that hand-off renames to
-  `space`. One made before the block's line was called `step:` keeps each
-  step in a column called `phase`, which it renames to `step`.
+  not recorded, and `entourage status` says so.
 - **The card stays in Linear.** The store records how a step ended, not what
   was written.
 - **The Steps panel shows it in Herdr.** Select a card's tab, the one `task
@@ -661,7 +675,7 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   they were on.
 - **Where the tab starts:** in the worktree when the task has one repo; in
   the task folder when it has several. That folder has `CLAUDE.md` and
-  `AGENTS.md` links to the space's `PROJECT.md`.
+  `AGENTS.md` links to the space's `SPACE.md`.
 - **The Herdr app does not have to be open**, as for `task new` (see
   [Writing the card up](#writing-the-card-up)). The tab is a terminal in
   herdr-core either way:
@@ -1144,7 +1158,9 @@ shell, or written as a `NAME=value` line in entourage's env file,
   are the same files.
 - Herdr does not notice edits made through a link straight away. Run
   `entourage update --no-pull` to refresh it without pulling.
-- Run `herdr-app check herdr/mods/<name>` after editing a mod.
+- Run `herdr-app check herdr/mods/<name>` after editing a mod. The
+  `jsconfig.json` and `.d.ts` files it writes into the mod's folder are
+  git-ignored, and go with a task's worktree when the task finishes.
 - A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with

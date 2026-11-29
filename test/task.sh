@@ -319,7 +319,7 @@ task_new_escapes_the_folder() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   case $(last_call) in
-    *"\"folder\":\"$TMP/od\\\"d home/projects/demo\""*) ;;
+    *"\"folder\":\"$TMP/od\\\"d home/spaces/demo\""*) ;;
     *) fail "the folder was not escaped: $(last_call)" ;;
   esac
 }
@@ -915,9 +915,23 @@ task_start_several_repos() {
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
   [ "$(branch_of "$T/abc-1-x/api")" = feat/abc-1-x ] || fail "api worktree not on feat/abc-1-x"
   [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "web worktree not on feat/abc-1-x"
-  is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "CLAUDE.md not linked to the space doc"
-  is_link_to "$T/abc-1-x/AGENTS.md" ../../PROJECT.md || fail "AGENTS.md not linked to the space doc"
+  is_link_to "$T/abc-1-x/CLAUDE.md" ../../SPACE.md || fail "CLAUDE.md not linked to the space doc"
+  is_link_to "$T/abc-1-x/AGENTS.md" ../../SPACE.md || fail "AGENTS.md not linked to the space doc"
   [ -f "$T/abc-1-x/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
+}
+
+# A machine set up before keeps its spaces in projects/, each with a
+# PROJECT.md, so a task of several repos links that.
+task_start_several_repos_on_an_older_machine() {
+  P=$HOME/.config/entourage/projects
+  mkdir -p "$P"
+  task_demo api web
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "web worktree not on feat/abc-1-x"
+  is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "CLAUDE.md not linked to PROJECT.md"
+  is_link_to "$T/abc-1-x/AGENTS.md" ../../PROJECT.md || fail "AGENTS.md not linked to PROJECT.md"
+  [ -f "$T/abc-1-x/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
+  [ ! -e "$HOME/.config/entourage/spaces" ] || fail "made a spaces folder"
 }
 
 task_start_one_repo_has_no_links() {
@@ -1650,7 +1664,7 @@ task_start_ignores_a_parent_justfile() {
   printf 'setup:\n\techo\n' > "$ENTOURAGE_HOME/justfile"
   stub_just; task_demo api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ -d "$ENTOURAGE_HOME/projects/demo/tasks/abc-1-x/api" ] || fail "no worktree"
+  [ -d "$ENTOURAGE_HOME/spaces/demo/tasks/abc-1-x/api" ] || fail "no worktree"
   [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "ran a justfile from above the task: $(tab_line)"
   case $out in *"setup     api skipped: no justfile"*) ;; *) fail "did not report the skip: $out" ;; esac
 }
@@ -2025,7 +2039,7 @@ task_start_several_targets() {
   [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'web' && just setup coach) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   [ -d "$T/abc-1-x/api" ] && [ -d "$T/abc-1-x/web" ] || fail "missing a named repo's worktree"
   [ ! -e "$T/abc-1-x/docs" ] || fail "made a worktree for a repo that was not named"
-  is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "no space doc link for a task of several repos"
+  is_link_to "$T/abc-1-x/CLAUDE.md" ../../SPACE.md || fail "no space doc link for a task of several repos"
   [ "$(tab_calls)" = 1 ] && grep '^do tab\.new ' "$TMP/herdr-calls.log" | sed 's/^do tab\.new //' |
     jq -e --arg d "$T/abc-1-x" '.name == "abc-1-x" and .folder == $d' >/dev/null ||
     fail "the tab is not in the task folder: $(last_call)"
@@ -2174,6 +2188,31 @@ give_ignores() {
   git -C "$repo" push -q origin main
 }
 
+# Give the repo entourage, made by task_demo, this checkout's own justfile,
+# .gitignore and herdr/.gitignore on its default branch, here and on its
+# origin, before its task is started.
+give_entourages_ignores() {
+  local repo=$HOME/Dev/entourage
+  mkdir -p "$repo/herdr"
+  cp "$ROOT/justfile" "$repo/justfile"
+  cp "$ROOT/.gitignore" "$repo/.gitignore"
+  cp "$ROOT/herdr/.gitignore" "$repo/herdr/.gitignore"
+  git -C "$repo" add justfile .gitignore herdr/.gitignore
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m ignores
+  git -C "$repo" push -q origin main
+}
+
+# Write what `herdr-app check` writes into a mod folder it checks, for the
+# mods cards and steps of entourage's worktree $1.
+herdr_check_wrote() {
+  local mod
+  for mod in cards steps; do
+    mkdir -p "$1/herdr/mods/$mod"
+    echo '{}' > "$1/herdr/mods/$mod/jsconfig.json"
+    echo 'export {};' > "$1/herdr/mods/$mod/gpui-kit.d.ts"
+  done
+}
+
 task_finish_removes_the_task() {
   finish_demo api
   local wt=$T/abc-1-x/api out
@@ -2201,7 +2240,7 @@ task_finish_removes_a_task_of_two_repos() {
   [ "$(worktrees_of "$API")" = 1 ] && [ "$(worktrees_of "$web")" = 1 ] || fail "git still lists a worktree"
   has_branch "$API" feat/abc-1-x && fail "the branch is still there in api"
   has_branch "$web" feat/abc-1-x && fail "the branch is still there in web"
-  [ -f "$P/demo/PROJECT.md" ] || fail "the space doc the links pointed to is gone"
+  [ -f "$P/demo/SPACE.md" ] || fail "the space doc the links pointed to is gone"
   [ "$(last_call)" = 'do tab.close {"id":"tbtask"}' ] || fail "did not close the task's tab last: $(last_call)"
 }
 
@@ -2295,6 +2334,51 @@ task_finish_without_just_keeps_ignored_files() {
   case $out in *api*"node_modules/pkg/index.js"*) ;; *) fail "did not name the ignored file: $out" ;; esac
   case $out in *"just is not installed"*) ;; *) fail "did not say why every ignored file counts: $out" ;; esac
   [ -f "$wt/node_modules/pkg/index.js" ] || fail "removed the ignored file"
+}
+
+# entourage's own repo says that what `herdr-app check` writes into a mod
+# folder is made again, so a task that checked its mods finishes, and says
+# nothing of those files.
+task_finish_removes_what_herdr_check_writes() {
+  stub_just; task_demo entourage; give_entourages_ignores
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  local wt=$T/abc-1-x/entourage out
+  herdr_check_wrote "$wt"
+  out=$("$E" task finish demo ABC-1 2>&1) || fail "task finish exited non-zero: $out"
+  [ ! -e "$T/abc-1-x" ] || fail "the task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
+  has_branch "$HOME/Dev/entourage" feat/abc-1-x && fail "the branch is still there"
+  case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what herdr-app check writes: $out" ;; esac
+}
+
+# Only what herdr-app check writes goes without a word: a note in entourage's
+# ignored docs/ is still work.
+task_finish_keeps_other_ignored_files_of_entourage() {
+  stub_just; task_demo entourage; give_entourages_ignores
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  local wt=$T/abc-1-x/entourage out
+  herdr_check_wrote "$wt"
+  mkdir -p "$wt/docs"; echo notes > "$wt/docs/notes.md"
+  out=$("$E" task finish demo ABC-1 2>&1) && fail "finished a task with a note in docs/"
+  case $out in *entourage*"docs/notes.md"*) ;; *) fail "did not name entourage and docs/notes.md: $out" ;; esac
+  case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what herdr-app check writes: $out" ;; esac
+  [ "$(cat "$wt/docs/notes.md" 2>/dev/null)" = notes ] || fail "the note is gone"
+}
+
+# What herdr/.gitignore ignores is what herdr-app check writes, so entourage's
+# made-by-setup has to print each of its patterns as seen from the repo's
+# root. A pattern added there alone would count as work at task finish.
+task_finish_knows_every_pattern_herdr_ignores() {
+  stub_just
+  local made line n=0
+  made=$(just --justfile "$ROOT/justfile" made-by-setup 2>&1) ||
+    { fail "entourage's justfile has no made-by-setup recipe: $made"; return; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    case ${line//[[:space:]]/} in '' | '#'*) continue ;; esac
+    n=$((n + 1))
+    printf '%s\n' "$made" | grep -qxF -- "herdr/$line" ||
+      fail "made-by-setup does not print herdr/$line, as herdr/.gitignore has it: $made"
+  done < "$ROOT/herdr/.gitignore"
+  [ "$n" -gt 0 ] || fail "found no pattern in herdr/.gitignore"
 }
 
 # A locked worktree may have something still working in it, and a worktree on
@@ -2651,6 +2735,8 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_removes_a_branch_with_no_commits task_finish_refuses_uncommitted_changes
   task_finish_refuses_unmerged_commits task_finish_refuses_ignored_files
   task_finish_removes_what_setup_makes task_finish_without_just_keeps_ignored_files
+  task_finish_removes_what_herdr_check_writes task_finish_keeps_other_ignored_files_of_entourage
+  task_finish_knows_every_pattern_herdr_ignores
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
@@ -2662,7 +2748,8 @@ CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_
   task_start_opens_a_tab_one_repo task_start_opens_a_tab_several_repos task_start_selects_an_open_space
   task_start_runs_with_the_app_closed task_start_repo_path_with_a_space task_start_keeps_the_task_when_the_tab_fails
   task_start_keeps_the_task_when_herdr_core_fails
-  task_start_several_repos task_start_one_repo_has_no_links task_start_undoes_a_failed_run
+  task_start_several_repos task_start_several_repos_on_an_older_machine
+  task_start_one_repo_has_no_links task_start_undoes_a_failed_run
   task_start_refuses_unknown_space task_usage_on_unknown_subcommand
   task_start_makes_a_worktree task_start_starts_from_the_latest_default_branch
   task_start_works_offline task_start_without_origin_uses_local_default task_start_refuses_no_repos

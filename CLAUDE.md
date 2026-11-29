@@ -11,17 +11,28 @@ are the files in `test/`: `install`, `space`, `task`, `skills`, `handoff`,
 `linear`, `runner`, `release`, `guard`, `after-merge`, `profile`, `host`).
 The `handoff` and `host` tests use the real `sqlite3` and `jq`, the
 `install`, `linear`, `task`, `skills` and `profile` tests the real `jq`, the
-`release` tests the real `git` and `jq`, the `guard` tests all three, and the
-`after-merge` tests the real `git`; they have to be in `/usr/bin` or `/bin`.
+`release` tests the real `git` and `jq`, the `guard` tests all three, the
+`after-merge` tests the real `git`, and the `runner` tests the real `perl`;
+they have to be in `/usr/bin` or `/bin`.
 No test reaches Linear: a
 stand-in `curl` answers from canned files. Cases run side by side, each in a
 process of its own, so a case must not depend on another case or on anything
-outside its own throwaway folder. To run one case at a time, set
+outside its own throwaway folder. Test runs going at the same time on one
+machine share its processors, through `test-runs` in entourage's folder:
+together they run one case per processor, and a run alone runs one per
+processor. `ENTOURAGE_TEST_JOBS` still sets how many cases a run runs at a
+time, however many others are going. To run one case at a time, set
 `ENTOURAGE_TEST_JOBS=1`.
 
 The `justfile` at the root has the `setup` recipe entourage asks every repo
 for. It installs nothing today, since the tests need nothing installed in the
-checkout; anything a new worktree comes to need goes there.
+checkout; anything a new worktree comes to need goes there. Its
+`made-by-setup` recipe lists the files `herdr-app check` writes into each mod
+folder it checks, `jsconfig.json` and the `.d.ts` files, so that
+`entourage task finish` removes them with a task's worktree instead of
+counting them as work. They are the patterns of `herdr/.gitignore`, seen from
+the repo's root, and a case in `test/task.sh` fails when that file has a
+pattern the recipe does not print.
 
 The CLI is `cli/entourage`, which sets the paths and sources the files in
 `cli/lib/`. A new file in `cli/lib/` must be added to the list in

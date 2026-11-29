@@ -54,7 +54,10 @@ host_off_stops_the_recorder_and_deletes_every_reading() {
   [ "$(sleeps)" = 0.2 ] || fail "did not wait once for the recorder to stop: $(sleeps)"
   [ ! -e "$(host_dir)" ] || fail "left the host folder: $(ls -A "$(host_dir)")"
   case $out in *"Recording is off, and every reading is deleted."*) ;; *) fail "did not say so: $out" ;; esac
-  "$E" task log demo ABC-1 2>&1 | grep -q 'Built the export.' || fail "deleted a hand-off: $("$E" task log demo ABC-1 2>&1)"
+  # Read whole before it is matched: task log goes on writing after the
+  # hand-off, and grep -q stopping early would break its pipe.
+  out=$("$E" task log demo ABC-1 2>&1)
+  case $out in *'Built the export.'*) ;; *) fail "deleted a hand-off: $out" ;; esac
 }
 
 host_on_when_on() {

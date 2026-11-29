@@ -1,13 +1,28 @@
 # Linking mods and layouts into Herdr, and skills and agent profiles into
 # Claude Code. Sourced by cli/entourage.
 
+# Whether a path in the repo is still something entourage links: a mod
+# folder while it holds a mod.json, a skill folder while it holds a SKILL.md,
+# and anything else, such as a layout or a profile, while it is there. On a
+# clone, git leaves a removed mod's folder behind when it still holds the
+# files herdr-app check writes, which herdr/.gitignore ignores. A path deeper
+# in a mod or skill folder is neither, so it only has to be there.
+is_linkable() {
+  case $1 in
+    "$REPO"/herdr/mods/*/* | "$REPO"/skills/*/*) [ -e "$1" ] ;;
+    "$REPO"/herdr/mods/*) [ -f "$1/mod.json" ] ;;
+    "$REPO"/skills/*) [ -f "$1/SKILL.md" ] ;;
+    *) [ -e "$1" ] ;;
+  esac
+}
+
 # Every (source, destination) pair this repo wants linked, one per line,
 # tab-separated.
 wanted() {
   local m l s a
   for m in "$REPO"/herdr/mods/*/; do
-    [ -d "$m" ] || continue
     m=${m%/}
+    is_linkable "$m" || continue
     printf '%s\t%s\n' "$m" "$APP_HOME/mods/${m##*/}"
   done
   for l in "$REPO"/herdr/layouts/*.json; do
@@ -15,8 +30,8 @@ wanted() {
     printf '%s\t%s\n' "$l" "$APP_HOME/layouts/${l##*/}"
   done
   for s in "$REPO"/skills/*/; do
-    [ -f "$s/SKILL.md" ] || continue
     s=${s%/}
+    is_linkable "$s" || continue
     printf '%s\t%s\n' "$s" "$SKILLS_HOME/${s##*/}"
   done
   # Only the profiles: agents/ also holds the MCP config they start with,
@@ -67,18 +82,25 @@ link_all() {
   SKIPPED=$skipped
 }
 
-# Remove links that point into this repo at something that no longer exists
-# (a mod, layout, skill or profile that was deleted or renamed upstream).
+# Remove links that point into this repo at something it no longer links (a
+# mod, layout, skill or profile that was deleted or renamed upstream). A
+# folder left behind stays in the repo; only its link goes.
 prune() {
-  local dst target
+  local dst target why
   for dst in "$APP_HOME"/mods/* "$APP_HOME"/layouts/* "$SKILLS_HOME"/* "$AGENTS_HOME"/*; do
     [ -L "$dst" ] || continue
     target=$(readlink "$dst")
     case $target in "$REPO"/herdr/* | "$REPO"/skills/* | "$REPO"/agents/*) ;; *) continue ;; esac
+    is_linkable "$target" && continue
     if [ ! -e "$target" ]; then
-      rm "$dst"; say "  removed  $(label "$dst") (no longer in the repo)"
-      CHANGED=$((CHANGED + 1))
+      why="no longer in the repo"
+    else
+      # Only a mod or a skill folder can be there and not be linked.
+      case $target in "$REPO"/skills/*) why=SKILL.md ;; *) why=mod.json ;; esac
+      why="${target#"$REPO"/} has no $why; the folder is left in the repo"
     fi
+    rm "$dst"; say "  removed  $(label "$dst") ($why)"
+    CHANGED=$((CHANGED + 1))
   done
 }
 

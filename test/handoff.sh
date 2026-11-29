@@ -243,7 +243,7 @@ status_notes_missing_sqlite() {
   "$E" install >/dev/null
   demo
   # Fill the doc in, so the space itself is not a problem.
-  printf '# demo\n' > "$P/demo/PROJECT.md"
+  printf '# demo\n' > "$P/demo/SPACE.md"
   out=$("$E" status) || true
   case $out in *sqlite3*) fail "noted sqlite3 though it is installed: $out" ;; esac
   export ENTOURAGE_SQLITE=no-such-sqlite3
@@ -995,214 +995,6 @@ summary: Approved as one piece.' >/dev/null 2>&1 || fail "task handoff refused b
     fail "wrong row: $(q 'select * from handoffs')"
 }
 
-# A store as the version before answers made it: no column for them, one row.
-older_store() {
-  mkdir -p "$HOME/.config/entourage"
-  sqlite3 "$(STORE)" "create table handoffs (
-    id integer primary key, at text not null, project text not null,
-    card text not null, phase text not null, status text not null,
-    next text, summary text, flags text, question text, options text, reason text);
-    insert into handoffs (at, project, card, phase, status, next, summary)
-    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
-}
-
-# A store as the release before the rename leaves it: it has the answer
-# column, and names each hand-off's step in a phase column. The same one row.
-phase_store() {
-  mkdir -p "$HOME/.config/entourage"
-  sqlite3 "$(STORE)" "create table handoffs (
-    id integer primary key, at text not null, project text not null,
-    card text not null, phase text not null, status text not null,
-    next text, summary text, flags text, question text, options text,
-    answer text, reason text);
-    insert into handoffs (at, project, card, phase, status, next, summary)
-    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
-}
-
-# A store as the release before the space column leaves it: it has the step
-# and answer columns, and names each hand-off's space in a project column.
-# The same one row.
-project_store() {
-  mkdir -p "$HOME/.config/entourage"
-  sqlite3 "$(STORE)" "create table handoffs (
-    id integer primary key, at text not null, project text not null,
-    card text not null, step text not null, status text not null,
-    next text, summary text, flags text, question text, options text,
-    answer text, reason text);
-    insert into handoffs (at, project, card, step, status, next, summary)
-    values ('2026-01-01T10:00:00Z', 'demo', 'ABC-122', 'define', 'done', 'plan', 'From the older store.');"
-}
-
-# The store's columns, one per line.
-columns() { q "select name from pragma_table_info('handoffs')"; }
-# Has the store a column called $1?
-has_column() { columns | grep -qx "$1"; }
-
-# The first hand-off into an older store adds the column and keeps what was
-# there. Nothing reads the store first here, so only the hand-off can add it.
-an_older_store_gains_the_answer_column() {
-  demo; older_store
-  hand 'step: breakdown
-status: answered
-answer: approve' >/dev/null || fail "could not record an answer in an older store"
-  [ "$(q 'select count(*) from handoffs')" = 2 ] || fail "expected the old row and the new one: $(rows)"
-  [ "$(q "select answer from handoffs where status = 'answered'")" = approve ] || fail "the answer was not kept"
-  [ "$(q "select summary from handoffs where step = 'define'")" = 'From the older store.' ] || fail "lost the older row"
-}
-
-# Reading never changes the store: an older one is read as it is, even when
-# the file cannot be written. Its phase column is read as the step, and it
-# stays a phase column.
-log_reads_an_older_store_without_changing_it() {
-  demo
-  local store
-  for store in older_store phase_store; do
-    rm -f "$(STORE)"; "$store"
-    chmod 444 "$(STORE)"
-    out=$("$E" task log demo ABC-122) || fail "task log failed on the $store, read-only: $out"
-    case $out in *'From the older store.'*) ;; *) fail "did not show the older row of the $store: $out" ;; esac
-    log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
-    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store: $out"
-    j_is '.steps[0].step' define; j_is '.steps[0] | has("phase")' false
-    out=$("$E" task log demo --json) || fail "task log --json with no card failed on the $store: $out"
-    j_is '.cards[0].step' define; j_is '.cards[0] | has("phase")' false
-    chmod 644 "$(STORE)"
-    has_column phase && ! has_column step || fail "task log renamed the column of the $store: $(columns)"
-  done
-  rm -f "$(STORE)"; older_store
-  "$E" task log demo ABC-122 >/dev/null || fail "task log failed on the older store"
-  ! has_column answer || fail "task log added the answer column"
-}
-
-# The first hand-off into a store whose column for the space is still called
-# project renames it to space, and every hand-off it held still shows in the
-# card's log.
-an_older_store_gains_the_space_column() {
-  demo
-  local store
-  for store in older_store phase_store project_store; do
-    rm -f "$(STORE)"; "$store"
-    hand 'step: plan
-status: done
-next: breakdown
-summary: After the rename.' >/dev/null || fail "could not hand off into the $store"
-    has_column space || fail "the $store has no space column: $(columns)"
-    ! has_column project || fail "the $store still has a project column: $(columns)"
-    [ "$(q "select count(*) from handoffs where space = 'demo'")" = 2 ] ||
-      fail "expected the older row and the new one under space in the $store: $(q 'select * from handoffs')"
-    out=$("$E" task log demo ABC-122) || fail "task log failed after the rename of the $store: $out"
-    log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
-    case $out in *'From the older store.'*) ;; *) fail "did not show the older row of the $store: $out" ;; esac
-    log_has '^    summary: After the rename\.$'
-  done
-}
-
-# Reading never changes the store: one whose column for the space is still
-# called project is read by that column, even when the file cannot be
-# written, and is left as it was.
-log_reads_an_old_project_column_without_changing_it() {
-  demo
-  local store sum
-  for store in older_store phase_store project_store; do
-    rm -f "$(STORE)"; "$store"
-    chmod 444 "$(STORE)"
-    sum=$(cksum < "$(STORE)")
-    out=$("$E" task log demo) || fail "task log with no card failed on the $store, read-only: $out"
-    log_has '^ABC-122 +define done, then plan +for '
-    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store, read-only: $out"
-    j_is .space demo; j_is '.steps | length' 1
-    j_is '.steps[0].step' define; j_is '.steps[0].summary' 'From the older store.'
-    [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed the $store"
-    chmod 644 "$(STORE)"
-    has_column project && ! has_column space || fail "task log renamed the column of the $store: $(columns)"
-  done
-}
-
-# Two tasks can hand off into an older store at the same moment. Both try to
-# add the column or rename it, one loses, and its hand-off must still be
-# recorded.
-hand_offs_at_once_into_an_older_store_are_all_recorded() {
-  demo
-  local store i
-  for store in older_store phase_store project_store; do
-    rm -f "$(STORE)"; "$store"
-    for i in 1 2 3 4 5 6; do
-      printf 'step: plan\nstatus: done\nnext: breakdown\nsummary: Writer %s.\n' "$i" |
-        "$E" task handoff demo "ABC-$i" >/dev/null 2>&1 &
-    done
-    wait
-    [ "$(q "select count(*) from handoffs where step = 'plan'")" = 6 ] ||
-      fail "expected six hand-offs into the $store, got $(q "select count(*) from handoffs where step = 'plan'")"
-    [ "$(rows)" = 7 ] || fail "expected the older row and six more in the $store, got $(rows)"
-    [ "$(q "select count(*) from handoffs where space = 'demo'")" = 7 ] ||
-      fail "the $store does not keep all seven under space: $(columns)"
-  done
-}
-
-# The first hand-off into a store from before the rename renames its phase
-# column to step, and every row it held is still there. So it does for a
-# store that has no answer column yet, which gains one too.
-an_older_store_has_its_phase_column_renamed() {
-  demo
-  local store
-  for store in older_store phase_store; do
-    rm -f "$(STORE)"; "$store"
-    hand 'step: plan
-status: done
-next: breakdown
-summary: After the rename.' >/dev/null || fail "could not hand off into the $store"
-    has_column step || fail "the $store has no step column: $(columns)"
-    ! has_column phase || fail "the $store still has a phase column: $(columns)"
-    has_column answer || fail "the $store has no answer column: $(columns)"
-    [ "$(rows)" = 2 ] || fail "expected the older row and the new one in the $store, got $(rows)"
-    [ "$(q "select step || '|' || summary from handoffs order by id limit 1")" = 'define|From the older store.' ] ||
-      fail "lost the older row of the $store: $(q 'select * from handoffs')"
-    [ "$(q "select step || '|' || summary from handoffs order by id desc limit 1")" = 'plan|After the rename.' ] ||
-      fail "did not record the new row in the $store: $(q 'select * from handoffs')"
-  done
-}
-
-# Put a row for ABC-122 into a store from before the rename, at a set time.
-#   put_phase <time> <step> <status> [<next>]
-put_phase() {
-  q "insert into handoffs (at, project, card, phase, status, next)
-     values ('$1', 'demo', 'ABC-122', '$2', '$3', nullif('${4:-}', ''));"
-}
-
-# What task log and the Steps panel show for a card is the same after the
-# rename as before it: the rows recorded before it read as they did, both in
-# the plain log and in the JSON the panel draws.
-log_reads_the_same_before_and_after_the_rename() {
-  demo
-  local store before_text before_json
-  for store in older_store phase_store; do
-    rm -f "$(STORE)"; "$store"
-    put_phase 2026-01-01T10:01:44Z plan done breakdown
-    put_phase 2026-01-01T10:01:49Z breakdown needs-human
-    put_phase 2026-01-01T10:08:53Z breakdown answered
-    put_phase 2026-01-01T10:10:00Z breakdown done start
-    put_phase 2026-01-01T11:00:00Z start done build
-    put_phase 2026-01-01T11:20:00Z build done review
-    [ "$store" != phase_store ] || q "update handoffs set answer = 'approve' where status = 'answered'"
-    before_text=$("$E" task log demo ABC-122) || fail "task log failed on the $store"
-    before_json=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on the $store"
-    out=$before_text
-    log_has '^2026-01-01T10:01:44Z  plan +done, then breakdown +1m 44s$'
-    log_has 'breakdown +answered +waited 7m 04s$'
-    log_has 'start +done, then build$'
-    log_has 'build +done, then review +20m 00s$'
-    # A hand-off for another card renames the column.
-    printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null || fail "could not hand off into the $store"
-    has_column step && ! has_column phase || fail "the $store was not renamed: $(columns)"
-    out=$("$E" task log demo ABC-122) || fail "task log failed after the rename of the $store"
-    [ "$out" = "$before_text" ] || fail "the log of the $store changed with the rename: was $before_text, is $out"
-    out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed after the rename of the $store"
-    [ "$out" = "$before_json" ] || fail "the JSON of the $store changed with the rename: was $before_json, is $out"
-    j_is '.steps[3].kind' wait; j_is '.steps[5].kind' start; j_is '.steps[6].step' build
-  done
-  j_is '.steps[3].answer' approve
-}
-
 # Put a row for ABC-122 straight into the store at a set time. The store has
 # to exist first, so each case that uses this records one row for another card.
 #   put <time> <step> <status> [<next>] [<answer>]
@@ -1213,6 +1005,42 @@ put() {
 make_store() { printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null; }
 # Does the log in $out have a line matching the extended regex in $1?
 log_has() { printf '%s\n' "$out" | grep -Eq -- "$1" || fail "the log has no line like '$1': $out"; }
+
+# Two tasks can hand off at the same moment. Each hand-off must be recorded,
+# and what the store held before them kept.
+hand_offs_at_once_are_all_recorded() {
+  demo; make_store
+  local i
+  for i in 1 2 3 4 5 6; do
+    printf 'step: plan\nstatus: done\nnext: breakdown\nsummary: Writer %s.\n' "$i" |
+      "$E" task handoff demo "ABC-$i" >/dev/null 2>&1 &
+  done
+  wait
+  [ "$(q "select count(*) from handoffs where step = 'plan'")" = 6 ] ||
+    fail "expected six hand-offs at once, got $(q "select count(*) from handoffs where step = 'plan'")"
+  [ "$(rows)" = 7 ] || fail "expected the store's first row and six more, got $(rows)"
+  [ "$(q "select card || '|' || step || '|' || summary from handoffs order by id limit 1")" = 'ABC-1|define|Set the type to fix.' ] ||
+    fail "lost the store's first row: $(q 'select * from handoffs')"
+}
+
+# Reading never changes the store, and one that cannot be written is still
+# read: the card's log, its JSON and the space's JSON all show what it holds,
+# and the file is the same afterwards.
+log_reads_a_store_it_cannot_write() {
+  demo; make_store
+  put 2026-01-01T10:00:00Z define done plan
+  chmod 444 "$(STORE)"
+  local sum
+  sum=$(cksum < "$(STORE)")
+  out=$("$E" task log demo ABC-122) || fail "task log failed on a store it cannot write: $out"
+  log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store it cannot write: $out"
+  j_is '.steps | length' 1; j_is '.steps[0].step' define; j_is '.steps[0].next' plan
+  out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store it cannot write: $out"
+  j_is '[.cards[] | select(.card == "ABC-122") | .step] | join(" ")' define
+  [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed a store it cannot write"
+  chmod 644 "$(STORE)"
+}
 
 log_shows_how_long_each_step_took() {
   demo; make_store
@@ -1569,17 +1397,20 @@ log_list_fails_when_the_store_cannot_be_read() {
 # blocked one gives (permission, question or auth, or nothing), and $4 what
 # is in its foreground: agent, a program other than its shell (the default),
 # or shell, its own shell, as when the agent has exited or never started. A
-# status changed 125 seconds ago.
+# status changed 125 seconds ago. Its labels are the ones core_terminals
+# gave it, or none.
 hc_term() {
-  local t=$1 state=$2 kind=${3:-} fg=${4:-agent} status=null ms=null fgpid=4201
+  local t=$1 state=$2 kind=${3:-} fg=${4:-agent} status=null ms=null fgpid=4201 labels='{}'
   [ "$fg" = agent ] || fgpid=4200
   if [ "$state" != none ]; then
     status=$(jq -cn --arg s "$state" --arg k "$kind" \
       '{app: "claude-code", state: $s} + (if $k == "" then {} else {kind: $k} end)')
     ms=$(( ($(date +%s) - 125) * 1000 ))
   fi
-  printf '{"address":"%s","pid":4200,"state":"live","argv":["/bin/zsh","-l"],"foreground":{"pid":%s,"name":"2.1.332"},"status":%s,"status_ms":%s,"reported":%s}\n' \
-    "$t" "$fgpid" "$status" "$ms" "$([ "$state" = none ] && echo false || echo true)" > "$TMP/hc-get-$t.json"
+  [ ! -f "$TMP/hc-ls.json" ] ||
+    labels=$(jq -c --arg t "$t" 'first(.terminals[]? | select(.address == $t) | .labels) // {}' "$TMP/hc-ls.json")
+  printf '{"address":"%s","pid":4200,"state":"live","argv":["/bin/zsh","-l"],"labels":%s,"foreground":{"pid":%s,"name":"2.1.332"},"status":%s,"status_ms":%s,"reported":%s}\n' \
+    "$t" "$labels" "$fgpid" "$status" "$ms" "$([ "$state" = none ] && echo false || echo true)" > "$TMP/hc-get-$t.json"
 }
 
 # What the label for an agent blocked with the kind $1 reads.
@@ -1639,8 +1470,10 @@ log_shows_a_blocked_agent() {
     out=$("$E" task log demo ABC-122 --json) || fail "task log --json for the card exited non-zero"
     j_is .agent.state blocked; j_is .agent.kind "${kind:-null}"; j_is .agent.label "$label"
     j_is .state 'define done, then plan'
-    # Only the card's own tab, in its space, is asked about.
-    [ -z "$(hc_calls | grep -v '^get t1 --json$')" ] || fail "asked hc about another terminal: $(hc_calls)"
+    # Only the card's own tab, in its space, is asked about, besides
+    # herdr-core's list of the space's terminals.
+    [ -z "$(hc_calls | grep -v '^get t1 --json$' | grep -vxF 'ls --json --label entourage.space=demo')" ] ||
+      fail "asked hc about another terminal: $(hc_calls)"
   done
 }
 
@@ -1710,7 +1543,8 @@ log_looks_at_the_tab_of_the_step_under_way() {
   log_has '^ABC-122 +agent stopped without handing off +for 2m [0-5][0-9]s$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
   j_is .agent.state stopped; j_is .agent.tab abc-122-fix-it
-  [ -z "$(hc_calls | grep -v '^get t2 --json$')" ] || fail "asked hc about a terminal other than the task's: $(hc_calls)"
+  [ -z "$(hc_calls | grep -v '^get t2 --json$' | grep -vxF 'ls --json --label entourage.space=demo')" ] ||
+    fail "asked hc about a terminal other than the task's: $(hc_calls)"
   # The task's tab is not taken for another card's whose ID it starts with.
   put_for ABC-12 2026-01-01T11:00:00Z start done build
   out=$("$E" task log demo --json)
@@ -1835,8 +1669,10 @@ EOF
   chmod +x "$TMP/bin/herdr-app"
 }
 
-# With no hc, no Herdr running, Herdr unable to list its tabs or no jq, every
-# card shows as it does today, and hc is never asked.
+# With no hc or no jq, or with neither herdr-core nor Herdr able to list the
+# space's tabs, every card shows as it does today, and hc is asked about no
+# terminal. With Herdr not running, or unable to list its tabs, the agent is
+# read from herdr-core.
 log_without_herdr_shows_as_today() {
   planning
   local today json
@@ -1852,7 +1688,8 @@ log_without_herdr_shows_as_today() {
   stub_hc_status
   out=$("$E" task log demo --json); j_is "$CARD | .agent.state" blocked
   rm -f "$TMP/hc-calls.log" "$TMP/herdr-calls.log"
-  # Herdr not running.
+  # Herdr not running, and herdr-core unable to list its terminals, as this
+  # hc is.
   herdr_as stopped
   out=$("$E" task log demo | untimed); [ "$out" = "$today" ] || fail "with Herdr not running, the list changed: $out"
   out=$("$E" task log demo ABC-122 --json); j_is .agent null
@@ -1861,7 +1698,19 @@ log_without_herdr_shows_as_today() {
   out=$("$E" task log demo | untimed); [ "$out" = "$today" ] || fail "with herdr-app ls failing, the list changed: $out"
   out=$("$E" task log demo --json); j_is "$CARD | .agent" null
   grep -q '^ls' "$TMP/herdr-calls.log" || fail "never asked Herdr for its tabs"
-  [ -z "$(hc_calls)" ] || fail "asked hc with Herdr not running or unable to list its tabs: $(hc_calls)"
+  [ -z "$(hc_calls | grep -vxF 'ls --json --label entourage.space=demo')" ] ||
+    fail "asked hc about a terminal with neither herdr-core nor Herdr listing the tabs: $(hc_calls)"
+  # herdr-core lists the agent's terminal, labelled with its tab, so the
+  # agent shows with Herdr not running, and with Herdr unable to list its tabs.
+  stub_core
+  core_terminals ABC-122:t1
+  hc_term t1 blocked permission
+  herdr_as stopped
+  out=$("$E" task log demo --json); j_is "$CARD | .agent.state" blocked; j_is "$CARD | .agent.tab" ABC-122
+  out=$("$E" task log demo ABC-122 --json); j_is .agent.state blocked; j_is .agent.kind permission
+  herdr_as running 1
+  out=$("$E" task log demo --json); j_is "$CARD | .agent.state" blocked
+  rm -f "$TMP/hc-calls.log"
   # No jq.
   herdr_as running
   hide_jq
@@ -1872,6 +1721,145 @@ log_without_herdr_shows_as_today() {
   [ -z "$(hc_calls)" ] || fail "asked hc with no jq: $(hc_calls)"
   export PATH=$TMP/bin:/usr/bin:/bin
   out=$json; j_is .agent null; j_is 'has("agent")' true
+}
+
+# What the log says about ABC-122's agent, with how long left out: the agent
+# in the JSON of the card's own log, the last line of that log, and the list
+# of the space's cards.
+agent_view() {
+  "$E" task log demo ABC-122 --json | jq -c '.agent | if . == null then . else del(.for, .seconds) end'
+  "$E" task log demo ABC-122 | tail -n 1 | untimed
+  "$E" task log demo | untimed
+}
+
+# The view with the Herdr app open and showing the tabs $@, read from the app
+# alone, in $open, then with the app closed, read from herdr-core alone, in
+# $closed. core_terminals and hc_term have set the terminals, and the two
+# views must be the same. $out is left with the closed one's agent, as
+# {"agent": ...}.
+open_then_closed() {
+  mv "$TMP/hc-ls.json" "$TMP/hc-ls.saved"
+  rm -f "$TMP/herdr-closed"
+  herdr_tabs "$@"
+  open=$(agent_view)
+  mv "$TMP/hc-ls.saved" "$TMP/hc-ls.json"
+  touch "$TMP/herdr-closed"
+  closed=$(agent_view)
+  [ "$closed" = "$open" ] ||
+    fail "with the app closed, the log is not as with it open: $(diff <(printf '%s\n' "$open") <(printf '%s\n' "$closed"))"
+  out="{\"agent\":$(printf '%s\n' "$closed" | head -n 1)}"
+}
+
+# Does the list in $closed have a line matching the extended regex in $1?
+closed_has() { printf '%s\n' "$closed" | grep -Eq -- "$1" || fail "with the app closed, no line like '$1': $closed"; }
+
+# With the Herdr app closed, each card's agent is read from herdr-core: its
+# terminals labelled with the space, in the tab each one's label names. The
+# log says what it says with the app open, in the list of the space's cards
+# and for the card, and a terminal labelled for another space changes
+# nothing.
+log_reads_agents_from_herdr_core() {
+  planning
+  stub_core
+  local kind label state open closed
+  # Blocked, as in log_shows_a_blocked_agent.
+  core_terminals ABC-122:t1 1:t5
+  for kind in permission question auth ''; do
+    hc_term t1 blocked "$kind"
+    label=$(blocked_label "$kind")
+    open_then_closed ABC-122:t1 1:t5
+    j_is .agent.state blocked; j_is .agent.kind "${kind:-null}"; j_is .agent.label "$label"
+    j_is .agent.tab ABC-122
+    out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+    j .agent.for | grep -Eq '^2m [0-5][0-9]s$' || fail "the agent has been blocked for '$(j .agent.for)'"
+    closed_has "^ABC-122 +$label +for \(time\)$"
+    closed_has "^    now: $label, for \(time\)$"
+  done
+  hc_calls | grep -qx 'ls --json --label entourage.space=demo' ||
+    fail "never asked herdr-core for the space's terminals: $(hc_calls)"
+  ! hc_calls | grep -Eq '(^| )ty( |$)' || fail "asked hc about another space's terminal: $(hc_calls)"
+  # Stopped, or working, as in log_shows_an_agent_that_stopped.
+  core_terminals ABC-122:t1
+  for state in done idle; do
+    hc_term t1 "$state"
+    open_then_closed ABC-122:t1
+    j_is .agent.state stopped; j_is .agent.tab ABC-122; j_is .agent.label 'agent stopped without handing off'
+    closed_has '^ABC-122 +agent stopped without handing off +for \(time\)$'
+  done
+  hc_term t1 working
+  open_then_closed ABC-122:t1
+  j_is .agent null; j_is 'has("agent")' true
+  closed_has '^ABC-122 +define done, then plan +for \(time\)$'
+  put 2026-01-01T10:02:00Z plan needs-human
+  put 2026-01-01T10:04:00Z plan answered '' approve
+  hc_term t1 done
+  open_then_closed ABC-122:t1
+  j_is .agent.state stopped
+  # Not running, as in log_shows_an_agent_that_is_not_running: no terminal
+  # in the card's tab, then its own shell in the foreground with no status.
+  core_terminals 1:t5
+  open_then_closed 1:t5
+  j_is .agent.state 'not running'; j_is .agent.tab null
+  closed_has '^ABC-122 +agent not running +for \(time\)$'
+  closed_has '^    now: agent not running, for \(time\)$'
+  core_terminals ABC-122:t1
+  hc_term t1 none '' shell
+  open_then_closed ABC-122:t1
+  j_is .agent.state 'not running'; j_is .agent.tab ABC-122
+  # A program other than its shell that reports nothing is not known.
+  hc_term t1 none
+  open_then_closed ABC-122:t1
+  j_is .agent null
+  # Once the work has started, it is the task's tab, and the write-up
+  # phase's is not looked at.
+  put 2026-01-01T10:05:00Z breakdown done start
+  put 2026-01-01T11:00:00Z start done build
+  core_terminals ABC-122:t1 abc-122-fix-it:t2
+  hc_term t1 working
+  hc_term t2 done
+  open_then_closed ABC-122:t1 abc-122-fix-it:t2
+  j_is .agent.state stopped; j_is .agent.tab abc-122-fix-it
+  core_terminals ABC-122:t1
+  hc_term t1 working
+  open_then_closed ABC-122:t1
+  j_is .agent.state 'not running'; j_is .agent.tab null
+  ! hc_calls | grep -Eq '(^| )ty( |$)' || fail "asked hc about another space's terminal: $(hc_calls)"
+}
+
+# While the Herdr app is open, its tabs in the space are read as well, so an
+# agent in a tab whose terminals have no labels, as one opened before
+# entourage labelled them, is still seen. An unlabelled terminal in the same
+# tab as a labelled one counts too, and a terminal both list counts once.
+log_reads_an_unlabelled_tab_while_the_app_is_open() {
+  planning
+  stub_core
+  herdr_tabs ABC-122:t1
+  hc_term t1 blocked permission
+  out=$("$E" task log demo) || fail "task log exited non-zero"
+  log_has '^ABC-122 +agent waiting on a permission prompt +for 2m [0-5][0-9]s$'
+  out=$("$E" task log demo ABC-122) || fail "task log for the card exited non-zero"
+  printf '%s\n' "$out" | tail -n 1 | grep -Eq '^    now: agent waiting on a permission prompt, for 2m [0-5][0-9]s$' ||
+    fail "the card's log does not end with what its agent is doing: $out"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_is .agent.state blocked; j_is .agent.kind permission; j_is .agent.tab ABC-122
+  hc_term t1 done
+  out=$("$E" task log demo ABC-122 --json); j_is .agent.state stopped; j_is .agent.tab ABC-122
+  # The task's tab: the agent's terminal is labelled, and a second one,
+  # opened beside it in the app, is not.
+  put 2026-01-01T10:05:00Z breakdown done start
+  put 2026-01-01T11:00:00Z start done build
+  core_terminals abc-122-fix-it:t2
+  hc_term t2 done
+  herdr_tabs abc-122-fix-it:t2,t3
+  hc_term t3 blocked question
+  rm -f "$TMP/hc-calls.log"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_is .agent.state blocked; j_is .agent.kind question; j_is .agent.tab abc-122-fix-it
+  # t2 is asked about once for its tab's name, and once for what it is doing.
+  [ "$(hc_calls | grep -cx 'get t2 --json')" -le 2 ] || fail "t2 counted more than once in its tab: $(hc_calls)"
+  [ "$(hc_calls | grep -cx 'get t3 --json')" = 1 ] || fail "t3 was not asked about once: $(hc_calls)"
+  hc_term t3 working
+  out=$("$E" task log demo ABC-122 --json); j_is .agent null
 }
 
 # What Herdr says is read for each run and never stored: the store's rows,
@@ -1936,13 +1924,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_records_the_approval_when_linear_is_out_of_reach
   handoff_records_the_approval_when_linear_refuses_the_moves handoff_moves_the_card_only_on_approval
   handoff_takes_start_only_as_next an_old_setup_row_is_kept
-  an_older_store_gains_the_answer_column
-  log_reads_an_older_store_without_changing_it
-  an_older_store_gains_the_space_column
-  log_reads_an_old_project_column_without_changing_it
-  hand_offs_at_once_into_an_older_store_are_all_recorded
-  an_older_store_has_its_phase_column_renamed
-  log_reads_the_same_before_and_after_the_rename
+  hand_offs_at_once_are_all_recorded log_reads_a_store_it_cannot_write
   log_shows_how_long_each_step_took log_shows_how_long_each_review_took
   log_shows_a_pull_request_through_to_its_merge
   log_marks_a_step_that_includes_waiting
@@ -1956,4 +1938,5 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_shows_an_agent_that_stopped log_looks_at_the_tab_of_the_step_under_way
   log_shows_an_agent_that_is_not_running log_gives_a_starting_agent_time
   log_shows_a_card_with_no_step_under_way_as_today log_without_herdr_shows_as_today
+  log_reads_agents_from_herdr_core log_reads_an_unlabelled_tab_while_the_app_is_open
   log_stores_none_of_the_agent_state"

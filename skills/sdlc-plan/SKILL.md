@@ -19,7 +19,7 @@ Plan only reads. It writes no code and makes no branch or worktree. Whether the 
 
 ## 1. Read the code
 
-Start from the space's `PROJECT.md`. Its sections on what each repo owns tell you where this work belongs.
+Start from the space's `SPACE.md`, or its `PROJECT.md` on a machine set up before (the space's `CLAUDE.md` links to whichever it has). Its sections on what each repo owns tell you where this work belongs.
 
 Then read until you could explain the change to someone who knows the codebase:
 
@@ -159,7 +159,7 @@ EOF
 | `entourage linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Plan, the first try got through |
 | `entourage linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
 | The collapsed section shows as plain `>>>` text | Leave the content as it is and tell the human. Don't keep reformatting it |
-| A repo named in `PROJECT.md` is missing, or the fetch fails | Tell the human, and ask whether to plan from what is on disk |
+| A repo named in the space's doc is missing, or the fetch fails | Tell the human, and ask whether to plan from what is on disk |
 | You can't tell which repo the work belongs in | Ask the human. Don't guess paths |
 | A path you were about to write doesn't exist | Find the real one, or mark the file as new. Never leave a path you haven't checked |
 

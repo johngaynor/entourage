@@ -5,25 +5,62 @@ make_repo() { mkdir -p "$1/.git"; }
 
 space_new_creates_from_template() {
   "$E" space new demo >/dev/null || fail "new exited non-zero"
-  grep -q '^# demo$' "$P/demo/PROJECT.md" || fail "name not put in the doc title"
-  grep -qF '<!-- entourage:template -->' "$P/demo/PROJECT.md" || fail "template marker missing"
+  grep -q '^# demo$' "$P/demo/SPACE.md" || fail "name not put in the doc title"
+  grep -qF '<!-- entourage:template -->' "$P/demo/SPACE.md" || fail "template marker missing"
   [ -f "$P/demo/repos" ] && [ ! -s "$P/demo/repos" ] || fail "repos file not created empty"
-  is_link_to "$P/demo/CLAUDE.md" PROJECT.md || fail "CLAUDE.md not linked to the doc"
-  is_link_to "$P/demo/AGENTS.md" PROJECT.md || fail "AGENTS.md not linked to the doc"
+  is_link_to "$P/demo/CLAUDE.md" SPACE.md || fail "CLAUDE.md not linked to the doc"
+  is_link_to "$P/demo/AGENTS.md" SPACE.md || fail "AGENTS.md not linked to the doc"
+  [ -f "$P/demo/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
+  [ ! -e "$P/demo/PROJECT.md" ] || fail "made a PROJECT.md too"
+  [ ! -e "$HOME/.config/entourage/projects" ] || fail "made a projects folder"
+}
+
+# A machine set up before spaces were made in spaces/ keeps its spaces in
+# projects/, each with a PROJECT.md, for as long as it has no spaces/. Every
+# command works there as before, space new included, and nothing is moved.
+an_older_machine_keeps_projects() {
+  local old=$HOME/.config/entourage/projects before after out
+  mkdir -p "$old/demo/links"
+  printf '# demo\n' > "$old/demo/PROJECT.md"
+  : > "$old/demo/repos"
+  ln -s PROJECT.md "$old/demo/CLAUDE.md"
+  ln -s PROJECT.md "$old/demo/AGENTS.md"
+  before=$(cd "$old/demo" && ls -lAR && cat PROJECT.md)
+  out=$("$E" space ls --json) || fail "space ls --json exited non-zero"
+  case $out in
+    *"{\"name\":\"demo\",\"folder\":\"$old/demo\",\"repos\":[]}"*) ;;
+    *) fail "space ls --json did not list the space in projects/: $out" ;;
+  esac
+  "$E" space new other >/dev/null || fail "space new exited non-zero"
+  grep -q '^# other$' "$old/other/PROJECT.md" || fail "space new made no PROJECT.md from the template"
+  is_link_to "$old/other/CLAUDE.md" PROJECT.md || fail "CLAUDE.md not linked to PROJECT.md"
+  is_link_to "$old/other/AGENTS.md" PROJECT.md || fail "AGENTS.md not linked to PROJECT.md"
+  [ ! -e "$old/other/SPACE.md" ] || fail "space new made a SPACE.md"
+  out=$("$E" status 2>&1) || true
+  case $out in *"Spaces: $old"*) ;; *) fail "status did not look in projects/: $out" ;; esac
+  case $out in *"ok         demo"*) ;; *) fail "status did not find demo's PROJECT.md: $out" ;; esac
+  case $out in *"other: PROJECT.md is still the template"*) ;; *) fail "status did not check other's PROJECT.md: $out" ;; esac
+  printf 'step: define\nstatus: done\nnext: plan\nsummary: Set the type.\n' |
+    "$E" task handoff demo ABC-122 >/dev/null || fail "task handoff exited non-zero"
+  out=$("$E" task log demo) || fail "task log exited non-zero"
+  case $out in *ABC-122*) ;; *) fail "task log did not list the card: $out" ;; esac
+  [ ! -e "$HOME/.config/entourage/spaces" ] || fail "made a spaces folder"
+  after=$(cd "$old/demo" && ls -lAR && cat PROJECT.md)
+  [ "$after" = "$before" ] || fail "the space in projects/ changed:"$'\n'"$before"$'\n'"---"$'\n'"$after"
 }
 
 space_new_refuses_existing() {
   "$E" space new demo >/dev/null
-  echo mine > "$P/demo/PROJECT.md"
+  echo mine > "$P/demo/SPACE.md"
   "$E" space new demo >/dev/null 2>&1 && fail "second new exited zero"
-  [ "$(cat "$P/demo/PROJECT.md")" = mine ] || fail "existing space was overwritten"
+  [ "$(cat "$P/demo/SPACE.md")" = mine ] || fail "existing space was overwritten"
 }
 
 space_new_refuses_bad_name() {
   for n in Bad_Name ../up "two words" ""; do
     "$E" space new "$n" >/dev/null 2>&1 && fail "accepted the name '$n'"
   done
-  [ ! -e "$HOME/.config/entourage/up" ] || fail "wrote outside the projects folder"
+  [ ! -e "$HOME/.config/entourage/up" ] || fail "wrote outside the spaces folder"
 }
 
 # What the Entourage spaces panel runs: the space and its repos in one command.
@@ -36,7 +73,7 @@ space_new_takes_repos() {
   is_link_to "$P/demo/links/api" "$HOME/code/api" || fail "relative path not linked"
   is_link_to "$P/demo/links/web app" "$HOME/my code/web app" || fail "path with spaces not linked"
   is_link_to "$P/demo/links/tools" "$TMP/elsewhere/tools" || fail "repo outside the home folder not linked"
-  grep -q '^# demo$' "$P/demo/PROJECT.md" || fail "doc not made from the template"
+  grep -q '^# demo$' "$P/demo/SPACE.md" || fail "doc not made from the template"
   case $out in *"entourage space add"*) fail "told to add a repo when it has some: $out" ;; esac
   case $out in *"entourage space open demo"*) ;; *) fail "no hint to open it: $out" ;; esac
 }
@@ -73,7 +110,7 @@ space_new_trusts_its_folder() {
 space_new_without_claude_state_writes_none() {
   local out
   out=$("$E" space new demo) || fail "new exited non-zero"
-  [ -f "$P/demo/PROJECT.md" ] || fail "the space was not made"
+  [ -f "$P/demo/SPACE.md" ] || fail "the space was not made"
   [ ! -e "$HOME/.claude.json" ] || fail "made a state file for Claude Code"
   case $out in *"  note      "*"there is no $HOME/.claude.json yet"*) ;; *) fail "did not say why the folder is not trusted: $out" ;; esac
   no_trust_litter
@@ -85,7 +122,7 @@ space_new_without_jq_leaves_claude_state() {
   hide_jq
   local out
   out=$("$E" space new demo) || fail "new exited non-zero"
-  [ -f "$P/demo/PROJECT.md" ] || fail "the space was not made"
+  [ -f "$P/demo/SPACE.md" ] || fail "the space was not made"
   cmp -s "$HOME/.claude.json" "$TMP/before" || fail "the state file changed"
   # "may ask": without jq there is no telling whether the folder is trusted already.
   case $out in
@@ -153,7 +190,7 @@ space_new_leaves_broken_claude_state() {
     printf '%s' "$text" > "$HOME/.claude.json"
     cp "$HOME/.claude.json" "$TMP/before"
     out=$("$E" space new "$name") || fail "new exited non-zero with the state file '$text'"
-    [ -f "$P/$name/PROJECT.md" ] || fail "the space was not made with the state file '$text'"
+    [ -f "$P/$name/SPACE.md" ] || fail "the space was not made with the state file '$text'"
     cmp -s "$HOME/.claude.json" "$TMP/before" || fail "the state file '$text' changed: $(cat "$HOME/.claude.json")"
     case $out in *"could not be updated"*) ;; *) fail "did not say the state file '$text' was left alone: $out" ;; esac
     no_trust_litter
@@ -194,7 +231,7 @@ space_new_leaves_claude_state_in_use() {
   mkdir "$HOME/.claude.json.lock"
   local out
   out=$("$E" space new demo) || fail "new exited non-zero"
-  [ -f "$P/demo/PROJECT.md" ] || fail "the space was not made"
+  [ -f "$P/demo/SPACE.md" ] || fail "the space was not made"
   cmp -s "$HOME/.claude.json" "$TMP/before" || fail "the state file changed while another program held it"
   [ -d "$HOME/.claude.json.lock" ] || fail "removed a lock it did not make"
   case $out in *"is in use"*) ;; *) fail "did not say the state file is in use: $out" ;; esac
@@ -217,7 +254,7 @@ space_new_trusts_a_path_with_quotes() {
   claude_state
   export ENTOURAGE_HOME="$TMP/it's a \"home\""
   "$E" space new demo >/dev/null || fail "new exited non-zero"
-  is_trusted "$ENTOURAGE_HOME/projects/demo" || fail "wrong key for a path with quotes: $(cat "$HOME/.claude.json")"
+  is_trusted "$ENTOURAGE_HOME/spaces/demo" || fail "wrong key for a path with quotes: $(cat "$HOME/.claude.json")"
   no_trust_litter
 }
 
@@ -228,8 +265,8 @@ space_new_trusts_the_real_path() {
   ln -s "$TMP/real" "$TMP/link"
   export ENTOURAGE_HOME=$TMP/link
   "$E" space new demo >/dev/null || fail "new exited non-zero"
-  is_trusted "$TMP/real/projects/demo" || fail "the real path is not trusted: $(cat "$HOME/.claude.json")"
-  is_trusted "$TMP/link/projects/demo" && fail "the path through the link was written as a key"
+  is_trusted "$TMP/real/spaces/demo" || fail "the real path is not trusted: $(cat "$HOME/.claude.json")"
+  is_trusted "$TMP/link/spaces/demo" && fail "the path through the link was written as a key"
   no_trust_litter
 }
 
@@ -431,7 +468,7 @@ status_reports_space_problems() {
   "$E" space new demo >/dev/null; "$E" space add demo "$HOME/code/api" >/dev/null
   out=$("$E" status) && fail "status exited zero with an unfinished doc"
   case $out in *"still the template"*) ;; *) fail "did not report the template doc: $out" ;; esac
-  echo "# demo" > "$P/demo/PROJECT.md"
+  echo "# demo" > "$P/demo/SPACE.md"
   "$E" status >/dev/null || fail "status exited non-zero for a good space"
   rm -rf "$HOME/code/api"
   out=$("$E" status) && fail "status exited zero with a missing repo"
@@ -441,7 +478,7 @@ status_reports_space_problems() {
 honors_entourage_home() {
   export ENTOURAGE_HOME=$TMP/custom-ent
   "$E" space new demo >/dev/null || fail "new exited non-zero"
-  [ -f "$ENTOURAGE_HOME/projects/demo/PROJECT.md" ] || fail "did not use ENTOURAGE_HOME"
+  [ -f "$ENTOURAGE_HOME/spaces/demo/SPACE.md" ] || fail "did not use ENTOURAGE_HOME"
   [ ! -e "$P/demo" ] || fail "wrote to the default folder too"
 }
 
@@ -452,7 +489,7 @@ status_demo() {
   local r
   "$E" install >/dev/null
   "$E" space new demo >/dev/null
-  echo "# demo" > "$P/demo/PROJECT.md"
+  echo "# demo" > "$P/demo/SPACE.md"
   for r in "$@"; do
     make_repo "$HOME/Dev/$r"
     "$E" space add demo "$HOME/Dev/$r" >/dev/null
@@ -512,7 +549,7 @@ status_says_once_when_just_is_missing() {
   case $out in *"has no justfile"*) fail "checked recipes without just: $out" ;; esac
 }
 
-# A stray file in the projects folder is not a space.
+# A stray file in the spaces folder is not a space.
 status_is_quiet_about_just_without_spaces() {
   "$E" install >/dev/null
   mkdir -p "$P"; : > "$P/.DS_Store"
@@ -683,20 +720,29 @@ the_panels_run_space() {
 
 # A group of repos is a space wherever entourage speaks of one: in its help,
 # its two READMEs, the skills, the prompts, the phase profiles and the
-# template. Project is left for a Linear project, and for the names a later
-# change renames: the projects/ folder and PROJECT.md. There is no
-# `entourage project` command to name, no projects mod and no --json key
-# called project. Each line that says project is read without those, and a
-# line that still says it is named.
+# template. Project is left for a Linear project. There is no `entourage
+# project` command to name, no projects mod and no --json key called project.
+# Each line that says project is read without the Linear project and the old
+# names below, and a line that still says it is named. The glossary is not
+# read for the word, since its entry for space says what project means.
+#
+# A space's folder is in spaces/ and its doc is SPACE.md, and the docs, the
+# glossary too, say so. The old names, the projects/ folder and PROJECT.md,
+# are named only on a line that says what a machine set up before keeps.
 words_say_space() {
   local f name n
   "$E" help >"$TMP/help" || fail "help exited non-zero"
   : >"$TMP/left"
-  for f in "$TMP/help" "$ROOT/README.md" "$ROOT/herdr/README.md" "$ROOT"/skills/*/SKILL.md \
-      "$ROOT"/prompts/*.md "$ROOT"/agents/*.md "$ROOT/herdr/projects/template/PROJECT.md"; do
+  : >"$TMP/old"
+  for f in "$TMP/help" "$ROOT/README.md" "$ROOT/herdr/README.md" "$ROOT/GLOSSARY.md" \
+      "$ROOT"/skills/*/SKILL.md "$ROOT"/prompts/*.md "$ROOT"/agents/*.md \
+      "$ROOT/herdr/spaces/template/SPACE.md"; do
     [ -f "$f" ] || { fail "there is no $f"; continue; }
     name=${f#"$ROOT"/}
     [ "$f" != "$TMP/help" ] || name='entourage help'
+    grep -n -E 'PROJECT\.md|projects/|/projects([^A-Za-z]|$)' "$f" | grep -v -i 'set up before' |
+      sed "s#^#$name:#" >>"$TMP/old"
+    [ "$f" != "$ROOT/GLOSSARY.md" ] || continue
     sed -E \
       -e 's/PROJECT\.md//g' \
       -e 's#[^[:space:]`"(]*/projects##g' \
@@ -707,13 +753,21 @@ words_say_space() {
       done >>"$TMP/left"
   done
   [ ! -s "$TMP/left" ] || fail "these lines say project for a space:"$'\n'"$(cat "$TMP/left")"
+  [ ! -s "$TMP/old" ] || fail "these lines name projects/ or PROJECT.md for no machine set up before:"$'\n'"$(cat "$TMP/old")"
+  for f in "$TMP/help" "$ROOT/README.md" "$ROOT/herdr/README.md"; do
+    name=${f#"$ROOT"/}
+    [ "$f" != "$TMP/help" ] || name='entourage help'
+    grep -qF 'SPACE.md' "$f" || fail "$name does not name SPACE.md"
+    grep -qF '.config/entourage/spaces' "$f" || fail "$name does not say spaces are in ~/.config/entourage/spaces"
+  done
+  grep -qF 'SPACE.md' "$ROOT/GLOSSARY.md" || fail "GLOSSARY.md does not name SPACE.md"
 }
 
 CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_justfile status_notes_a_justfile_without_setup
   status_is_quiet_when_setup_exists status_is_quiet_for_entourages_own_justfile
   status_ignores_a_parent_justfile status_notes_an_unreadable_justfile
   status_says_once_when_just_is_missing
-  space_new_creates_from_template space_new_refuses_existing space_new_refuses_bad_name
+  space_new_creates_from_template an_older_machine_keeps_projects space_new_refuses_existing space_new_refuses_bad_name
   space_new_takes_repos space_new_makes_nothing_when_a_repo_is_bad
   space_new_trusts_its_folder space_new_without_claude_state_writes_none
   space_new_without_jq_leaves_claude_state space_new_leaves_broken_claude_state
