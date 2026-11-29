@@ -109,9 +109,11 @@ asked (a rejected key, the network, no curl or jq), with a note saying why.
 With a key Linear accepts, Linear's type and title win, with a note naming
 each given one that differs. Both are given or neither, and a type that is
 not a branch type stops it. It makes a folder in the space's tasks/ folder
-with a worktree of each repo on that branch, and opens a tab for it. Then it
-types `entourage task build <space> <card>` into the tab, which starts the
-agent on the card, with no one typing there.
+with a worktree of each repo on that branch, and opens a tab for it whose
+command is `entourage task build <space> <card>`, which starts the agent on
+the card, with no one typing there. As for `task new`, the Herdr app need not
+be open: with it closed, the tab's terminal starts in herdr-core, which
+`hc attach` shows. herdr-core is started when it is not running.
 Setup is off for now: with ENTOURAGE_SETUP=1, a repo with a justfile that has
 a `setup` recipe gets `just setup` run in that tab first, so the checkout is
 ready to work in before the agent starts. When Claude Code has not trusted the
@@ -165,7 +167,8 @@ first. With --once it checks once, and exits 2 while one is still open. It
 changes nothing.
 `task finish` ends a task once its work has merged: it removes the task's
 worktrees, deletes its branch in each repo, deletes its folder and closes its
-tab. It checks first, and removes nothing when that would lose work: changes
+tab, or with the Herdr app closed ends the tab's terminals in herdr-core. It
+checks first, and removes nothing when that would lose work: changes
 that are not committed, commits that are not in the remote's default branch
 (pushed or not), anything in the task folder outside its worktrees, or ignored
 files the repo's `made-by-setup` recipe does not say its setup makes again.

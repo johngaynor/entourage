@@ -421,8 +421,9 @@ branch_of() { git -C "$1" rev-parse --abbrev-ref HEAD; }
 head_of() { git -C "$1" rev-parse "${2:-HEAD}"; }
 has_branch() { git -C "$1" show-ref --verify --quiet "refs/heads/$2"; }
 
-# The space "demo" with a real repo for each name given, and a Linear that
-# has the card ABC-1, titled X, of type feat: its task is on feat/abc-1-x.
+# The space "demo" with a real repo for each name given, a Linear that has
+# the card ABC-1, titled X, of type feat, whose task is on feat/abc-1-x, and
+# herdr-core running.
 task_demo() {
   local r
   "$E" space new demo >/dev/null
@@ -432,7 +433,25 @@ task_demo() {
   done
   API=$HOME/Dev/api T=$P/demo/tasks
   linear_has_card ABC-1 X feat
+  stub_core
 }
+
+# The call task start makes of the app for the tab of the task $1, in the
+# folder $2: its command is /bin/sh running the line $3, or the one that
+# starts ABC-1's agent. Neither may hold a " or a \.
+start_tab() {
+  printf 'do tab.new {"name":"%s","folder":"%s","argv":["/bin/sh","-c","%s"]}' \
+    "$1" "$2" "${3:-entourage task build demo ABC-1}"
+}
+# The line that the last tab the app was asked for runs, with /bin/sh -c and
+# no first message, or what its argv is instead.
+tab_line() {
+  grep '^do tab\.new ' "$TMP/herdr-calls.log" 2>/dev/null | tail -n 1 | sed 's/^do tab\.new //' |
+    jq -r 'if (.argv | length) == 3 and .argv[0] == "/bin/sh" and .argv[1] == "-c" and (has("task") | not)
+      then .argv[2] else "not /bin/sh -c <line> alone: \(.)" end' 2>&1
+}
+# The labels on the terminal of ABC-1's task, as `hc label` is given them.
+TASK_LABELS='entourage.space=demo entourage.card=ABC-1 entourage.tab=abc-1-x'
 
 task_start_makes_a_worktree() {
   task_demo api
@@ -466,7 +485,7 @@ task_start_names_the_branch_from_the_card() {
   out=$("$E" task start demo ABC-122) || fail "task start exited non-zero: $out"
   local task=abc-122-projects-task-start-takes
   [ "$(branch_of "$T/$task/api")" = "feat/$task" ] || fail "the worktree is not on feat/$task: $(ls "$T" 2>&1)"
-  [ "$(last_call)" = "do tab.new {\"name\":\"$task\",\"folder\":\"$T/$task/api\"}" ] || fail "wrong last call: $(last_call)"
+  [ "$(last_call)" = "$(start_tab "$task" "$T/$task/api" 'entourage task build demo ABC-122')" ] || fail "wrong last call: $(last_call)"
   case $out in *"feat/$task"*) ;; *) fail "did not say which branch: $out" ;; esac
 }
 
@@ -629,7 +648,7 @@ task_start_goes_on_when_the_card_cannot_be_moved() {
   linear_gone_from 2
   out=$("$E" task start demo ABC-1 2>&1) || fail "task start exited non-zero when the move could not be made: $out"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x/api\"}" ] || fail "did not open the tab: $(last_call)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api")" ] || fail "did not open the tab: $(last_call)"
   case $out in
     *"note      ABC-1 was not moved in Linear: could not reach Linear (curl: (6) Could not resolve host: api.linear.app)"$'\n'*) ;;
     *) fail "did not say the card was not moved, and why: $out" ;;
@@ -653,7 +672,7 @@ task_start_names_the_branch_from_the_given_type_and_title() {
     fail "task start exited non-zero: $out"
   local task=abc-122-projects-task-start-takes
   [ "$(branch_of "$T/$task/api" 2>&1)" = "fix/$task" ] || fail "the worktree is not on fix/$task: $(ls "$T" 2>&1)"
-  [ "$(last_call)" = "do tab.new {\"name\":\"$task\",\"folder\":\"$T/$task/api\"}" ] || fail "did not open the tab: $(last_call)"
+  [ "$(last_call)" = "$(start_tab "$task" "$T/$task/api" 'entourage task build demo ABC-122')" ] || fail "did not open the tab: $(last_call)"
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
   case $out in
     *"note      the branch is named from the type and title given, since no Linear key is saved"*) ;;
@@ -919,18 +938,32 @@ task_start_undoes_a_failed_run() {
   [ "$(git -C "$API" worktree list | wc -l | tr -d ' ')" = 1 ] || fail "left the worktree behind in api"
 }
 
+# With the app open, the app opens the task's tab, as it always has. Its
+# command is /bin/sh running the line that starts the agent, so nothing is
+# typed into a shell, and hc labels the terminal that tab.new names.
 task_start_opens_a_tab_one_repo() {
   task_demo api
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x/api\"}" ] || fail "wrong last call: $(last_call)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api")" ] || fail "wrong last call: $(last_call)"
   sed '$d' "$TMP/herdr-calls.log" | grep -qF "do space.new {\"name\":\"demo\",\"folder\":\"$P/demo\"}" ||
     fail "did not make the space before the tab: $(cat "$TMP/herdr-calls.log")"
+  opened_by_the_app
 }
 
 task_start_opens_a_tab_several_repos() {
   task_demo api web
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x\"}" ] || fail "wrong last call: $(last_call)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x")" ] || fail "wrong last call: $(last_call)"
+  opened_by_the_app
+}
+
+# What hc was asked once the app opened the task's tab: to label its
+# terminal, once, and nothing typed into it or started beside it.
+opened_by_the_app() {
+  [ "$(tab_calls)" = 1 ] || fail "expected one tab.new, got $(tab_calls)"
+  [ "$(hc_calls | grep '^label ')" = "label t9 $TASK_LABELS" ] || fail "did not label the tab's terminal once: $(hc_calls)"
+  ! hc_calls | grep -q '^send ' || fail "typed into the tab: $(hc_calls)"
+  [ "$(hc_runs)" = 0 ] || fail "started a terminal in herdr-core too: $(hc_calls)"
 }
 
 task_start_selects_an_open_space() {
@@ -954,13 +987,16 @@ EOF
   case $(last_call) in "do tab.new "*) ;; *) fail "the tab was not opened last: $(last_call)" ;; esac
 }
 
-task_start_needs_herdr_running() {
+# An app that answers with no layout, as with its window closed, is no reason
+# to stop: herdr-core runs the agent.
+task_start_runs_with_the_app_closed() {
   task_demo api
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/herdr-app"
-  "$E" task start demo ABC-1 >/dev/null 2>"$TMP/err" && fail "exited zero with Herdr not running"
-  grep -q 'not running' "$TMP/err" || fail "did not say Herdr is not running: $(cat "$TMP/err")"
-  [ ! -e "$T" ] || fail "made a tasks folder"
-  has_branch "$API" feat/abc-1-x && fail "made a branch"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexit 0\n' "$TMP/herdr-calls.log" > "$TMP/bin/herdr-app"
+  "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err" || fail "exited non-zero with the app closed: $(cat "$TMP/err")"
+  ! grep -q 'not running' "$TMP/out" "$TMP/err" || fail "said something is not running: $(cat "$TMP/out" "$TMP/err")"
+  [ -d "$T/abc-1-x/api" ] || fail "made no task"
+  [ "$(tab_calls)" = 0 ] || fail "opened a tab"
+  [ "$(hc_runs)" = 1 ] || fail "did not start the agent in herdr-core: $(hc_calls)"
 }
 
 task_start_repo_path_with_a_space() {
@@ -968,9 +1004,10 @@ task_start_repo_path_with_a_space() {
   make_git_repo "$HOME/Dev/my api"
   "$E" space add demo "$HOME/Dev/my api" >/dev/null
   linear_has_card ABC-1 X feat
+  stub_core
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
   [ "$(branch_of "$P/demo/tasks/abc-1-x/my api")" = feat/abc-1-x ] || fail "no worktree at a path with a space"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$P/demo/tasks/abc-1-x/my api\"}" ] || fail "wrong last call: $(last_call)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$P/demo/tasks/abc-1-x/my api")" ] || fail "wrong last call: $(last_call)"
 }
 
 # The tab could not be opened: the task is kept, and the message says where it is.
@@ -986,6 +1023,159 @@ EOF
   [ -d "$T/abc-1-x/api" ] || fail "removed the task"
   grep -qF "$T/abc-1-x/api" "$TMP/err" || fail "did not say where the task is: $(cat "$TMP/err")"
 }
+
+# With the app closed, herdr-core could not start the task's terminal: the
+# task is kept in the same way, and hc's own words are passed on.
+task_start_keeps_the_task_when_herdr_core_fails() {
+  task_demo api; app_closed
+  core_run_fails
+  "$E" task start demo ABC-1 >/dev/null 2>"$TMP/err" && fail "exited zero when herdr-core could not start the terminal"
+  [ -d "$T/abc-1-x/api" ] || fail "removed the task"
+  has_branch "$API" feat/abc-1-x || fail "deleted the branch"
+  grep -qF "$T/abc-1-x/api" "$TMP/err" || fail "did not say where the task is: $(cat "$TMP/err")"
+  grep -q 'no room for another terminal' "$TMP/err" || fail "did not say what hc said: $(cat "$TMP/err")"
+}
+
+# The hc that stub_core makes, except that `hc run` fails as herdr-core does
+# when it cannot start a terminal.
+core_run_fails() {
+  mv "$TMP/bin/hc" "$TMP/bin/hc-core"
+  cat > "$TMP/bin/hc" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = run ]; then
+  echo "\$*" >> "$TMP/hc-calls.log"
+  echo '{"error":{"kind":"unavailable","message":"no room for another terminal"}}' >&2
+  exit 1
+fi
+exec "$TMP/bin/hc-core" "\$@"
+EOF
+  chmod +x "$TMP/bin/hc"
+}
+
+# --- tasks: starting the work with the Herdr app closed ---------------------
+
+# With the app closed, the task is made as it is with the app open, and
+# herdr-core starts its terminal itself: in the worktree, labelled for the
+# task, in the wrapper the app's tabs have, running the line that the app's
+# tab would run.
+task_start_starts_in_herdr_core() {
+  task_demo api; app_closed
+  linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
+  out=$(SHELL=/bin/zsh "$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  local task=abc-122-insert-task-here wt opts flag want
+  wt=$T/$task/api
+  [ "$(branch_of "$wt" 2>&1)" = "feat/$task" ] || fail "no worktree on feat/$task: $(ls "$T" 2>&1)"
+  [ "$(head_of "$wt")" = "$(head_of "$API" origin/main)" ] || fail "not cut from origin/main"
+  [ "$(hc_runs)" = 1 ] || fail "expected one hc run, got $(hc_runs): $(hc_calls)"
+  [ "$(tab_calls)" = 0 ] || fail "asked the closed app for a tab: $(cat "$TMP/herdr-calls.log")"
+  ! grep -q '^do ' "$TMP/herdr-calls.log" || fail "asked the closed app to do something: $(cat "$TMP/herdr-calls.log")"
+  opts=$(hc_run_opts)
+  for flag in --bg --keep --no-parent --json; do
+    jq -e --arg f "$flag" 'index($f) != null' <<< "$opts" >/dev/null || fail "hc run has no $flag: $opts"
+  done
+  jq -e --arg d "$wt" '.[index("--cwd") + 1] == $d' <<< "$opts" >/dev/null || fail "hc run is not in the worktree: $opts"
+  for want in entourage.space=demo entourage.card=ABC-122 "entourage.tab=$task"; do
+    [ "$(hc_run_label "${want%%=*}")" = "${want#*=}" ] || fail "no label $want: $opts"
+  done
+  hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "herdr.space is not an id of Herdr's form: $opts"
+  hc_run_label herdr.tab | grep -Eqx "tb$HEX32" || fail "herdr.tab is not an id of Herdr's form: $opts"
+  want=$(jq -cn '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh", "/bin/sh", "-c", "entourage task build demo ABC-122"]')
+  [ "$(hc_run_argv)" = "$want" ] || fail "wrong command: $(hc_run_argv)"
+  case $out in *"agent     starting in the tab: entourage task build demo ABC-122"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
+  case $out in *herdr-core*'hc attach t9'*) ;; *) fail "did not say where the agent is, and how to see it: $out" ;; esac
+  case $out in *"Opened task '$task' on branch feat/$task"*) ;; *) fail "did not say the task was opened: $out" ;; esac
+  ! grep -q 'not running' "$TMP/err" || fail "said something is not running: $(cat "$TMP/err")"
+  "$E" task log demo ABC-122 2>/dev/null | grep -q 'start      done, then build' ||
+    fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
+}
+
+# With several repos the terminal is in the task folder, as the app's tab is,
+# and setup runs in it first when it is on.
+task_start_starts_in_herdr_core_several_repos() {
+  setup_on
+  stub_just; task_demo api web; give_setup api; app_closed
+  out=$("$E" task start demo ABC-1 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  [ -d "$T/abc-1-x/api" ] && [ -d "$T/abc-1-x/web" ] || fail "missing a worktree: $(ls "$T/abc-1-x" 2>&1)"
+  [ "$(hc_runs)" = 1 ] || fail "expected one hc run, got $(hc_runs): $(hc_calls)"
+  jq -e --arg d "$T/abc-1-x" '.[index("--cwd") + 1] == $d' <<< "$(hc_run_opts)" >/dev/null ||
+    fail "hc run is not in the task folder: $(hc_run_opts)"
+  [ "$(hc_run_label entourage.tab)" = abc-1-x ] || fail "the terminal is not labelled for the task: $(hc_run_opts)"
+  jq -e --arg l "(cd ./'api' && just setup) && entourage task build demo ABC-1" '.[4:] == ["/bin/sh", "-c", $l]' \
+    <<< "$(hc_run_argv)" >/dev/null || fail "the terminal does not run setup, then the agent: $(hc_run_argv)"
+  case $out in *"setup     api (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
+  case $out in *"setup     web skipped: no justfile"*) ;; *) fail "did not report the skipped repo: $out" ;; esac
+}
+
+# herdr-core stopped: task start starts it before it makes the task, with the
+# app open or closed.
+task_start_starts_herdr_core() {
+  task_demo api; : > "$TMP/core-stopped"
+  linear_answers "$(card_answer ABC-1 X feat)" "$(card_answer ABC-2 Y feat)"
+  out=$("$E" task start demo ABC-1 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  hc_calls | grep -qx 'server start' || fail "did not start herdr-core: $(hc_calls)"
+  [ ! -e "$TMP/core-stopped" ] || fail "herdr-core is still stopped"
+  [ -d "$T/abc-1-x/api" ] || fail "made no task once herdr-core was started"
+  [ "$(tab_calls)" = 1 ] || fail "opened no tab once herdr-core was started"
+  case $out in *"Started herdr-core"*"Making task 'abc-1-x'"*) ;; *) fail "did not start herdr-core, then make the task: $out" ;; esac
+  : > "$TMP/core-stopped"; app_closed; : > "$TMP/hc-calls.log"
+  "$E" task start demo ABC-2 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ -d "$T/abc-2-y/api" ] || fail "made no task with the app closed"
+  [ "$(hc_calls | grep -E '^(server start|run )' | cut -d' ' -f1 | tr '\n' ' ')" = 'server run ' ] ||
+    fail "did not start herdr-core, then the agent: $(hc_calls)"
+}
+
+# What a task start for ABC-1 that stopped before it made anything has left:
+# no task folder, no branch, nothing opened in the app or started in
+# herdr-core, and no start in the log. $1 says which run it was.
+nothing_started() {
+  [ ! -e "$T" ] || fail "made a tasks folder ($1)"
+  has_branch "$API" feat/abc-1-x && fail "made a branch ($1)"
+  [ "$(hc_runs)" = 0 ] || fail "started a terminal in herdr-core ($1): $(hc_calls)"
+  ! grep -q '^do ' "$TMP/herdr-calls.log" 2>/dev/null || fail "asked the app to do something ($1): $(cat "$TMP/herdr-calls.log")"
+  ! "$E" task log demo ABC-1 2>/dev/null | grep -q 'start      done' || fail "recorded a start ($1)"
+}
+
+# herdr-core does not start: stop before anything is made, and say what hc
+# said and how to start it. Never that Herdr is not running.
+task_start_says_when_herdr_core_will_not_start() {
+  task_demo api; : > "$TMP/core-stopped"; : > "$TMP/core-wont-start"
+  local closed
+  for closed in no yes; do
+    [ "$closed" = no ] || app_closed
+    : > "$TMP/herdr-calls.log"; : > "$TMP/hc-calls.log"
+    "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err"
+    [ "$?" = 1 ] || fail "did not exit 1 when herdr-core would not start (app closed: $closed)"
+    grep -q 'herdr-core' "$TMP/err" && grep -q 'hc server start' "$TMP/err" ||
+      fail "did not name herdr-core and hc server start: $(cat "$TMP/err")"
+    grep -q 'address already in use' "$TMP/err" || fail "did not say what hc said: $(cat "$TMP/err")"
+    ! grep -q 'Herdr is not running' "$TMP/out" "$TMP/err" || fail "said Herdr is not running: $(cat "$TMP/err")"
+    nothing_started "app closed: $closed"
+  done
+}
+
+# herdr-app and hc both come with Herdr, so either one missing is Herdr not
+# installed: say how to install it, and make nothing.
+task_start_without_herdr() {
+  task_demo api
+  mkdir "$TMP/away"
+  local gone c
+  for gone in "herdr-app hc" hc herdr-app; do
+    for c in $gone; do mv "$TMP/bin/$c" "$TMP/away/$c"; done
+    : > "$TMP/herdr-calls.log"; : > "$TMP/hc-calls.log"
+    "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err"
+    [ "$?" = 1 ] || fail "did not exit 1 with no $gone"
+    grep -qF 'curl -fsSL https://releases.herdr.dev/app/install.sh | sh' "$TMP/err" ||
+      fail "did not give the install line with no $gone: $(cat "$TMP/err")"
+    ! grep -q 'not running' "$TMP/out" "$TMP/err" || fail "said something is not running with no $gone: $(cat "$TMP/err")"
+    [ ! -s "$TMP/herdr-calls.log" ] && [ ! -s "$TMP/hc-calls.log" ] ||
+      fail "asked Herdr something with no $gone: $(cat "$TMP/herdr-calls.log" "$TMP/hc-calls.log")"
+    nothing_started "no $gone"
+    for c in $gone; do mv "$TMP/away/$c" "$TMP/bin/$c"; done
+  done
+}
+
+CORE_START_CASES="task_start_starts_in_herdr_core task_start_starts_in_herdr_core_several_repos
+  task_start_starts_herdr_core task_start_says_when_herdr_core_will_not_start task_start_without_herdr"
 
 # --- tasks: what must survive, and what must not be left half-made ----------
 
@@ -1298,38 +1488,39 @@ give_setup() {
 setup_on() { export ENTOURAGE_SETUP=1; }
 
 task_start_leaves_setup_off() {
-  stub_just; stub_hc; task_demo api; give_setup api
+  stub_just; task_demo api; give_setup api
   linear_answers "$(card_answer ABC-1 X feat)" "$(card_answer ABC-2 Y feat)"
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x/api\"}" ] || fail "did not open the tab: $(last_call)"
-  [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "typed setup into the tab: $(hc_calls)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api")" ] || fail "did not open the tab with the agent alone: $(last_call)"
   case $out in *"setup     not run"*"ENTOURAGE_SETUP=1"*) ;; *) fail "did not say setup is off: $out" ;; esac
   case $out in *"running in the tab"*) fail "said setup is running: $out" ;; esac
   # Only 1 turns it on.
   ENTOURAGE_SETUP=0 "$E" task start demo ABC-2 >/dev/null || fail "task start exited non-zero with ENTOURAGE_SETUP=0"
-  [ "$(hc_calls | tail -n 1)" = "send t9 entourage task build demo ABC-2" ] || fail "ENTOURAGE_SETUP=0 typed setup into the tab: $(hc_calls)"
+  [ "$(tab_line)" = "entourage task build demo ABC-2" ] || fail "ENTOURAGE_SETUP=0 put setup in the tab: $(tab_line)"
 }
 
 task_start_turns_setup_on_from_the_env_file() {
-  stub_just; stub_hc; task_demo api; give_setup api
+  stub_just; task_demo api; give_setup api
   mkdir -p "$(dirname "$(env_file)")"
   echo 'ENTOURAGE_SETUP=1' > "$(env_file)"; chmod 600 "$(env_file)"
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 just setup && entourage task build demo ABC-1" ] || fail "the env file did not turn setup on: $(hc_calls)"
+  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "the env file did not turn setup on: $(tab_line)"
 }
 
 task_start_runs_setup_one_repo() {
   setup_on
-  stub_just; stub_hc; task_demo api; give_setup api
+  stub_just; task_demo api; give_setup api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 just setup && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
+  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   case $out in *"setup     api (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
 }
 
+# Setup goes to the new tab as part of its command, never typed into it, and
+# the terminal tab.new names is the one hc labels.
 task_start_sends_setup_to_the_new_tab() {
   setup_on
-  stub_just; stub_hc; task_demo api; give_setup api
+  stub_just; task_demo api; give_setup api
   cat > "$TMP/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$TMP/herdr-calls.log"
@@ -1338,44 +1529,46 @@ echo "\$*" >> "$TMP/herdr-calls.log"
 exit 0
 EOF
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t42 just setup && entourage task build demo ABC-1" ] || fail "did not use the terminal tab.new named: $(hc_calls)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup && entourage task build demo ABC-1')" ] ||
+    fail "the tab does not run setup, then the agent: $(last_call)"
+  [ "$(hc_calls | grep -v '^server ')" = "label t42 $TASK_LABELS" ] || fail "did not label the terminal tab.new named, and only that: $(hc_calls)"
 }
 
 task_start_runs_setup_several_repos() {
   setup_on
-  stub_just; stub_hc; task_demo api web docs; give_setup api; give_setup docs
+  stub_just; task_demo api web docs; give_setup api; give_setup docs
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 (cd ./'api' && just setup) && (cd ./'docs' && just setup) && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
+  [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'docs' && just setup) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   case $out in *"setup     web skipped: no justfile"*) ;; *) fail "did not report the skipped repo: $out" ;; esac
   case $out in *"setup     docs (running in the tab)"*) ;; *) fail "did not report docs: $out" ;; esac
 }
 
 # entourage's own repo provides what it asks of others: with its justfile, a
-# task on it types `just setup` into the tab and skips nothing. Without the
-# file, give_setup would fall back to its own recipe, so the case checks first.
+# task on it runs `just setup` in the tab and skips nothing. Without the file,
+# give_setup would fall back to its own recipe, so the case checks first.
 task_start_runs_entourages_own_setup() {
   setup_on
   [ -f "$ROOT/justfile" ] || { fail "entourage has no justfile at its root"; return; }
-  stub_just; stub_hc; task_demo entourage; give_setup entourage "$(cat "$ROOT/justfile")"
+  stub_just; task_demo entourage; give_setup entourage "$(cat "$ROOT/justfile")"
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 just setup && entourage task build demo ABC-1" ] || fail "did not type just setup into the tab: $(hc_calls)"
+  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "did not run just setup in the tab: $(tab_line)"
   case $out in *"setup     entourage (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
   case $out in *skipped*) fail "said setup was skipped: $out" ;; esac
 }
 
 task_start_skips_setup_without_a_recipe() {
   setup_on
-  stub_just; stub_hc; task_demo api; give_setup api 'setup-db:\n\techo\npresetup:\n\techo\n'
+  stub_just; task_demo api; give_setup api 'setup-db:\n\techo\npresetup:\n\techo\n'
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "typed into the tab: $(hc_calls)"
+  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
   case $out in *"setup     api skipped: its justfile has no setup recipe"*) ;; *) fail "did not say why: $out" ;; esac
 }
 
 task_start_skips_an_unreadable_justfile() {
   setup_on
-  stub_just; stub_hc; task_demo api; give_setup api 'BROKEN\nsetup:\n\techo\n'
+  stub_just; task_demo api; give_setup api 'BROKEN\nsetup:\n\techo\n'
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "typed into the tab: $(hc_calls)"
+  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
   case $out in *"setup     api skipped: its justfile could not be read by just"*) ;; *) fail "did not say why: $out" ;; esac
 }
 
@@ -1384,40 +1577,46 @@ task_start_ignores_a_parent_justfile() {
   export ENTOURAGE_HOME=$TMP/outer
   mkdir -p "$ENTOURAGE_HOME"
   printf 'setup:\n\techo\n' > "$ENTOURAGE_HOME/justfile"
-  stub_just; stub_hc; task_demo api
+  stub_just; task_demo api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
   [ -d "$ENTOURAGE_HOME/projects/demo/tasks/abc-1-x/api" ] || fail "no worktree"
-  [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "ran a justfile from above the task: $(hc_calls)"
+  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "ran a justfile from above the task: $(tab_line)"
   case $out in *"setup     api skipped: no justfile"*) ;; *) fail "did not report the skip: $out" ;; esac
 }
 
 task_start_quotes_repo_names() {
   setup_on
-  stub_just; stub_hc; task_demo "my api" "it's"; give_setup "my api"; give_setup "it's"
+  stub_just; task_demo "my api" "it's"; give_setup "my api"; give_setup "it's"
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 (cd ./'my api' && just setup) && (cd ./'it'\\''s' && just setup) && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
+  [ "$(tab_line)" = "(cd ./'my api' && just setup) && (cd ./'it'\\''s' && just setup) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
 }
 
 task_start_without_just() {
   setup_on
-  stub_hc; task_demo api; give_setup api
+  task_demo api; give_setup api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero without just"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "typed into the tab: $(hc_calls)"
+  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
   case $out in *"just is not installed"*"https://just.systems"*) ;; *) fail "did not say just is missing: $out" ;; esac
 }
 
+# Without hc, Herdr is not installed, setup or not: task start stops before it
+# makes anything, and says how to install Herdr.
 task_start_without_hc() {
   setup_on
   stub_just; task_demo api; give_setup api
-  out=$("$E" task start demo ABC-1) || fail "task start exited non-zero without hc"
-  [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  case $out in *"run it yourself in the tab: just setup && entourage task build demo ABC-1"*) ;; *) fail "did not say what to run: $out" ;; esac
+  rm "$TMP/bin/hc"
+  "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err" && fail "task start exited zero without hc"
+  grep -qF 'curl -fsSL https://releases.herdr.dev/app/install.sh | sh' "$TMP/err" || fail "did not give the install line: $(cat "$TMP/err")"
+  nothing_started "no hc"
+  case $(cat "$TMP/out") in *"running in the tab"* | *"starting in the tab"*) fail "said setup or the agent is running: $(cat "$TMP/out")" ;; esac
 }
 
+# tab.new names no terminal: the tab runs setup and the agent all the same,
+# since they are its command, and only the labels are missing.
 task_start_without_a_terminal() {
   setup_on
-  stub_just; stub_hc; task_demo api; give_setup api
+  stub_just; task_demo api; give_setup api
   cat > "$TMP/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$TMP/herdr-calls.log"
@@ -1425,18 +1624,31 @@ echo "\$*" >> "$TMP/herdr-calls.log"
 exit 0
 EOF
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero with no terminal"
-  [ -z "$(hc_calls)" ] || fail "typed somewhere without a terminal: $(hc_calls)"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  case $out in *"run it yourself in the tab: just setup && entourage task build demo ABC-1"*) ;; *) fail "did not say what to run: $out" ;; esac
+  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ -z "$(hc_calls | grep -v '^server ')" ] || fail "asked hc about a terminal it was not given: $(hc_calls)"
+  case $out in *"could not label the tab's terminal"*) ;; *) fail "did not say the terminal is not labelled: $out" ;; esac
+  case $out in *"setup     api (running in the tab)"*"agent     starting in the tab"*) ;; *) fail "did not say setup and the agent are running: $out" ;; esac
 }
 
-task_start_when_hc_send_fails() {
+# hc cannot label the tab's terminal: that is a note, and the task and its
+# agent go on, since the tab already runs them.
+task_start_when_the_terminal_cannot_be_labelled() {
   setup_on
-  stub_just; stub_hc 1; task_demo api; give_setup api
-  out=$("$E" task start demo ABC-1) || fail "task start exited non-zero when hc failed"
+  stub_just; task_demo api; give_setup api
+  mv "$TMP/bin/hc" "$TMP/bin/hc-core"
+  cat > "$TMP/bin/hc" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = label ] && { echo "\$*" >> "$TMP/hc-calls.log"; exit 3; }
+exec "$TMP/bin/hc-core" "\$@"
+EOF
+  chmod +x "$TMP/bin/hc"
+  out=$("$E" task start demo ABC-1) || fail "task start exited non-zero when hc could not label the terminal"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  case $out in *"run it yourself in the tab: just setup && entourage task build demo ABC-1"*) ;; *) fail "did not say what to run: $out" ;; esac
-  case $out in *"running in the tab"*) fail "said setup is running when it could not be started: $out" ;; esac
+  hc_calls | grep -qx "label t9 $TASK_LABELS" || fail "did not try to label the terminal: $(hc_calls)"
+  case $out in *"could not label the tab's terminal"*) ;; *) fail "did not say the terminal is not labelled: $out" ;; esac
+  case $out in *"setup     api (running in the tab)"*"agent     starting in the tab"*) ;; *) fail "did not say setup and the agent are running: $out" ;; esac
+  case $out in *"Opened task 'abc-1-x'"*) ;; *) fail "did not say the task was opened: $out" ;; esac
 }
 
 SETUP_CASES="task_start_leaves_setup_off task_start_turns_setup_on_from_the_env_file
@@ -1445,25 +1657,39 @@ SETUP_CASES="task_start_leaves_setup_off task_start_turns_setup_on_from_the_env_
   task_start_skips_setup_without_a_recipe
   task_start_skips_an_unreadable_justfile task_start_ignores_a_parent_justfile
   task_start_quotes_repo_names task_start_without_just task_start_without_hc
-  task_start_without_a_terminal task_start_when_hc_send_fails"
+  task_start_without_a_terminal task_start_when_the_terminal_cannot_be_labelled"
 
 # --- tasks: the agent in the task's tab -------------------------------------
 
-# task start types `entourage task build` into the task's tab, after setup when
+# The task's tab runs `entourage task build` as its command, after setup when
 # setup runs, so the agent starts on the card with no one typing there.
 task_start_starts_the_agent_in_the_tab() {
-  stub_hc; task_demo api
+  task_demo api
   out=$("$E" task start demo abc-1) || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
-  case $out in *"agent     starting in the tab"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
+  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  ! hc_calls | grep -q '^send ' || fail "typed into the tab: $(hc_calls)"
+  case $out in *"agent     starting in the tab: entourage task build demo ABC-1"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
 }
 
-task_start_says_how_to_start_the_agent_without_hc() {
-  task_demo api
-  out=$("$E" task start demo ABC-1) || fail "task start exited non-zero without hc"
-  [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  case $out in *"run it yourself in the tab: entourage task build demo ABC-1"*) ;; *) fail "did not say what to run: $out" ;; esac
-  case $out in *"starting in the tab"*) fail "said the agent is starting: $out" ;; esac
+# No tab could be opened for the task, with the app open or closed: the agent
+# did not start, so the message says how to start it.
+task_start_says_how_to_start_the_agent_when_the_tab_fails() {
+  setup_on
+  stub_just; task_demo api; give_setup api
+  linear_answers "$(card_answer ABC-1 X feat)" "$(card_answer ABC-2 Y feat)"
+  cat > "$TMP/bin/herdr-app" <<EOF
+#!/usr/bin/env bash
+[ -e "$TMP/herdr-closed" ] && exit 1
+[ "\$1" = status ] && echo '  "layout": "test",'
+[ "\$2" = tab.new ] && exit 1
+exit 0
+EOF
+  "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err" && fail "exited zero when the tab could not be opened"
+  grep -qF "just setup && entourage task build demo ABC-1" "$TMP/err" || fail "did not say how to start the agent: $(cat "$TMP/err")"
+  app_closed; core_run_fails
+  "$E" task start demo ABC-2 >"$TMP/out" 2>"$TMP/err" && fail "exited zero when herdr-core could not start the terminal"
+  grep -qF "just setup && entourage task build demo ABC-2" "$TMP/err" || fail "did not say how to start the agent: $(cat "$TMP/err")"
+  case $(cat "$TMP/out") in *"starting in the tab"* | *"running in the tab"*) fail "said the agent is starting: $(cat "$TMP/out")" ;; esac
 }
 
 # A worktree takes the trust of its repo's own checkout, never of the space
@@ -1690,7 +1916,7 @@ task_build_stops_on_a_broken_settings_file() {
   agent_ran && fail "the agent started"
 }
 
-BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start_the_agent_without_hc
+BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start_the_agent_when_the_tab_fails
   task_start_notes_a_repo_claude_code_has_not_trusted task_start_says_nothing_of_a_trusted_repo
   task_start_says_nothing_of_trust_for_several_repos task_start_records_the_start
   task_start_follows_breakdown_by_one_name
@@ -1703,40 +1929,42 @@ BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start
 
 task_start_one_target_with_a_group() {
   setup_on
-  stub_just; stub_hc; task_demo api web; give_setup api
+  stub_just; task_demo api web; give_setup api
   out=$("$E" task start demo ABC-1 api:athlete) || fail "task start exited non-zero"
   [ "$(branch_of "$T/abc-1-x/api")" = feat/abc-1-x ] || fail "no worktree for the named repo"
   [ ! -e "$T/abc-1-x/web" ] || fail "made a worktree for a repo that was not named"
   has_branch "$HOME/Dev/web" feat/abc-1-x && fail "made a branch in a repo that was not named"
   [ ! -e "$T/abc-1-x/CLAUDE.md" ] && [ ! -L "$T/abc-1-x/CLAUDE.md" ] || fail "linked the space doc beside one repo"
-  [ "$(hc_calls)" = "send t9 just setup athlete && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x/api\"}" ] || fail "the tab is not in the worktree: $(last_call)"
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup athlete && entourage task build demo ABC-1')" ] ||
+    fail "the tab is not in the worktree, running setup for the group: $(last_call)"
   case $out in *"setup     api athlete (running in the tab)"*) ;; *) fail "did not report the group: $out" ;; esac
 }
 
 task_start_several_groups() {
   setup_on
-  stub_just; stub_hc; task_demo api; give_setup api
+  stub_just; task_demo api; give_setup api
   "$E" task start demo ABC-1 api:athlete,coach >/dev/null || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 just setup athlete coach && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
+  [ "$(tab_line)" = "just setup athlete coach && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
 }
 
 task_start_several_targets() {
   setup_on
-  stub_just; stub_hc; task_demo api web docs; give_setup api; give_setup web
+  stub_just; task_demo api web docs; give_setup api; give_setup web
   "$E" task start demo ABC-1 web:coach api >/dev/null || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 (cd ./'api' && just setup) && (cd ./'web' && just setup coach) && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
+  [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'web' && just setup coach) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   [ -d "$T/abc-1-x/api" ] && [ -d "$T/abc-1-x/web" ] || fail "missing a named repo's worktree"
   [ ! -e "$T/abc-1-x/docs" ] || fail "made a worktree for a repo that was not named"
   is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "no space doc link for a task of several repos"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-1-x\",\"folder\":\"$T/abc-1-x\"}" ] || fail "the tab is not in the task folder: $(last_call)"
+  [ "$(tab_calls)" = 1 ] && grep '^do tab\.new ' "$TMP/herdr-calls.log" | sed 's/^do tab\.new //' |
+    jq -e --arg d "$T/abc-1-x" '.name == "abc-1-x" and .folder == $d' >/dev/null ||
+    fail "the tab is not in the task folder: $(last_call)"
 }
 
 task_start_a_target_without_a_group() {
   setup_on
-  stub_just; stub_hc; task_demo api web; give_setup web
+  stub_just; task_demo api web; give_setup web
   "$E" task start demo ABC-1 web >/dev/null || fail "task start exited non-zero"
-  [ "$(hc_calls)" = "send t9 just setup && entourage task build demo ABC-1" ] || fail "wrong hc calls: $(hc_calls)"
+  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   [ ! -e "$T/abc-1-x/api" ] || fail "made a worktree for a repo that was not named"
 }
 
@@ -2057,6 +2285,33 @@ EOF
   [ "$(last_call)" = 'do tab.close {"id":"tbtask"}' ] || fail "closing the tab was not the last call: $(last_call)"
 }
 
+# With the app closed, the task's tab is its terminals in herdr-core, found by
+# their labels. Each is ended, the one the command runs in last, since ending
+# it ends the command. Another task's terminal, and one of another space with
+# a tab of the same name, are left running.
+task_finish_kills_the_terminals_with_the_app_closed() {
+  finish_demo api
+  local wt=$T/abc-1-x/api out
+  commit_in "$wt" f.txt
+  merge_on_origin "$wt"
+  jq -n '{terminals: [
+    {address: "t1", labels: {"entourage.space": "demo", "entourage.card": "ABC-1", "entourage.tab": "abc-1-x"}},
+    {address: "t2", labels: {"entourage.space": "demo", "entourage.card": "ABC-1", "entourage.tab": "abc-1-x"}},
+    {address: "t3", labels: {"entourage.space": "demo", "entourage.card": "ABC-2", "entourage.tab": "abc-2-y"}},
+    {address: "t4", labels: {"entourage.space": "other", "entourage.card": "ABC-1", "entourage.tab": "abc-1-x"}}]}' > "$TMP/hc-ls.json"
+  app_closed; : > "$TMP/herdr-calls.log"; : > "$TMP/hc-calls.log"
+  out=$(HC_TERMINAL_ID=t1 "$E" task finish demo ABC-1 2>&1) || fail "task finish exited non-zero: $out"
+  [ ! -e "$T/abc-1-x" ] || fail "the task folder is still there"
+  has_branch "$API" feat/abc-1-x && fail "the branch is still there"
+  hc_calls | grep -qx 'ls --json --label entourage.space=demo --label entourage.tab=abc-1-x' ||
+    fail "did not ask herdr-core for the task's terminals by their labels: $(hc_calls)"
+  [ "$(hc_calls | grep '^kill ' | tr '\n' ' ')" = 'kill t2 kill t1 ' ] ||
+    fail "did not end the task's two terminals, its own last: $(hc_calls)"
+  [ "$(tab_closes)" = 0 ] || fail "asked the closed app to close a tab: $(cat "$TMP/herdr-calls.log")"
+  case $out in *"Finished task 'abc-1-x'"*"t2"*"t1"*) ;; *) fail "did not say it finished, then which terminals it ended: $out" ;; esac
+  case $out in *"not running"*) fail "said something is not running: $out" ;; esac
+}
+
 task_finish_with_no_task() {
   task_demo api
   # ABC-12's task is not ABC-1's.
@@ -2326,15 +2581,16 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_unmerged_commits task_finish_refuses_ignored_files
   task_finish_removes_what_setup_makes task_finish_without_just_keeps_ignored_files
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
-  task_finish_from_its_own_tab task_finish_with_no_task"
+  task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_refusal_keeps_the_first_task task_start_refusal_keeps_an_existing_branch
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone
   task_start_opens_a_tab_one_repo task_start_opens_a_tab_several_repos task_start_selects_an_open_space
-  task_start_needs_herdr_running task_start_repo_path_with_a_space task_start_keeps_the_task_when_the_tab_fails
+  task_start_runs_with_the_app_closed task_start_repo_path_with_a_space task_start_keeps_the_task_when_the_tab_fails
+  task_start_keeps_the_task_when_herdr_core_fails
   task_start_several_repos task_start_one_repo_has_no_links task_start_undoes_a_failed_run
   task_start_refuses_unknown_space task_usage_on_unknown_subcommand
   task_start_makes_a_worktree task_start_starts_from_the_latest_default_branch

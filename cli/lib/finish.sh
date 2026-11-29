@@ -2,7 +2,8 @@
 # for it. Sourced by cli/entourage.
 
 # `task finish` removes a task's worktrees, its branch in each repo and its
-# folder, then closes its tab. Like `task start`, it checks everything before
+# folder, then closes its tab, or with the Herdr app closed ends the task's
+# terminals in herdr-core. Like `task start`, it checks everything before
 # it changes anything, and here the checks are what keep work safe. It
 # removes nothing when that would lose work, and names every problem in every
 # repo of the task in one go. What would be lost:
@@ -139,7 +140,8 @@ check_worktree() {
   fi
 }
 
-# Close a task's tab: the one named after the task, in its space.
+# Close a task's tab: the one named after the task, in its space, while the
+# Herdr app answers; otherwise its terminals in herdr-core (end_task_terminals).
 # It is the last thing `task finish` does, because run in that tab, closing
 # it ends the command. No `confirmed`, so Herdr asks first when it is the
 # space's last tab, since closing that one closes the space.
@@ -147,7 +149,7 @@ check_worktree() {
 close_task_tab() {
   local name=$1 dir=$2 task=$3 id
   if ! herdr_running; then
-    say "  tab       not closed: Herdr is not running"
+    end_task_terminals "$name" "$task"
     return 0
   fi
   if ! command -v jq >/dev/null 2>&1; then
@@ -165,6 +167,43 @@ close_task_tab() {
   # Not in a subshell: run in this tab, the command ends here.
   herdr_app do tab.close "{\"id\":\"$(json_str "$id")\"}" >/dev/null 2>&1 ||
     say "  tab       could not close $task. Close it yourself."
+}
+
+# End a task's terminals in herdr-core, for when the Herdr app does not
+# answer: each live terminal labelled with the space and with the task as its
+# tab, as `task start` labels the one it starts. The terminal the command runs
+# in, $HC_TERMINAL_ID, is ended last, since ending it ends the command.
+#   $1 the space   $2 the task's name
+end_task_terminals() {
+  local name=$1 task=$2 out t own='' terms=()
+  if ! have_hc; then
+    say "  tab       not closed: hc is not installed, so the task's terminals could not be found. Close the tab $task yourself."
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    say "  tab       not closed: jq is not installed, so the task's terminals could not be found. Close the tab $task yourself."
+    return 0
+  fi
+  if ! out=$(hc_cmd ls --json --label "entourage.space=$name" --label "entourage.tab=$task" 2>&1); then
+    out=$(printf '%s' "$out" | tr -s '\n' ' ')
+    say "  tab       not closed: herdr-core could not list the task's terminals${out:+ (${out% })}. Close the tab $task yourself."
+    return 0
+  fi
+  while IFS= read -r t; do
+    if [ "$t" = "${HC_TERMINAL_ID:-}" ]; then own=$t
+    elif [ -n "$t" ]; then terms+=("$t")
+    fi
+  done < <(printf '%s' "$out" | jq -r '.terminals[]? | .address // empty' 2>/dev/null)
+  [ -z "$own" ] || terms+=("$own")
+  if [ "${#terms[@]}" -eq 0 ]; then
+    say "  tab       none to close: no terminal in herdr-core is labelled for $task in '$name'"
+    return 0
+  fi
+  for t in "${terms[@]}"; do
+    say "  tab       ending $t in herdr-core"
+    # Not in a subshell: run in this terminal, the command ends here.
+    hc_cmd kill "$t" >/dev/null 2>&1 || say "  tab       could not end $t. End it yourself: hc kill $t"
+  done
 }
 
 task_finish() {
