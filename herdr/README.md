@@ -108,7 +108,7 @@ re-reads everything.
   | It says | When | Its exit code |
   |---|---|---|
   | `writes`, that the key can change cards | Linear said there is no such card. | not changed |
-  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `entourage linear key`. | non-zero |
+  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `entourage linear key`. | non-zero |
   | `note`, that this was not checked, and why | Linear went out of reach, something between this machine and Linear answered for it, or Linear's answer said neither. It does not say the key cannot change cards. | not changed |
 
   The key itself is never shown.
@@ -335,29 +335,32 @@ entourage task new <space> <card>
   not asked, and when Linear cannot be asked (the network, a rejected key, no
   `curl` or `jq`), the card starts as before, with a note saying why.
 - **The skills read and write the card through entourage.** The agent reads
-  the card with one entourage command, and sets the type and writes each
-  section with two more, so the read and the writes go the same way on every
-  run. A fourth, which `sdlc-pr` runs once its pull requests are open, moves
-  the card (see [Hand-offs](#hand-offs)). The agent's own Linear tools are for
-  when entourage cannot read the card, and for other reads, such as a related
-  card:
+  the card with one entourage command, and sets the type, writes each section
+  and makes a sliced card's sub-issues with three more, so the read and the
+  writes go the same way on every run. A fifth, which `sdlc-pr` runs once its
+  pull requests are open, moves the card (see [Hand-offs](#hand-offs)). The
+  agent's own Linear tools are for when entourage cannot read or write the
+  card, and for other reads, such as a related card:
 
   | Command | What it does |
   |---|---|
   | `entourage linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels, parent (when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type` and `parent` are `null` when the card has none. A card with more than 100 comments, 50 sub-issues or 100 labels is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
   | `entourage linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
   | `entourage linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
+  | `entourage linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
   | `entourage linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
 
-  The three that write read the card back before they say they are done: one
-  type, the one asked for; the section there once, and the text above it as it
-  was; the card in the status it was moved to. All three need your key to have
-  Write permission. With no key saved, or a key Linear rejects, the skills read
-  the card, and write the type and the sections, with the agent's Linear tools
-  instead, and say so in the hand-off's flags; the card is not moved then, and
-  `sdlc-pr` says so. `sdlc-review` writes the Review with them, too, when
-  Linear answers the write with an error, as it does for a key without Write
-  permission.
+  The four that write read back what Linear saved before they say they are
+  done: one type, the one asked for; the section there once, and the text
+  above it as it was; each slice made a sub-issue of the card, with the
+  slice's name and the card's type, and each blocker added; the card in the
+  status it was moved to. All four need your key to have Write permission.
+  With no key saved, or a key Linear rejects, the skills read the card, and
+  write the type and the sections and make the slices, with the agent's
+  Linear tools instead, and say so in the hand-off's flags; the card is not
+  moved then, and `sdlc-pr` says so. `sdlc-review` writes the Review with
+  them, and `sdlc-breakdown` the Breakdown and the slices, when Linear answers
+  the write with an error too, as it does for a key without Write permission.
 
 ### The Cards panel
 

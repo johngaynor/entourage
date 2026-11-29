@@ -130,15 +130,19 @@ Approve and start, and approve, start later, are both an approval: everything ab
 
 Do this only when the human has approved the card in this session, and only when the breakdown has more than one slice.
 
-For each slice, in order:
-
-1. **Create a sub-issue of the card** with the Linear tools. Its title is the slice name. Its description is one or two sentences saying what this slice delivers, and nothing else: its sections come next. Mark it as blocked by the slice before it. The first slice is blocked by nothing.
-2. **Set its type**, which is the parent's type. Slices don't get a type of their own. Give the sub-issue's own ID:
+1. **Make the slices**, all of them with one command. Give it the slices in order on stdin: for each, a line with its number and its name, as the Breakdown has it but without the `**`, and below it, indented, one or two sentences saying what the slice delivers, and nothing else: its sections come next.
 
    ```
-   entourage linear type <sub-issue ID> <type>
+   entourage linear slices <card ID> <<'EOF'
+   1. <slice name>
+      <what this slice delivers, in one or two sentences>
+   2. <slice name>
+      <…>
+   EOF
    ```
-3. **Write its sections** in the same form as any card, each with its own command and the sub-issue's ID, in this order:
+
+   It makes each slice a sub-issue of the card, with the slice name as its title and the card's type, since slices don't get a type of their own, and marks it as blocked by the slice before it. The first slice is blocked by nothing. It reads back each one it makes, then prints a line for each slice, `Slice <n> of <total>: <sub-issue ID> <slice name>`, which gives you each sub-issue's ID. A slice that a run before has made already, a sub-issue of the card with the slice's name as its title, is left as it is, and only its blocker is added when it lacks one. It names any other sub-issue the card has, and leaves it alone.
+2. **Write each sub-issue's sections**, in order, in the same form as any card, each with its own command and the sub-issue's ID, in this order:
    - A Specification, with the parent's Why narrowed to this slice, and the slice's Done when: `entourage linear section <sub-issue ID> Specification <<'EOF'`.
    - A Plan, with the approach in a sentence or two, only the files this slice touches, and the Tests lines for its Done when items: `entourage linear section <sub-issue ID> Plan <<'EOF'`.
    - A Breakdown that reads `One piece. Slice <n> of <total>.`: `entourage linear section <sub-issue ID> Breakdown <<'EOF'`.
@@ -171,7 +175,7 @@ Recording this hand-off moves the card in Linear to its team's first not-started
 
 Start is not a skill. It is the `entourage task start` command, which makes the task's branch and worktrees, opens its tab in the space and starts an agent there for the build phase. It takes one card: the card itself when it is one piece, or, when it was sliced, the first sub-issue in order that is not already started, done or canceled. If every sub-issue is, start nothing and tell the human so.
 
-When the note below the hand-off says the card was not moved because no Linear key is saved, or because Linear rejected the key, `task start` can't read the card's type and title from Linear either. So the command carries them, whether you run it or give it. Read the type and title of the card it takes, the card itself or the first sub-issue as above, with the Linear tools, and put them after the ID:
+When the note below the hand-off says the card was not moved because no Linear key is saved, or because Linear rejected the key, `task start` can't read the card's type and title from Linear either. So the command carries them, whether you run it or give it. Take the type and title of the card it takes, the card itself or the first sub-issue as above, from what this run read and made, and put them after the ID. A slice has the card's type, and its name as its title:
 
 ```
 entourage task start <space> <ID> --type <type> --title '<title>'
@@ -232,11 +236,10 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Stop and say so. Show the finished section in the session so the work isn't lost. Don't save it somewhere else and report the step as done |
-| `entourage linear` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card, write the Breakdown, set the sub-issues' types and write their sections with the Linear tools instead, in the same form: the Breakdown under the heading `## Breakdown`, and a sub-issue's Specification and Plan each between `>>> ## <name>` and a closing `>>>`. Say so in `flags` |
+| `entourage linear` says no Linear key is saved, that Linear rejected the key or that Linear answered with an error, or the command isn't there | Read the card, write the Breakdown, make the slices and write their sections with the Linear tools instead, in the same form: the Breakdown under the heading `## Breakdown`; each slice a sub-issue of the card, with the slice name as its title and the card's type, blocked by the slice before it; and a sub-issue's Specification and Plan each between `>>> ## <name>` and a closing `>>>`. Make only the slices the card has no sub-issue for yet. A key with Read permission alone reads the card and gets the error only at a write: make that write and the rest with them then. Say so in `flags` |
 | `entourage linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Breakdown, the first try got through |
 | `entourage linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
-| `entourage linear type` says the label it needs doesn't exist | Don't create it. Finish the sub-issues, and tell the human which label is missing |
-| Creating the sub-issues stops partway | Don't start over. List the sub-issues the card already has and create only the missing ones. Then, on every one, set the type with `entourage linear type`, which does nothing on one that has it, and write any section it lacks: `entourage linear section` refuses one that is there. Then set the blocking order |
+| Making the slices stops partway | Don't start over. Run `entourage linear slices` again with the same list: it finds the slices already made by their names, makes only the missing ones, and adds any blocker that is missing. Then write any section a sub-issue lacks: `entourage linear section` refuses one that is there |
 | A blocking relation can't be set | Tell the human. The order is still on the parent's Breakdown list, so it isn't lost |
 | The human's answer isn't a clear yes | Treat it as a change request. Ask what they want changed, then ask for approval again |
 

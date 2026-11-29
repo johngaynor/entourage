@@ -67,7 +67,7 @@ entourage linear move <card ID> review
 
 Run it once, after the last pull request is read back, never in the list above: with pull requests in several repos, the card does not move before the last one is open. The status is picked by its kind and its place in the team's order, so in a team with only one started status the card stays in it. A card that is there already, further on, done or canceled stays where it is, and the command says so. Change nothing else on the card.
 
-If the command exits non-zero, the card was not moved, and what it printed says why, such as Linear out of reach or a key without Write permission. Don't stop for it, don't run it again, and don't move the card with the Linear tools instead: go on to wait for the merge. Say in the summary of the hand-off that waits that the card was not moved, and why, and put the same in `flags` when the step hands off `done`.
+If the command exits non-zero, the card was not moved, and what it printed says why, such as Linear out of reach or a key without Write permission. Don't stop for it, don't run it again, and don't move the card some other way: go on to wait for the merge. Say in the summary of the hand-off that waits that the card was not moved, and why, and put the same in `flags` when the step hands off `done`.
 
 ## 5. Wait for the merge
 

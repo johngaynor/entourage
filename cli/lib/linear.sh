@@ -169,7 +169,7 @@ WRITE_QUERY='mutation { issueUpdate(id: "00000000-0000-0000-0000-000000000000", 
 
 # What is said of a key that can read cards but not change them, by `status`
 # as a problem and by `linear key` once it has saved such a key.
-NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: entourage linear key"
+NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section, linear slices and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: entourage linear key"
 
 # How Linear's answer to WRITE_QUERY reads, as one word and what follows it:
 #   cannot  a refusal: an error of type or code forbidden, or one whose
@@ -658,10 +658,11 @@ linear_read() {
 
 # --- the card skills' writes ------------------------------------------------
 #
-# The card skills write two things to a card: its type label, and a section
-# of its description. Each is one command here, so that it goes the same way
-# on every run, and each reads back what Linear saved before it says it is
-# done. Nothing else in Linear is changed, and nothing is created.
+# The card skills write three things: a card's type label, a section of its
+# description, and its slices, the sub-issues sdlc-breakdown makes of it. Each
+# is one command here, so that it goes the same way on every run, and each
+# reads back what Linear saved before it says it is done. The slices are the
+# one thing created; nothing else in Linear is changed.
 
 # The types a card can have. Each is the start of the card's branch name.
 CARD_TYPES='feat fix chore'
@@ -918,6 +919,231 @@ linear_section() {
   fi
 }
 
+# How many of a sub-issue's relations the slices' question reads. Linear caps
+# what one question may cost, and each of the card's sub-issues counts them
+# again. Missing one costs nothing: Linear keeps one relation of a kind
+# between two cards, so a blocker added again is the same blocker.
+SLICE_RELATIONS=20
+
+# Read the slices, on stdin, raw: a line "<n>. <name>" for each, and below it
+# its description, indented. Blank lines may come anywhere. Print
+# {"slices": [{n, name, description}]}, the description without the
+# indentation its lines share, or {"bad": <what>, ...} for the first thing
+# wrong: a line in no slice, fewer than two slices, numbers that are not 1, 2,
+# 3 and so on, a name given twice, or a slice with no description.
+SLICES_READ='
+  def blank: test("^[ \t]*$");
+  def indent: match("^[ \t]*").length;
+  def drop_blank_ends: until(length == 0 or (.[0] | blank | not); .[1:])
+    | until(length == 0 or (.[length - 1] | blank | not); .[:length - 1]);
+  def body: drop_blank_ends
+    | if length == 0 then ""
+      else ([.[] | select(blank | not) | indent] | min) as $cut
+        | map(if blank then "" else .[$cut:] end) | join("\n") end;
+  (split("\n") | map(rtrimstr("\r"))) as $lines
+  | (reduce range(0; $lines | length) as $i ({slices: [], bad: null};
+      $lines[$i] as $l
+      | if .bad != null then .
+        elif ($l | test("^[0-9]+\\.[ \t]+[^ \t]")) then
+          ($l | capture("^(?<n>[0-9]+)\\.[ \t]+(?<name>.*)$")) as $c
+          | .slices += [{n: ($c.n | tonumber), name: ($c.name | sub("[ \t]+$"; "")), lines: []}]
+        elif ($l | blank) then
+          if (.slices | length) == 0 then . else .slices[(.slices | length) - 1].lines += [""] end
+        elif ($l | indent) > 0 and (.slices | length) > 0 then .slices[(.slices | length) - 1].lines += [$l]
+        else .bad = {bad: "outside", line: ($i + 1)}
+        end)) as $read
+  | ($read.slices | map({n, name, description: (.lines | body)})) as $slices
+  | if $read.bad != null then $read.bad
+    elif ($slices | length) < 2 then {bad: "fewer", count: ($slices | length)}
+    elif ([$slices[].n] != [range(1; ($slices | length) + 1)]) then {bad: "order", numbers: ([$slices[].n | tostring] | join(", "))}
+    elif ($slices | map(.name) | unique | length) != ($slices | length) then
+      {bad: "twice", name: ($slices | group_by(.name) | map(select(length > 1)) | .[0][0].name)}
+    elif any($slices[]; .description == "") then {bad: "nodesc", slice: first($slices[] | select(.description == ""))}
+    else {slices: $slices} end'
+
+# The question for linear slices: the card, its team, parent and labels, and
+# its sub-issues, each with the cards that block it.
+SLICES_QUERY='query($team: String!, $number: Float!) {
+  issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
+    nodes {
+      id identifier
+      team { id key }
+      parent { identifier }
+      labels(first: 100) { nodes { id name parent { name } } }
+      children(first: '$READ_SUBS') {
+        nodes { id identifier title
+          inverseRelations(first: '$SLICE_RELATIONS') { nodes { type issue { id } } } }
+        pageInfo { hasNextPage }
+      }
+    }
+  }
+}'
+
+# From the answer to SLICES_QUERY, on stdin, and the slices ($slices, from
+# SLICES_READ), what to do, as {"state": "ok", card, team, type, typeName,
+# slices, others}: each slice with the id and identifier of its sub-issue when
+# there is one, and the ids of the cards that block it; and the card's other
+# sub-issues, which are left alone. Or {"state": <why not>, ...}: no such card,
+# a card that is itself a sub-issue, one with no type or more than one, more
+# sub-issues than were asked for, or two sub-issues of one slice's name. An
+# answer with a card in it that is not in this form did not come from Linear.
+# A sub-issue is a slice when its title is the slice's name, exactly.
+SLICES_PLAN='
+  def text: if type == "string" then . else error("unreadable") end;
+  if (.issues.nodes | type) != "array" then error("no list of cards")
+  elif (.issues.nodes | length) == 0 then {state: "none"}
+  else .issues.nodes[0] as $card
+    | ($card.id | text) as $id | ($card.team.id | text) as $team
+    | (if ($card.children.nodes | type) == "array" then $card.children.nodes else error("unreadable") end
+       | map({id: (.id | text), identifier: (.identifier | text), title: (.title | text),
+              blockers: [.inverseRelations.nodes[]? | select(.type? == "blocks") | .issue.id? | strings]})) as $subs
+    | ([$card.labels.nodes[]? | select(.parent.name? == $group)]) as $types
+    | if $card.parent != null then {state: "sub", parent: ($card.parent.identifier? // "another card")}
+      elif $card.children.pageInfo.hasNextPage? == true then {state: "more"}
+      elif ($types | length) == 0 then {state: "notype"}
+      elif ($types | length) > 1 then {state: "types", types: ([$types[].name] | join(", "))}
+      else ([$slices[] | .name as $name | {slice: ., found: [$subs[] | select(.title == $name)]}]) as $each
+        | if any($each[]; (.found | length) > 1) then
+            first($each[] | select((.found | length) > 1))
+            | {state: "twice", name: .slice.name, ids: ([.found[].identifier] | join(" and "))}
+          else {state: "ok", card: $id, team: $team, type: ($types[0].id | text), typeName: ($types[0].name | text),
+                slices: [$each[] | .slice + {id: (.found[0].id // null), identifier: (.found[0].identifier // null),
+                         blockers: (.found[0].blockers // [])}],
+                others: [$subs[] | .title as $title | select(all($slices[]; .name != $title)) | {identifier, title}]}
+          end
+      end
+  end'
+
+# The changes linear slices makes: a slice, and a slice's blocker. Each
+# answers with what Linear made, to be read back.
+SLICE_CREATE='mutation($input: IssueCreateInput!) {
+  issueCreate(input: $input) { success issue { id identifier title parent { id } labels(first: 100) { nodes { id } } } }
+}'
+SLICE_BLOCK='mutation($input: IssueRelationCreateInput!) {
+  issueRelationCreate(input: $input) { success issueRelation { type issue { id } relatedIssue { id } } }
+}'
+
+# Stop linear slices partway, saying why, and that a run again picks up
+# where this one stopped. The slices made so far are on stdout by now.
+#   slices_stopped <what could not be done> <why, as linear_ask said it>
+slices_stopped() {
+  die "$1: $(first_sentence "$2"). Run this again with the same slices to make the rest: it finds the slices already there by their names, so none is made twice."
+}
+
+# Make a card's slices as its sub-issues, in order, from the list on stdin: a
+# line "<n>. <name>" for each, and its description indented below it. Each is
+# made in the card's team with the card's type, the name as its title, and is
+# blocked by the slice before it; the first is blocked by nothing. A slice
+# whose name a sub-issue of the card has as its title is there already, and
+# only its blocker is added, when it lacks it. So a run that stopped partway
+# is picked up by running it again with the same slices. Every other
+# sub-issue is left alone, and named. Each slice and blocker made is read back
+# before the next is made. It prints one line for each slice:
+#   Slice <n> of <total>: <ID> <name> (made, blocked by <ID>)
+#   entourage linear slices <card>
+linear_slices() {
+  local card=${1:-} given slices vars key data plan bad total i n slice name id ident how prev='' prev_ident='' made check
+  [ "$#" -eq 1 ] ||
+    die "usage: entourage linear slices <card>, with the slices on stdin: a line '<n>. <name>' for each, and its description indented below it"
+  [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
+  card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
+  [ ! -t 0 ] || die "give the slices on stdin, like: entourage linear slices $card <<'EOF'"
+  # jq reads the slices, so it is checked for before they are.
+  linear_tools
+  given=$(cat | jq -Rsc "$SLICES_READ" 2>/dev/null) || given=
+  bad=$(printf '%s' "$given" | jq -r 'if type == "object" then .bad // "" else "unreadable" end' 2>/dev/null) || bad=
+  [ -n "$given" ] || bad=unreadable
+  case $bad in
+    '') ;;
+    outside) die "line $(printf '%s' "$given" | jq -r '.line') of the slices is neither a slice, '<n>. <name>', nor indented below one as its description. Nothing was made." ;;
+    fewer) die "give two slices or more: a card of one piece has no slices, and its Breakdown says so. Nothing was made." ;;
+    order) die "the slices are numbered $(printf '%s' "$given" | jq -r '.numbers'), not 1, 2, 3 and so on in order. Nothing was made." ;;
+    twice) die "the slice name '$(printf '%s' "$given" | jq -r "$PLAIN_DEF"' .name | plain')' is given twice, so its sub-issues could not be told apart. Nothing was made." ;;
+    nodesc) die "slice $(printf '%s' "$given" | jq -r "$PLAIN_DEF"' .slice | "\(.n), \(.name | plain)"'), has no description: give one or two sentences on what it delivers, indented below its name. Nothing was made." ;;
+    *) die "could not read the slices. Nothing was made." ;;
+  esac
+  slices=$(printf '%s' "$given" | jq -c '.slices')
+  total=$(printf '%s' "$slices" | jq 'length')
+  key=$(linear_saved_key) || exit 1
+  vars=$(jq -cn --arg team "${card%-*}" --arg number "${card##*-}" '{team: $team, number: ($number | tonumber)}') ||
+    die "'$card' is not a card ID like ABC-122."
+  data=$(linear_ask "$key" "$SLICES_QUERY" "$vars") || exit 1
+  # Judged by what jq prints: some versions exit zero on an empty answer.
+  plan=$(printf '%s' "$data" | jq -c --arg group "$TYPE_GROUP" --argjson slices "$slices" "$SLICES_PLAN" 2>/dev/null) || plan=
+  case $(printf '%s' "$plan" | jq -r '.state' 2>/dev/null) in
+    ok) ;;
+    none) die "Linear has no card $card that the saved key can see. Check the ID, then run this again." ;;
+    sub) die "$card is itself a sub-issue, of $(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .parent | plain'), and slices go one level deep. Nothing was made." ;;
+    more) die "$card has more than $READ_SUBS sub-issues, more than entourage reads, so it cannot tell which slices are there already. Nothing was made." ;;
+    notype) die "$card has no type, and its slices take the card's. Set it with: entourage linear type $card <$(printf '%s' "$CARD_TYPES" | tr ' ' '|')>, then run this again. Nothing was made." ;;
+    types) die "$card has more than one type ($(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .types | plain')), and its slices take the card's. Set the one with: entourage linear type $card <$(printf '%s' "$CARD_TYPES" | tr ' ' '|')>, then run this again. Nothing was made." ;;
+    twice) die "$card has two sub-issues titled '$(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .name | plain')', $(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .ids | plain'), so entourage cannot tell which is the slice. Make it one in Linear, then run this again. Nothing was made." ;;
+    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+  esac
+  for ((i = 0; i < total; i++)); do
+    n=$((i + 1))
+    slice=$(printf '%s' "$plan" | jq -c --argjson i "$i" '.slices[$i]')
+    name=$(printf '%s' "$slice" | jq -r "$PLAIN_DEF"' .name | plain')
+    id=$(printf '%s' "$slice" | jq -r '.id // empty')
+    if [ -n "$id" ]; then
+      ident=$(printf '%s' "$slice" | jq -r "$PLAIN_DEF"' .identifier | plain')
+      how='there already'
+    else
+      vars=$(printf '%s' "$plan" | jq -c --argjson slice "$slice" \
+        '{input: {teamId: .team, parentId: .card, labelIds: [.type], title: $slice.name, description: $slice.description}}')
+      made=$(linear_ask "$key" "$SLICE_CREATE" "$vars" 2>&1) ||
+        slices_stopped "could not make slice $n of $total, $name" "$made"
+      # What Linear made: a sub-issue of the card, of its type, with the
+      # slice's name as its title.
+      check=$(printf '%s' "$made" | jq -c --arg card "$(printf '%s' "$plan" | jq -r '.card')" \
+        --arg type "$(printf '%s' "$plan" | jq -r '.type')" --argjson slice "$slice" "$PLAIN_DEF"'
+        .issueCreate.issue as $made
+        | if ($made | type) != "object" or ($made.id | type) != "string" or ($made.identifier | type) != "string"
+          then {state: "unreadable"}
+          else {id: $made.id, identifier: ($made.identifier | plain)}
+            + if $made.parent.id? != $card then {state: "parent"}
+              elif $made.title != $slice.name then {state: "title", title: ($made.title // "" | tostring | plain)}
+              elif any($made.labels.nodes[]?; .id? == $type) | not then {state: "type"}
+              else {state: "ok"} end
+          end' 2>/dev/null) || check=
+      ident=$(printf '%s' "$check" | jq -r '.identifier // empty' 2>/dev/null) || ident=
+      case $(printf '%s' "$check" | jq -r '.state' 2>/dev/null) in
+        ok) ;;
+        parent) die "Linear made slice $n of $total, $name, as $ident, but not as a sub-issue of $card, as its answer shows. Look at it in Linear." ;;
+        title) die "Linear made slice $n of $total as $ident, but its answer shows it titled '$(printf '%s' "$check" | jq -r '.title')', not '$name'. Put its title right in Linear before running this again, or the slice would be made twice." ;;
+        type) die "Linear made slice $n of $total, $name, as $ident, but its answer shows it without the type $(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .typeName | plain'). Look at it in Linear." ;;
+        *) die "Linear's answer did not show slice $n of $total, $name, made. Look at $card's sub-issues in Linear, then run this again with the same slices: it makes only the ones not there." ;;
+      esac
+      id=$(printf '%s' "$check" | jq -r '.id')
+      how=made
+    fi
+    # Each slice but the first is blocked by the one before it.
+    if [ -n "$prev" ] &&
+      [ "$(printf '%s' "$slice" | jq -r --arg prev "$prev" 'any(.blockers[]; . == $prev)')" != true ]; then
+      vars=$(jq -cn --arg from "$prev" --arg to "$id" '{input: {issueId: $from, relatedIssueId: $to, type: "blocks"}}')
+      if ! made=$(linear_ask "$key" "$SLICE_BLOCK" "$vars" 2>&1); then
+        if [ "$how" = made ]; then
+          slices_stopped "made slice $n of $total, $name, as $ident, but could not mark it as blocked by $prev_ident" "$made"
+        else
+          slices_stopped "could not mark slice $n of $total, $ident $name, as blocked by $prev_ident" "$made"
+        fi
+      fi
+      [ "$(printf '%s' "$made" | jq -r --arg from "$prev" --arg to "$id" '
+          .issueRelationCreate.issueRelation | type == "object" and .type? == "blocks"
+            and .issue.id? == $from and .relatedIssue.id? == $to' 2>/dev/null)" = true ] ||
+        die "Linear did not mark $ident as blocked by $prev_ident, as its answer shows. Look at it in Linear, then run this again with the same slices to add it."
+      if [ "$how" = made ]; then how="made, blocked by $prev_ident"
+      else how="there already, now blocked by $prev_ident"
+      fi
+    fi
+    say "Slice $n of $total: $ident $name ($how)"
+    prev=$id
+    prev_ident=$ident
+  done
+  printf '%s' "$plan" | jq -r --arg card "$card" "$PLAIN_DEF"'
+    .others[] | "Left alone: \(.identifier | plain) \(.title | plain), a sub-issue of \($card) that is not one of its slices"'
+}
+
 # --- moving a card ----------------------------------------------------------
 #
 # entourage moves a card at four points: the hand-off that records the
@@ -1156,9 +1382,10 @@ cmd_linear() {
     key) shift; linear_key "$@" ;;
     type) shift; linear_type "$@" ;;
     section) shift; linear_section "$@" ;;
+    slices) shift; linear_slices "$@" ;;
     move) shift; linear_move_cmd "$@" ;;
     read) shift; linear_read "$@" ;;
     archive) shift; linear_archive_cmd "$@" ;;
-    *) die "usage: entourage linear key, or: entourage linear read <card> [--json], or: entourage linear type <card> <feat|fix|chore>, or: entourage linear section <card> <Specification|Plan|Breakdown|Review> [--replace], or: entourage linear move <card> <approved|started|review|done>, or: entourage linear archive [on|off|--json] (see: entourage help)" ;;
+    *) die "usage: entourage linear key, or: entourage linear read <card> [--json], or: entourage linear type <card> <feat|fix|chore>, or: entourage linear section <card> <Specification|Plan|Breakdown|Review> [--replace], or: entourage linear slices <card>, or: entourage linear move <card> <approved|started|review|done>, or: entourage linear archive [on|off|--json] (see: entourage help)" ;;
   esac
 }

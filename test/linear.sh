@@ -1878,6 +1878,297 @@ WRITE_CASES="$REVIEW_CASES linear_type_sets_the_type_and_keeps_the_other_labels 
   linear_section_adds_the_review_folded_after_the_breakdown linear_section_replaces_the_review_in_place
   linear_section_review_with_a_key_without_write_says_so"
 
+# --- making a card's slices: linear slices ----------------------------------
+
+# The slices sdlc-breakdown gives for card ABC-122: a line "<n>. <name>" for
+# each, and its description indented below it, here with a blank line
+# between two slices and a description of two lines.
+SLICES='1. Staff can add a note to an order
+   A staff member can add a note to an order and see the notes on it.
+2. Staff can edit and delete their own notes
+   A staff member can change or remove a note they wrote.
+
+3. A note can be shown to the customer
+   A staff member can mark a note as one the customer sees,
+   and the customer sees it on their order page.'
+SLICE_1='Staff can add a note to an order'
+SLICE_2='Staff can edit and delete their own notes'
+SLICE_3='A note can be shown to the customer'
+
+# Linear's answer to the slices' question: card ABC-122, in team ABC, with
+# a Bug label and the type $1 (a label in the Type group, none when it is
+# empty, feat when it is not given), and its sub-issues ($2, a JSON list of
+# slice_child's, or none). $3, a jq filter, changes the card before it is
+# sent.
+slices_answer() {
+  jq -cn --arg type "${1-feat}" --argjson subs "${2:-[]}" '
+    {id: "uuid-122", identifier: "ABC-122", parent: null, team: {id: "team-abc", key: "ABC"},
+     labels: {nodes: ([{id: "abc-bug", name: "Bug", parent: null}]
+       + (if $type == "" then [] else [{id: ("abc-" + $type), name: $type, parent: {name: "Type"}}] end))},
+     children: {nodes: $subs, pageInfo: {hasNextPage: false}}}
+    | '"${3:-.}"'
+    | {data: {issues: {nodes: [.]}}}'
+}
+# A sub-issue of ABC-122 as the slices' question lists it: ABC-$1, titled
+# $2, and blocked by the cards whose numbers are in $3, apart by spaces. Each
+# also has a relation of another kind, which is no blocker.
+slice_child() {
+  jq -cn --arg n "$1" --arg title "$2" --arg blockers "${3:-}" '
+    {id: ("uuid-" + $n), identifier: ("ABC-" + $n), title: $title,
+     inverseRelations: {nodes: ([{type: "related", issue: {id: "uuid-999"}}]
+       + [$blockers | split(" ")[] | select(. != "") | {type: "blocks", issue: {id: ("uuid-" + .)}}])}}'
+}
+# Linear's answer to making a slice: ABC-$1, titled $2, a sub-issue of
+# ABC-122 of the type $3 (feat when it is not given).
+slice_made() {
+  jq -cn --arg n "$1" --arg title "$2" --arg type "${3:-feat}" '
+    {data: {issueCreate: {success: true, issue: {id: ("uuid-" + $n), identifier: ("ABC-" + $n), title: $title,
+      parent: {id: "uuid-122"}, labels: {nodes: [{id: "abc-bug"}, {id: ("abc-" + $type)}]}}}}}'
+}
+# Linear's answer to marking ABC-$2 as blocked by ABC-$1.
+slice_blocked() {
+  jq -cn --arg from "$1" --arg to "$2" '
+    {data: {issueRelationCreate: {success: true, issueRelation: {type: "blocks",
+      issue: {id: ("uuid-" + $from)}, relatedIssue: {id: ("uuid-" + $to)}}}}}'
+}
+# What each question of one kind sent, one line each, in order: the input of
+# each slice made (issueCreate), or of each blocker (issueRelationCreate).
+sent_inputs() {
+  local n=1 count
+  count=$(curl_count)
+  while [ "$n" -le "$count" ]; do
+    sent_body "$n" | jq -c --arg m "$1" 'select(.query | contains($m)) | .variables.input
+      | if $m == "issueCreate" then {teamId, parentId, labelIds, title, description}
+        else {issueId, relatedIssueId, type} end'
+    n=$((n + 1))
+  done
+}
+
+# Each slice is made under the card, in order: the card's team, its type
+# alone of its labels, the slice's name and description. Each but the first
+# is then marked as blocked by the slice before it.
+linear_slices_makes_each_slice_under_the_card() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer)" \
+    "$(slice_made 123 "$SLICE_1")" \
+    "$(slice_made 124 "$SLICE_2")" "$(slice_blocked 123 124)" \
+    "$(slice_made 125 "$SLICE_3")" "$(slice_blocked 124 125)"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices abc-122) || fail "linear slices exited non-zero: $out"
+  [ "$(curl_count)" = 6 ] || fail "asked Linear $(curl_count) times, not 6: $(curl_calls)"
+  [ "$(sent_body 1 | jq -c '.variables')" = '{"team":"ABC","number":122}' ] ||
+    fail "did not ask for the card by its team and number: $(sent_body 1)"
+  got=$(sent_inputs issueCreate)
+  want="{\"teamId\":\"team-abc\",\"parentId\":\"uuid-122\",\"labelIds\":[\"abc-feat\"],\"title\":\"$SLICE_1\",\"description\":\"A staff member can add a note to an order and see the notes on it.\"}
+{\"teamId\":\"team-abc\",\"parentId\":\"uuid-122\",\"labelIds\":[\"abc-feat\"],\"title\":\"$SLICE_2\",\"description\":\"A staff member can change or remove a note they wrote.\"}
+{\"teamId\":\"team-abc\",\"parentId\":\"uuid-122\",\"labelIds\":[\"abc-feat\"],\"title\":\"$SLICE_3\",\"description\":\"A staff member can mark a note as one the customer sees,\\nand the customer sees it on their order page.\"}"
+  [ "$got" = "$want" ] || fail "made the slices with: $got"
+  # The first slice is blocked by nothing; each later one by the one before.
+  got=$(sent_inputs issueRelationCreate)
+  want='{"issueId":"uuid-123","relatedIssueId":"uuid-124","type":"blocks"}
+{"issueId":"uuid-124","relatedIssueId":"uuid-125","type":"blocks"}'
+  [ "$got" = "$want" ] || fail "set the blockers: $got"
+  # A slice is blocked only once the slice before it is made.
+  case $(curl_calls | sed -n '4p') in *issueRelationCreate*) ;; *) fail "did not block slice 2 right after making it: $(curl_calls)" ;; esac
+  [ "$out" = "Slice 1 of 3: ABC-123 $SLICE_1 (made)
+Slice 2 of 3: ABC-124 $SLICE_2 (made, blocked by ABC-123)
+Slice 3 of 3: ABC-125 $SLICE_3 (made, blocked by ABC-124)" ] || fail "did not say what it made: $out"
+}
+
+# A run that stopped partway left slices 1 and 2, but not 2's blocker, and
+# someone has made a sub-issue by hand. A run again makes slice 3 alone, adds
+# the blocker, and names the other sub-issue, which it leaves alone. A run
+# when all are there makes nothing.
+linear_slices_makes_only_the_missing_slices() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer feat "[$(slice_child 123 "$SLICE_1"),$(slice_child 130 'Fix the notes font'),$(slice_child 124 "$SLICE_2")]")" \
+    "$(slice_blocked 123 124)" "$(slice_made 125 "$SLICE_3")" "$(slice_blocked 124 125)"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122) || fail "linear slices exited non-zero: $out"
+  [ "$(curl_count)" = 4 ] || fail "asked Linear $(curl_count) times, not 4: $(curl_calls)"
+  got=$(sent_inputs issueCreate | jq -r '.title')
+  [ "$got" = "$SLICE_3" ] || fail "made slices other than slice 3: $got"
+  got=$(sent_inputs issueRelationCreate)
+  want='{"issueId":"uuid-123","relatedIssueId":"uuid-124","type":"blocks"}
+{"issueId":"uuid-124","relatedIssueId":"uuid-125","type":"blocks"}'
+  [ "$got" = "$want" ] || fail "set the blockers: $got"
+  ! curl_calls | grep -q 'uuid-130' || fail "changed the sub-issue made by hand: $(curl_calls)"
+  [ "$out" = "Slice 1 of 3: ABC-123 $SLICE_1 (there already)
+Slice 2 of 3: ABC-124 $SLICE_2 (there already, now blocked by ABC-123)
+Slice 3 of 3: ABC-125 $SLICE_3 (made, blocked by ABC-124)
+Left alone: ABC-130 Fix the notes font, a sub-issue of ABC-122 that is not one of its slices" ] ||
+    fail "did not say what it made and what it left: $out"
+  fresh_answers "$(slices_answer feat "[$(slice_child 123 "$SLICE_1"),$(slice_child 124 "$SLICE_2" 123),$(slice_child 125 "$SLICE_3" 124)]")"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122) || fail "linear slices exited non-zero with every slice there: $out"
+  [ "$(curl_count)" = 1 ] || fail "changed something with every slice there: $(curl_calls)"
+  [ "$out" = "Slice 1 of 3: ABC-123 $SLICE_1 (there already)
+Slice 2 of 3: ABC-124 $SLICE_2 (there already)
+Slice 3 of 3: ABC-125 $SLICE_3 (there already)" ] || fail "did not say every slice is there: $out"
+}
+
+# Linear goes after slice 2 is made and before it is blocked. The command
+# says what it made, and why it stopped; a run again finds slices 1 and 2 by
+# their names and makes the rest.
+linear_slices_says_what_it_made_when_linear_goes_partway() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer)" "$(slice_made 123 "$SLICE_1")" "$(slice_made 124 "$SLICE_2")"
+  linear_gone_from 4
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>"$TMP/err") && fail "exited zero when Linear went partway"
+  [ "$out" = "Slice 1 of 3: ABC-123 $SLICE_1 (made)" ] || fail "did not say what it made: $out"
+  case $(cat "$TMP/err") in
+    *"made slice 2 of 3, $SLICE_2, as ABC-124, but could not mark it as blocked by ABC-123: could not reach Linear (curl: (6) Could not resolve host: api.linear.app)"*"Run this again with the same slices"*) ;;
+    *) fail "did not say where it stopped, and to run it again: $(cat "$TMP/err")" ;;
+  esac
+  # Linear is back.
+  rm -f "$TMP/linear/exit-from"
+  fresh_answers "$(slices_answer feat "[$(slice_child 123 "$SLICE_1"),$(slice_child 124 "$SLICE_2")]")" \
+    "$(slice_blocked 123 124)" "$(slice_made 125 "$SLICE_3")" "$(slice_blocked 124 125)"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122) || fail "the run again exited non-zero: $out"
+  [ "$(sent_inputs issueCreate | jq -r '.title')" = "$SLICE_3" ] || fail "the run again made: $(sent_inputs issueCreate)"
+  case $out in *"Slice 3 of 3: ABC-125 $SLICE_3 (made, blocked by ABC-124)") ;; *) fail "the run again did not make slice 3: $out" ;; esac
+}
+
+# A key with Read permission alone reads the card, and is refused the first
+# slice. The command says what Linear said, so the skill can make the slices
+# with its own tools, and it makes nothing more.
+linear_slices_with_a_key_without_write_says_so() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer)" "$NO_WRITE"
+  linear_status_at 2 400
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero when Linear refused the change: $out"
+  case $out in
+    *'Linear answered with an error: Invalid scope: `write` required'*) ;;
+    *) fail "did not say Linear answered with an error: $out" ;;
+  esac
+  case $out in *'Slice 1 of 3:'*) fail "said it made a slice: $out" ;; esac
+  [ "$(curl_count)" = 2 ] || fail "went on after Linear refused the first slice: $(curl_calls)"
+}
+
+# Every slice's name and description are checked before Linear is asked.
+linear_slices_refuses_what_is_not_a_list_of_slices() {
+  saved_key; stub_linear
+  local bad
+  for bad in "1. $SLICE_1
+   One slice alone." \
+    "1. $SLICE_1
+   First.
+3. $SLICE_3
+   Third." \
+    "1. $SLICE_1
+   First.
+2. $SLICE_1
+   The same name." \
+    "1. $SLICE_1
+   First.
+2. $SLICE_2" \
+    "1. $SLICE_1
+   First.
+This line is in no slice.
+2. $SLICE_2
+   Second." \
+    "Slices:
+1. $SLICE_1
+   First.
+2. $SLICE_2
+   Second." \
+    "1.
+   First.
+2. $SLICE_2
+   Second." \
+    ''; do
+    out=$(printf '%s\n' "$bad" | "$E" linear slices ABC-122 2>&1) && fail "accepted the slices: $bad"
+    case $out in *"Nothing was made"*) ;; *) fail "did not say nothing was made: $out" ;; esac
+  done
+  printf '%s\n' "$SLICES" | "$E" linear slices ABC >/dev/null 2>&1 && fail "accepted the card 'ABC'"
+  printf '%s\n' "$SLICES" | "$E" linear slices >/dev/null 2>&1 && fail "accepted no card"
+  printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 --replace >/dev/null 2>&1 && fail "accepted --replace"
+  [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
+}
+
+# Each refusal names what is wrong.
+linear_slices_says_what_is_wrong_with_the_slices() {
+  saved_key; stub_linear
+  out=$(printf '%s\n' "1. $SLICE_1" '   First.' | "$E" linear slices ABC-122 2>&1)
+  case $out in *"two slices or more"*) ;; *) fail "did not ask for two slices or more: $out" ;; esac
+  out=$(printf '%s\n' "1. $SLICE_1" '   First.' "3. $SLICE_3" '   Third.' | "$E" linear slices ABC-122 2>&1)
+  case $out in *"numbered 1, 3"*) ;; *) fail "did not give the numbers out of order: $out" ;; esac
+  out=$(printf '%s\n' "1. $SLICE_1" '   First.' "2. $SLICE_1" '   Again.' | "$E" linear slices ABC-122 2>&1)
+  case $out in *"'$SLICE_1' is given twice"*) ;; *) fail "did not name the slice given twice: $out" ;; esac
+  out=$(printf '%s\n' "1. $SLICE_1" '   First.' "2. $SLICE_2" | "$E" linear slices ABC-122 2>&1)
+  case $out in *"slice 2, $SLICE_2, has no description"*) ;; *) fail "did not name the slice with no description: $out" ;; esac
+  out=$(printf '%s\n' "1. $SLICE_1" '   First.' 'Stray.' "2. $SLICE_2" '   Second.' | "$E" linear slices ABC-122 2>&1)
+  case $out in *"line 3 "*) ;; *) fail "did not name the line in no slice: $out" ;; esac
+  [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
+}
+
+# The card has to have one type, since each slice gets it.
+linear_slices_refuses_a_card_with_no_type() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer '')"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero for a card with no type"
+  case $out in *"ABC-122 has no type"*"entourage linear type ABC-122"*"Nothing was made"*) ;; *) fail "did not say the card has no type: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
+  fresh_answers "$(slices_answer feat '' '.labels.nodes += [{id: "abc-fix", name: "fix", parent: {name: "Type"}}]')"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero for a card with two types"
+  case $out in *"more than one type"*feat*fix*) ;; *) fail "did not say the card has two types: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
+}
+
+# Slices go one level deep.
+linear_slices_refuses_a_card_that_is_a_sub_issue() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer feat '' '.parent = {identifier: "ABC-100"}')"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero for a sub-issue"
+  case $out in *"ABC-122 is itself a sub-issue, of ABC-100"*"Nothing was made"*) ;; *) fail "did not say the card is a sub-issue: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
+}
+
+# Two sub-issues of one slice's name: neither can be told for the slice.
+linear_slices_refuses_two_sub_issues_of_a_slices_name() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer feat "[$(slice_child 123 "$SLICE_1"),$(slice_child 126 "$SLICE_1")]")"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero with two sub-issues of one name"
+  case $out in *"two sub-issues titled '$SLICE_1'"*ABC-123*ABC-126*"Nothing was made"*) ;; *) fail "did not name the two sub-issues: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
+}
+
+linear_slices_refuses_a_card_linear_does_not_have() {
+  saved_key; stub_linear
+  linear_answers "$NO_CARD"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-999 2>&1) && fail "exited zero for a card Linear does not have"
+  case $out in *"Linear has no card ABC-999"*) ;; *) fail "did not say Linear has no such card: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
+  # A card with more sub-issues than are read: which slices are there is not known.
+  fresh_answers "$(slices_answer feat '' '.children.pageInfo.hasNextPage = true')"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero with more sub-issues than it read"
+  case $out in *"more than 50 sub-issues"*"Nothing was made"*) ;; *) fail "did not say the card has more sub-issues than it reads: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
+}
+
+# What Linear made is read back: a sub-issue of the card, with the slice's
+# name and the card's type, and the blocker asked for.
+linear_slices_checks_what_linear_made() {
+  saved_key; stub_linear
+  linear_answers "$(slices_answer)" "$(slice_made 123 "$SLICE_1" fix)"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero when Linear made the slice of another type"
+  case $out in *"ABC-123"*"without the type feat"*) ;; *) fail "did not say the slice lacks the type: $out" ;; esac
+  [ "$(curl_count)" = 2 ] || fail "went on after a slice made wrong: $(curl_calls)"
+  fresh_answers "$(slices_answer)" "$(slice_made 123 "$SLICE_1" | jq -c '.data.issueCreate.issue.parent = null')"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero when Linear made the slice under no card"
+  case $out in *"ABC-123"*"not as a sub-issue of ABC-122"*) ;; *) fail "did not say the slice is not under the card: $out" ;; esac
+  fresh_answers "$(slices_answer)" "$(slice_made 123 'Another title')"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero when Linear made the slice with another title"
+  case $out in *"ABC-123"*"Another title"*) ;; *) fail "did not say the slice has another title: $out" ;; esac
+  fresh_answers "$(slices_answer)" "$(slice_made 123 "$SLICE_1")" "$(slice_made 124 "$SLICE_2")" "$(slice_blocked 123 125)"
+  out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero when Linear set another blocker"
+  case $out in *"did not mark ABC-124 as blocked by ABC-123"*) ;; *) fail "did not say the blocker is not there: $out" ;; esac
+}
+
+SLICE_CASES="linear_slices_makes_each_slice_under_the_card linear_slices_makes_only_the_missing_slices
+  linear_slices_says_what_it_made_when_linear_goes_partway linear_slices_with_a_key_without_write_says_so
+  linear_slices_refuses_what_is_not_a_list_of_slices linear_slices_says_what_is_wrong_with_the_slices
+  linear_slices_refuses_a_card_with_no_type linear_slices_refuses_a_card_that_is_a_sub_issue
+  linear_slices_refuses_two_sub_issues_of_a_slices_name linear_slices_refuses_a_card_linear_does_not_have
+  linear_slices_checks_what_linear_made"
+
 # --- status and the key -----------------------------------------------------
 
 # A machine with everything linked, so that only the key can make status exit
@@ -2188,7 +2479,7 @@ env_file_that_is_not_a_file_says_so() {
   case $out in *"$(env_file) is not a file"*) ;; *) fail "did not say the env file is not a file: $out" ;; esac
 }
 
-CASES="$CARD_LOOKUP_CASES $WRITE_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
+CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
   linear_key_saves_the_key linear_key_keeps_the_env_file_private linear_key_closes_an_env_file_others_could_read
   linear_key_says_whose_key_it_is linear_key_never_shows_the_key linear_key_gives_curl_the_key_on_stdin
   linear_key_replaces_the_old_key_and_keeps_the_other_lines linear_key_says_when_an_exported_key_is_used_instead
