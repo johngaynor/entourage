@@ -91,6 +91,14 @@ guard_refuses_linear_section() {
   refused linear section ABC-122 Plan --replace <<< "**Approach:** Build it."
   refused linear section ABC-122 Review --replace <<< "Round 2, on api 3f2a91c. The tests pass."
 }
+# Making a card's slices, as sdlc-breakdown does once the card is approved.
+guard_refuses_linear_slices() {
+  guard_machine
+  refused linear slices ABC-122 <<< "1. Staff can add a note
+   A staff member can add a note to an order.
+2. Staff can edit a note
+   A staff member can change a note they wrote."
+}
 # Moving a card, as sdlc-pr does once its pull requests are open.
 guard_refuses_linear_move() {
   guard_machine
@@ -397,7 +405,7 @@ CASES="guard_refuses_install guard_refuses_update guard_refuses_space_new
 guard_refuses_space_add guard_refuses_space_open guard_refuses_setting_a_spaces_teams
 guard_refuses_task_new guard_refuses_task_start guard_refuses_task_build
 guard_refuses_task_handoff guard_refuses_linear_key guard_refuses_linear_type guard_refuses_linear_section
-guard_refuses_linear_move
+guard_refuses_linear_move guard_refuses_linear_slices
 guard_refuses_a_command_it_does_not_know
 profile_ls_runs_in_a_worktree profile_set_is_refused_in_a_worktree linear_archive_is_refused_in_a_worktree
 guard_knows_a_worktree_git_made

@@ -50,6 +50,9 @@ Usage:
                                            set a card's type, its label in the Type group
   entourage linear section <card> <Specification|Plan|Breakdown|Review> [--replace]
                                            add a section to a card, its body on stdin
+  entourage linear slices <card>           make a card's slices as its sub-issues, each with the card's
+                                           type and blocked by the one before; the slices on stdin,
+                                           and a run again makes only the ones still missing
   entourage linear move <card> <approved|started|review|done>
                                            move a card forward in Linear: to its team's first
                                            not-started status (Todo) with its sub-issues, its first
@@ -71,7 +74,8 @@ status. It needs two things set once. `linear key` asks for a Linear API key
 and saves it (make one in Linear, under Settings, Account, Security & access,
 Personal API keys; Read permission is enough to list cards and for
 `linear read`, which the card skills read a card with, and the card skills'
-writes, `linear type`, `linear section` and `linear move`, need Write too).
+writes, `linear type`, `linear section`, `linear slices` and `linear move`,
+need Write too).
 `linear key` and `status` check whether the key can change cards, by asking
 Linear to change a card that cannot exist, which changes nothing. A key that
 can read cards but not change them is still saved, and `linear key` says

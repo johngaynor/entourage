@@ -294,9 +294,12 @@ each_skill_writes_its_section_with_the_command() {
   done
   grep -qF 'entourage linear type <card ID> <type>' "$REPO/skills/sdlc-define/SKILL.md" ||
     fail "sdlc-define does not show the command that sets the card's type"
-  # A slice's type and sections go on the slice, by its own ID.
-  grep -qF 'entourage linear type <sub-issue ID> <type>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
-    fail "sdlc-breakdown does not show the command that sets a sub-issue's type"
+  # The slices are made, each with the card's type, by one command; each
+  # slice's sections then go on it, by its own ID.
+  grep -qF "entourage linear slices <card ID> <<'EOF'" "$REPO/skills/sdlc-breakdown/SKILL.md" ||
+    fail "sdlc-breakdown does not show the command that makes the slices"
+  ! grep -qF 'entourage linear type <sub-issue ID>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
+    fail "sdlc-breakdown still sets each sub-issue's type, which linear slices gives it"
   grep -qF 'entourage linear section <sub-issue ID>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
     fail "sdlc-breakdown does not show the command that writes a sub-issue's sections"
 }
@@ -358,6 +361,42 @@ each_skill_falls_back_without_a_key() {
   esac
   case $row in *'Linear answered with an error'*) ;; *) fail "sdlc-review does not fall back when Linear answers the write with an error: $row" ;; esac
   case $row in *'`>>> ## Review`'*'closing `>>>`'*) ;; *) fail "sdlc-review does not say what form to write the Review in then: $row" ;; esac
+  # So does sdlc-breakdown, its slices.
+  row=$(grep -E '^\| `entourage linear` says no Linear key is saved' "$REPO/skills/sdlc-breakdown/SKILL.md")
+  case $row in
+    *'make the slices'*'Linear tools'* | *'Linear tools'*'make the slices'*) ;;
+    *) fail "sdlc-breakdown does not make the slices with the Linear tools when entourage cannot: $row" ;;
+  esac
+  case $row in *'Linear answered with an error'*) ;; *) fail "sdlc-breakdown does not fall back when Linear answers the write with an error: $row" ;; esac
+}
+
+# The Linear tools are for when entourage cannot read or write the card, and
+# for other reads, such as a related card. So in a skill only a row of its
+# "If something goes wrong" table names them, and in a phase profile only the
+# sentence that says what else they are for. A profile's lines are joined, so
+# a sentence a line break splits is still found.
+no_skill_names_the_linear_tools_but_for_the_fallback() {
+  local s f found text
+  for s in $CARD_SKILL_NAMES; do
+    f=$REPO/skills/$s/SKILL.md
+    grep -qx '## If something goes wrong' "$f" || { fail "$s has no If something goes wrong section"; continue; }
+    found=$(awk '
+      /^## / { table = ($0 == "## If something goes wrong") }
+      tolower($0) ~ /linear tools/ && !(table && /^\|/) { print NR ": " $0 }' "$f")
+    [ -z "$found" ] || fail "$s names the Linear tools outside its If something goes wrong table: $found"
+  done
+  for f in $(factory_profiles); do
+    # The frontmatter lists the tools by name, as Claude Code needs them.
+    text=$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$f" | tr '\n' ' ')
+    case $text in
+      *'Use the Linear tools when entourage cannot read'*', and for other reads, such as a related card.'*) ;;
+      *) fail "${f##*/} does not say what the Linear tools are for" ;;
+    esac
+    text=$(printf '%s' "$text" | sed 's/Use the Linear tools when entourage cannot read [^.]*, and for other reads, such as a related card\.//')
+    case $(printf '%s' "$text" | tr '[:upper:]' '[:lower:]') in
+      *'linear tools'* | *mcp__linear*) fail "${f##*/} names the Linear tools outside the sentence on what they are for" ;;
+    esac
+  done
 }
 
 # Every card skill and both of the factory's profiles read the card through
@@ -937,7 +976,7 @@ no_skill_or_profile_names_a_person() {
 CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_writes_its_section_with_the_command no_skill_writes_a_section_itself
   each_skill_revises_its_section_with_replace each_skill_falls_back_without_a_key
-  each_skill_reads_the_card_through_entourage
+  each_skill_reads_the_card_through_entourage no_skill_names_the_linear_tools_but_for_the_fallback
   build_pushes_nothing build_is_done_only_when_the_tests_pass
   build_stops_on_a_card_with_no_plan build_installs_what_the_tests_need_first
   build_takes_a_later_round_from_the_review
