@@ -2,14 +2,19 @@
 
 # --- tasks: writing a card up -----------------------------------------------
 
-# The space "demo" on a machine that is set up: skills linked, an agent on PATH.
+# The space "demo" on a machine that is set up: skills linked, an agent on PATH,
+# and herdr-core running.
 card_demo() {
   "$E" install >/dev/null
   "$E" space new demo >/dev/null
   stub claude
+  stub_core
   : > "$TMP/herdr-calls.log"
 }
-tab_calls() { grep -c '^do tab\.new ' "$TMP/herdr-calls.log" 2>/dev/null || true; }
+# 0 too when nothing has asked Herdr anything, so there is no log.
+tab_calls() { cat "$TMP/herdr-calls.log" 2>/dev/null | grep -c '^do tab\.new ' || true; }
+# How many agents herdr-core was asked to start.
+hc_runs() { hc_calls | grep -c '^run ' || true; }
 
 task_new_starts_an_agent() {
   card_demo
@@ -25,6 +30,11 @@ task_new_starts_an_agent() {
   case $call in *"{card}"* | *"{space}"* | *"{project}"*) fail "a placeholder was left in the first message: $call" ;; esac
   sed '$d' "$TMP/herdr-calls.log" | grep -qF "do space.new {\"name\":\"demo\",\"folder\":\"$P/demo\"}" ||
     fail "did not make the space before the tab: $(cat "$TMP/herdr-calls.log")"
+  # The app opened the tab, so herdr-core starts no agent of its own, and the
+  # tab's terminal, which tab.new names, gets entourage's labels once.
+  [ "$(hc_runs)" = 0 ] || fail "started an agent in herdr-core too: $(hc_calls)"
+  [ "$(hc_calls | grep '^label ')" = 'label t9 entourage.space=demo entourage.card=ABC-122 entourage.tab=ABC-122' ] ||
+    fail "did not label the tab's terminal once: $(hc_calls)"
 }
 
 # The first message has several lines; the call must still be one line of JSON.
@@ -98,6 +108,7 @@ task_new_refuses_unknown_space() {
 task_new_needs_the_skills_linked() {
   "$E" space new demo >/dev/null
   stub claude
+  stub_core
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "started an agent with no skills linked"
   grep -q 'entourage update' "$TMP/err" || fail "did not say how to link the skills: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
@@ -106,6 +117,7 @@ task_new_needs_the_skills_linked() {
 task_new_needs_a_harness() {
   "$E" install >/dev/null
   "$E" space new demo >/dev/null
+  stub_core
   : > "$TMP/herdr-calls.log"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "exited zero with no harness on PATH"
   grep -q 'ENTOURAGE_HARNESS' "$TMP/err" || fail "did not name the setting: $(cat "$TMP/err")"
@@ -134,12 +146,158 @@ task_new_needs_the_write_up_profile_linked() {
   ! grep -q '^do space\.' "$TMP/herdr-calls.log" || fail "showed the space first: $(cat "$TMP/herdr-calls.log")"
 }
 
-task_new_needs_herdr_running() {
+# An app that answers with no layout, as with its window closed, is no reason
+# to stop: herdr-core runs the agent.
+task_new_runs_with_the_app_closed() {
   card_demo
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexit 0\n' "$TMP/herdr-calls.log" > "$TMP/bin/herdr-app"
-  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "exited zero with Herdr not running"
-  grep -q 'not running' "$TMP/err" || fail "did not say Herdr is not running: $(cat "$TMP/err")"
+  "$E" task new demo ABC-122 >"$TMP/out" 2>"$TMP/err" || fail "exited non-zero with the app closed: $(cat "$TMP/err")"
+  ! grep -q 'not running' "$TMP/out" "$TMP/err" || fail "said something is not running: $(cat "$TMP/out" "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
+  [ "$(hc_runs)" = 1 ] || fail "did not start the agent in herdr-core: $(hc_calls)"
+}
+
+# --- tasks: writing a card up with the Herdr app closed ---------------------
+
+# The Herdr app with its window closed. herdr-core still runs.
+app_closed() { : > "$TMP/herdr-closed"; }
+# The first message task new gives the agent for the card $1.
+first_message() { sed -e "s/{card}/$1/g" -e "s/{space}/demo/g" "$REPO/prompts/task-new.md"; }
+# Whether the card $1's log has the row task new records when it starts.
+start_logged() { "$E" task log demo "$1" 2>/dev/null | grep -Eq '  new +done, then define$'; }
+HEX32='[0-9a-f]{32}'
+
+task_new_starts_in_herdr_core() {
+  card_demo; app_closed
+  out=$(SHELL=/bin/zsh "$E" task new demo ABC-122 2>"$TMP/err") || fail "task new exited non-zero: $(cat "$TMP/err")"
+  [ "$(hc_runs)" = 1 ] || fail "expected one hc run, got $(hc_runs): $(hc_calls)"
+  [ "$(tab_calls)" = 0 ] || fail "asked the closed app for a tab: $(cat "$TMP/herdr-calls.log")"
+  ! grep -q '^do ' "$TMP/herdr-calls.log" || fail "asked the closed app to do something: $(cat "$TMP/herdr-calls.log")"
+  local opts want flag
+  opts=$(hc_run_opts)
+  for flag in --bg --keep --no-parent --json; do
+    jq -e --arg f "$flag" 'index($f) != null' <<< "$opts" >/dev/null || fail "hc run has no $flag: $opts"
+  done
+  jq -e --arg d "$P/demo" '.[index("--cwd") + 1] == $d' <<< "$opts" >/dev/null ||
+    fail "hc run is not in the space's folder: $opts"
+  for want in entourage.space=demo entourage.card=ABC-122 entourage.tab=ABC-122; do
+    [ "$(hc_run_label "${want%%=*}")" = "${want#*=}" ] || fail "no label $want: $opts"
+  done
+  hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "herdr.space is not an id of Herdr's form: $opts"
+  hc_run_label herdr.tab | grep -Eqx "tb$HEX32" || fail "herdr.tab is not an id of Herdr's form: $opts"
+  # The wrapper Herdr's tab.new puts around an argv, then the harness, its
+  # profile's flags and the first message, as task_new_starts_an_agent has them.
+  want=$(jq -cn --arg mcp "--mcp-config=$REPO/agents/linear-mcp.json" --arg msg "$(first_message ABC-122)" \
+    '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh",
+      "claude", "--agent=entourage-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh", $msg]')
+  [ "$(hc_run_argv)" = "$want" ] || fail "wrong command: $(hc_run_argv)"
+  start_logged ABC-122 || fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
+  case $out in *herdr-core*'hc attach t9'*) ;; *) fail "did not say where the agent is, and how to see it: $out" ;; esac
+  ! grep -q 'not running' "$TMP/err" || fail "said something is not running: $(cat "$TMP/err")"
+}
+
+# With no SHELL, the login shell around the argv is /bin/sh. Bash fills in a
+# SHELL that is not set at all, from the login shell, so it is set empty here.
+task_new_starts_in_herdr_core_with_no_shell() {
+  card_demo; app_closed
+  SHELL= "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  jq -e '.[0] == "/bin/sh" and .[3] == "/bin/sh" and .[4] == "claude"' <<< "$(hc_run_argv)" >/dev/null ||
+    fail "did not run the argv in /bin/sh: $(hc_run_argv)"
+}
+
+# The new terminal goes in the Herdr space the space's terminals are in, so
+# that the app shows them together: the one a terminal labelled with the space
+# has, else the one a terminal in the space's folder has.
+task_new_reuses_the_spaces_herdr_id() {
+  card_demo; app_closed
+  local mine=sp11111111111111111111111111111111 other=sp22222222222222222222222222222222
+  local inside=sp33333333333333333333333333333333 near=sp44444444444444444444444444444444 t
+  # A terminal of another space, one in a folder whose name starts with the
+  # space's, one in a folder above it, and one in a task's worktree.
+  jq -n --arg dir "$P/demo" --arg tmp "$TMP" '{terminals: [
+    {address: "t1", cwd: "/elsewhere", labels: {"entourage.space": "other"}},
+    {address: "t2", cwd: ($dir + "2")},
+    {address: "t3", cwd: $tmp},
+    {address: "t4", cwd: ($dir + "/tasks/abc-1-x/api")}]}' > "$TMP/hc-ls.json"
+  for t in t1:$other t2:$near t3:$near t4:$inside; do
+    printf '{"address":"%s","labels":{"herdr.space":"%s","herdr.tab":"tb1"}}\n' "${t%%:*}" "${t#*:}" > "$TMP/hc-get-${t%%:*}.json"
+  done
+  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  [ "$(hc_run_label herdr.space)" = "$inside" ] ||
+    fail "did not take the Herdr space of the terminal in the space's folder: $(hc_run_label herdr.space)"
+  # A live terminal labelled for demo comes first. One labelled for demo
+  # with no herdr.space of its own is passed over.
+  jq '.terminals = [{address: "t5", cwd: "/somewhere", labels: {"entourage.space": "demo"}},
+                    {address: "t6", cwd: "/somewhere", labels: {"entourage.space": "demo"}}] + .terminals' \
+    "$TMP/hc-ls.json" > "$TMP/hc-ls.new" && mv "$TMP/hc-ls.new" "$TMP/hc-ls.json"
+  printf '{"address":"t5","labels":{"entourage.space":"demo"}}\n' > "$TMP/hc-get-t5.json"
+  printf '{"address":"t6","labels":{"entourage.space":"demo","herdr.space":"%s"}}\n' "$mine" > "$TMP/hc-get-t6.json"
+  "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero"
+  [ "$(hc_run_label herdr.space)" = "$mine" ] ||
+    fail "did not take the Herdr space of the terminal labelled for demo: $(hc_run_label herdr.space)"
+  hc_calls | grep -qx 'ls --json --label entourage.space=demo' || fail "did not ask for demo's terminals by label: $(hc_calls)"
+  # With none, the id is a new one.
+  rm "$TMP/hc-ls.json"
+  "$E" task new demo ABC-124 >/dev/null || fail "task new exited non-zero"
+  case $(hc_run_label herdr.space) in "$mine" | "$inside" | "$near" | "$other") fail "reused an id with no terminals" ;; esac
+  hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "the new herdr.space is not of Herdr's form: $(hc_run_label herdr.space)"
+}
+
+# herdr-core stopped: task new starts it, then goes on, with the app open or
+# closed.
+task_new_starts_herdr_core() {
+  card_demo; : > "$TMP/core-stopped"
+  out=$("$E" task new demo ABC-122 2>"$TMP/err") || fail "task new exited non-zero: $(cat "$TMP/err")"
+  hc_calls | grep -qx 'server start' || fail "did not start herdr-core: $(hc_calls)"
+  [ ! -e "$TMP/core-stopped" ] || fail "herdr-core is still stopped"
+  [ "$(tab_calls)" = 1 ] || fail "opened no tab once herdr-core was started"
+  case $out in *"Started herdr-core"*) ;; *) fail "did not say it started herdr-core: $out" ;; esac
+  : > "$TMP/core-stopped"; app_closed; : > "$TMP/hc-calls.log"
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ "$(hc_calls | grep -E '^(server start|run )' | cut -d' ' -f1 | tr '\n' ' ')" = 'server run ' ] ||
+    fail "did not start herdr-core, then the agent: $(hc_calls)"
+}
+
+# herdr-core does not start: stop before anything is started, and say what hc
+# said and how to start it. Never that Herdr is not running.
+task_new_says_when_herdr_core_will_not_start() {
+  card_demo; : > "$TMP/core-stopped"; : > "$TMP/core-wont-start"
+  local closed
+  for closed in no yes; do
+    [ "$closed" = no ] || app_closed
+    : > "$TMP/herdr-calls.log"; : > "$TMP/hc-calls.log"
+    "$E" task new demo ABC-122 >"$TMP/out" 2>"$TMP/err"
+    [ "$?" = 1 ] || fail "did not exit 1 when herdr-core would not start (app closed: $closed)"
+    grep -q 'herdr-core' "$TMP/err" && grep -q 'hc server start' "$TMP/err" ||
+      fail "did not name herdr-core and hc server start: $(cat "$TMP/err")"
+    grep -q 'address already in use' "$TMP/err" || fail "did not say what hc said: $(cat "$TMP/err")"
+    ! grep -q 'Herdr is not running' "$TMP/out" "$TMP/err" || fail "said Herdr is not running: $(cat "$TMP/err")"
+    [ "$(hc_runs)" = 0 ] || fail "started an agent in herdr-core: $(hc_calls)"
+    [ "$(tab_calls)" = 0 ] || fail "opened a tab"
+    ! grep -q '^do ' "$TMP/herdr-calls.log" || fail "asked the app to do something: $(cat "$TMP/herdr-calls.log")"
+    ! start_logged ABC-122 || fail "recorded a start"
+  done
+}
+
+# herdr-app and hc both come with Herdr, so either one missing is Herdr not
+# installed: say how to install it, and start nothing.
+task_new_without_herdr() {
+  card_demo
+  mkdir "$TMP/away"
+  local gone c
+  for gone in "herdr-app hc" hc herdr-app; do
+    for c in $gone; do mv "$TMP/bin/$c" "$TMP/away/$c"; done
+    : > "$TMP/herdr-calls.log"; : > "$TMP/hc-calls.log"
+    "$E" task new demo ABC-122 >"$TMP/out" 2>"$TMP/err"
+    [ "$?" = 1 ] || fail "did not exit 1 with no $gone"
+    grep -qF 'curl -fsSL https://releases.herdr.dev/app/install.sh | sh' "$TMP/err" ||
+      fail "did not give the install line with no $gone: $(cat "$TMP/err")"
+    ! grep -q 'not running' "$TMP/out" "$TMP/err" || fail "said something is not running with no $gone: $(cat "$TMP/err")"
+    [ ! -s "$TMP/herdr-calls.log" ] && [ ! -s "$TMP/hc-calls.log" ] ||
+      fail "asked Herdr something with no $gone: $(cat "$TMP/herdr-calls.log" "$TMP/hc-calls.log")"
+    ! start_logged ABC-122 || fail "recorded a start with no $gone"
+    for c in $gone; do mv "$TMP/away/$c" "$TMP/bin/$c"; done
+  done
 }
 
 task_new_says_when_the_tab_fails() {
@@ -1115,7 +1273,9 @@ CARD_CASES="task_new_refuses_a_card_linear_does_not_have task_new_starts_a_card_
   task_new_makes_no_task_folder task_new_selects_an_open_space task_new_refuses_a_branch
   task_new_refuses_a_bad_card task_new_refuses_unknown_space task_new_needs_the_skills_linked
   task_new_needs_a_harness task_new_honors_the_harness_setting task_new_needs_the_write_up_profile_linked
-  task_new_needs_herdr_running
+  task_new_runs_with_the_app_closed task_new_starts_in_herdr_core task_new_starts_in_herdr_core_with_no_shell
+  task_new_reuses_the_spaces_herdr_id task_new_starts_herdr_core task_new_says_when_herdr_core_will_not_start
+  task_new_without_herdr
   task_new_says_when_the_tab_fails task_new_escapes_the_folder
   task_new_trusts_a_space_made_before task_new_trusts_before_the_tab_opens
   task_new_leaves_trusted_claude_state_alone task_new_starts_when_trust_cannot_be_written

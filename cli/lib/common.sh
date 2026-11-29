@@ -25,6 +25,37 @@ hc_cmd() {
 
 have_hc() { command -v hc >/dev/null 2>&1 || [ -x "$BIN_DIR/hc" ]; }
 
+# herdr-core runs every terminal, an agent's among them, whether or not the
+# Herdr app's window is open, so starting an agent needs it and not the
+# window. Make sure it is running, starting it when it is not, or stop before
+# anything is made or started. herdr-app and hc both come with Herdr, so
+# either one missing is Herdr not installed.
+core_ready() {
+  local started status
+  { have_herdr && have_hc; } || die "Herdr is not installed. Install it, then run this again:
+  $HERDR_INSTALL"
+  hc_cmd server status --json >/dev/null 2>&1 && return 0
+  started=$(hc_cmd server start 2>&1) || true
+  if status=$(hc_cmd server status --json 2>&1); then
+    say "Started herdr-core"
+    return 0
+  fi
+  # What hc said: why it did not start, or else why it does not answer.
+  started=$(printf '%s' "${started:-$status}" | tr -s '\n' ' ')
+  started=${started% }
+  die "herdr-core is not running, and it did not start${started:+: $started}. Start it with: hc server start, then run this again."
+}
+
+# A new id in the form Herdr gives its own: sp for a space or tb for a tab,
+# then 32 hex digits. The Herdr app makes a new space or tab of an id it does
+# not know.
+new_herdr_id() {
+  local hex
+  hex=$(LC_ALL=C od -A n -t x1 -N 16 /dev/urandom | LC_ALL=C tr -d ' \n')
+  [ "${#hex}" = 32 ] || die "could not read /dev/urandom to make an id for Herdr"
+  printf '%s%s\n' "$1" "$hex"
+}
+
 # Print a string quoted for a shell to read back as one word: it's -> 'it'\''s'.
 # LC_ALL=C: sed must not give up on a name that is not valid text in this locale.
 sh_quote() { printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C sed "s/'/'\\\\''/g")"; }
