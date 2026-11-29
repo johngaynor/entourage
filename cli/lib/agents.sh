@@ -1,14 +1,21 @@
 # The agent on each card's current step, as Herdr sees it: waiting on a
 # person in its tab, hit an error, stopped without handing off, or not
-# running. `task log` reads it each time it runs and stores none of it.
-# Sourced by cli/entourage.
+# running. `task log` reads it each time it runs and stores none of it, with
+# the Herdr app open or closed. Sourced by cli/entourage.
 #
 # A card's agent is the one running its current phase. That is the write-up
 # phase, in the tab `task new` names after the card, until the work starts,
 # then the build phase, in the tab `task start` names after the task's
-# folder, tasks/<card>-... The card's latest hand-off says which. A tab is found by its name, in the
-# Herdr space whose folder is the space's, as `task finish` finds the task's
-# tab.
+# folder, tasks/<card>-... The card's latest hand-off says which. A tab is
+# found by its name among the space's tabs, which come from two places:
+#   - herdr-core, which runs every terminal whether or not the app is open.
+#     Each live terminal labelled with the space is in the tab its
+#     entourage.tab label names, as `task new` and `task start` label it.
+#   - The app, while it answers: its tabs in the Herdr space whose folder is
+#     the space's, as `task finish` finds the task's tab. This is how a tab
+#     opened before entourage labelled its terminals is still found.
+# A tab of the same name in both is one tab, and a terminal listed both ways
+# counts once in it.
 #
 # For each terminal in that tab, hc says what its program last reported: its
 # status (idle, working, done, blocked or error), the kind of a blocked one
@@ -32,33 +39,74 @@
 #   - For the first 15 seconds after `task new` or `task start` records its
 #     start, the agent is still starting, so it is neither stopped nor not
 #     running yet.
-#   - No card gets an agent state when jq or hc is missing, Herdr is not
-#     running, or `herdr-app ls` fails.
+#   - No card gets an agent state when jq or hc is missing, or when neither
+#     place can list the space's tabs: herdr-core cannot list its terminals,
+#     and the app is not running or `herdr-app ls` fails.
 
 # The seconds after a start row in which the agent is still starting.
 AGENT_START_GRACE=15
 
-# What `herdr-app ls` said about the space in Herdr, read once per run by
-# agents_read: one line per tab, its name and its terminals, separated by the
-# unit separator. AGENTS_ON is 1 once it has been read.
+# The space's tabs, read once per run by agents_read from herdr-core and from
+# the Herdr app: one line per tab, its name and its terminals, separated by
+# the unit separator. AGENTS_ON is 1 once either has been read.
 AGENTS_ON=0
 AGENT_TABS=''
 
-# Read Herdr's tabs in the space, when there is a Herdr to ask.
-#   agents_read <the space's folder>
+# Read the space's tabs: herdr-core's live terminals labelled with the space,
+# each in the tab its entourage.tab label names, and the app's tabs in the
+# space's folder while it answers. Each tab is one line, and each terminal
+# counts once in it.
+#   agents_read <space> <the space's folder>
 agents_read() {
-  local dir=$1 ls tabs
+  local name=$1 dir=$2 out t terms gets='' core='' app='' got=0
   AGENTS_ON=0 AGENT_TABS=''
   command -v jq >/dev/null 2>&1 || return 0
   have_hc || return 0
-  herdr_running || return 0
-  ls=$(herdr_app ls 2>/dev/null) || return 0
-  [ -n "$ls" ] || return 0
-  tabs=$(printf '%s' "$ls" | jq -r --arg dir "$dir" '
-    .spaces[]? | select(.folder == $dir) | .tabs[]? | select(.name | type == "string")
-    | [.name, ([.terminals[]?.terminal | strings] | join(" "))] | join("\u001f")' 2>/dev/null) ||
-    return 0
-  AGENT_TABS=$tabs
+
+  # hc ls shows no labels, so each terminal's tab is read with hc get. A
+  # terminal hc cannot answer for has ended since it was listed. Each answer
+  # goes on one line, as a string in JSON holds no newline, so that one jq
+  # reads them all and passes over one it cannot read.
+  if out=$(hc_cmd ls --json --label "entourage.space=$name" 2>/dev/null) &&
+    terms=$(printf '%s' "$out" |
+      jq -r '.terminals[]? | select((.state // "live") == "live") | .address | strings' 2>/dev/null); then
+    got=1
+    for t in $terms; do
+      out=$(hc_cmd get "$t" --json 2>/dev/null) && [ -n "$out" ] || continue
+      gets="$gets{\"t\":\"$(json_str "$t")\",\"hc\":${out//$'\n'/ }}"$'\n'
+    done
+    [ -z "$gets" ] || core=$(printf '%s' "$gets" | jq -nrR '
+      inputs | fromjson? | [(.hc.labels? | objects | .["entourage.tab"] | strings), .t]
+      | select(length == 2) | join("\u001f")' 2>/dev/null) || core=''
+  fi
+
+  # The app's tabs, for a tab opened before entourage labelled its terminals.
+  if herdr_running && out=$(herdr_app ls 2>/dev/null) && [ -n "$out" ] &&
+    app=$(printf '%s' "$out" | jq -r --arg dir "$dir" '
+      .spaces[]? | select(.folder == $dir) | .tabs[]? | select(.name | type == "string")
+      | [.name, ([.terminals[]?.terminal | strings] | join(" "))] | join("\u001f")' 2>/dev/null); then
+    got=1
+  else
+    app=''
+  fi
+  [ "$got" = 1 ] || return 0
+
+  # herdr-core's tabs first, then the app's, each name once.
+  local sep=$'\x1f' tab i n=0 names=() lists=()
+  while IFS=$sep read -r tab terms; do
+    [ -n "$tab" ] || continue
+    i=0
+    while [ "$i" -lt "$n" ] && [ "${names[$i]}" != "$tab" ]; do i=$((i + 1)); done
+    [ "$i" -lt "$n" ] || { names[$n]=$tab; lists[$n]=''; n=$((n + 1)); }
+    for t in $terms; do
+      case " ${lists[$i]} " in *" $t "*) ;; *) lists[$i]=${lists[$i]:+${lists[$i]} }$t ;; esac
+    done
+  done <<< "$core"$'\n'"$app"
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    AGENT_TABS=$AGENT_TABS${AGENT_TABS:+$'\n'}${names[$i]}$sep${lists[$i]}
+    i=$((i + 1))
+  done
   AGENTS_ON=1
 }
 
@@ -194,16 +242,17 @@ card_agent() {
 
 # Work out the agent of every card in a view of the log, as AGENTS_SQL: the
 # SQL for the table agents (card, agent) that the log's query joins, with
-# each card whose agent has something to say and its JSON. Herdr is read
-# here, once. AGENT_LAST is the last such agent, for the log of one card.
-#   agents_table <view> <the space's folder>
+# each card whose agent has something to say and its JSON. The space's tabs
+# are read here, once. AGENT_LAST is the last such agent, for the log of one
+# card.
+#   agents_table <view> <space> <the space's folder>
 AGENTS_SQL='agents (card, agent) as (select null, null where 0)'
 AGENT_LAST=''
 agents_table() {
-  local view=$1 dir=$2 rows sep=$'\x1f' card low step status next since values=''
+  local view=$1 name=$2 dir=$3 rows sep=$'\x1f' card low step status next since values=''
   AGENTS_SQL='agents (card, agent) as (select null, null where 0)' AGENT_LAST=''
   [ -n "$view" ] || return 0
-  agents_read "$dir"
+  agents_read "$name" "$dir"
   [ "$AGENTS_ON" = 1 ] || return 0
   rows=$(store -separator "$sep" "$STORE" "$view
     select card, lower(card), step, status, coalesce(next, ''),

@@ -382,7 +382,7 @@ task_log() {
   local view='' found=''
   [ ! -e "$STORE" ] || view=$(log_view "$name" "$card")
   # What each card's agent is doing, from Herdr, as the table agents.
-  agents_table "$view" "$(cd -P "$SPACES/$name" && pwd)"
+  agents_table "$view" "$name" "$(cd -P "$SPACES/$name" && pwd)"
   if [ -z "$card" ]; then
     log_cards "$name" "$json" "$view"
     return
