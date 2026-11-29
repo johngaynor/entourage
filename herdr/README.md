@@ -384,6 +384,13 @@ recording its merge moves it to Done, which takes it off the list (see
 - **A card whose tab is open reads Open**, and a click shows that tab rather
   than starting the card a second time. A tab is the card's when it is named
   after the card's ID, as `task new` names it.
+- **A card whose agent is stuck or has stopped has a mark**, a `!` before its
+  button, with what `task log` says about the agent in its tooltip, such as
+  agent waiting on a permission prompt (see [Hand-offs](#hand-offs)). The
+  panel reads `entourage task log <space> --json` after each read of the
+  cards, every 6 seconds, and as soon as Herdr's tabs in the space change,
+  so a change shows within 5 seconds while the window is visible. When
+  `task log` cannot say, no card is marked.
 - **When the cards cannot be listed, the panel shows why**, in the words of
   `task ls`: no Linear key saved, a space with no team, Linear out of reach.
   A Herdr space that is not one of entourage's spaces says so.
@@ -391,12 +398,15 @@ recording its merge moves it to Done, which takes it off the list (see
   minute while the window is visible, and when the refresh button above the
   list is clicked.
 - **It works nothing out itself.** The space comes from
-  `entourage space ls --json` and the cards from
-  `entourage task ls <space> --json`, so the panel and the commands always
+  `entourage space ls --json`, the cards from
+  `entourage task ls <space> --json` and each card's agent from
+  `entourage task log <space> --json`, so the panel and the commands always
   agree. It needs what `task ls` needs: the Linear key and the
   space's teams.
 - **On the sidebar's narrow rail**, each card shows as its number, and a click
-  does what its button would.
+  does what its button would. The number of a card whose agent is stuck or
+  has stopped is in the mark's colour, and its tooltip says what `task log`
+  says.
 
 ### Hand-offs
 
@@ -561,7 +571,16 @@ entourage task log <space> [<card>]
   selecting another tab goes back too. The panel draws what
   `entourage task log <space> [<card>] --json` prints, which names the space
   under the key `space`, and works nothing out itself, so the two always
-  agree.
+  agree. When `task log` says a card's agent is stuck or has stopped, the
+  list shows that in place of where the card stands, with how long it has
+  been so, and the card's steps end with a line that starts `now` and says
+  the same, both in the colour of a wait on you. A card with no agent state
+  shows as before.
+- **The panels show a change in an agent's state within 5 seconds.** While
+  Herdr's window is visible, the Steps and Cards panels look at Herdr's tabs
+  in the space every second or two, and read `task log` again as soon as a
+  tab opens, closes or is renamed, or one of its terminals reports another
+  status. They also read it again every 6 seconds.
 
 ### Starting the work
 
