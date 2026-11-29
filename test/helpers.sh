@@ -20,8 +20,11 @@ setup() {
   mkdir -p "$REPO/.git" "$REPO/cli" "$REPO/herdr/mods/cpu" "$REPO/herdr/mods/layout-switch" "$REPO/herdr/layouts"
   cp "$ROOT/cli/entourage" "$REPO/cli/entourage"
   cp -R "$ROOT/cli/lib" "$REPO/cli/lib"
+  # Every real mod has a mod.json, and a folder without one is not linked.
   echo x > "$REPO/herdr/mods/cpu/main.js"
+  echo '{}' > "$REPO/herdr/mods/cpu/mod.json"
   echo x > "$REPO/herdr/mods/layout-switch/main.js"
+  echo '{}' > "$REPO/herdr/mods/layout-switch/mod.json"
   echo '{}' > "$REPO/herdr/layouts/default.json"
   echo '{}' > "$REPO/herdr/layouts/test.json"
   mkdir -p "$REPO/herdr/spaces/template"
