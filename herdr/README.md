@@ -316,7 +316,8 @@ entourage task new <space> <card>
   asks whether to start the build phase now. With `approve and start`, or any approval
   that does not hold it back, the agent runs `entourage task start` itself
   once the approval is recorded (see [Starting the work](#starting-the-work)),
-  and Herdr shows the task's new tab, as when you run it yourself. For a card
+  and the task's new tab opens, in the Herdr app, or in herdr-core while the
+  app is closed, as when you run it yourself. For a card
   that was sliced, it starts the first sub-issue that is not already started,
   done or canceled. With `approve, start later`, or an approval that holds it
   back in other words, the approval is the same and moves the card the same
@@ -392,6 +393,13 @@ recording its merge moves it to Done, which takes it off the list (see
 - **A card whose tab is open reads Open**, and a click shows that tab rather
   than starting the card a second time. A tab is the card's when it is named
   after the card's ID, as `task new` names it.
+- **A card whose agent is stuck or has stopped has a mark**, a `!` before its
+  button, with what `task log` says about the agent in its tooltip, such as
+  agent waiting on a permission prompt (see [Hand-offs](#hand-offs)). The
+  panel reads `entourage task log <space> --json` after each read of the
+  cards, every 6 seconds, and as soon as Herdr's tabs in the space change,
+  so a change shows within 5 seconds while the window is visible. When
+  `task log` cannot say, no card is marked.
 - **When the cards cannot be listed, the panel shows why**, in the words of
   `task ls`: no Linear key saved, a space with no team, Linear out of reach.
   A Herdr space that is not one of entourage's spaces says so.
@@ -399,12 +407,15 @@ recording its merge moves it to Done, which takes it off the list (see
   minute while the window is visible, and when the refresh button above the
   list is clicked.
 - **It works nothing out itself.** The space comes from
-  `entourage space ls --json` and the cards from
-  `entourage task ls <space> --json`, so the panel and the commands always
+  `entourage space ls --json`, the cards from
+  `entourage task ls <space> --json` and each card's agent from
+  `entourage task log <space> --json`, so the panel and the commands always
   agree. It needs what `task ls` needs: the Linear key and the
   space's teams.
 - **On the sidebar's narrow rail**, each card shows as its number, and a click
-  does what its button would.
+  does what its button would. The number of a card whose agent is stuck or
+  has stopped is in the mark's colour, and its tooltip says what `task log`
+  says.
 
 ### Hand-offs
 
@@ -571,7 +582,16 @@ entourage task log <space> [<card>]
   selecting another tab goes back too. The panel draws what
   `entourage task log <space> [<card>] --json` prints, which names the space
   under the key `space`, and works nothing out itself, so the two always
-  agree.
+  agree. When `task log` says a card's agent is stuck or has stopped, the
+  list shows that in place of where the card stands, with how long it has
+  been so, and the card's steps end with a line that starts `now` and says
+  the same, both in the colour of a wait on you. A card with no agent state
+  shows as before.
+- **The panels show a change in an agent's state within 5 seconds.** While
+  Herdr's window is visible, the Steps and Cards panels look at Herdr's tabs
+  in the space every second or two, and read `task log` again as soon as a
+  tab opens, closes or is renamed, or one of its terminals reports another
+  status. They also read it again every 6 seconds.
 
 ### Starting the work
 
@@ -647,10 +667,34 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
 - **Where the tab starts:** in the worktree when the task has one repo; in
   the task folder when it has several. That folder has `CLAUDE.md` and
   `AGENTS.md` links to the space's `SPACE.md`.
-- **The agent starts in the tab.** Once the tab is open, `task start` types
-  `entourage task build <space> <card>` into its shell, after setup when
-  setup runs, so the agent starts on the card with no one typing there, and
-  not before setup has finished. `task build` starts the agent for the build
+- **The Herdr app does not have to be open**, as for `task new` (see
+  [Writing the card up](#writing-the-card-up)). The tab is a terminal in
+  herdr-core either way:
+  - **With the app open**, the app opens the tab, named after the task, as it
+    always has.
+  - **With the app closed**, `task start` starts the terminal in herdr-core
+    itself, as `task new` does: with `hc run --bg --keep --no-parent`, in the
+    folder the tab would start in, in the same login-shell wrapper, and with
+    Herdr's own `herdr.space` and `herdr.tab` labels, so that opening the app
+    shows it as a tab of the space, though not yet under the task's name. It
+    prints the terminal's address and `hc attach <address>`.
+  - **Its terminal is labelled** `entourage.space=<space>`,
+    `entourage.card=<card>` and `entourage.tab=<task>`, the tab's name,
+    however it was opened. That is how `task finish` finds it with the app
+    closed.
+  - **herdr-core is started when it is not running**, and `task start` says
+    so and goes on. When Herdr is not installed, or herdr-core does not
+    start, it stops before it makes anything, as `task new` does.
+  - **When no tab can be opened** once the task is made, because the app
+    could not open one or herdr-core could not start the terminal, the task
+    is kept: `task start` exits non-zero, saying where the task is, why, and
+    the line to run in a terminal there to start its agent.
+- **The agent starts in the tab.** The tab's command is
+  `/bin/sh -c '<setup> && entourage task build <space> <card>'`, with the
+  setup part only when setup runs, so the agent starts on the card with no
+  one typing there, nothing is typed into a shell, and the agent does not
+  start before setup has finished. The tab is left with your shell once the
+  agent ends. `task build` starts the agent for the build
   phase in its harness (`ENTOURAGE_HARNESS`, or `claude`) in the folder it is
   run in, with the first message in
   [prompts/task-build.md](../prompts/task-build.md). `claude` starts with the
@@ -702,21 +746,20 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   two points describe it when it is on, and groups in targets only matter then.
 - **Setup runs in the tab.** For each repo that has a `setup` recipe (see
   [What a repo provides](#what-a-repo-provides)), `just setup`, followed by
-  the target's groups if it named any, is typed into
-  the new tab's shell, so `task start` returns within a second or two and you
-  watch the install where you will work. With several repos they run one after another,
-  and one that fails stops the rest. A repo without the recipe is skipped and
-  named in the output.
+  the target's groups if it named any, is the first part of the tab's
+  command, so `task start` returns within a second or two and you watch the
+  install where you will work. With several repos they run one after
+  another, and one that fails stops the rest, and the agent with them. A repo
+  without the recipe is skipped and named in the output.
 - **Setup never fails the task.** The task and its tab are there either way.
-  Without `just`, the output says setup was skipped. If the line could not be
-  typed into the tab, the output gives you the line to run yourself: setup,
-  then `entourage task build`, which starts the agent.
+  Without `just`, the output says setup was skipped.
 - **Nothing is made unless everything can be.** A task or branch of that name
-  that already exists, a missing repo, or Herdr not running stops it first,
-  and a worktree that fails partway is undone.
+  that already exists, a missing repo, Herdr not installed, or herdr-core not
+  running and not starting stops it first, and a worktree that fails partway
+  is undone.
 - **When the work has merged**, the agent runs `task finish` itself, which
-  removes the task and closes its tab (see
-  [Finishing a task](#finishing-a-task)).
+  removes the task and closes its tab, or ends its terminal with the app
+  closed (see [Finishing a task](#finishing-a-task)).
 
 ### Finishing a task
 
@@ -737,8 +780,14 @@ entourage task finish <space> <card>
   folder, so it can remove the worktree it was run in. Closing the tab is the
   last thing it does, so from the task's own tab everything else is done, and
   said, before the tab closes. When it is the space's last tab, Herdr asks
-  first, since closing it closes the space. When Herdr is not running, `jq` is
-  missing or no such tab is open, it says so and leaves the tab.
+  first, since closing it closes the space. When `jq` is missing or no such
+  tab is open, it says so and leaves the tab.
+- **With the Herdr app closed, it ends the task's terminals** in herdr-core
+  instead: each live one labelled `entourage.space=<space>` and
+  `entourage.tab=<task>`, as `task start` labels it, with `hc kill`, and the
+  one it runs in last (`$HC_TERMINAL_ID`), since ending that one ends the
+  command. It names each one as it ends it. When none is labelled for the
+  task, or `hc` or `jq` is missing, it says so and ends nothing.
 - **It finds the task from the card**, as the folder `tasks/<card>-…` that
   `task start` made, without asking Linear. A card with no task on this
   machine stops it, and nothing is changed.

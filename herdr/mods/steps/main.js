@@ -8,12 +8,17 @@
 // This mod draws the views that command returns and holds no rules about
 // hand-offs: every label and every length of time arrives as text.
 //
-// A step is one line. A click on it opens what the step said.
+// A step is one line. A click on it opens what the step said. When
+// `task log` says a card's agent is stuck or has stopped, that shows in
+// place of where the card stands in the list, and on a line after its steps.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, spaces, theme, layout, window, checking, appHome } from "herdr";
+import { exec, spaces, panes, terminals, theme, layout, window, checking, appHome } from "herdr";
 
-const LOOK_MS = 2000; // how often to see whether another card is selected
+// How often to see whether another card is selected, or Herdr's tabs have
+// changed. A change in them is read at once, so an agent's state shows within
+// this and a read.
+const LOOK_MS = 2000;
 const REREAD_MS = 6000; // how often to read what is shown again
 const SPACES_MS = 60000; // spaces change rarely
 const TIMEOUT_MS = 10000;
@@ -30,6 +35,8 @@ const SAMPLE_CARDS = {
   space: "demo",
   cards: [
     { card: "ABC-3", state: "waiting on the human", waiting: "waiting on the human for 2m 05s", for: "2m 05s" },
+    { card: "ABC-2", state: "build done, then review", waiting: null, for: "12m 30s",
+      agent: { state: "blocked", kind: "permission", tab: "abc-2-a-card", label: "agent waiting on a permission prompt", for: "1m 10s", seconds: 70 } },
     { card: "ABC-1", state: "plan done, then breakdown", waiting: null, for: "3d 04h" },
   ],
 };
@@ -37,6 +44,7 @@ const SAMPLE = {
   run: 1,
   state: "waiting on the human",
   waiting: "waiting on the human for 2m 05s",
+  agent: { state: "error", kind: null, tab: "ABC-3", label: "agent hit an error", for: "40s", seconds: 40 },
   steps: [
     { run: 1, at: "a", clock: "10:00", kind: "start", label: "started", took: "", short: "" },
     { run: 1, at: "b", clock: "10:00", kind: "step", label: "define done", took: "50s", short: "50s", summary: "A summary.", flags: "A flag." },
@@ -64,6 +72,38 @@ function parse(text) {
   } catch {
     return null;
   }
+}
+
+// What Herdr shows of the tabs in the spaces whose folder is `folder`, on
+// this computer: each tab's id and name, and each of its terminals' status
+// and app. `task log` works out each card's agent from these, so a change in
+// them is read at once. A pane's status has no word for hc's error, so each
+// terminal's own word, from terminals(), is in it too.
+function herdrSees(folder) {
+  if (folder === null) return "";
+  const word = new Map(terminals().map((t) => [t.address, t.status ?? null]));
+  const tabs = new Set();
+  const seen = [];
+  for (const space of spaces()) {
+    if (space.machine || space.folder !== folder) continue;
+    for (const tab of space.tabs) {
+      tabs.add(tab.id);
+      seen.push([tab.id, tab.name]);
+    }
+  }
+  for (const p of panes()) {
+    if (p.terminal && tabs.has(p.tab)) seen.push([p.tab, p.terminal, p.status, p.app, word.get(p.terminal) ?? null]);
+  }
+  return JSON.stringify(seen);
+}
+
+// What a view draws. Every read counts a card's seconds and an agent's on,
+// and only the times drawn from them count.
+function drawnOf(view) {
+  if (!view) return view;
+  const agent = (a) => (a ? { ...a, seconds: null } : a);
+  if (Array.isArray(view.cards)) return { ...view, cards: view.cards.map(({ seconds, ...c }) => ({ ...c, agent: agent(c.agent) })) };
+  return { ...view, agent: agent(view.agent) };
 }
 
 // What a failed command said, without the name it starts its errors with.
@@ -98,6 +138,7 @@ export default class Steps extends View {
     this.error = null;
     this.busy = false;
     this.readAt = 0;
+    this.seen = null; // what Herdr showed of the space's tabs when it was read
     this.drawn = null; // what the last redraw showed, to redraw only on a change
     this.open = null; // the step whose lines are showing, by its time
     if (checking()) return;
@@ -140,13 +181,15 @@ export default class Steps extends View {
     this.look(cx);
   }
 
-  // Read again when something else is to be shown, or what is on hand is
-  // stale. Nothing is read while nobody can see the panel, and a space that
-  // is not an entourage space has nothing to read again.
+  // Read again when something else is to be shown, when Herdr's tabs in the
+  // space have changed, or when what is on hand is stale. Nothing is read
+  // while nobody can see the panel, and a space that is not an entourage
+  // space has nothing to read again.
   look(cx) {
     if (this.busy || window()?.visible === false || narrow()) return;
     const now = this.shown();
-    const stale = Boolean(this.space) && Date.now() - this.readAt >= REREAD_MS;
+    const seen = herdrSees(now.folder);
+    const stale = Boolean(this.space) && (Date.now() - this.readAt >= REREAD_MS || seen !== this.seen);
     if (now.key === this.key && !stale) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -180,12 +223,11 @@ export default class Steps extends View {
       this.view = view;
       this.error = error;
       this.readAt = Date.now();
+      this.seen = seen;
       this.busy = false;
       // A redraw of a mod redraws the whole window, so only when what it
-      // shows has changed. A card's seconds change at every read, and only
-      // the time drawn from them counts.
-      const cards = view?.cards?.map(({ seconds, ...c }) => c);
-      const drawn = JSON.stringify([now.key, space, cards ? { ...view, cards } : view, error]);
+      // shows has changed.
+      const drawn = JSON.stringify([now.key, space, drawnOf(view), error]);
       if (drawn !== this.drawn) {
         this.drawn = drawn;
         cx.notify();
@@ -197,18 +239,30 @@ export default class Steps extends View {
   }
 
   // One card of the list: its ID and how long it has stood where it is,
-  // then where that is. A card waiting on the human stands out. A click shows
-  // its steps.
+  // then where that is. When its agent is stuck or has stopped, that is shown
+  // in their place. A card waiting on the human stands out, and so does one
+  // whose agent is stuck. A click shows its steps.
   card(c, i, t) {
-    const color = c.waiting ? t.blocked : t.dim;
+    const agent = c.agent ?? null;
+    const out = Boolean(c.waiting || agent);
     return v_flex().id(`card-${i}`).flex_none().px(8).py(4).gap(1).rounded(8)
       .hover((el) => el.bg(t.hover))
       .on_click((_e, cx) => this.pick(c.card, cx))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(c.card ?? ""))
-        .child(div().flex_none().text_size(11.5).text_color(color).child(c.for ?? "")))
-      .child(div().text_size(11.5).text_color(c.waiting ? t.blocked : t.muted).whitespace_normal()
-        .child(c.state ?? ""));
+        .child(div().flex_none().text_size(11.5).text_color(out ? t.blocked : t.dim)
+          .child((agent ? agent.for : c.for) ?? "")))
+      .child(div().text_size(11.5).text_color(out ? t.blocked : t.muted).whitespace_normal()
+        .child((agent ? agent.label : c.state) ?? ""));
+  }
+
+  // What the card's agent is doing now, when it is stuck or has stopped: a
+  // line after its steps, as `task log` ends a card's log with `now:`.
+  now(agent, t) {
+    return h_flex().id("now").flex_none().px(8).py(4).gap(8).items_center()
+      .child(div().w(38).flex_none().text_size(11.5).text_color(t.dim).child("now"))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.blocked).child(agent.label ?? ""))
+      .child(div().flex_none().text_size(11.5).text_color(t.blocked).child(agent.for ?? ""));
   }
 
   // The way from a card chosen from the list back to the list.
@@ -266,6 +320,7 @@ export default class Steps extends View {
       // Where the card stands, as the view words it.
       if (view.state) items.push(note(view.state, view.waiting ? t.blocked : t.dim));
       steps.forEach((s, i) => items.push(this.row(s, i, t, sample || this.open === s.at)));
+      if (view.agent) items.push(this.now(view.agent, t));
     };
     // A card chosen from the list always has the way back, even while it
     // loads or when it could not be read.

@@ -5,9 +5,9 @@
 # commands make it, in this order:
 #   task new    an agent writes the card up, in a tab in the space
 #   task start  a worktree of each repo on the card's branch, in a tab of its
-#               own, where it types `task build` to start the agent that
-#               builds the card. The write-up agent runs it once the human
-#               approves the card, unless they hold it; then they run it.
+#               own, which runs `task build` to start the agent that builds
+#               the card. The write-up agent runs it once the human approves
+#               the card, unless they hold it; then they run it.
 # The agent runs `task handoff` as each step ends, and `task log` shows what
 # it recorded. Both are in handoff.sh. While the pull requests wait on the
 # human, `task watch` watches them on GitHub; it is in watch.sh. Once the work
@@ -129,9 +129,13 @@ json_value() {
 # Open an agent's tab: a terminal in herdr-core that runs the agent, and that
 # the Herdr app shows as a tab in the space. It is the one way an agent's tab
 # is opened. It leaves the terminal's address in AGENT_TERMINAL, or nothing
-# when it is not known, and in AGENT_IN_APP whether the app opened it.
-#   open_agent_tab <space> <space folder> <folder> <tab name> <card> <argv...>
-# The argv is the harness and its flags, with the agent's first message last.
+# when it is not known, and in AGENT_IN_APP whether the app opened it. When no
+# tab could be opened it fails, with why in AGENT_ERROR, so that the caller can
+# say what it had made by then.
+#   open_agent_tab <space> <space folder> <folder> <tab name> <card> <first message> <argv...>
+# The argv is what the tab runs, and the first message goes after it: the
+# harness and its flags, then the agent's first message, for `task new`; a
+# command that takes none, given '' as its first message, for `task start`.
 #
 # While the app answers, the app opens the tab, as it always has: show_space
 # selects or makes the space, tab.new opens the tab there, and hc puts
@@ -144,27 +148,27 @@ json_value() {
 # tab is left with a shell when the agent ends. --no-parent keeps the agent
 # running when the terminal that started it ends, since hc otherwise ends a
 # terminal with the one it was started from.
-AGENT_TERMINAL='' AGENT_IN_APP=0
+AGENT_TERMINAL='' AGENT_IN_APP=0 AGENT_ERROR=''
 open_agent_tab() {
-  local name=$1 dir=$2 folder=$3 tab=$4 card=$5 out arg argv='' task='' n=0 shell space_id tab_id label
+  local name=$1 dir=$2 folder=$3 tab=$4 card=$5 message=$6 out arg argv='' task='' shell space_id tab_id label
   local run=()
-  shift 5
-  AGENT_TERMINAL='' AGENT_IN_APP=0
+  shift 6
+  AGENT_TERMINAL='' AGENT_IN_APP=0 AGENT_ERROR=''
   agent_labels "$name" "$card" "$tab"
   if herdr_running; then
-    (show_space "$name" "$dir") ||
-      die "could not show the space for '$name', so no agent was started."
+    if ! (show_space "$name" "$dir"); then
+      AGENT_ERROR="could not show the space for '$name', so no agent was started."
+      return 1
+    fi
     # No `space` argument: the tab goes in the selected space, which
-    # show_space has just selected or made. The last of the argv, the agent's
-    # first message, is tab.new's task, which Herdr puts at the end of the argv.
-    for arg in "$@"; do
-      n=$((n + 1))
-      if [ "$n" -lt "$#" ]; then argv=${argv:+$argv,}"\"$(json_str "$arg")\""
-      else task=$arg
-      fi
-    done
-    out=$(herdr_app do tab.new "{\"name\":\"$(json_str "$tab")\",\"folder\":\"$(json_str "$folder")\",\"argv\":[$argv],\"task\":\"$(json_str "$task")\"}" 2>/dev/null) ||
-      die "could not open a tab for $card. Is Herdr open?"
+    # show_space has just selected or made. The first message is tab.new's
+    # task, which Herdr puts at the end of the argv; with none there is no task.
+    for arg in "$@"; do argv=${argv:+$argv,}"\"$(json_str "$arg")\""; done
+    [ -z "$message" ] || task=",\"task\":\"$(json_str "$message")\""
+    if ! out=$(herdr_app do tab.new "{\"name\":\"$(json_str "$tab")\",\"folder\":\"$(json_str "$folder")\",\"argv\":[$argv]$task}" 2>/dev/null); then
+      AGENT_ERROR="could not open a tab for $card. Is Herdr open?"
+      return 1
+    fi
     AGENT_IN_APP=1
     AGENT_TERMINAL=$(json_value terminal "$out")
     # The agent is running in its tab by now, so a terminal that cannot be
@@ -173,14 +177,20 @@ open_agent_tab() {
       say "  note      could not label the tab's terminal in herdr-core; the agent is running in the tab"
     return 0
   fi
-  space_id=$(space_herdr_id "$name" "$dir") || exit 1
-  tab_id=$(new_herdr_id tb) || exit 1
+  # Each of these says why on its own when it fails.
+  AGENT_ERROR="could not start the agent for $card in herdr-core"
+  space_id=$(space_herdr_id "$name" "$dir") || return 1
+  tab_id=$(new_herdr_id tb) || return 1
   shell=${SHELL:-/bin/sh}
   run=(run --bg --json --keep --no-parent --cwd "$folder")
   for label in "${AGENT_LABELS[@]}" "herdr.space=$space_id" "herdr.tab=$tab_id"; do run+=(--label "$label"); done
+  [ -z "$message" ] || set -- "$@" "$message"
   # shellcheck disable=SC2016
-  out=$(hc_cmd "${run[@]}" -- "$shell" -lic '"$@"; exec "$0" -li' "$shell" "$@" 2>&1) ||
-    die "could not start the agent for $card in herdr-core${out:+: $out}"
+  if ! out=$(hc_cmd "${run[@]}" -- "$shell" -lic '"$@"; exec "$0" -li' "$shell" "$@" 2>&1); then
+    AGENT_ERROR="$AGENT_ERROR${out:+: $out}"
+    return 1
+  fi
+  AGENT_ERROR=''
   AGENT_TERMINAL=$(json_value address "$out")
 }
 
@@ -219,8 +229,8 @@ task_new() {
   trust_space "$name"
   # The tab is named after the card, in the space's folder. The argv is the
   # harness and its profile's flags, then the agent's first message.
-  open_agent_tab "$name" "$dir" "$dir" "$card" "$card" \
-    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
+  open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" \
+    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
   if [ "$AGENT_IN_APP" = 1 ]; then
     say "Started $card in the space for '$name'"
@@ -365,11 +375,11 @@ task_undo() {
   [ ! -e "$tdir" ] || printf 'entourage: could not remove everything in %s\n' "$tdir" >&2
 }
 
-# The commands that get a new task ready to work in, for the line typed into
-# its tab: `just setup` for every repo that provides the recipe (see
+# The commands that get a new task ready to work in, for the line its tab
+# runs: `just setup` for every repo that provides the recipe (see
 # recipes.sh). They go in SETUP_LINE, empty when there is nothing to run, and
 # the repos they run for in SETUP_READY. Nothing in this step can fail the
-# task: by now it exists and its tab is open.
+# task: by now it exists.
 #
 # Setup is off unless ENTOURAGE_SETUP is 1, while the local environment each
 # task gets is still being worked out: a recipe that starts a whole stack
@@ -412,26 +422,6 @@ setup_line() {
   done
 }
 
-# Type a new task's line into its tab's shell: the setup commands, if there
-# are any, then `entourage task build`, which starts the agent on the card. It
-# runs there, not here, so that `task start` returns at once, setup is on
-# screen where the work will happen, and the agent cannot start before setup
-# has finished. Nothing in this step can fail the task.
-#   $1 what `tab.new` printed   $2 the space   $3 the card
-start_in_tab() {
-  local tab=$1 build="entourage task build $2 $3" line term name
-  line=${SETUP_LINE:+$SETUP_LINE && }$build
-  # tab.new prints the address of the terminal it made, as "terminal": "t8".
-  term=$(printf '%s\n' "$tab" | sed -n 's/.*"terminal": *"\([^"]*\)".*/\1/p' | head -n 1) || term=
-  # hc types the line once the new shell has gone quiet: a second or two.
-  if [ -n "$term" ] && have_hc && hc_cmd send "$term" "$line" >/dev/null 2>&1; then
-    for name in ${SETUP_READY[@]+"${SETUP_READY[@]}"}; do say "  setup     $name (running in the tab)"; done
-    say "  agent     starting in the tab: $build"
-    return 0
-  fi
-  say "  agent     could not be started; run it yourself in the tab: $line"
-}
-
 # Say when Claude Code will ask whether to trust a task's tab. A worktree takes
 # the trust of its repo's own checkout, never of a folder above it, and
 # entourage never answers for a repo (see trust.sh), so this only reads.
@@ -448,10 +438,10 @@ repo_trust_note() {
 }
 
 # A group is a part of a repo, named by the repo itself: a plain word, because
-# it is typed into the tab's shell. Lowercase letters, digits and dashes, not
-# starting with a dash. Every allowed character is spelled out: a range like
-# a-z means different things in different locales, and in some it lets
-# uppercase letters and shell punctuation through.
+# it goes into the line that /bin/sh runs in the tab. Lowercase letters,
+# digits and dashes, not starting with a dash. Every allowed character is
+# spelled out: a range like a-z means different things in different locales,
+# and in some it lets uppercase letters and shell punctuation through.
 valid_group() {
   case ${1:-} in
     '' | -* | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;;
@@ -547,9 +537,9 @@ task_start() {
   # The check Linear's type gets, on the card's own branch.
   [ "$typed" = 0 ] || valid_branch "$given_type/$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')" ||
     die "'$given_type' is not a branch type, so the branch cannot be named. Give --type feat, fix or chore (see https://conventionalbranch.org)."
-  # A task is shown as a tab, so Herdr has to be there before anything is made.
-  require_herdr
-  herdr_running || die "Herdr is not running. Open it, then run this again."
+  # The task's agent runs in a herdr-core terminal, with the Herdr app open
+  # or not, so herdr-core has to be running before anything is made.
+  core_ready
 
   # Check everything before making anything.
   local all=() repos=() bases=() repo base i tdir
@@ -632,18 +622,27 @@ task_start() {
 
   # One repo: the tab starts in its worktree, where git and the repo's own
   # docs work as usual. Several: it starts in the task folder above them.
-  local folder=$tdir
+  local folder=$tdir build line ready
   [ "${#repos[@]}" -gt 1 ] || folder=$tdir/${repos[0]##*/}
-  # The task exists now. If Herdr cannot show it, keep it and say where it is.
-  (show_space "$name" "$dir") ||
-    die "made the task at $folder but could not show it in Herdr. Open that folder in the space for '$name' yourself."
-  # No `space` argument: the tab goes in the selected space, which show_space
-  # has just selected or made.
-  local tab
-  tab=$(herdr_app do tab.new "{\"name\":\"$task\",\"folder\":\"$folder\"}" 2>/dev/null) ||
-    die "made the task at $folder but could not open its tab. Is Herdr open?"
+  # The tab's command is one line: the setup commands, if there are any, then
+  # `entourage task build`, which starts the agent on the card. /bin/sh runs
+  # it in the tab, so nothing is typed into a shell, `task start` returns at
+  # once, setup is on screen where the work will happen, and the agent cannot
+  # start before setup has finished.
   setup_line "$tdir" "${repos[@]}"
-  start_in_tab "$tab" "$name" "$card"
+  build="entourage task build $name $card"
+  line=${SETUP_LINE:+$SETUP_LINE && }$build
+  # The task exists now. If no tab can be opened for it, keep it, and say
+  # where it is and how to start its agent.
+  open_agent_tab "$name" "$dir" "$folder" "$task" "$card" '' /bin/sh -c "$line" ||
+    die "made the task at $folder, but $AGENT_ERROR
+  To start its agent, run this in a terminal in that folder: $line"
+  for ready in ${SETUP_READY[@]+"${SETUP_READY[@]}"}; do say "  setup     $ready (running in the tab)"; done
+  say "  agent     starting in the tab: $build"
+  if [ "$AGENT_IN_APP" = 0 ]; then
+    say "  terminal  ${AGENT_TERMINAL:+$AGENT_TERMINAL }in herdr-core, since the Herdr app is not open. Opening Herdr shows it as a tab."
+    [ -z "$AGENT_TERMINAL" ] || say "  attach    to see it here: hc attach $AGENT_TERMINAL"
+  fi
   [ "${#repos[@]}" -gt 1 ] || repo_trust_note "${repos[0]}"
   record_start "$name" "$card" start
   # The work has started, so the card shows it in Linear. The task is made and
@@ -655,10 +654,11 @@ task_start() {
   say "Opened task '$task' on branch $branch"
 }
 
-# Start the build agent on a card, in its task: `task start` types this into
-# the task's tab, after setup when setup runs. The first message has the agent
-# build the card, review the build and open its pull request. Run it again in
-# the tab to start a new agent when the first one has stopped.
+# Start the build agent on a card, in its task: the task's tab runs this, as
+# the command `task start` gives it, after setup when setup runs. The first
+# message has the agent build the card, review the build and open its pull
+# request. Run it again in the tab to start a new agent when the first one
+# has stopped.
 task_build() {
   local name=${1:-} card=${2:-} dir here low skill prompt
   dir=$(space_dir "$name")

@@ -645,6 +645,7 @@ card_asked() {
   git -C "$HOME/Dev/api" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   "$E" space add demo "$HOME/Dev/api" >/dev/null
   saved_key; stub_linear; linear_answers "$1"
+  stub_core
 }
 # The repo's branches other than main, one per line.
 task_branches() { git -C "$HOME/Dev/api" branch --format='%(refname:short)' | grep -v '^main$' || true; }

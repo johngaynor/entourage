@@ -152,7 +152,7 @@ EOF
 #                    "labels" have every --label given. As the real one does,
 #                    it shows no labels: `get` does.
 #   get <t> --json   with $TMP/hc-get-<t>.json, as stub_hc_status does
-#   label            by doing nothing
+#   label, kill      by doing nothing
 # and fails as hc does for anything else.
 stub_core() {
   { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'EOF'; } > "$TMP/bin/hc"
@@ -198,7 +198,7 @@ case $1 in
       cat "$T/hc-get-$2.json"
       exit 0
     fi ;;
-  label) exit 0 ;;
+  label | kill) exit 0 ;;
 esac
 echo '{"error":{"kind":"not_found","message":"no such terminal"}}' >&2
 exit 3
