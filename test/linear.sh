@@ -2065,22 +2065,26 @@ status_says_the_key_can_write() {
 # one line of JSON.
 sent_change() { sent_body "$1" | jq -c '{query, variables}' 2>/dev/null; }
 
+# What a run of status asked Linear: two calls in all, the question of whose
+# the key is and then the one change, of the nil UUID with nothing in it. $1
+# says which key the run had.
+status_asked_only_the_change() {
+  local want='{"query":"mutation { issueUpdate(id: \"00000000-0000-0000-0000-000000000000\", input: {}) { success } }","variables":{}}'
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not twice ($1): $(curl_calls)"
+  case $(sent_body 1) in *mutation*) fail "the first call was a change ($1): $(sent_body 1)" ;; esac
+  [ "$(sent_change 2)" = "$want" ] || fail "asked for the change ($1): $(sent_change 2)"
+}
+
 # Whatever the key may do, status asks one change, of the nil UUID with
 # nothing in it, and no other.
 status_asks_to_change_only_a_card_that_cannot_exist() {
-  local want='{"query":"mutation { issueUpdate(id: \"00000000-0000-0000-0000-000000000000\", input: {}) { success } }","variables":{}}'
   status_machine; saved_key
   fresh_answers "$VIEWER" "$NO_SUCH_CARD"
   "$E" status >/dev/null 2>&1 || fail "status exited non-zero for a key that can write"
-  [ "$(changes_sent | grep -c '')" = 1 ] || fail "did not ask one change: $(changes_sent)"
-  [ "$(sent_change 2)" = "$want" ] || fail "asked for the change: $(sent_change 2)"
+  status_asked_only_the_change 'a key that can write'
   fresh_answers "$VIEWER" "$NO_WRITE"; linear_status_at 2 400
   "$E" status >/dev/null 2>&1 && fail "status exited zero for a key that cannot write"
-  [ "$(changes_sent | grep -c '')" = 1 ] || fail "did not ask one change: $(changes_sent)"
-  [ "$(sent_change 2)" = "$want" ] || fail "asked for the change: $(sent_change 2)"
-  # The rest is the question of whose the key is.
-  case $(sent_body 1) in *mutation*) fail "the first call was a change: $(sent_body 1)" ;; esac
-  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not twice: $(curl_calls)"
+  status_asked_only_the_change 'a key that cannot write'
 }
 
 # None of these says anything of the key, so none calls it bad or counts
