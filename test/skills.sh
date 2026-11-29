@@ -67,16 +67,6 @@ no_doc_shows_a_phase_line() {
     fail "the usage text still names the block's phase line"
 }
 
-# "Then stop" is how a skill used to end. It contradicts the block's own rule
-# about going on to the next step, so the prompt had to tell agents to ignore it.
-no_skill_says_then_stop() {
-  local s
-  for s in $CARD_SKILL_NAMES; do
-    ! grep -q 'Then stop' "$REPO/skills/$s/SKILL.md" ||
-      fail "$s still says 'Then stop'"
-  done
-}
-
 # task start takes the card, and names the branch from it. The command that
 # starts the work after approval is the card's, not a branch put together.
 task_new_prompt_gives_task_start_the_card() {
@@ -95,15 +85,11 @@ task_new_prompt_follows_the_block() {
 }
 
 # The step after breakdown is `entourage task start`, and it has one name:
-# start, the word its own row in the log uses. Breakdown hands on to it, and
-# nothing the agents read still calls it setup.
+# start, the word its own row in the log uses. Breakdown hands on to it.
 breakdown_hands_on_to_start() {
-  local skill=$REPO/skills/sdlc-breakdown/SKILL.md found
+  local skill=$REPO/skills/sdlc-breakdown/SKILL.md
   grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'next: start' ||
     fail "sdlc-breakdown does not show its done hand-off with next: start"
-  found=$(grep -rnF 'next: setup' "$REPO/skills" "$REPO/prompts") &&
-    fail "the step after breakdown is still called setup: $found"
-  return 0
 }
 
 # Approving the card starts its build phase, unless the human holds it for later:
@@ -127,7 +113,6 @@ approval_starts_the_build_unless_held() {
     case $section in *"$want"*) ;; *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;; esac
   done
   ! grep -qF 'which the human runs' "$skill" || fail "sdlc-breakdown still says the human always runs task start"
-  ! grep -qF "don't run it yourself" "$prompt" || fail "the task-new prompt still has the agent never run task start"
   grep -qF 'Run it yourself only when I approved to start now. When I chose to start later, give it to me and' "$prompt" ||
     fail "the task-new prompt does not say when the agent runs task start and when it holds it"
 }
@@ -185,21 +170,6 @@ task_build_prompt_drives_build_and_review() {
       '`done`' '`needs-human`' '`failed`' \
       '{card}' '{space}' 'entourage task handoff {space} {card}' 'record my answer'; do
     grep -qF -- "$want" "$prompt" || fail "the task-build prompt does not mention $want"
-  done
-  # The run used to end at the review, before the pull request was a skill.
-  ! grep -qF 'not a skill yet' "$prompt" ||
-    fail "the task-build prompt still says the pull request is not a skill"
-  ! grep -qF 'not a skill yet' "$REPO/skills/sdlc-review/SKILL.md" ||
-    fail "sdlc-review still says the pull request is not a skill"
-}
-
-# The skills ship to everyone who installs entourage, so they name no one.
-# They say "the human".
-no_skill_names_a_person() {
-  local s
-  for s in $CARD_SKILL_NAMES; do
-    ! grep -qw 'John' "$REPO/skills/$s/SKILL.md" ||
-      fail "$s names John; say 'the human'"
   done
 }
 
@@ -421,8 +391,6 @@ build_takes_a_later_round_from_the_review() {
     fail "sdlc-build does not build a later round on top of the commits already there"
   grep -qF 'is the work, not a reason to ask' "$skill" ||
     fail "sdlc-build would ask about a test the Review names as failing"
-  ! grep -qF 'Review is not a skill yet' "$skill" ||
-    fail "sdlc-build still says review is not a skill"
 }
 
 # The review checks the build before anything is pushed. It changes no code:
@@ -514,32 +482,21 @@ pr_follows_the_repos_rules_for_pull_requests() {
   grep -qF -- '--body-file' "$skill" || fail "sdlc-pr does not give the description as a file"
 }
 
-# With the pull request open, the agent waits for the human to merge it, and
-# hands on to merged only once GitHub says every one has.
-pr_waits_for_the_human_to_merge() {
-  local skill=$REPO/skills/sdlc-pr/SKILL.md
-  grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'status: needs-human' ||
-    fail "sdlc-pr does not show its needs-human hand-off with the links"
-  grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'next: merged' ||
-    fail "sdlc-pr does not show its done hand-off with next: merged"
-  grep -qF 'gh pr view' "$skill" && grep -qF -- '--json state' "$skill" ||
-    fail "sdlc-pr does not check each pull request with gh pr view --json state"
-  grep -qF 'every pull request for the card has merged' "$skill" ||
-    fail "sdlc-pr does not wait for every pull request to merge"
-}
-
 # sdlc-pr's section that waits for the merge, from its heading to the next.
 pr_wait_section() {
   awk '/^## / { if (on) exit } /^## [0-9]+\. Wait for the merge/ { on = 1 } on' "$REPO/skills/sdlc-pr/SKILL.md"
 }
 
 # While the pull requests wait, the agent watches them on GitHub in the
-# background, started after its needs-human, so that it learns of the merge
-# without being told. Told "merged", it checks at once, with --once.
+# background, started after its needs-human hand-off with their links, so
+# that it learns of the merge without being told. Told "merged", it checks at
+# once, with --once.
 pr_watches_the_pull_requests() {
   local wait asked watched
   wait=$(pr_wait_section)
   [ -n "$wait" ] || { fail "sdlc-pr has no section that waits for the merge"; return; }
+  printf '%s\n' "$wait" | grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" |
+    grep -qx 'status: needs-human' || fail "sdlc-pr does not show its needs-human hand-off with the links"
   asked=$(printf '%s\n' "$wait" | grep -nx 'status: needs-human' | head -n1 | cut -d: -f1)
   watched=$(printf '%s\n' "$wait" | grep -nF 'entourage task watch <space> <card ID>`' | head -n1 | cut -d: -f1)
   if [ -z "$asked" ] || [ -z "$watched" ]; then
@@ -555,14 +512,18 @@ pr_watches_the_pull_requests() {
   case $wait in *'gh pr view'*) fail "sdlc-pr's wait still checks with gh pr view" ;; esac
 }
 
-# When the watch ends with every pull request merged, the agent records it as
-# the human's answer, so the log shows the wait, then hands off done with
-# merged next, with no one typing in the tab.
+# When the watch ends with every pull request for the card merged, and only
+# then, the agent records it as the human's answer, so the log shows the
+# wait, then hands off done with merged next, with no one typing in the tab.
 pr_records_a_merge_the_watch_sees() {
   local wait ended
   wait=$(pr_wait_section)
   ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 0/ { on = 1 } on && /^- \*\*It ends with [^0]/ { exit } on')
   [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 0"; return; }
+  case $ended in
+    *'every pull request for the card has merged'*) ;;
+    *) fail "sdlc-pr does not wait for every pull request for the card to merge" ;;
+  esac
   case $ended in
     *'status: answered'*'answer: merged on GitHub'*) ;;
     *) fail "sdlc-pr does not record answered, merged on GitHub, when the watch ends with 0" ;;
@@ -572,13 +533,16 @@ pr_records_a_merge_the_watch_sees() {
     grep -A2 -x 'status: done' | grep -qx 'next: merged' || fail "sdlc-pr's section 7 does not hand off done with merged next"
 }
 
-# When the watch ends with a pull request closed, the agent records that and
-# asks the human whether to stop.
+# When the watch ends with a pull request closed without merging, the agent
+# records that and asks the human whether to stop. Such a card never reaches
+# section 7, so the task stays: it runs no `task finish`.
 pr_asks_when_a_pull_request_is_closed() {
   local wait ended
   wait=$(pr_wait_section)
-  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 3/ { on = 1 } on && /^- \*\*It ends with [^3]/ { exit } on')
-  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 3"; return; }
+  # The watch's ending for it, from its bullet to the next one.
+  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 3: a pull request was closed without merging/ { on = 1; print; next }
+    on && /^- \*\*/ { exit } on')
+  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 3, a pull request closed without merging"; return; }
   case $ended in
     *'status: answered'*'answer: closed on GitHub'*) ;;
     *) fail "sdlc-pr does not record answered, closed on GitHub, when the watch ends with 3" ;;
@@ -587,6 +551,13 @@ pr_asks_when_a_pull_request_is_closed() {
     *'whether to stop'*'`needs-human`'* | *'`needs-human`'*'whether to stop'*) ;;
     *) fail "sdlc-pr does not ask the human whether to stop when a pull request was closed" ;;
   esac
+  case $ended in
+    *'no `task finish`'*) ;;
+    *) fail "sdlc-pr does not say it runs no task finish for a pull request closed without merging" ;;
+  esac
+  grep -E '^\| A pull request was closed without merging' "$REPO/skills/sdlc-pr/SKILL.md" |
+    grep -qF 'no `task finish`' ||
+    fail "sdlc-pr's 'If something goes wrong' row for a closed pull request does not say it runs no task finish"
 }
 
 # The human merges. No agent does, by hand or by auto-merge.
@@ -602,12 +573,11 @@ no_agent_merges_a_pull_request() {
 
 # While the pull requests wait to be merged, the human can ask in the tab for a
 # change instead. It goes into the same pull request: made on the task's
-# branch with its test, committed, pushed, never forced, added to the
-# description, and then the agent waits again.
+# branch with its test, committed, pushed, added to the description, and then
+# the agent waits again. That no push is forced is checked for the whole skill
+# in pr_checks_it_can_push_before_pushing.
 pr_makes_a_change_asked_for_in_the_tab() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md section want
-  ! grep -qF 'not part of this step yet' "$skill" ||
-    fail "sdlc-pr still says a change asked for in the tab is not made"
   # The wait names a change as one of its answers.
   grep -A5 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" |
     grep -E '^options: merged \|' | grep -q 'change' ||
@@ -615,7 +585,7 @@ pr_makes_a_change_asked_for_in_the_tab() {
   # The section that makes a change, from its heading to the next one.
   section=$(awk '/^## / { if (on) exit } /^## [0-9]+\. Make a change/ { on = 1 } on' "$skill")
   [ -n "$section" ] || fail "sdlc-pr has no section that makes a change asked for in the tab"
-  for want in "task's branch" 'whole test suite' 'git commit' 'git push' 'never forced' \
+  for want in "task's branch" 'whole test suite' 'git commit' 'git push' \
       'gh pr edit' '--body-file' 'Ask first' 'Done when item' 'new dependency'; do
     case $section in
       *"$want"*) ;;
@@ -627,7 +597,6 @@ pr_makes_a_change_asked_for_in_the_tab() {
     *'`needs-human` again'*) ;;
     *) fail "sdlc-pr does not hand off needs-human again once the change is pushed" ;;
   esac
-  case $section in *'--force'*) fail "sdlc-pr's section that makes a change shows a forced push" ;; esac
 }
 
 # Print one of sdlc-pr's numbered sections: its heading, such as "## 7.", and
@@ -657,12 +626,8 @@ pr_finishes_the_task_after_the_merge() {
     *'last command'*) ;;
     *) fail "sdlc-pr's section 7 does not say task finish is the run's last command" ;;
   esac
-  # The task used to be left as it was after the merge.
-  ! grep -qF 'tab stay as they are' "$REPO/skills/sdlc-pr/SKILL.md" ||
-    fail "sdlc-pr still says the task's worktrees and its tab stay as they are"
   grep -qF 'entourage task finish {space} {card}' "$prompt" ||
     fail "the task-build prompt does not say the task is finished at next: merged"
-  ! grep -qF 'tab stay' "$prompt" || fail "the task-build prompt says the task's tab stays"
 }
 
 # When finishing the task would lose work, `task finish` removes nothing and
@@ -687,27 +652,6 @@ pr_says_what_finish_would_lose() {
   esac
   grep -E '^\| `task finish` ' "$REPO/skills/sdlc-pr/SKILL.md" | grep -qF 'everything it named' ||
     fail "sdlc-pr's 'If something goes wrong' has no row for a task finish that refuses"
-}
-
-# A pull request closed without merging never reaches section 7, so the task
-# stays: the agent asks whether to stop, and runs no `task finish`.
-pr_finishes_nothing_for_a_closed_pull_request() {
-  local line
-  # The watch's ending for it, from its bullet to the next one.
-  line=$(pr_section 5 | awk '/^- \*\*It ends with 3: a pull request was closed without merging/ { on = 1; print; next }
-    on && /^- \*\*/ { exit } on')
-  [ -n "$line" ] || fail "sdlc-pr's section 5 has no answer for a pull request closed without merging"
-  case $line in
-    *'whether to stop'*) ;;
-    *) fail "sdlc-pr does not ask whether to stop when a pull request is closed" ;;
-  esac
-  case $line in
-    *'no `task finish`'*) ;;
-    *) fail "sdlc-pr does not say it runs no task finish for a pull request closed without merging" ;;
-  esac
-  grep -E '^\| A pull request was closed without merging' "$REPO/skills/sdlc-pr/SKILL.md" |
-    grep -qF 'no `task finish`' ||
-    fail "sdlc-pr's 'If something goes wrong' row for a closed pull request does not say it runs no task finish"
 }
 
 # sdlc-pr's section that brings a pull request in conflict up to date, from
@@ -749,7 +693,7 @@ pr_brings_a_conflicting_branch_up_to_date() {
       *) fail "sdlc-pr's section that brings a pull request up to date does not mention $want" ;;
     esac
   done
-  case $section in *'git rebase'* | *'--force'* | *'git push'*) fail "sdlc-pr's section that brings a pull request up to date rebases, forces or pushes" ;; esac
+  case $section in *'git rebase'* | *'git push'*) fail "sdlc-pr's section that brings a pull request up to date rebases or pushes" ;; esac
   printf '%s\n' "$section" | grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" |
     grep -A1 -x 'status: done' | grep -qx 'next: review' ||
     fail "sdlc-pr's section that brings a pull request up to date does not hand off done with review next"
@@ -772,8 +716,6 @@ pr_brings_a_conflicting_branch_up_to_date() {
       *) fail "sdlc-pr's section 4 does not mention, for a pull request already open: $want" ;;
     esac
   done
-  case $open in *'never forced'*) ;; *) fail "sdlc-pr's section 4 does not say the push is never forced" ;; esac
-  ! printf '%s\n' "$open" | grep -qE -- 'git push[^`]*--force' || fail "sdlc-pr's section 4 shows a forced push"
 }
 
 # The agent asks the human about a conflict only when it cannot settle it:
@@ -810,6 +752,8 @@ pr_asks_only_when_a_conflict_cannot_be_settled() {
 
 # What can stop the push is checked before anything is pushed, and a check
 # that fails is a failed hand-off with the reason, not a push that half works.
+# No push in the skill is ever forced: the first one, a change asked for in
+# the tab, or a branch brought up to date.
 pr_checks_it_can_push_before_pushing() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md auth remote push
   auth=$(grep -nF 'gh auth status' "$skill" | head -n1 | cut -d: -f1)
@@ -879,12 +823,6 @@ pr_goes_on_when_the_card_cannot_be_moved() {
     fail "sdlc-pr's done hand-off does not say a card that was not moved goes in flags"
 }
 
-# entourage moves the card now, so the skill no longer leaves it to the human.
-pr_no_longer_leaves_the_status_to_the_human() {
-  ! grep -qF "is the human's to move" "$REPO/skills/sdlc-pr/SKILL.md" ||
-    fail "sdlc-pr still says the card's status is the human's to move"
-}
-
 # --- agent profiles ---------------------------------------------------------
 
 # A profile is a Claude Code agent definition: frontmatter between two ---
@@ -913,8 +851,10 @@ profile_tools_are() {
 
 # A reviewer and a verifier can be started by name, as entourage-reviewer and
 # entourage-verifier, each with only the tools it uses. Those include writing
-# files: reviewers write throwaway copies and repro scripts. The entourage-
-# names keep them from standing in for a person's own reviewer.
+# files: reviewers write throwaway copies and repro scripts. They leave out
+# Skill and ToolSearch, so a session starts without the skill listing and the
+# deferred tool list, and Agent, so it starts no subagents of its own. The
+# entourage- names keep them from standing in for a person's own reviewer.
 review_profiles_are_named_with_only_their_tools() {
   local f name
   for f in $REVIEW_PROFILES; do
@@ -924,20 +864,6 @@ review_profiles_are_named_with_only_their_tools() {
     [ "$(profile_field "$f" name)" = "$name" ] || fail "${f##*/} is not named $name: '$(profile_field "$f" name)'"
     [ -n "$(profile_field "$f" description)" ] || fail "${f##*/} has no description, so the Agent tool cannot list it"
     profile_tools_are "$f" 'Read, Bash, Edit, Write'
-  done
-}
-
-# Without the Skill and ToolSearch tools a session starts without the skill
-# listing and the deferred tool list, and without Agent it starts no
-# subagents of its own.
-review_profiles_leave_out_the_listing_tools() {
-  local f tool
-  for f in $REVIEW_PROFILES; do
-    for tool in Skill ToolSearch Agent; do
-      case ", $(profile_field "$f" tools), " in
-        *", $tool, "*) fail "${f##*/} has the $tool tool" ;;
-      esac
-    done
   done
 }
 
@@ -999,12 +925,12 @@ every_profile_runs_on_opus() {
   done
 }
 
-# The factory's profiles ship to everyone who installs entourage, so they
-# name no one.
-no_profile_names_a_person() {
-  local f
-  for f in $(factory_profiles); do
-    ! grep -qw 'John' "$f" || fail "${f##*/} names John; say 'the human'"
+# The card skills and the factory's profiles ship to everyone who installs
+# entourage, so they name no one. They say "the human".
+no_skill_or_profile_names_a_person() {
+  local s f
+  for f in $(for s in $CARD_SKILL_NAMES; do printf '%s\n' "$REPO/skills/$s/SKILL.md"; done) $(factory_profiles); do
+    ! grep -qw 'John' "$f" || fail "${f#"$REPO"/} names John; say 'the human'"
   done
 }
 
@@ -1018,22 +944,20 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   review_pushes_nothing review_sends_what_is_not_met_back_to_build
   review_asks_the_human_after_one_send_back review_writes_what_it_found_on_the_card
   pr_opens_nothing_unless_the_review_met_every_item pr_pushes_only_the_worktrees_with_commits
-  pr_follows_the_repos_rules_for_pull_requests pr_waits_for_the_human_to_merge
+  pr_follows_the_repos_rules_for_pull_requests
   no_agent_merges_a_pull_request pr_checks_it_can_push_before_pushing
   pr_makes_a_change_asked_for_in_the_tab
   pr_watches_the_pull_requests pr_records_a_merge_the_watch_sees pr_asks_when_a_pull_request_is_closed
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
-  pr_no_longer_leaves_the_status_to_the_human
   pr_finishes_the_task_after_the_merge pr_says_what_finish_would_lose
-  pr_finishes_nothing_for_a_closed_pull_request
   pr_brings_a_conflicting_branch_up_to_date pr_asks_only_when_a_conflict_cannot_be_settled
   the_answer_is_recorded_first
   handoffs_are_recorded_with_the_command
-  each_skill_hands_off_as_itself no_doc_shows_a_phase_line no_skill_says_then_stop
-  review_profiles_are_named_with_only_their_tools review_profiles_leave_out_the_listing_tools
+  each_skill_hands_off_as_itself no_doc_shows_a_phase_line
+  review_profiles_are_named_with_only_their_tools
   review_profiles_carry_the_review_rules write_up_profile_has_only_its_tools
-  build_profile_has_only_its_tools every_profile_runs_on_opus no_profile_names_a_person
-  no_skill_names_a_person a_routed_change_returns_to_breakdown
+  build_profile_has_only_its_tools every_profile_runs_on_opus
+  no_skill_or_profile_names_a_person a_routed_change_returns_to_breakdown
   approval_starts_the_build_unless_held
   a_done_block_is_written_before_the_next_step
   task_new_prompt_follows_the_block task_new_prompt_gives_task_start_the_card

@@ -521,19 +521,6 @@ status_is_quiet_about_just_without_spaces() {
 
 # --- a space's Linear team --------------------------------------------------
 
-space_team_sets_the_team() {
-  "$E" space new demo >/dev/null
-  "$E" space team demo PHY >/dev/null || fail "team exited non-zero"
-  [ "$(cat "$P/demo/teams" 2>&1)" = PHY ] || fail "the team file holds: $(cat "$P/demo/teams" 2>&1)"
-}
-
-# Linear writes a team's key in upper case, however it is typed here.
-space_team_stores_the_key_in_upper_case() {
-  "$E" space new demo >/dev/null
-  "$E" space team demo phy >/dev/null || fail "team exited non-zero"
-  [ "$(cat "$P/demo/teams" 2>&1)" = PHY ] || fail "the team file holds: $(cat "$P/demo/teams" 2>&1)"
-}
-
 space_team_replaces_the_team() {
   "$E" space new demo >/dev/null
   "$E" space team demo PHY >/dev/null
@@ -541,15 +528,9 @@ space_team_replaces_the_team() {
   [ "$(cat "$P/demo/teams" 2>&1)" = LAB ] || fail "the team file holds: $(cat "$P/demo/teams" 2>&1)"
 }
 
-space_team_prints_the_team() {
-  "$E" space new demo >/dev/null
-  "$E" space team demo PHY >/dev/null
-  out=$("$E" space team demo) || fail "printing the team exited non-zero"
-  [ "$out" = PHY ] || fail "printed: $out"
-}
-
 # A space's cards can be spread over several Linear teams, and a team can be
-# named by several spaces.
+# named by several spaces. Linear writes a team's key in upper case, however
+# it is typed here.
 space_team_takes_several_teams() {
   "$E" space new demo >/dev/null
   "$E" space team demo PHY lab >/dev/null || fail "team exited non-zero"
@@ -579,12 +560,20 @@ space_team_keeps_the_old_teams_when_a_key_is_bad() {
 }
 
 # The file is the human's to edit: lower case, spaces, blank lines and
-# comments are all read as they mean.
+# comments are all read as they mean, and a team named twice is one team.
+# `space team` and `task ls` read it with one parser, and both are run on it.
 space_team_reads_a_hand_edited_file() {
   "$E" space new demo >/dev/null
   printf '%s\n' '  # our teams' 'abc # ours  ' '' 'ABC' 'lab' > "$P/demo/teams"
   out=$("$E" space team demo) || fail "printing the teams exited non-zero"
   [ "$out" = "$(printf 'ABC\nLAB')" ] || fail "printed: $out"
+  saved_key; stub_linear
+  linear_answers '{"data":{"teams":{"nodes":[{"key":"ABC"},{"key":"LAB"}]},"workflowStates":{"nodes":[]},"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}'
+  "$E" task ls demo >/dev/null || fail "task ls exited non-zero"
+  case $(curl_calls) in
+    *'"teams":["ABC","LAB"]'*) ;;
+    *) fail "task ls did not ask for the two teams: $(curl_calls)" ;;
+  esac
 }
 
 # The mark some editors put at the start of a file is not part of the first
@@ -740,8 +729,7 @@ CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_j
   space_add_unknown_space a_repo_can_be_in_two_spaces stale_link_removed_real_file_kept
   space_open_makes_space space_open_selects_existing space_open_ignores_closed_spaces space_open_warns_missing_repo
   space_open_unknown_space status_reports_space_problems honors_entourage_home
-  space_team_sets_the_team space_team_stores_the_key_in_upper_case space_team_replaces_the_team
-  space_team_prints_the_team space_team_without_one_says_how_to_set_it
+  space_team_replaces_the_team space_team_without_one_says_how_to_set_it
   space_team_takes_several_teams space_team_prints_every_team space_team_lists_a_team_once
   space_team_keeps_the_old_teams_when_a_key_is_bad space_team_reads_a_hand_edited_file
   space_team_reads_a_teams_file_that_starts_with_a_bom space_team_says_when_the_teams_file_cannot_be_read
