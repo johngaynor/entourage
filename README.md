@@ -8,7 +8,8 @@ as step, phase and harness, are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Status
 
-Early setup. Six skills are in, and they have had only a few runs on real cards:
+entourage takes a Linear card from its title to a merged pull request today.
+Six skills do the work, one for each step an agent runs:
 
 | Skill | What it does |
 |---|---|
@@ -31,6 +32,31 @@ the step that comes next. The agent records each block with
 `entourage task log` shows them for a card, with how long each step took, and
 the Steps panel in Herdr shows the same for the card whose tab is selected.
 With no card, both list the space's cards and where each stands.
+
+**What a machine needs.** entourage runs on macOS or Linux. It needs:
+
+- [Herdr](https://herdr.dev), with the `herdr-app` and `hc` commands its
+  install brings, opened once and signed in; see
+  [herdr/README.md](herdr/README.md#set-up-a-clean-machine).
+- [Claude Code](https://claude.com/claude-code), as the `claude` command: the
+  harness each agent runs in, unless `ENTOURAGE_HARNESS` names another.
+- Node, with npm, to install entourage and to update it; see
+  [Setting up a machine](#setting-up-a-machine).
+- A Linear API key with Write permission, saved with `entourage linear key`;
+  see [herdr/README.md](herdr/README.md#seeing-a-spaces-cards).
+- `git`, `jq`, `curl`, `sqlite3`, which macOS ships, and `gh`, signed in with
+  `gh auth login`. `curl` and `jq` reach Linear, `jq` also reads the settings
+  file, `sqlite3` records the hand-offs (see
+  [herdr/README.md](herdr/README.md#hand-offs)), and `gh` opens and watches
+  the pull requests (see [Tasks](#tasks)).
+
+**What is still off.** `task start` runs no repo's `setup` recipe unless
+`ENTOURAGE_SETUP=1` is set, while the local environment each task gets is
+worked out. Until then the build step itself installs into each worktree what
+the tests need, and [`just`](https://just.systems) matters only once setup is
+on; see [what a repo provides](herdr/README.md#what-a-repo-provides). On
+Linux, the CPU mod in the `test` layout shows an error where its reading
+would be, since it reads macOS's `/usr/bin/top`.
 
 ## Setting up a machine
 
