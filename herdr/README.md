@@ -602,10 +602,9 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   review step sends it back. When the review step finds every item met,
   `sdlc-pr` pushes the branch and opens the pull requests, and waits for you
   to merge them, watching them on GitHub with `entourage task watch
-  <space> <card>` in the background. The watch asks GitHub every minute
-  for the first 10 minutes after the newest pull request was opened, every 5
-  minutes for the hour after that, then every 30 minutes, printing a line for
-  each pull request (`merged`, `open`, `closed` or `conflict`, and its URL),
+  <space> <card>` in the background. The watch asks GitHub every minute,
+  however long the pull requests have been open, printing a line for each
+  pull request (`merged`, `open`, `closed` or `conflict`, and its URL),
   and ends once every one has merged (exit 0), one is closed without merging
   (exit 3) or one is in conflict with its default branch (exit 4), which the
   agent then brings up to date. A closed one comes first. It changes nothing, and wakes the agent only when it ends. Telling the agent in

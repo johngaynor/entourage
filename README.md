@@ -314,9 +314,9 @@ moved, it says so, and why, and goes on.
 Then it asks you to merge them, as `needs-human` with their links. Merge each
 one on GitHub yourself; you don't have to tell the agent. It watches them
 with `entourage task watch`, run in the background: it asks GitHub every
-minute for the first 10 minutes after the newest was opened, every 5 minutes
-for the hour after that, then every 30 minutes, and the agent is woken only
-when that is settled. Once every one has merged, the agent records the merge
+minute, however long the pull requests have been open, so the agent sees a
+merge within a minute or so, and the agent is woken only when that is
+settled. Once every one has merged, the agent records the merge
 as your answer, so `task log` shows how long the pull requests waited on
 you, and hands off `done` with `merged` next, which ends the card: `task log`
 shows the card as merged, and recording it moves the card to Done in Linear,
@@ -357,9 +357,11 @@ entourage task watch my-space ABC-122 [--once]
 task's worktrees, skipping one whose branch has none, and prints a line for
 each: `merged`, `open`, `closed` or `conflict`, and its URL. `conflict` is an
 open one that GitHub says conflicts with its default branch; while GitHub is
-still working that out, it is `open`. It ends once every one has merged (exit
-0), one is closed without merging (exit 3) or one is in conflict (exit 4). A
-closed one comes first, so it is 3 whatever the others are. With `--once` it
+still working that out, it is `open`. It checks again a minute after each
+check, however long the pull requests have been open, and ends once every one
+has merged (exit 0), one is closed without merging (exit 3) or one is in
+conflict (exit 4). A closed one comes first, so it is 3 whatever the others
+are. With `--once` it
 checks once, and exits 2 while one is still open. It changes nothing.
 
 To have something changed instead of merging, say what in the tab. The agent
