@@ -246,6 +246,14 @@ you when you chose to start later:
 entourage task start my-space ABC-122
 ```
 
+As with `task new`, the Herdr app does not have to be open. With the app
+open, the app opens the task's tab, as it always has; with it closed, `task
+start` starts the tab's terminal in herdr-core itself, in the folder the tab
+would start in, and says how to attach to it. When herdr-core is not running,
+`task start` starts it; when Herdr is not installed, or herdr-core does not
+start, it stops before it makes anything. See
+[herdr/README.md](herdr/README.md#starting-the-work).
+
 Name targets after the card to take only what the task needs: a repo, or
 groups inside a repo (`app:athlete`, or `app:athlete,coach` for several).
 
@@ -297,9 +305,9 @@ out. With `ENTOURAGE_SETUP=1`, a repo that has a `justfile` with a `setup`
 recipe gets `just setup` run in the task's tab, so the checkout is ready to
 work in. See [what a repo provides](herdr/README.md#what-a-repo-provides).
 
-Then `task start` types this into the task's tab, after `just setup` when
-setup runs, so the agent starts once the checkout is ready and you type
-nothing there:
+Then the task's tab runs this as its command, after `just setup` when setup
+runs, so the agent starts once the checkout is ready, and nothing is typed
+into a shell, by you or by entourage:
 
 ```sh
 entourage task build my-space ABC-122
@@ -423,7 +431,8 @@ entourage task finish my-space ABC-122
 ```
 
 It removes the task's worktrees, deletes its branch in each repo, deletes its
-folder and, last, closes its tab, the one the agent runs in. It checks every
+folder and, last, closes its tab, the one the agent runs in. With the Herdr
+app closed, it ends the tab's terminals in herdr-core instead. It checks every
 repo first, and removes nothing when that would lose work:
 changes that are not committed, commits that never reached the default
 branch (pushed or not), or git-ignored files that the repo's `made-by-setup`

@@ -299,8 +299,9 @@ guard_runs_task_start_when_asked() {
   local wt=$P/demo/tasks/abc-122-insert-task-here/api
   [ -d "$wt" ] || fail "made no worktree"
   [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" = feat/abc-122-insert-task-here ] || fail "the worktree is not on the card's branch"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-122-insert-task-here\",\"folder\":\"$wt\"}" ] || fail "did not ask Herdr for the tab: $(last_call)"
-  grep -q 'entourage task build demo ABC-122' "$TMP/hc-calls.log" || fail "did not start the agent in the tab: $(hc_calls)"
+  [ "$(last_call)" = "do tab.new {\"name\":\"abc-122-insert-task-here\",\"folder\":\"$wt\",\"argv\":[\"/bin/sh\",\"-c\",\"entourage task build demo ABC-122\"]}" ] ||
+    fail "did not ask Herdr for the tab that starts the agent: $(last_call)"
+  grep -q '^label t9 entourage.space=demo entourage.card=ABC-122 ' "$TMP/hc-calls.log" || fail "did not label the tab's terminal: $(hc_calls)"
 }
 
 # Asked, the store is opened to write, so a hand-off is recorded.
