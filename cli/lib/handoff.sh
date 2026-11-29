@@ -68,11 +68,14 @@ sql_str() {
 
 has_answer_column() { store "$STORE" 'select answer from handoffs limit 0;' >/dev/null; }
 has_step_column() { store "$STORE" 'select step from handoffs limit 0;' >/dev/null; }
+has_space_column() { store "$STORE" 'select space from handoffs limit 0;' >/dev/null; }
 
 # Bring a store made by an older entourage up to date, keeping every row:
 #   - one made before answers were recorded has no column for them: add it.
 #   - one made before the rename keeps each hand-off's step in a column called
 #     phase: rename it to step.
+#   - one made before spaces keeps each hand-off's space in a column called
+#     project: rename it to space.
 # Two hand-offs can get here at the same moment: one changes the store and
 # the other's attempt fails, so look again before calling that a failure.
 store_upgrade() {
@@ -84,6 +87,10 @@ store_upgrade() {
     has_step_column ||
       store "$STORE" 'alter table handoffs rename column phase to step;' ||
       has_step_column
+  } && {
+    has_space_column ||
+      store "$STORE" 'alter table handoffs rename column project to space;' ||
+      has_space_column
   }
 }
 
@@ -91,7 +98,7 @@ store_upgrade() {
 store_ready() {
   mkdir -p "$ENT_HOME"
   store "$STORE" 'create table if not exists handoffs (
-    id integer primary key, at text not null, project text not null,
+    id integer primary key, at text not null, space text not null,
     card text not null, step text not null, status text not null,
     next text, summary text, flags text, question text, options text,
     answer text, reason text);' && store_upgrade
@@ -104,7 +111,7 @@ store_handoff() {
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   for v in "$at" "$@"; do values="$values${values:+, }$(sql_str "$v")"; done
   store "$STORE" "insert into handoffs
-    (at, project, card, step, status, next, summary, flags, question, options, answer, reason)
+    (at, space, card, step, status, next, summary, flags, question, options, answer, reason)
     values ($values);"
 }
 
@@ -282,9 +289,10 @@ sql_took() {
 
 # SQL that starts a query on one card's view, or on every card's in the
 # space, as the table `shown`. Each card's rows are worked out on their own.
-# The store's column for the space is still called project. The step column
-# is step, or phase in a store from before the rename; either is read as step.
-#   log_view <space> <card, or empty for all> <answer column, or null in a store without one> <step column>
+# The step column is step, or phase in a store from before the rename; either
+# is read as step. The space column is space, or project in a store from
+# before spaces.
+#   log_view <space> <card, or empty for all> <answer column, or null in a store without one> <step column> <space column>
 log_view() {
   local cards=''
   [ -z "$2" ] || cards="and card = $(sql_str "$2")"
@@ -293,7 +301,7 @@ log_view() {
         %s as answer, reason,
         lag(at) over w as prev_at, lag(status) over w as before, lead(id) over w as after,
         sum(case when %s = 'new' then 1 else 0 end) over w as run
-      from handoffs where project = %s %s
+      from handoffs where %s = %s %s
       window w as (partition by card order by id)),
     timed as (
       select *,
@@ -329,7 +337,7 @@ log_view() {
           when status = 'done' and next = 'merged' then 'merged'
           else label || substr(what, length(status) + 1) end as state
       from labeled)" \
-    "$4" "$3" "$4" "$(sql_str "$1")" "$cards" \
+    "$4" "$3" "$4" "$5" "$(sql_str "$1")" "$cards" \
     "$(sql_took seconds)" "$(sql_took seconds)" "$(sql_took seconds)" "$(sql_took seconds)" \
     "$(sql_took open_seconds)"
 }
@@ -403,13 +411,15 @@ task_log() {
   have_sqlite || die "$SQLITE is not installed, so no hand-offs have been recorded on this machine."
 
   # Reading never changes the store, so an older one is read as it is: one
-  # with no answer column without one, and one from before the rename by its
-  # phase column, which is read as the step.
-  local answer_column=null step_column=step view='' found=''
+  # with no answer column without one, one from before the rename by its
+  # phase column, which is read as the step, and one from before spaces by
+  # its project column, which names the space.
+  local answer_column=null step_column=step space_column=space view='' found=''
   if [ -e "$STORE" ]; then
     ! has_answer_column || answer_column=answer
     has_step_column || step_column=phase
-    view=$(log_view "$name" "$card" "$answer_column" "$step_column")
+    has_space_column || space_column=project
+    view=$(log_view "$name" "$card" "$answer_column" "$step_column" "$space_column")
   fi
   # What each card's agent is doing, from Herdr, as the table agents.
   agents_table "$view" "$(cd -P "$SPACES/$name" && pwd)"
