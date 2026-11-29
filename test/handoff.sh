@@ -1273,7 +1273,7 @@ log_json_is_the_same_view_on_one_line() {
   out=$("$E" task log demo abc-122 --json) || fail "task log --json exited non-zero"
   [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] || fail "not one line: $out"
   printf '%s' "$out" | jq -e . >/dev/null || fail "not JSON: $out"
-  j_is .project demo; j_is .card ABC-122; j_is '.steps | length' 7
+  j_is .space demo; j_is 'has("project")' false; j_is .card ABC-122; j_is '.steps | length' 7
   # Every label and time is worked out already: the reader formats nothing.
   j_is '.steps[0].label' started;                      j_is '.steps[0].took' '';  j_is '.steps[0].kind' start
   j_is '.steps[1].label' 'define done';                j_is '.steps[1].took' 50s; j_is '.steps[1].seconds' 50
@@ -1302,10 +1302,10 @@ log_json_with_nothing_recorded() {
   none=$out
   # An empty list, not a missing one, and every key a reader looks for.
   j_is '.steps | type' array; j_is '.steps | length' 0; j_is .card ABC-122; j_is .state null
-  j_is '[has("project", "card", "state", "waiting", "run", "steps")] | all' true
+  j_is '[has("space", "card", "state", "waiting", "run", "steps")] | all' true
   make_store
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero for a card with none"
-  j_is '.steps | type' array; j_is '.steps | length' 0; j_is .project demo
+  j_is '.steps | type' array; j_is '.steps | length' 0; j_is .space demo
   # No store and a store with nothing for this card look the same to a reader.
   [ "$(j -S .)" = "$(printf '%s' "$none" | jq -S .)" ] || fail "no store gives $none, an empty one gives $out"
 }
@@ -1446,7 +1446,7 @@ log_lists_the_spaces_cards_newest_first() {
   out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
   [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] || fail "not one line: $out"
   printf '%s' "$out" | jq -e . >/dev/null || fail "not JSON: $out"
-  j_is .project demo; j_is '[.cards[].card] | join(" ")' 'ABC-3 ABC-2 ABC-1'
+  j_is .space demo; j_is 'has("project")' false; j_is '[.cards[].card] | join(" ")' 'ABC-3 ABC-2 ABC-1'
   j_is '.cards[0].state' 'waiting on the human'; j_is '.cards[0].status' needs-human
   j .cards[0].waiting | grep -Eq '^waiting on the human for 2m [0-5][0-9]s$' || fail "wrong waiting line: $(j .cards[0].waiting)"
   j_is '.cards[1].state' 'define failed';        j_is '.cards[1].waiting' null
@@ -1477,7 +1477,7 @@ log_list_with_nothing_recorded() {
   case $out in *"No hand-offs recorded in 'demo'."*) ;; *) fail "does not say there are none: $out" ;; esac
   out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero with no store"
   none=$out
-  j_is .project demo; j_is '.cards | type' array; j_is '.cards | length' 0
+  j_is .space demo; j_is '.cards | type' array; j_is '.cards | length' 0
   # A store with only another space's cards looks the same to a reader.
   "$E" space new other >/dev/null
   printf '%s\n' "$DONE_BLOCK" | "$E" task handoff other ABC-1 >/dev/null

@@ -349,11 +349,11 @@ log_cards() {
       from shown where after is null), $AGENTS_SQL"
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
-      printf '{"project":"%s","cards":[]}\n' "$(json_str "$name")"
+      printf '{"space":"%s","cards":[]}\n' "$(json_str "$name")"
       return
     fi
     store "$STORE" "$list
-      select json_object('project', $(sql_str "$name"),
+      select json_object('space', $(sql_str "$name"),
         'cards', (select json_group_array(json(c)) from (
           select json_object('card', card, 'at', at, 'state', state,
             'waiting', nullif(waiting, ''), 'for', $(sql_took since), 'seconds', since,
@@ -420,14 +420,14 @@ task_log() {
 
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
-      printf '{"project":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[]}\n' \
+      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[]}\n' \
         "$(json_str "$name")" "$(json_str "$card")"
       return
     fi
     # SQLite builds the JSON, so no value is escaped by hand. A store that
     # cannot be read is an error, not an empty history.
     store "$STORE" "$view, $AGENTS_SQL
-      select json_object('project', $(sql_str "$name"), 'card', $(sql_str "$card"),
+      select json_object('space', $(sql_str "$name"), 'card', $(sql_str "$card"),
         'state', (select state from shown order by id desc limit 1),
         'waiting', (select nullif(waiting, '') from shown order by id desc limit 1),
         'run', (select max(run) from shown),

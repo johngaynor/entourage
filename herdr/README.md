@@ -9,12 +9,12 @@ layouts (whole-window arrangements of mods).
 |---|---|
 | `mods/cpu/` | Live CPU usage with a scrolling history. macOS only (reads `/usr/bin/top`). |
 | `mods/layout-switch/` | A dropdown that shows the current layout and switches to another. |
-| `mods/projects/` | Every space in your config, open or not. Click one to show it; `+` makes a new one. |
+| `mods/entourage-spaces/` | The Entourage spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/agent-settings/` | The Agents button at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, which a click changes. See [Agent settings](#agent-settings). |
 | `layouts/default.json` | Herdr's own layout, plus the layout dropdown, and the Agents button beside the tabs: the tab bar is a row of Herdr's `tabs` and `agent-settings`. |
-| `layouts/test.json` | `default` with the `projects` mod's list of spaces in place of Herdr's own, plus the Cards and Steps panels and the CPU mod in the sidebar. |
+| `layouts/test.json` | `default` with the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces, plus the Cards and Steps panels and the CPU mod in the sidebar. |
 | `projects/template/` | The starting `PROJECT.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -80,10 +80,10 @@ entourage update
 ```
 
 This reinstalls the latest entourage through npm, links any mod, layout, skill
-or phase profile that is new, removes links to ones that were deleted, makes
-the settings file if it is missing, writes the dev profiles' subagents again
-on a clone (see [Agent settings](#agent-settings)), and refreshes Herdr so it
-re-reads everything.
+or phase profile that is new, removes links to ones that were deleted or
+renamed, makes the settings file if it is missing, writes the dev profiles'
+subagents again on a clone (see [Agent settings](#agent-settings)), and
+refreshes Herdr so it re-reads everything.
 
 - **Check a machine:** `entourage status` lists each mod, layout, skill and
   phase profile and whether it is linked, and on a clone each dev profile's
@@ -104,7 +104,10 @@ re-reads everything.
   or `layouts`. The next `entourage update` will link it again, so remove it
   from the repo to drop it everywhere.
 - **Herdr updates itself:** it replaces its own shipped mods and layouts on
-  every start and leaves ours alone, because ours have different names.
+  every start and leaves ours alone, because ours have different names. That
+  is why the Entourage spaces panel is the `entourage-spaces` mod: `spaces` is
+  Herdr's own, a real folder in `~/.config/herdr-app/mods`, which
+  `entourage update` leaves as it is.
 - **Something broke the window:** `ctrl-alt-shift-escape` always returns Herdr
   to its own default layout.
 
@@ -129,17 +132,18 @@ uses for it too. Only the template is in this repo. Your own spaces are in
   be cloned on this machine. Paths after the name add those repos as the
   space is made: `entourage space new <name> <path>...`. Every one is
   checked first, and a path that is not a repo stops it with nothing made.
-- **Make one in Herdr:** click the `+` above the `projects` mod's list (on the
-  `test` layout) and choose a repo's folder. A dialog suggests a name from the
-  folder, lists the repo, and can add more. Create makes the space with
-  `entourage space new` and shows it; whatever the command refuses (a name
-  in use, a folder that is not a repo) is shown in the dialog.
+- **Make one in Herdr:** click the `+` at the top of the Entourage spaces
+  panel (on the `test` layout) and choose a repo's folder. The New space
+  dialog suggests a name from the folder, lists the repo, and can add more.
+  Create makes the space with `entourage space new` and shows it; whatever
+  the command refuses (a name in use, a folder that is not a repo) is shown
+  in the dialog.
 - **Open it:** `entourage space open <name>` rebuilds the links and shows
   the space in Herdr, making Herdr's space for it if it is not open. Herdr's
   space has the space's folder as its folder.
 - **List them:** `entourage space ls`. `--json` prints the same list as
-  JSON, under the key `projects`, with each space's folder; the `projects` mod
-  reads it.
+  JSON, under the key `spaces`, with each space's folder; the Entourage
+  spaces, Cards and Steps panels read it.
 - **Check them:** `entourage status` reports a repo that has moved or gone,
   and a `PROJECT.md` that is still the template. Delete the template's first
   line once you have filled it in.
@@ -206,7 +210,7 @@ entourage task ls <space> [--json]
   change what entourage reads back. A proxy set in the environment, such as
   `HTTPS_PROXY`, is still used.
 - **`--json` prints the list as one line for programs**: the space, under the
-  key `project`, its teams, and each status with its `name`, its `type`
+  key `space`, its teams, and each status with its `name`, its `type`
   (`triage`, `backlog`, `unstarted` or `started`) and its `cards`, each with an
   `id`, a `title` and a `url`. When it fails it prints nothing on stdout.
 - **Two teams' cards share a group when their statuses have the same name and
@@ -315,7 +319,7 @@ entourage task new <space> <card>
 
 ### The Cards panel
 
-On the `test` layout, the Cards panel under the `projects` mod's list shows
+On the `test` layout, the Cards panel under the Entourage spaces panel shows
 the open cards of the space that is showing, each with a button that writes
 the card up. Each card is under its status in Linear, which shows where its
 work is: your approval moves a card and its sub-issues to Todo, `task start`
@@ -509,8 +513,9 @@ entourage task log <space> [<card>]
   whose pull requests have merged shows as merged. Click a card
   to see its steps, even when its tab is closed, and "All cards" to go back;
   selecting another tab goes back too. The panel draws what
-  `entourage task log <space> [<card>] --json` prints and works nothing out
-  itself, so the two always agree.
+  `entourage task log <space> [<card>] --json` prints, which names the space
+  under the key `space`, and works nothing out itself, so the two always
+  agree.
 
 ### Starting the work
 

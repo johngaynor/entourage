@@ -122,8 +122,10 @@ entourage space open my-space
 `space new` also takes the repos after the name, to do the first three
 lines in one: `entourage space new my-space ~/Dev/api ~/Dev/web`.
 
-In Herdr, the `+` above the `projects` mod's list does the same without a
-terminal: choose a repo's folder, name the space, and it opens.
+In Herdr, the `+` at the top of the Entourage spaces panel does the same
+without a terminal: choose a repo's folder, name the space in the New space
+dialog, and it opens. The panel is the `entourage-spaces` mod, on the `test`
+layout; Herdr's own list of spaces is its `spaces` mod.
 
 Your spaces live in `~/.config/entourage/projects`, outside this repo, so
 they are never published and survive updates. See

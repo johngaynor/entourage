@@ -1,12 +1,12 @@
-// The open Linear cards of the project whose space is showing, under their
-// statuses, with a button on each card that starts it.
+// The open Linear cards of the entourage space that is showing in Herdr,
+// under their statuses, with a button on each card that starts it.
 //
-// Which project a space is, and which cards are open, are the entourage
-// command's to say: `entourage space ls --json` and
-// `entourage task ls <project> --json`. This mod draws what they answer and
-// holds no rules about projects or Linear. A card's button runs
-// `entourage task new <project> <card>`, which opens the card's tab in the
-// project's space with the agent running in it.
+// Which entourage space a Herdr space is, and which cards are open, are the
+// entourage command's to say: `entourage space ls --json` and
+// `entourage task ls <space> --json`. This mod draws what they answer and
+// holds no rules about spaces or Linear. A card's button runs
+// `entourage task new <space> <card>`, which opens the card's tab in the
+// space with the agent running in it.
 //
 // A click on a status opens or closes its group.
 import { View, div, svg } from "gpui-kit";
@@ -22,8 +22,8 @@ const ROW = 30;
 const RAIL_CELL = 32;
 // How this mod's own link into the repo that ships it ends.
 const LINKED_AT = "/herdr/mods/cards";
-const NOT_A_PROJECT = "The shown space is not an entourage project.";
-const OLD_CLI = "This entourage cannot list a project's cards. Run: entourage update";
+const NOT_A_SPACE = "The shown space is not an entourage space.";
+const OLD_CLI = "This entourage cannot list a space's cards. Run: entourage update";
 const CHEVRON = "mods/workspace-chrome/chevron";
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 
@@ -32,7 +32,7 @@ const SPINNER = "mods/workspace-chrome/spinner.svg";
 // instead: an open group, a closed one, an empty one, a card being started
 // and a card whose tab is open.
 const SAMPLE = {
-  project: "sample",
+  space: "sample",
   statuses: [
     { name: "Backlog", type: "backlog", cards: [
       { id: "ABC-1", title: "A card", url: "" },
@@ -76,14 +76,14 @@ const failure = (r, what) => {
 };
 
 // The shown space's folder, when that space is on this computer: the only
-// place an entourage project can be.
+// place an entourage space can be.
 function shownFolder() {
   const space = spaces().find((s) => s.active);
   return space && !space.machine ? space.folder : null;
 }
 
-// The tabs `task new` has opened in the project's spaces, by card: it names
-// each one after its card.
+// The tabs `task new` has opened in the Herdr spaces of the entourage space
+// in `folder`, by card: it names each one after its card.
 function cardTabs(folder) {
   const tabs = new Map();
   for (const space of spaces()) {
@@ -97,7 +97,7 @@ function cardTabs(folder) {
   return tabs;
 }
 
-// Which groups are closed: "<project>/<status>", kept between starts.
+// Which groups are closed: "<space>/<status>", kept between starts.
 function loadClosed() {
   try {
     const list = JSON.parse(localStorage.getItem("closed") ?? "[]");
@@ -111,7 +111,7 @@ export default class Cards extends View {
   init(_props, cx) {
     this.cmd = "entourage"; // the one on PATH, until that cannot start
     this.closed = loadClosed();
-    // What the last listing said for each shown folder: { project, folder,
+    // What the last listing said for each shown folder: { space, folder,
     // statuses } or { error }. A space shown again draws its last answer
     // while it is read again.
     this.lists = new Map();
@@ -166,33 +166,33 @@ export default class Cards extends View {
     });
   }
 
-  // The project whose folder is `folder`, and its open cards.
+  // The entourage space whose folder is `folder`, and its open cards.
   async read(folder) {
-    if (folder === null) return { project: null };
+    if (folder === null) return { space: null };
     try {
       const r = await this.entourage(["space", "ls", "--json"], { fallback: true });
-      const projects = r.code === 0 ? parse(r.stdout)?.projects : null;
-      if (!Array.isArray(projects)) return { error: r.code === 0 ? OLD_CLI : failure(r, "entourage space ls") };
-      const project = projects.find((p) => p.folder === folder);
-      if (!project) return { project: null };
-      const c = await this.entourage(["task", "ls", project.name, "--json"], { timeout: LIST_TIMEOUT_MS });
+      const listed = r.code === 0 ? parse(r.stdout)?.spaces : null;
+      if (!Array.isArray(listed)) return { error: r.code === 0 ? OLD_CLI : failure(r, "entourage space ls") };
+      const space = listed.find((s) => s.folder === folder);
+      if (!space) return { space: null };
+      const c = await this.entourage(["task", "ls", space.name, "--json"], { timeout: LIST_TIMEOUT_MS });
       const list = c.code === 0 ? parse(c.stdout) : null;
-      if (Array.isArray(list?.statuses)) return { project: project.name, folder, statuses: list.statuses };
-      return { project: project.name, error: c.code === 0 ? OLD_CLI : failure(c, "entourage task ls") };
+      if (Array.isArray(list?.statuses)) return { space: space.name, folder, statuses: list.statuses };
+      return { space: space.name, error: c.code === 0 ? OLD_CLI : failure(c, "entourage task ls") };
     } catch (e) {
       return { error: `Could not run entourage: ${e?.message ?? e}` };
     }
   }
 
   // Runs `task new` for a card, one at a time.
-  start(project, card, cx) {
+  start(space, card, cx) {
     if (this.starting) return;
     this.starting = card.id;
     cx.notify();
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["task", "new", project, card.id], { timeout: START_TIMEOUT_MS });
+        const r = await this.entourage(["task", "new", space, card.id], { timeout: START_TIMEOUT_MS });
         if (r.code !== 0) failed = said(r) || "entourage task new failed";
       } catch (e) {
         failed = `Could not run entourage: ${e?.message ?? e}`;
@@ -210,9 +210,9 @@ export default class Cards extends View {
   }
 
   // What a click on a card does: show its tab, or start it.
-  act(project, card, open, cx) {
+  act(space, card, open, cx) {
     if (open) this.show(open);
-    else this.start(project, card, cx);
+    else this.start(space, card, cx);
   }
 
   toggle(key, cx) {
@@ -223,11 +223,11 @@ export default class Cards extends View {
   }
 
   // A status's header row: its name and how many cards it has.
-  header(project, s, i, closed, t) {
+  header(space, s, i, closed, t) {
     const n = (s.cards ?? []).length;
     return h_flex().id(`status-${i}`).h(26).flex_none().mt(i ? 4 : 0).px(8).gap(7).items_center().rounded(7)
       .text_size(11).text_color(t.dim).cursor_pointer().hover((el) => el.bg(t.hover))
-      .on_click((_e, cx) => this.toggle(`${project}/${s.name}`, cx))
+      .on_click((_e, cx) => this.toggle(`${space}/${s.name}`, cx))
       .child(div().flex_1().min_w(0).truncate().child(s.name))
       .child(div().flex_none().child(String(n)))
       .child(svg(`${CHEVRON}-${closed ? "right" : "down"}.svg`).size(11).flex_none());
@@ -235,7 +235,7 @@ export default class Cards extends View {
 
   // A card: its ID, its title and its button. `open`: its tab, or null.
   // `starting`: the card being started, if any.
-  row(project, card, open, starting, t) {
+  row(space, card, open, starting, t) {
     const on = Boolean(open?.space.active && open.tab.active);
     const mine = starting === card.id;
     const waiting = Boolean(starting) && !mine && !open; // another card is starting
@@ -247,7 +247,7 @@ export default class Cards extends View {
         .child(svg(SPINNER).size(10).flex_none().text_color(t.working).spin(900)))
       .when(waiting, (el) => el.opacity(0.45))
       .when(!mine && !waiting, (el) => el.cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.act(project, card, open, cx)))
+        .on_click((_e, cx) => this.act(space, card, open, cx)))
       .child(label);
     return h_flex().id(`card-${card.id}`).h(ROW).flex_none().px(8).gap(8).items_center().rounded(8)
       .when(on, (el) => el.bg(t.selected))
@@ -260,7 +260,7 @@ export default class Cards extends View {
 
   // On the sidebar's rail: the card's number. A click does what its button
   // would.
-  compact(project, card, open, starting, t) {
+  compact(space, card, open, starting, t) {
     const on = Boolean(open?.space.active && open.tab.active);
     const mine = starting === card.id;
     const tip = `${card.id}: ${card.title ?? ""}\n${open ? "Click to show its tab" : mine ? "Starting…" : "Click to start it"}`;
@@ -269,7 +269,7 @@ export default class Cards extends View {
         .text_size(11).tooltip(tip)
         .when(on, (el) => el.bg(t.selected))
         .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => this.act(project, card, open, cx))
+        .on_click((_e, cx) => this.act(space, card, open, cx))
         .child(mine
           ? svg(SPINNER).size(11).text_color(t.working).spin(900)
           : div().text_color(open ? t.foreground : t.dim).child(card.id.split("-").pop())));
@@ -288,25 +288,25 @@ export default class Cards extends View {
       div().px(8).py(6).text_size(12).text_color(color).whitespace_normal().child(text);
     const items = [];
     if (!got) {
-      if (!collapsed) items.push(note(folder === null ? NOT_A_PROJECT : "Loading…", t.dim));
+      if (!collapsed) items.push(note(folder === null ? NOT_A_SPACE : "Loading…", t.dim));
     } else if (got.error) {
       // On the rail there is no room for the words: a mark, with them in its tooltip.
       items.push(collapsed
         ? h_flex().flex_none().justify_center().child(div().id("cards-error").w(RAIL_CELL).h(26)
           .flex().items_center().justify_center().text_color(t.blocked).tooltip(got.error).child("!"))
         : note(got.error, t.blocked));
-    } else if (!got.project) {
-      if (!collapsed) items.push(note(NOT_A_PROJECT, t.dim));
+    } else if (!got.space) {
+      if (!collapsed) items.push(note(NOT_A_SPACE, t.dim));
     } else {
       got.statuses.forEach((s, i) => {
-        const shut = closed.has(`${got.project}/${s.name}`);
-        if (!collapsed) items.push(this.header(got.project, s, i, shut, t));
+        const shut = closed.has(`${got.space}/${s.name}`);
+        if (!collapsed) items.push(this.header(got.space, s, i, shut, t));
         if (shut) return;
         for (const card of s.cards ?? []) {
           const open = tabs.get(card.id.toUpperCase()) ?? null;
           items.push(collapsed
-            ? this.compact(got.project, card, open, starting, t)
-            : this.row(got.project, card, open, starting, t));
+            ? this.compact(got.space, card, open, starting, t)
+            : this.row(got.space, card, open, starting, t));
         }
       });
     }
@@ -316,7 +316,7 @@ export default class Cards extends View {
         .text_size(11.5).text_color(t.dim)
         .when(collapsed, (el) => el.pl(0).pr(0).justify_center())
         .when(!collapsed, (el) => el.child(div().flex_none().child("Cards"))
-          .child(div().flex_1().min_w(0).truncate().text_right().child(got?.project ?? "")))
+          .child(div().flex_1().min_w(0).truncate().text_right().child(got?.space ?? "")))
         .child(div().id("cards-refresh").size(26).flex_none().flex().items_center().justify_center()
           .rounded(6).tooltip("Read the cards again")
           .hover((s) => s.bg(t.hover).text_color(t.foreground))

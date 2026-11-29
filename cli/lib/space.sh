@@ -92,7 +92,7 @@ store_repo() {
 }
 
 # With repo paths after the name, the space starts with those repos. The
-# projects mod makes a space this way, in one command.
+# entourage-spaces mod makes a space this way, in one command.
 space_new() {
   local name=${1:-} dir path abs other
   local -a repos=()
@@ -173,11 +173,12 @@ space_open() {
   show_space "$name" "$dir"
 }
 
-# The same list for programs: one line of JSON, each space with its folder
-# (as space_dir prints it) and its repos. The projects mod reads this.
+# The same list for programs: one line of JSON, under the key spaces, each
+# space with its folder (as space_dir prints it) and its repos. The
+# entourage-spaces, cards and steps mods read this.
 space_ls_json() {
   local d repo sep='' rsep
-  printf '{"projects":['
+  printf '{"spaces":['
   for d in "$SPACES"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
