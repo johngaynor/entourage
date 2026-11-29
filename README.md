@@ -165,6 +165,13 @@ the phase's three skills on the card and then asks you to approve it:
 entourage task new my-space ABC-122
 ```
 
+The Herdr app does not have to be open. The agent runs in a herdr-core
+terminal either way: with the app open, the app opens its tab, as it always
+has; with the app closed, `task new` starts the terminal in herdr-core itself
+and says how to attach to it, and opening Herdr later shows it as a tab, though
+not yet under the card's name. When herdr-core is not running, `task new`
+starts it. See [herdr/README.md](herdr/README.md#writing-the-card-up).
+
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a
 card cannot be moved, the approval is still recorded, and the agent tells you

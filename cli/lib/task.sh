@@ -78,21 +78,129 @@ check_card() {
   esac
 }
 
+# The labels entourage puts on an agent's terminal in herdr-core, whichever way
+# it was opened, so that the terminal can be found by them with the Herdr app
+# open or not: the space, the card, and the name of the card's tab. They go in
+# AGENT_LABELS.
+#   agent_labels <space> <card> <tab name>
+AGENT_LABELS=()
+agent_labels() {
+  AGENT_LABELS=("entourage.space=$1" "entourage.card=$2" "entourage.tab=$3")
+}
+
+# Print the herdr.space label of the terminal $1, or fail when it has none.
+herdr_space_of() {
+  local id
+  id=$(hc_cmd get "$1" --json 2>/dev/null | jq -r '.labels["herdr.space"] // empty' 2>/dev/null) || return 1
+  [ -n "$id" ] || return 1
+  printf '%s\n' "$id"
+}
+
+# Print the id of the Herdr space that a space's new agent terminal goes in,
+# for its herdr.space label: the one the space's terminals are already in, so
+# that the Herdr app shows them together. It is the herdr.space of a live
+# terminal labelled with the space, else of a live terminal whose folder is in
+# the space's folder, as one the app opened there has, else a new id, of which
+# the app makes a new space. The labels are read with jq; without it the id is
+# new.
+#   space_herdr_id <space> <space folder>
+space_herdr_id() {
+  local name=$1 dir=$2 t id
+  if command -v jq >/dev/null 2>&1; then
+    for t in $(hc_cmd ls --json --label "entourage.space=$name" 2>/dev/null |
+        jq -r '.terminals[]? | .address // empty' 2>/dev/null); do
+      if id=$(herdr_space_of "$t"); then printf '%s\n' "$id"; return 0; fi
+    done
+    for t in $(hc_cmd ls --json 2>/dev/null |
+        jq -r --arg dir "$dir" '.terminals[]? | select((.cwd // "") as $c | $c == $dir or ($c | startswith($dir + "/")))
+          | .address // empty' 2>/dev/null); do
+      if id=$(herdr_space_of "$t"); then printf '%s\n' "$id"; return 0; fi
+    done
+  fi
+  new_herdr_id sp
+}
+
+# Print the first string value of the key $1 in the JSON $2, read without jq:
+# tab.new's "terminal": "t8", or hc run's "address":"t9".
+json_value() {
+  printf '%s\n' "$2" | grep -o "\"$1\": *\"[^\"]*\"" | head -n 1 | sed 's/^[^:]*: *"//; s/"$//'
+}
+
+# Open an agent's tab: a terminal in herdr-core that runs the agent, and that
+# the Herdr app shows as a tab in the space. It is the one way an agent's tab
+# is opened. It leaves the terminal's address in AGENT_TERMINAL, or nothing
+# when it is not known, and in AGENT_IN_APP whether the app opened it.
+#   open_agent_tab <space> <space folder> <folder> <tab name> <card> <argv...>
+# The argv is the harness and its flags, with the agent's first message last.
+#
+# While the app answers, the app opens the tab, as it always has: show_space
+# selects or makes the space, tab.new opens the tab there, and hc puts
+# entourage's labels on the terminal tab.new names. While it does not,
+# herdr-core starts the terminal itself, with entourage's labels and Herdr's
+# own two, herdr.space and herdr.tab, which make the app show it as a tab of
+# that space once it is opened (see Herdr's AGENTS.md). Its command is the
+# wrapper Herdr's tab.new puts around an argv, as `hc get` shows for a tab the
+# app opened: the login shell runs the argv, then takes its place, so that the
+# tab is left with a shell when the agent ends. --no-parent keeps the agent
+# running when the terminal that started it ends, since hc otherwise ends a
+# terminal with the one it was started from.
+AGENT_TERMINAL='' AGENT_IN_APP=0
+open_agent_tab() {
+  local name=$1 dir=$2 folder=$3 tab=$4 card=$5 out arg argv='' task='' n=0 shell space_id tab_id label
+  local run=()
+  shift 5
+  AGENT_TERMINAL='' AGENT_IN_APP=0
+  agent_labels "$name" "$card" "$tab"
+  if herdr_running; then
+    (show_space "$name" "$dir") ||
+      die "could not show the space for '$name', so no agent was started."
+    # No `space` argument: the tab goes in the selected space, which
+    # show_space has just selected or made. The last of the argv, the agent's
+    # first message, is tab.new's task, which Herdr puts at the end of the argv.
+    for arg in "$@"; do
+      n=$((n + 1))
+      if [ "$n" -lt "$#" ]; then argv=${argv:+$argv,}"\"$(json_str "$arg")\""
+      else task=$arg
+      fi
+    done
+    out=$(herdr_app do tab.new "{\"name\":\"$(json_str "$tab")\",\"folder\":\"$(json_str "$folder")\",\"argv\":[$argv],\"task\":\"$(json_str "$task")\"}" 2>/dev/null) ||
+      die "could not open a tab for $card. Is Herdr open?"
+    AGENT_IN_APP=1
+    AGENT_TERMINAL=$(json_value terminal "$out")
+    # The agent is running in its tab by now, so a terminal that cannot be
+    # labelled is a note, never a failure.
+    [ -n "$AGENT_TERMINAL" ] && hc_cmd label "$AGENT_TERMINAL" "${AGENT_LABELS[@]}" >/dev/null 2>&1 ||
+      say "  note      could not label the tab's terminal in herdr-core; the agent is running in the tab"
+    return 0
+  fi
+  space_id=$(space_herdr_id "$name" "$dir") || exit 1
+  tab_id=$(new_herdr_id tb) || exit 1
+  shell=${SHELL:-/bin/sh}
+  run=(run --bg --json --keep --no-parent --cwd "$folder")
+  for label in "${AGENT_LABELS[@]}" "herdr.space=$space_id" "herdr.tab=$tab_id"; do run+=(--label "$label"); done
+  # shellcheck disable=SC2016
+  out=$(hc_cmd "${run[@]}" -- "$shell" -lic '"$@"; exec "$0" -li' "$shell" "$@" 2>&1) ||
+    die "could not start the agent for $card in herdr-core${out:+: $out}"
+  AGENT_TERMINAL=$(json_value address "$out")
+}
+
 # Start writing a card up: a tab in the space, in the space's folder, running
-# an agent whose first message names the card and the skills.
+# an agent whose first message names the card and the skills. The tab is a
+# terminal in herdr-core, opened by the Herdr app while it is open, and by
+# herdr-core itself while it is not (open_agent_tab).
 # It makes no branch, worktree or task folder; `task start` does that once the
 # card has a type.
 task_new() {
-  local name=${1:-} card=${2:-} dir skill prompt arg argv
+  local name=${1:-} card=${2:-} dir skill prompt
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
     die "which card? Usage: entourage task new $name <card>, like: entourage task new $name ABC-122"
   [[ $card =~ $CARD_RE ]] ||
     die "'$card' is not a card ID like ABC-122. Give the card's ID: once it is written up, entourage task start $name <card> names its branch."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
-  # The agent runs in a tab, so Herdr has to be there before anything is opened.
-  require_herdr
-  herdr_running || die "Herdr is not running. Open it, then run this again."
+  # The agent runs in a herdr-core terminal, with the Herdr app open or not,
+  # so herdr-core has to be running before anything is opened.
+  core_ready
   command -v "$HARNESS" >/dev/null 2>&1 ||
     die "'$HARNESS' is not on your PATH, so there is no harness to start the agent in. Install it, or set ENTOURAGE_HARNESS to the one you use."
   for skill in $CARD_SKILLS; do
@@ -109,17 +217,17 @@ task_new() {
   # or on a day Claude Code's file could not be written. It comes before the
   # tab, because the agent meets the trust question the moment it starts.
   trust_space "$name"
-  (show_space "$name" "$dir") ||
-    die "could not show the space for '$name', so no agent was started."
-  # No `space` argument: the tab goes in the selected space, which show_space
-  # has just selected or made. argv is the harness and its profile's flags,
-  # and task is the agent's first message.
-  argv="\"$(json_str "$HARNESS")\""
-  for arg in ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"}; do argv="$argv,\"$(json_str "$arg")\""; done
-  herdr_app do tab.new "{\"name\":\"$card\",\"folder\":\"$(json_str "$dir")\",\"argv\":[$argv],\"task\":\"$(json_str "$prompt")\"}" >/dev/null 2>&1 ||
-    die "could not open a tab for $card. Is Herdr open?"
+  # The tab is named after the card, in the space's folder. The argv is the
+  # harness and its profile's flags, then the agent's first message.
+  open_agent_tab "$name" "$dir" "$dir" "$card" "$card" \
+    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
   record_start "$name" "$card"
-  say "Started $card in the space for '$name'"
+  if [ "$AGENT_IN_APP" = 1 ]; then
+    say "Started $card in the space for '$name'"
+  else
+    say "Started $card in herdr-core${AGENT_TERMINAL:+, in terminal $AGENT_TERMINAL}, since the Herdr app is not open. Opening Herdr shows it as a tab."
+    [ -z "$AGENT_TERMINAL" ] || say "  attach    to see it here: hc attach $AGENT_TERMINAL"
+  fi
   say "The agent writes the card up, then asks you to approve it."
 }
 

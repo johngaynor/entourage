@@ -225,6 +225,37 @@ entourage task new <space> <card>
 - **It opens a tab named after the card** in the space, in the space's
   folder, and starts an agent in it for the write-up phase. The
   harness is `claude`; `ENTOURAGE_HARNESS` picks another command.
+- **The Herdr app does not have to be open.** The tab is a terminal in
+  herdr-core, which runs it whether or not the app's window is open:
+  - **With the app open**, the app opens the tab, as it always has.
+  - **With the app closed**, `task new` starts the terminal in herdr-core
+    itself, with `hc run --bg --keep --no-parent`, in the space's folder,
+    and prints its address and `hc attach <address>`, which shows it in the
+    terminal you run that in. Its command is the one a tab the app opens
+    has: your login shell (`$SHELL`, else `/bin/sh`) runs the agent, then
+    takes its place, so the terminal is left with a shell when the agent
+    ends. `--no-parent` keeps the agent running when the terminal you ran
+    `task new` in is closed.
+  - **Opening the app shows it as a tab**, since the terminal carries
+    Herdr's own labels, `herdr.space=<id>` and `herdr.tab=<id>`. The space's
+    id is the one a terminal of the space already has: first one labelled
+    `entourage.space=<space>`, then one whose folder is in the space's
+    folder, as the app's own tabs there are. A space with neither gets a new
+    id, which the app shows as a new space. The tab's id is always new, and
+    the app shows the tab under its own name for it, not yet the card's, so
+    the Cards panel does not read Open for it. Finding the space's id needs
+    `jq`; without it, the id is new.
+- **Each agent's terminal is labelled**, however it was opened:
+  `entourage.space=<space>`, `entourage.card=<card>` and
+  `entourage.tab=<card>`, the tab's name. `hc ls --label
+  entourage.space=<space>` lists a space's agents. When the app opens the tab
+  and its terminal cannot be labelled, a note says so, and the agent runs as
+  it is.
+- **herdr-core is started when it is not running**, with `hc server start`,
+  and `task new` says so and goes on. When Herdr is not installed, which is
+  `herdr-app` or `hc` not found, it stops with Herdr's install line. When
+  herdr-core does not start, it stops with what `hc` said, and says to run
+  `hc server start`. Either way it stops before anything is opened.
 - **`claude` starts with the write-up phase profile**,
   [../agents/entourage-write-up.md](../agents/entourage-write-up.md), linked
   into `~/.claude/agents`, on the `write-up` profile's model and effort:
@@ -277,7 +308,8 @@ entourage task new <space> <card>
 - **It makes no branch, worktree or task folder.** The card has no type until
   the agent has defined it, and the type is the start of the branch name.
 - **It checks first.** An unknown space, something that is not a card ID,
-  Herdr not running, no harness on your `PATH`, the skills not linked into
+  Herdr not installed, herdr-core not running and not starting (see above),
+  no harness on your `PATH`, the skills not linked into
   `~/.claude/skills`, or, for `claude`, the write-up phase profile not linked
   into `~/.claude/agents` stops it before anything is opened. Run
   `entourage update` to link them. So does a settings file that is not valid

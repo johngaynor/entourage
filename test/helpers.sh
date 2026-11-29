@@ -43,10 +43,17 @@ setup() {
   P=$HOME/.config/entourage/projects
   mkdir -p "$APP/mods" "$APP/layouts" "$TMP/bin"
   # Stub herdr-app: logs calls, reports the "test" layout as shown, and names
-  # the terminal of a tab it is asked to make.
+  # the terminal of a tab it is asked to make. While $TMP/herdr-closed exists
+  # it answers as the app does with its window closed: status shows no layout,
+  # and ls and do fail.
   cat > "$TMP/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$TMP/herdr-calls.log"
+if [ -e "$TMP/herdr-closed" ]; then
+  [ "\$1" = status ] && { echo '{"errors": ["the Herdr window is not open"]}'; exit 0; }
+  echo 'herdr-app: the Herdr window is not open' >&2
+  exit 1
+fi
 [ "\$1" = status ] && echo '  "layout": "test",'
 [ "\$1" = ls ] && [ -f "$TMP/herdr-ls.json" ] && cat "$TMP/herdr-ls.json"
 [ "\$2" = tab.new ] && echo '  "terminal": "t9"'
@@ -130,6 +137,83 @@ echo '{"error":{"kind":"not_found","message":"no such terminal"}}' >&2
 exit 3
 EOF
   chmod +x "$TMP/bin/hc"
+}
+
+# A stand-in for herdr-core's `hc`, for tests of the agents entourage starts
+# and labels in it. It logs each call's arguments on one line of
+# hc-calls.log, and answers:
+#   server status    with the core, or fails while $TMP/core-stopped exists
+#   server start     by removing $TMP/core-stopped, or fails and leaves it
+#                    while $TMP/core-wont-start exists
+#   run              with the new terminal's address, t9. Its arguments go in
+#                    $TMP/hc-run.json as a JSON list, one string each, since
+#                    the first message they end with has several lines.
+#   ls --json        with $TMP/hc-ls.json, or no terminals, keeping those whose
+#                    "labels" have every --label given. As the real one does,
+#                    it shows no labels: `get` does.
+#   get <t> --json   with $TMP/hc-get-<t>.json, as stub_hc_status does
+#   label            by doing nothing
+# and fails as hc does for anything else.
+stub_core() {
+  { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'EOF'; } > "$TMP/bin/hc"
+printf '%s\n' "$*" >> "$T/hc-calls.log"
+case $1 in
+  server)
+    case ${2:-} in
+      status)
+        if [ -e "$T/core-stopped" ]; then
+          echo '{"error":{"kind":"unavailable","message":"herdr-core is not running"}}' >&2
+          exit 1
+        fi
+        echo '{"core":{"name":"test"},"live":0,"version":"0.1.22"}'
+        exit 0 ;;
+      start)
+        if [ -e "$T/core-wont-start" ]; then
+          echo 'herdr-core did not start: address already in use' >&2
+          exit 1
+        fi
+        rm -f "$T/core-stopped"
+        exit 0 ;;
+    esac ;;
+  run)
+    shift
+    # Through NULs, not jq's --args, which would take --bg for its own.
+    printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]' > "$T/hc-run.json"
+    echo '{"address":"t9","state":"live"}'
+    exit 0 ;;
+  ls)
+    out=$(cat "$T/hc-ls.json" 2>/dev/null) || out='{"terminals":[]}'
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --label ]; then
+        out=$(printf '%s' "$out" | jq -c --arg k "${2%%=*}" --arg v "${2#*=}" \
+          '.terminals |= map(select((.labels // {})[$k] == $v))')
+        shift
+      fi
+      shift
+    done
+    printf '%s' "$out" | jq -c 'del(.terminals[].labels)'
+    exit 0 ;;
+  get)
+    if [ "${3:-}" = --json ] && [ -f "$T/hc-get-$2.json" ]; then
+      cat "$T/hc-get-$2.json"
+      exit 0
+    fi ;;
+  label) exit 0 ;;
+esac
+echo '{"error":{"kind":"not_found","message":"no such terminal"}}' >&2
+exit 3
+EOF
+  chmod +x "$TMP/bin/hc"
+}
+
+# The arguments of the last `hc run` after its --: the command it runs.
+hc_run_argv() { jq -c '.[(index("--") + 1):]' "$TMP/hc-run.json" 2>&1; }
+# Its arguments before the --: its options.
+hc_run_opts() { jq -c '.[:index("--")]' "$TMP/hc-run.json" 2>&1; }
+# The value of the label $1 that the last `hc run` gave, or nothing.
+hc_run_label() {
+  jq -r --arg k "$1" '. as $a | [range(0; index("--")) | select($a[.] == "--label") | $a[. + 1]]
+    | map(select(startswith($k + "="))) | (.[0] // "") | ltrimstr($k + "=")' "$TMP/hc-run.json" 2>/dev/null
 }
 
 # The tabs Herdr has open in demo's space, which the stub herdr-app prints for
