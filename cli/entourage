@@ -14,7 +14,8 @@ entourage: set up and maintain this machine from the entourage repo
 Usage:
   entourage install            first-time setup: link everything into the tools on this machine
   entourage update [--no-pull] get the latest entourage, link anything new, drop stale links, refresh Herdr
-  entourage status             show what is linked and what is not, and check your spaces and your Linear key
+  entourage status             show what is linked and what is not, and check your spaces and
+                               your Linear key: whose it is, and whether it can change cards
   entourage space new <name> [<path>...]    make a space from the template, with the repos at those paths
   entourage space add <name> <path>         add a repo that is already on this machine
   entourage space open <name>               show the space in Herdr
@@ -41,6 +42,7 @@ Usage:
                                            list a card's hand-offs and how long each step took,
                                            or with no card the cards that have hand-offs and where each stands
   entourage linear key                     save your Linear API key, so entourage can read and write Linear cards
+                                           (it says when the key can read cards but not change them)
   entourage linear read <card> [--json]    print a card whole: its head, description, comments and
                                            sub-issues (--json for programs)
   entourage linear type <card> <feat|fix|chore>
@@ -69,6 +71,11 @@ and saves it (make one in Linear, under Settings, Account, Security & access,
 Personal API keys; Read permission is enough to list cards and for
 `linear read`, which the card skills read a card with, and the card skills'
 writes, `linear type`, `linear section` and `linear move`, need Write too).
+`linear key` and `status` check whether the key can change cards, by asking
+Linear to change a card that cannot exist, which changes nothing. A key that
+can read cards but not change them is still saved, and `linear key` says
+so; `status` lists it as a problem and exits non-zero. Make a key with Write
+permission and save it with `linear key` to fix it.
 `space team` names the space's teams by their keys: ABC for the team
 whose cards are ABC-122. A space can name several teams, and several
 spaces can name the same one. Linear is asked with curl and its answer read

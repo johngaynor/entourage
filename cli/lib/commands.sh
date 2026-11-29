@@ -108,16 +108,25 @@ cmd_status() {
   if ! have_sqlite && [ -n "$(ls -d "$SPACES"/*/ 2>/dev/null)" ]; then
     say "  note       $SQLITE is not installed, so hand-offs are not recorded."
   fi
-  # The Linear key, asked of Linear itself. Only a key Linear rejects, or one
-  # that is no key at all, is a problem. With none saved the rest of entourage
-  # still works, and a key that could not be checked may work too.
-  local key_problems=0 key_rc=0 key_out
+  # The Linear key, asked of Linear itself. A key Linear rejects, one that is
+  # no key at all, and one that works but cannot change cards are problems.
+  # With none saved the rest of entourage still works, and a key that could
+  # not be checked may work too.
+  local key_problems=0 key_rc=0 key_out writes_rc=0 writes_out
   if [ -n "$KEY_EXPORTED" ]; then say "Linear key: LINEAR_API_KEY, exported in your environment"
   else say "Linear key: $ENV_FILE"
   fi
   key_out=$(linear_key_state 2>&1) || key_rc=$?
   case $key_rc in
-    0) printf '  %-10s %s\n' works "the key of ${key_out:-a user with no name}" ;;
+    0) printf '  %-10s %s\n' works "the key of ${key_out:-a user with no name}"
+       # Only a key that works is asked whether it can change cards too.
+       writes_out=$(linear_key_writes "$LINEAR_API_KEY" 2>&1) || writes_rc=$?
+       case $writes_rc in
+         0) printf '  %-10s %s\n' writes "the key can change cards" ;;
+         1) printf '  %-10s %s\n' problem "$NO_WRITE_WHY"
+            key_problems=1 ;;
+         *) printf '  %-10s %s\n' note "whether the key can change cards was not checked${writes_out:+: $writes_out}" ;;
+       esac ;;
     1) key_out=${key_out#entourage: }
        printf '  %-10s %s\n' problem "${key_out%%$'\n'*}"
        key_problems=1 ;;

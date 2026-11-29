@@ -2016,6 +2016,166 @@ STATUS_KEY_CASES="status_notes_when_no_key_is_saved status_says_a_rejected_key_i
   status_checks_the_exported_key_over_the_env_file status_shows_the_owners_name_as_plain_text
   status_notes_when_the_key_cannot_be_checked"
 
+# --- whether the key can change cards ---------------------------------------
+#
+# Linear says nothing of what a key may do, so status and linear key ask it
+# to change a card that cannot exist. A key without Write permission is
+# refused, and one with it is told there is no such card.
+
+# status's second line about the key, under the one key_line gives, or the
+# line after them when there is none.
+write_line() { printf '%s\n' "$1" | sed -n '/^Linear key: /{n;n;p;}'; }
+
+# Linear's error that is neither a refusal nor a card it does not have, with
+# the key echoed in its message.
+ODD_ERROR_WITH_KEY="{\"errors\":[{\"message\":\"Rate limit exceeded for $KEY\",\"extensions\":{\"type\":\"ratelimited\",\"code\":\"RATELIMITED\"}}]}"
+
+# At 400 and at 403 alike: a 403 is Linear's own refusal here, not a
+# rejected key, since the key has just said whose it is.
+status_says_a_key_that_cannot_write_is_a_problem() {
+  status_machine; saved_key
+  for status in 400 403; do
+    fresh_answers "$VIEWER" "$NO_WRITE"; linear_status_at 2 "$status"
+    out=$("$E" status 2>&1) && fail "status exited zero for a key that cannot write ($status): $out"
+    [ "$(key_line "$out")" = '  works      the key of Ada Lovelace' ] || fail "did not say the key works ($status): $out"
+    case $(write_line "$out") in
+      '  problem    The key can read cards but not change them'*'Write permission'*', then save it with: entourage linear key') ;;
+      *) fail "did not list a key that cannot write as a problem ($status): $out" ;;
+    esac
+    case $out in *rejected*) fail "said Linear rejected the key ($status): $out" ;; esac
+    case $out in *"Everything is in order."*) fail "said everything is in order ($status): $out" ;; esac
+    case $out in *"$KEY"*) fail "printed the key ($status): $out" ;; esac
+  done
+}
+
+status_says_the_key_can_write() {
+  status_machine; saved_key
+  for status in 200 400; do
+    fresh_answers "$VIEWER" "$NO_SUCH_CARD"; linear_status_at 2 "$status"
+    out=$("$E" status 2>&1) || fail "status exited non-zero for a key that can write ($status): $out"
+    [ "$(key_line "$out")" = '  works      the key of Ada Lovelace' ] || fail "did not say the key works ($status): $out"
+    [ "$(write_line "$out")" = '  writes     the key can change cards' ] ||
+      fail "did not say the key can change cards ($status): $out"
+    case $out in *"Everything is in order."*) ;; *) fail "did not say everything is in order ($status): $out" ;; esac
+    case $out in *"$KEY"*) fail "printed the key ($status): $out" ;; esac
+  done
+}
+
+# What status asks Linear to change, the Nth call's query and variables, as
+# one line of JSON.
+sent_change() { sent_body "$1" | jq -c '{query, variables}' 2>/dev/null; }
+
+# Whatever the key may do, status asks one change, of the nil UUID with
+# nothing in it, and no other.
+status_asks_to_change_only_a_card_that_cannot_exist() {
+  local want='{"query":"mutation { issueUpdate(id: \"00000000-0000-0000-0000-000000000000\", input: {}) { success } }","variables":{}}'
+  status_machine; saved_key
+  fresh_answers "$VIEWER" "$NO_SUCH_CARD"
+  "$E" status >/dev/null 2>&1 || fail "status exited non-zero for a key that can write"
+  [ "$(changes_sent | grep -c '')" = 1 ] || fail "did not ask one change: $(changes_sent)"
+  [ "$(sent_change 2)" = "$want" ] || fail "asked for the change: $(sent_change 2)"
+  fresh_answers "$VIEWER" "$NO_WRITE"; linear_status_at 2 400
+  "$E" status >/dev/null 2>&1 && fail "status exited zero for a key that cannot write"
+  [ "$(changes_sent | grep -c '')" = 1 ] || fail "did not ask one change: $(changes_sent)"
+  [ "$(sent_change 2)" = "$want" ] || fail "asked for the change: $(sent_change 2)"
+  # The rest is the question of whose the key is.
+  case $(sent_body 1) in *mutation*) fail "the first call was a change: $(sent_body 1)" ;; esac
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not twice: $(curl_calls)"
+}
+
+# None of these says anything of the key, so none calls it bad or counts
+# against status. $1 is what the note has to say it was not checked for.
+status_write_not_checked() {
+  out=$("$E" status 2>&1) || fail "status exited non-zero when it could not tell ($1): $out"
+  [ "$(key_line "$out")" = '  works      the key of Ada Lovelace' ] || fail "did not say the key works ($1): $out"
+  case $(write_line "$out") in
+    "  note       whether the key can change cards was not checked: "*"$1"*) ;;
+    *) fail "did not note that it was not checked ($1): $out" ;;
+  esac
+  case $out in *problem* | *"not change them"*) fail "blamed the key ($1): $out" ;; esac
+  case $out in *"$KEY"*) fail "printed the key ($1): $out" ;; esac
+  case $out in *"Everything is in order."*) ;; *) fail "did not say everything is in order ($1): $out" ;; esac
+}
+
+status_notes_when_it_cannot_tell_whether_the_key_can_write() {
+  status_machine; saved_key
+  # Linear out of reach once it has said whose the key is.
+  fresh_answers "$VIEWER"; linear_gone_from 2
+  status_write_not_checked 'could not reach Linear (curl: (6) Could not resolve host: api.linear.app)'
+  rm "$TMP/linear/exit-from"
+  # A proxy's page in Linear's place.
+  fresh_answers "$VIEWER" '<html><body>502 Bad Gateway</body></html>'; linear_status_at 2 502
+  status_write_not_checked 'something between this machine and Linear answered for it, with HTTP status 502'
+  rm "$TMP/linear/2.status"
+  # Linear's own error, of another kind, with the key in it.
+  fresh_answers "$VIEWER" "$ODD_ERROR_WITH_KEY"
+  status_write_not_checked 'Linear answered with an error: Rate limit exceeded for <the key>'
+  # An answer with no error in it.
+  fresh_answers "$VIEWER" '{"data":{"issueUpdate":{"success":false}}}'
+  status_write_not_checked "Linear's answer did not say whether the key can change cards"
+}
+
+# With no key that works there is nothing to ask about writing.
+status_asks_nothing_about_writing_without_a_working_key() {
+  status_machine
+  out=$("$E" status 2>&1)
+  case $(write_line "$out") in '  '*) fail "added a line under the key with no key saved: $out" ;; esac
+  saved_key
+  fresh_answers "$REJECTED"; linear_status_at 1 401
+  out=$("$E" status 2>&1)
+  case $(write_line "$out") in '  '*) fail "added a line under a rejected key: $out" ;; esac
+  rm "$TMP/linear/1.status"
+  fresh_answers "$VIEWER"
+  out=$(LINEAR_API_KEY='two words' "$E" status 2>&1)
+  case $(write_line "$out") in '  '*) fail "added a line under a key that is not one: $out" ;; esac
+  echo 6 > "$TMP/linear/exit"
+  out=$("$E" status 2>&1)
+  case $(write_line "$out") in '  '*) fail "added a line under a key it could not check: $out" ;; esac
+  rm "$TMP/linear/exit"
+  [ -z "$(changes_sent)" ] || fail "asked Linear for a change: $(changes_sent)"
+}
+
+# linear key saves a key that cannot write: task ls and the Cards panel work
+# with it. It says so after it has saved it.
+linear_key_saves_a_key_that_cannot_write_and_says_so() {
+  stub_linear; linear_answers "$VIEWER" "$NO_WRITE"; linear_status_at 2 400
+  out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) || fail "linear key exited non-zero: $out"
+  [ "$(key_in_file)" = "$KEY" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
+  want="Saved the Linear key of Ada Lovelace in $(env_file)"
+  [ "$(printf '%s\n' "$out" | head -n 1)" = "$want" ] || fail "did not say first that it saved the key: $out"
+  case $(printf '%s\n' "$out" | sed -n 2p) in
+    '  note      The key can read cards but not change them'*'Write permission'*', then save it with: entourage linear key') ;;
+    *) fail "did not say the key cannot change cards: $out" ;;
+  esac
+  case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
+}
+
+linear_key_says_nothing_more_for_a_key_that_can_write() {
+  stub_linear; linear_answers "$VIEWER" "$NO_SUCH_CARD"
+  out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) || fail "linear key exited non-zero: $out"
+  [ "$(key_in_file)" = "$KEY" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
+  [ "$out" = "Saved the Linear key of Ada Lovelace in $(env_file)" ] || fail "said more than that it saved the key: $out"
+}
+
+linear_key_notes_when_it_cannot_tell_whether_the_key_can_write() {
+  stub_linear; linear_answers "$VIEWER" "$ODD_ERROR_WITH_KEY"
+  out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) || fail "linear key exited non-zero: $out"
+  [ "$(key_in_file)" = "$KEY" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
+  case $(printf '%s\n' "$out" | sed -n 2p) in
+    '  note      could not check whether the key can change cards: Linear answered with an error: Rate limit exceeded for <the key>') ;;
+    *) fail "did not note that it could not check: $out" ;;
+  esac
+  case $out in *"not change them"*) fail "said the key cannot change cards: $out" ;; esac
+  case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
+}
+
+KEY_WRITE_CASES="status_says_a_key_that_cannot_write_is_a_problem status_says_the_key_can_write
+  status_asks_to_change_only_a_card_that_cannot_exist
+  status_notes_when_it_cannot_tell_whether_the_key_can_write
+  status_asks_nothing_about_writing_without_a_working_key
+  linear_key_saves_a_key_that_cannot_write_and_says_so linear_key_says_nothing_more_for_a_key_that_can_write
+  linear_key_notes_when_it_cannot_tell_whether_the_key_can_write"
+
 # The same for anything there that is not a file, such as a folder: skipping
 # it would hide that the settings are not where entourage reads them.
 env_file_that_is_not_a_file_says_so() {
@@ -2024,7 +2184,7 @@ env_file_that_is_not_a_file_says_so() {
   case $out in *"$(env_file) is not a file"*) ;; *) fail "did not say the env file is not a file: $out" ;; esac
 }
 
-CASES="$CARD_LOOKUP_CASES $WRITE_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES
+CASES="$CARD_LOOKUP_CASES $WRITE_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
   linear_key_saves_the_key linear_key_keeps_the_env_file_private linear_key_closes_an_env_file_others_could_read
   linear_key_says_whose_key_it_is linear_key_never_shows_the_key linear_key_gives_curl_the_key_on_stdin
   linear_key_replaces_the_old_key_and_keeps_the_other_lines linear_key_says_when_an_exported_key_is_used_instead

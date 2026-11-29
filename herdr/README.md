@@ -99,6 +99,18 @@ re-reads everything.
   | `problem`, that Linear rejected the key | Linear does not know the key, or `LINEAR_API_KEY` does not hold a key at all. Make a new key in Linear and save it with `entourage linear key`. | non-zero |
   | `note`, that the key was not checked, and why | Linear is out of reach, something between this machine and Linear answered for it, or `curl` or `jq` is not installed. It says nothing of the key, which may still work. Linear gets the 20 seconds every Linear command waits for it. | not changed |
 
+  When the key works, a second line under it says whether the key can change
+  cards. It is asked by a change to a card that cannot exist, which changes
+  nothing: Linear refuses it to a key without Write permission, and tells a
+  key with it that there is no such card. Nothing is asked about writing for
+  any other key.
+
+  | It says | When | Its exit code |
+  |---|---|---|
+  | `writes`, that the key can change cards | Linear said there is no such card. | not changed |
+  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `entourage linear key`. | non-zero |
+  | `note`, that this was not checked, and why | Linear went out of reach, something between this machine and Linear answered for it, or Linear's answer said neither. It does not say the key cannot change cards. | not changed |
+
   The key itself is never shown.
 - **Remove one from a machine:** delete its link in `~/.config/herdr-app/mods`
   or `layouts`. The next `entourage update` will link it again, so remove it
@@ -172,7 +184,7 @@ entourage task ls <space> [--json]
 
   | Set once | With | What it is |
   |---|---|---|
-  | Your Linear API key | `entourage linear key` | Make the key in Linear, under Settings, Account, Security & access, Personal API keys. Read permission is enough to list cards and to read one with `entourage linear read`; the card skills' writes need Write too (see [Writing the card up](#writing-the-card-up)), and so do the card's moves (see [Starting the work](#starting-the-work)). The command asks for it without showing it, checks it with Linear, and saves it. |
+  | Your Linear API key | `entourage linear key` | Make the key in Linear, under Settings, Account, Security & access, Personal API keys. Read permission is enough to list cards and to read one with `entourage linear read`; the card skills' writes need Write too (see [Writing the card up](#writing-the-card-up)), and so do the card's moves (see [Starting the work](#starting-the-work)). The command asks for it without showing it, checks it with Linear, and saves it. It also checks whether the key can change cards, as `entourage status` does: a key that cannot is still saved, and a note after it says so, and that a key with Write permission fixes it. A note says too when that could not be checked. |
   | The space's teams | `entourage space team <space> <team>...` | A team's key is what its cards' IDs start with: `ABC` for `ABC-122`. A space can name several teams, and several spaces can name the same team. With no team given, the command prints the ones that are set. |
 
 - **The key is one of entourage's variables, `LINEAR_API_KEY`.** `linear key`
@@ -184,8 +196,10 @@ entourage task ls <space> [--json]
   line from the env file.
 - **`entourage status` checks the key** each time it runs, by asking Linear
   whose it is. It says when the key works, when none is saved, when Linear
-  rejects it, and when it could not be checked; only a rejected key makes it
-  exit non-zero. See
+  rejects it, and when it could not be checked. For a key that works, it also
+  checks whether the key can change cards, with a change that changes
+  nothing. A rejected key and a key that cannot change cards make it exit
+  non-zero. See
   [Keeping a machine up to date](#keeping-a-machine-up-to-date).
 - **When it cannot list, it says which thing is wrong:** no key saved, a key
   Linear rejects, Linear out of reach, something between this machine and

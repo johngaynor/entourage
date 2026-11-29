@@ -154,6 +154,15 @@ It asks Linear itself, with no agent running. `entourage status` checks the
 saved key with Linear each time it runs: it says whose the key is when it
 works, notes when no key is saved or when the key could not be checked, and
 lists a key Linear rejects as a problem, which makes `status` exit non-zero.
+For a key that works, it also checks whether the key can change cards, by
+asking Linear to change a card that cannot exist, which changes nothing. A
+key with Read permission alone lists cards, so `task ls` and the Cards panel
+work with it, but `linear type`, `linear section` and `linear move` fail
+with it, and the card skills fall back to the agent's own Linear tools.
+`status` lists such a key as a problem too, and exits non-zero. `linear key`
+checks the same before it saves a key: it saves one that cannot change cards,
+then says so. Either way, the fix is a key with Write permission, saved with
+`entourage linear key`.
 See [herdr/README.md](herdr/README.md#seeing-a-spaces-cards) for the details.
 
 `task new` writes the card up. It opens a tab in the space, in Herdr, and
