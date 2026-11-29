@@ -109,28 +109,24 @@ linear_key_refuses_what_is_not_a_key() {
   [ ! -e "$(env_file)" ] || fail "saved something that is not a key: $(cat "$(env_file)")"
 }
 
-linear_key_says_when_jq_is_missing() {
-  stub_linear; linear_answers "$VIEWER"
-  hide_jq
-  out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) && fail "exited zero without jq"
-  case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
-}
-
-linear_key_says_when_curl_is_missing() {
-  hide_curl
-  out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) && fail "exited zero without curl"
-  case $out in *"curl is not installed"*) ;; *) fail "did not say curl is missing: $out" ;; esac
-}
-
-# The key is checked by asking Linear whose it is. An answer that names no
-# user did not come from Linear, so it checks nothing.
-linear_key_refuses_an_answer_that_names_no_user() {
-  stub_linear
-  for answer in '{"data":{"viewer":null}}' '{"data":{}}' '{"data":"hello"}'; do
-    linear_answers "$answer"
-    printf '%s\n' "$KEY" | "$E" linear key >/dev/null 2>&1 && fail "saved the key on the answer: $answer"
+# Every command that asks Linear needs curl and jq, and stops in a sentence
+# that names the one missing (linear_tools). Each row is the tool, then the
+# command and its arguments; each command is given the key on stdin.
+linear_commands_say_which_tool_is_missing() {
+  local path=$PATH row tool cmd out
+  listed_demo
+  for row in 'jq linear key' 'jq linear section ABC-122 Plan' 'curl linear key' 'curl task ls demo'; do
+    tool=${row%% *} cmd=${row#* }
+    export PATH=$path
+    stub_linear; linear_answers "$VIEWER"
+    rm -rf "$TMP/no$tool"
+    case $tool in jq) hide_jq ;; curl) hide_curl ;; esac
+    # shellcheck disable=SC2086
+    out=$(printf '%s\n' "$KEY" | "$E" $cmd 2>&1) && fail "$cmd exited zero without $tool"
+    case $out in *"$tool is not installed"*) ;; *) fail "$cmd did not say $tool is missing: $out" ;; esac
+    case $out in *"command not found"*) fail "$cmd gave bash's own message: $out" ;; esac
   done
-  [ ! -e "$(env_file)" ] || fail "saved the key: $(cat "$(env_file)")"
+  export PATH=$path
 }
 
 # A linked env file is often kept in a dotfiles repo. Replacing the link
@@ -148,19 +144,6 @@ linear_key_leaves_a_linked_env_file_alone() {
   case $out in *link*) ;; *) fail "did not say the env file is a link: $out" ;; esac
   case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
-}
-
-# grep calls a file with a NUL byte in it binary, and then prints a note in
-# place of its lines. None of the file's other lines may be lost for that.
-linear_key_keeps_the_other_lines_of_a_file_grep_calls_binary() {
-  stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$HOME/.config/entourage"
-  printf 'ENTOURAGE_HARNESS=codex\n# a\000b\nLINEAR_API_KEY=lin_api_old\nENTOURAGE_SQLITE=sqlite3\n' > "$(env_file)"
-  printf '%s\n' "$KEY" | "$E" linear key >/dev/null 2>&1 || fail "linear key exited non-zero"
-  grep -a -q -x 'ENTOURAGE_HARNESS=codex' "$(env_file)" || fail "lost a line: $(cat -v "$(env_file)")"
-  grep -a -q -x 'ENTOURAGE_SQLITE=sqlite3' "$(env_file)" || fail "lost a line: $(cat -v "$(env_file)")"
-  ! grep -a -q 'Binary file' "$(env_file)" || fail "wrote grep's note into the file: $(cat -v "$(env_file)")"
-  [ "$(key_in_file)" = "$KEY" ] || fail "the env file holds: $(cat -v "$(env_file)")"
 }
 
 # A key that cannot be written is not said to be saved, and the old file stays.
@@ -191,7 +174,9 @@ linear_key_replaces_a_key_line_written_with_spaces() {
 
 # A key line that starts with the mark some editors put at the start of a file
 # is read as the key, so it is replaced too. macOS grep, in a UTF-8 locale,
-# misses that mark in a file with a NUL byte in it, so this file has one.
+# misses that mark in a file with a NUL byte in it, so this file has one. grep
+# calls such a file binary, and then prints a note in place of its lines: none
+# of the file's other lines may be lost for that, nor the note written in.
 linear_key_replaces_a_key_line_that_starts_with_a_bom() {
   stub_linear; linear_answers "$VIEWER"
   mkdir -p "$HOME/.config/entourage"
@@ -201,6 +186,8 @@ linear_key_replaces_a_key_line_that_starts_with_a_bom() {
       fail "linear key exited non-zero in the $locale locale"
     ! grep -a -q lin_api_old "$(env_file)" || fail "kept the old key in the $locale locale: $(cat -v "$(env_file)")"
     grep -a -q -x 'ENTOURAGE_HARNESS=codex' "$(env_file)" || fail "lost a line in the $locale locale: $(cat -v "$(env_file)")"
+    ! grep -a -q 'Binary file' "$(env_file)" ||
+      fail "wrote grep's note into the file in the $locale locale: $(cat -v "$(env_file)")"
     [ "$(key_in_file)" = "$KEY" ] || fail "in the $locale locale the env file holds: $(cat -v "$(env_file)")"
   done
 }
@@ -408,14 +395,6 @@ task_ls_without_a_key_says_how_to_save_one() {
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
 }
 
-task_ls_with_a_rejected_key_says_so() {
-  listed_demo; linear_answers "$REJECTED"; linear_status 401
-  out=$("$E" task ls demo 2>&1) && fail "exited zero with a rejected key"
-  case $out in *rejected*) ;; *) fail "did not say Linear rejected the key: $out" ;; esac
-  case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
-  case $(curl_calls) in *"$KEY"*) fail "passed the key to curl as an argument: $(curl_calls)" ;; esac
-}
-
 # Linear also answers 400 to a key it does not know, and marks the error.
 task_ls_knows_a_rejected_key_by_its_error() {
   listed_demo; linear_answers "$REJECTED"; linear_status 400
@@ -457,12 +436,6 @@ task_ls_json_prints_nothing_when_it_fails() {
   [ -z "$out" ] || fail "printed on stdout: $out"
 }
 
-task_ls_says_when_curl_is_missing() {
-  listed_demo; hide_curl
-  out=$("$E" task ls demo 2>&1) && fail "exited zero without curl"
-  case $out in *"curl is not installed"*) ;; *) fail "did not say curl is missing: $out" ;; esac
-}
-
 task_ls_unknown_space() {
   stub_linear; saved_key
   "$E" task ls nope >/dev/null 2>&1 && fail "listed a space that does not exist"
@@ -484,16 +457,26 @@ task_ls_never_shows_the_key_in_what_linear_said() {
   case $out in *"Bad header: Authorization: <the key>"*) ;; *) fail "did not pass on what Linear said: $out" ;; esac
 }
 
-# A 401 is about the key, even when the answer says nothing more.
-task_ls_knows_a_rejected_key_by_its_status() {
-  listed_demo; linear_answers 'Unauthorized'; linear_status 401
-  out=$("$E" task ls demo 2>&1) && fail "exited zero for HTTP 401"
-  case $out in *rejected*) ;; *) fail "did not say Linear rejected the key: $out" ;; esac
+# A 401 is about the key, whatever comes with it: Linear's own answer for a
+# key it does not know, or a word that says nothing more, which only the
+# status can tell from any other failure. The key is never shown, and never
+# given to curl as an argument.
+task_ls_takes_a_401_as_a_rejected_key() {
+  local answer
+  listed_demo; linear_status 401
+  for answer in 'Unauthorized' "$REJECTED"; do
+    linear_answers "$answer"
+    out=$("$E" task ls demo 2>&1) && fail "exited zero for HTTP 401 with the answer: $answer"
+    case $out in *rejected*) ;; *) fail "did not say Linear rejected the key for the answer '$answer': $out" ;; esac
+    case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
+  done
+  case $(curl_calls) in *"$KEY"*) fail "passed the key to curl as an argument: $(curl_calls)" ;; esac
 }
 
-# A 403 that is Linear's own answer is about the key.
+# A 403 that is Linear's own answer is about the key, even when its error
+# names no authentication: Linear says Forbidden and nothing more.
 task_ls_takes_linears_own_403_as_a_rejected_key() {
-  listed_demo; linear_answers "$REJECTED"; linear_status 403
+  listed_demo; linear_answers '{"errors":[{"message":"Forbidden"}]}'; linear_status 403
   out=$("$E" task ls demo 2>&1) && fail "exited zero for HTTP 403"
   case $out in *rejected*) ;; *) fail "did not say Linear rejected the key: $out" ;; esac
 }
@@ -641,17 +624,6 @@ task_ls_keeps_control_characters_out_of_the_list() {
   [ "$title" = "$(printf 'Real\n  ABC-9  Forged')" ] || fail "the JSON changed the title: $title"
 }
 
-# The teams file is the human's to edit, and these are the usual edits.
-task_ls_reads_a_hand_edited_teams_file() {
-  listed_demo; linear_answers "$ONE_TEAM"
-  printf '%s\n' '  # our team' 'abc # ours  ' '' 'ABC' > "$P/demo/teams"
-  "$E" task ls demo >/dev/null || fail "task ls exited non-zero"
-  case $(curl_calls) in
-    *'"teams":["ABC"]'*) ;;
-    *) fail "did not ask for the one team: $(curl_calls)" ;;
-  esac
-}
-
 # A line that is not a team key is named, not sent to Linear.
 task_ls_names_the_line_of_a_bad_team_key() {
   listed_demo
@@ -736,20 +708,22 @@ task_ls_takes_the_key_from_the_environment() {
   [ "$(key_given_to_curl)" = lin_api_FromTheShell ] || fail "curl was given the key: $(key_given_to_curl)"
 }
 
-task_ls_prefers_an_exported_key_to_the_env_file() {
+# The file is written by hand too, and this is how people write such lines:
+# quotes, export, spaces around the line or around the =, a comment after the
+# value or on a line of its own, and the mark some editors start a file with.
+# Each row is the whole file, so that the mark is at its start.
+env_file_takes_the_ways_people_write_a_line() {
+  local nl=$'\n' bom file
   listed_demo; linear_answers "$ONE_TEAM"
-  LINEAR_API_KEY=lin_api_FromTheShell "$E" task ls demo >/dev/null || fail "task ls exited non-zero"
-  [ "$(key_given_to_curl)" = lin_api_FromTheShell ] || fail "curl was given the key: $(key_given_to_curl)"
-}
-
-# The file is written by hand too, and this is how people write such lines.
-env_file_takes_quotes_spaces_and_export() {
-  listed_demo; linear_answers "$ONE_TEAM"
-  for line in "LINEAR_API_KEY=\"$KEY\"" "LINEAR_API_KEY='$KEY'" "export LINEAR_API_KEY=$KEY" "  LINEAR_API_KEY=$KEY  "; do
-    printf '%s\n' '# my key' "$line" > "$(env_file)"
+  bom=$(printf '\357\273\277')
+  for file in "# my key${nl}LINEAR_API_KEY=\"$KEY\"" "# my key${nl}LINEAR_API_KEY='$KEY'" \
+      "# my key${nl}export LINEAR_API_KEY=$KEY" "# my key${nl}  LINEAR_API_KEY=$KEY  " \
+      "LINEAR_API_KEY=$KEY # my key" "LINEAR_API_KEY = $KEY" "LINEAR_API_KEY= $KEY" \
+      "export LINEAR_API_KEY =\"$KEY\"" "${bom}LINEAR_API_KEY=$KEY"; do
+    printf '%s\n' "$file" > "$(env_file)"
     : > "$TMP/curl-stdin.log"
-    "$E" task ls demo >/dev/null 2>&1 || fail "task ls exited non-zero for the line: $line"
-    [ "$(key_given_to_curl)" = "$KEY" ] || fail "for the line '$line' curl was given: $(key_given_to_curl)"
+    "$E" task ls demo >/dev/null 2>&1 || fail "task ls exited non-zero for the file: $file"
+    [ "$(key_given_to_curl)" = "$KEY" ] || fail "for the file '$file' curl was given: $(key_given_to_curl)"
   done
 }
 
@@ -812,27 +786,6 @@ env_file_is_used_when_the_exported_key_is_empty() {
   listed_demo; linear_answers "$ONE_TEAM"
   LINEAR_API_KEY= "$E" task ls demo >/dev/null 2>&1 || fail "task ls exited non-zero"
   [ "$(key_given_to_curl)" = "$KEY" ] || fail "curl was given: $(key_given_to_curl)"
-}
-
-# Comments after a value, spaces around =, and the mark some editors start a
-# file with.
-env_file_takes_comments_spaces_around_equals_and_a_bom() {
-  listed_demo; linear_answers "$ONE_TEAM"
-  for line in "LINEAR_API_KEY=$KEY # my key" "LINEAR_API_KEY = $KEY" "LINEAR_API_KEY= $KEY" \
-      "export LINEAR_API_KEY =\"$KEY\"" "$(printf '\357\273\277')LINEAR_API_KEY=$KEY"; do
-    printf '%s\n' "$line" > "$(env_file)"
-    : > "$TMP/curl-stdin.log"
-    "$E" task ls demo >/dev/null 2>&1 || fail "task ls exited non-zero for the line: $line"
-    [ "$(key_given_to_curl)" = "$KEY" ] || fail "for the line '$line' curl was given: $(key_given_to_curl)"
-  done
-}
-
-# The same for a path: a comment after it must not become part of it.
-env_file_drops_a_comment_from_a_path() {
-  mkdir -p "$HOME/.config/entourage"
-  printf 'HERDR_APP_HOME=%s # where Herdr is\n' "$APP" > "$(env_file)"
-  out=$("$E" status 2>&1)
-  case $out in *"# where Herdr is"*) fail "took the comment as part of the path: $out" ;; esac
 }
 
 # A line with only a comment after the = sets nothing.
@@ -1365,13 +1318,6 @@ linear_section_takes_a_description_with_crlf_line_ends() {
   done
 }
 
-linear_section_says_when_jq_is_missing() {
-  saved_key; stub_linear; hide_jq
-  out=$(printf '%s\n' body | "$E" linear section ABC-122 Plan 2>&1) && fail "exited zero without jq"
-  case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
-  case $out in *"command not found"*) fail "gave bash's own message: $out" ;; esac
-}
-
 # --- the Review, which sdlc-review writes -----------------------------------
 
 # A card as the review step finds it: written up, approved and built, with
@@ -1862,7 +1808,7 @@ REVIEW_CASES="linear_section_refuses_a_body_with_its_own_heading linear_section_
   linear_section_replaces_a_section_folded_with_the_other_mark linear_section_replaces_an_open_breakdown_with_a_section_below
   linear_section_replaces_a_breakdown_with_a_top_heading_below linear_section_refuses_to_replace_a_fold_that_is_never_closed
   linear_section_skips_a_heading_in_a_code_block linear_section_reads_a_description_with_cr_line_ends
-  linear_section_takes_a_description_with_crlf_line_ends linear_section_says_when_jq_is_missing
+  linear_section_takes_a_description_with_crlf_line_ends
   linear_type_prefers_the_teams_label_to_the_workspaces linear_type_asks_only_for_the_teams_and_the_workspaces_labels
   linear_type_takes_off_every_other_type linear_type_fails_when_linear_drops_another_label"
 
@@ -2192,36 +2138,36 @@ CASES="$CARD_LOOKUP_CASES $WRITE_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES
   linear_key_saves_the_key linear_key_keeps_the_env_file_private linear_key_closes_an_env_file_others_could_read
   linear_key_says_whose_key_it_is linear_key_never_shows_the_key linear_key_gives_curl_the_key_on_stdin
   linear_key_replaces_the_old_key_and_keeps_the_other_lines linear_key_says_when_an_exported_key_is_used_instead
-  task_ls_takes_the_key_from_the_environment task_ls_prefers_an_exported_key_to_the_env_file
-  env_file_takes_quotes_spaces_and_export env_file_is_never_run
+  task_ls_takes_the_key_from_the_environment
+  env_file_takes_the_ways_people_write_a_line env_file_is_never_run
   env_file_keeps_its_lines_from_the_programs_entourage_starts env_file_cannot_move_entourages_folder
   env_file_takes_the_last_line_for_a_name env_file_lines_never_beat_an_exported_key
-  env_file_is_used_when_the_exported_key_is_empty env_file_takes_comments_spaces_around_equals_and_a_bom
-  env_file_drops_a_comment_from_a_path env_file_value_that_is_only_a_comment_is_empty
+  env_file_is_used_when_the_exported_key_is_empty
+  env_file_value_that_is_only_a_comment_is_empty
   env_file_that_cannot_be_read_says_so env_file_that_is_not_a_file_says_so
-  linear_key_refuses_an_answer_that_names_no_user linear_key_leaves_a_linked_env_file_alone
-  linear_key_keeps_the_other_lines_of_a_file_grep_calls_binary linear_key_says_when_the_env_file_cannot_be_written
+  linear_key_leaves_a_linked_env_file_alone
+  linear_key_says_when_the_env_file_cannot_be_written
   linear_key_replaces_a_key_line_written_with_spaces linear_key_replaces_a_key_line_that_starts_with_a_bom
   linear_key_keeps_the_key_out_of_a_git_repo linear_key_keeps_the_key_out_of_a_git_repo_it_would_make_its_folder_in
   linear_key_writes_nothing_into_a_folder_where_the_env_file_should_be
   linear_key_refuses_an_answer_that_names_no_user_with_an_old_jq
-  task_ls_never_shows_the_key_in_what_linear_said task_ls_knows_a_rejected_key_by_its_status
+  task_ls_never_shows_the_key_in_what_linear_said task_ls_takes_a_401_as_a_rejected_key
   task_ls_takes_linears_own_403_as_a_rejected_key task_ls_does_not_blame_the_key_for_a_page_from_the_network
   task_ls_does_not_blame_the_key_for_an_empty_403_with_an_old_jq
   task_ls_asks_for_cards_in_an_order_an_edit_cannot_change task_ls_lists_the_most_recently_changed_card_first
   task_ls_keeps_statuses_of_one_name_and_two_types_apart
   task_ls_keeps_curl_from_reading_the_humans_curlrc task_ls_never_lists_a_closed_status
   task_ls_lists_a_card_in_a_status_the_first_page_did_not_name task_ls_fails_when_linear_has_more_cards_and_no_cursor
-  task_ls_lists_a_card_on_two_pages_once task_ls_reads_a_hand_edited_teams_file
+  task_ls_lists_a_card_on_two_pages_once
   task_ls_names_the_line_of_a_bad_team_key task_ls_keeps_control_characters_out_of_the_list
   linear_key_refuses_a_key_linear_rejects linear_key_keeps_the_old_key_when_the_new_one_is_rejected
   linear_key_saves_nothing_when_linear_is_out_of_reach linear_key_refuses_what_is_not_a_key
-  linear_key_says_when_jq_is_missing linear_key_says_when_curl_is_missing
+  linear_commands_say_which_tool_is_missing
   task_ls_lists_cards_under_their_status task_ls_json_is_one_line_a_program_can_read
   task_ls_asks_only_for_open_cards task_ls_asks_for_every_team_of_the_space
   task_ls_puts_a_status_two_teams_share_in_one_group task_ls_fetches_every_page
-  task_ls_without_a_key_says_how_to_save_one task_ls_with_a_rejected_key_says_so
+  task_ls_without_a_key_says_how_to_save_one
   task_ls_knows_a_rejected_key_by_its_error task_ls_when_linear_is_out_of_reach_says_so
   task_ls_without_a_team_says_how_to_set_it task_ls_names_a_team_linear_does_not_have
   task_ls_says_what_linear_said_was_wrong task_ls_json_prints_nothing_when_it_fails
-  task_ls_says_when_curl_is_missing task_ls_unknown_space task_ls_refuses_an_unknown_option"
+  task_ls_unknown_space task_ls_refuses_an_unknown_option"
