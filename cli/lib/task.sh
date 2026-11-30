@@ -842,6 +842,6 @@ cmd_task() {
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card> [--continue <message>], or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task merges [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
+    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card> [--continue <message>], or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task merges [--once | --wake], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
   esac
 }

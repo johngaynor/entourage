@@ -10,8 +10,11 @@
 # entourage-merges, running `entourage task merges`. Like the host recorder
 # (host.sh) and `task close` (close.sh), its terminal has no labels, so the
 # Herdr app does not show it and the recorder does not count it as an agent;
-# no parent, so it outlives the tab that woke it; --rm, so it is gone once it
-# ends; and no --keep, so nothing brings it back after a restart.
+# no parent, so it outlives the tab that woke it; and --rm, so it is gone
+# once it ends. A launchd agent brings it back after a restart (see
+# merges_launchd, below), since herdr-core cannot: --keep puts a shell in
+# place of a lost program and never runs the command again, and herdr-core
+# runs nothing as it starts.
 #
 # Each pass reads the store for every card, in every space, whose latest
 # hand-off is pr needs-human, however long ago: its pull requests wait on the
@@ -65,8 +68,11 @@
 # `task handoff` wakes it once it has recorded a pr needs-human, and `task
 # new`, `task start` and `task build` wake it next to the host recorder, as
 # `entourage update` does, for the cards that were waiting before (merges_wake).
-# A wake never starts herdr-core, and hc lets one live terminal hold a name,
-# so there is never more than one watch.
+# The launchd agent that install and update write wakes it every minute too,
+# with `task merges --wake`, so it is back within a minute of herdr-core
+# starting after a restart, however herdr-core was started, and one that died
+# comes back the same way. A wake never starts herdr-core, and hc lets one
+# live terminal hold a name, so there is never more than one watch.
 #
 # What it saw is left for `task log`, which says when nothing can see a
 # card's pull requests (merges_seen, read by card_agent in agents.sh). As a
@@ -77,7 +83,7 @@
 # time. .alive starts with a dot, so that it is never a space's folder.
 
 MERGES_TERMINAL=entourage-merges
-MERGES_USAGE='usage: entourage task merges [--once]'
+MERGES_USAGE='usage: entourage task merges [--once | --wake]'
 # The human's answer that the watch records, as the agent records one when
 # its own watch sees the merge.
 MERGES_ANSWER="merged on GitHub, seen by entourage's watch"
@@ -125,6 +131,106 @@ merges_wake() {
   [ -z "${ENTOURAGE_HOME:-}" ] || env+=(ENTOURAGE_HOME="$ENTOURAGE_HOME")
   hc_cmd run --bg --no-parent --rm --name "$MERGES_TERMINAL" --cwd "$ENT_HOME" \
     -- /usr/bin/env "${env[@]}" "$REPO/cli/entourage" task merges </dev/null >/dev/null 2>&1 || true
+}
+
+# --- the launchd agent that wakes the watch ---------------------------------
+#
+# After a restart nothing in Herdr starts the watch again, and herdr-core may
+# be started by the Herdr app, from the phone or by an entourage command, with
+# or without the app open. So launchd, macOS's own, wakes it: install and
+# update write a launchd agent into the user's LaunchAgents folder and load
+# it into the user's own domain, gui/<uid>. launchd runs it once it is
+# loaded, as at login, and every WATCH_PAUSE, a minute, after that. It runs
+# `entourage task merges --wake` (merges_wake), which starts the watch only
+# while a card waits on its merge and herdr-core runs, so the watch is back
+# within a minute of herdr-core starting. It never starts herdr-core.
+MERGES_LABEL=com.johngaynor.entourage.merges
+MERGES_PLIST=$HOME/Library/LaunchAgents/$MERGES_LABEL.plist
+# What launchd runs, with /bin/sh: the entourage that wrote it is $0, the
+# plist $1 and its service $2. Once that entourage is gone, as after `npm
+# uninstall`, the launchd agent removes its plist and boots itself out of
+# launchd, so that no uninstall command is needed. They are arguments, never
+# part of the line, so that nothing in a path is read by sh.
+MERGES_SH='if [ -e "$0" ]; then exec "$0" task merges --wake; else rm -f "$1"; exec launchctl bootout "$2"; fi'
+
+# A string as the text of a plist's <string>: &, < and > escaped. Most have
+# none, and are printed as they are, with no program started.
+#   plist_str <string>
+plist_str() {
+  case $1 in
+    *[\&\<\>]*) printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The launchd agent's plist, for its service: gui/<uid>/<label>. It gives
+# the launchd agent the PATH of the run that writes it, since launchd's own
+# has no gh or hc, and ENTOURAGE_HOME when it is set, so that a wake reads the
+# same store; merges_wake hands that PATH to the watch. A tag a line,
+# indented with tabs.
+#   merges_plist <service>
+merges_plist() {
+  local a
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+    '<plist version="1.0">' '<dict>'
+  printf '\t<key>Label</key>\n\t<string>%s</string>\n' "$MERGES_LABEL"
+  printf '\t<key>ProgramArguments</key>\n\t<array>\n'
+  for a in /bin/sh -c "$MERGES_SH" "$REPO/cli/entourage" "$MERGES_PLIST" "$1"; do
+    printf '\t\t<string>%s</string>\n' "$(plist_str "$a")"
+  done
+  printf '\t</array>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n'
+  printf '\t\t<key>PATH</key>\n\t\t<string>%s</string>\n' "$(plist_str "$PATH")"
+  [ -z "${ENTOURAGE_HOME:-}" ] ||
+    printf '\t\t<key>ENTOURAGE_HOME</key>\n\t\t<string>%s</string>\n' "$(plist_str "$ENTOURAGE_HOME")"
+  printf '\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n'
+  printf '\t<key>StartInterval</key>\n\t<integer>%s</integer>\n' "$WATCH_PAUSE"
+  printf '%s\n' '</dict>' '</plist>'
+}
+
+# Write the launchd agent and load it, for install and update, saying what
+# it did, as link_all says its lines. One loaded already, whose plist is as
+# it would be written now, is left as it is. One whose plist has changed,
+# such as with another PATH, is written again, then booted out, since launchd
+# keeps what it loaded, and loaded again. One booted out by hand is loaded
+# again. A machine with no launchctl has no launchd, so nothing is written,
+# and the watch comes back only with the next command that wakes it. Nothing
+# here stops install or update: what could not be done is said.
+merges_launchd() {
+  local uid service text changed=0 loaded=0 tmp why
+  say "Loading the launchd agent that wakes entourage's watch on the merges after a restart"
+  command -v launchctl >/dev/null 2>&1 || {
+    say "  skipped  launchctl is not on this machine, so entourage's watch on the merges does not come back after a restart on its own"
+    return 0
+  }
+  uid=$(id -u) && service=gui/$uid/$MERGES_LABEL
+  text=$(merges_plist "$service")
+  [ "$(cat "$MERGES_PLIST" 2>/dev/null)" = "$text" ] || changed=1
+  ! launchctl print "$service" >/dev/null 2>&1 || loaded=1
+  if [ "$changed" = 0 ] && [ "$loaded" = 1 ]; then
+    say "  already loaded $MERGES_PLIST"
+    return 0
+  fi
+  if [ "$changed" = 1 ]; then
+    # Written beside itself and moved into place whole, so that launchd
+    # never reads half of one.
+    tmp=$MERGES_PLIST.entourage.$$
+    if ! { mkdir -p "${MERGES_PLIST%/*}" && printf '%s\n' "$text" > "$tmp" && mv -f "$tmp" "$MERGES_PLIST"; } 2>/dev/null; then
+      rm -f "$tmp" 2>/dev/null || true
+      say "  problem  could not write $MERGES_PLIST, so entourage's watch on the merges does not come back after a restart on its own"
+      return 0
+    fi
+    [ "$loaded" = 0 ] || launchctl bootout "$service" >/dev/null 2>&1 || true
+  fi
+  if why=$(launchctl bootstrap "gui/$uid" "$MERGES_PLIST" 2>&1); then
+    if [ "$loaded" = 1 ]; then say "  reloaded $MERGES_PLIST (it had changed)"
+    else say "  loaded   $MERGES_PLIST"
+    fi
+  else
+    why=$(printf '%s' "$why" | tr -s '\n' ' ')
+    why=${why% }
+    say "  problem  launchctl could not load $MERGES_PLIST${why:+ ($why)}, so entourage's watch on the merges does not come back after a restart on its own. Run: entourage update"
+  fi
 }
 
 # Finish a card's task once its merge is recorded, as its agent does with its
@@ -555,14 +661,17 @@ merges_check() {
 # its terminal. A pass asks GitHub about the pull requests of every card that
 # waits on its merge, in one call (github_pulls), then checks each card in
 # turn; then it sleeps a minute and runs itself again, until no card waits.
+# With --wake it only wakes the watch, as the launchd agent has it do every
+# minute (merges_wake), and says nothing.
 task_merges() {
   local once=0
+  [ "$#" -le 1 ] || die "$MERGES_USAGE"
   case ${1:-} in
     --once) once=1 ;;
+    --wake) merges_wake; return 0 ;;
     '') ;;
     *) die "$MERGES_USAGE" ;;
   esac
-  [ "$#" -le 1 ] || die "$MERGES_USAGE"
   have_sqlite || die "$SQLITE is not installed, so no hand-offs are recorded on this machine."
   command -v gh >/dev/null 2>&1 ||
     die "gh is not installed, so GitHub cannot be asked about the pull requests. Install it (https://cli.github.com), sign in with: gh auth login"

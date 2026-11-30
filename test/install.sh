@@ -283,6 +283,176 @@ options: yes | no'
   ! hc_calls | grep -q '^server start' || fail "started herdr-core: $(hc_calls)"
 }
 
+# --- the launchd agent that wakes entourage's watch ---------------------------
+
+# The launchd agent's label, and the file install and update write for it.
+LAUNCHD_LABEL=com.johngaynor.entourage.merges
+launchd_plist() { printf '%s' "$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"; }
+# The service launchctl knows it as, in the user's own domain.
+launchd_service() { printf 'gui/%s/%s' "$(id -u)" "$LAUNCHD_LABEL"; }
+# The line after <key>$1</key> in the plist, with its tags and the tabs
+# before it taken off: the key's value, as entourage writes the file, a tag
+# a line.
+launchd_value() {
+  grep -A1 -xF "$(printf '\t')<key>$1</key>" "$(launchd_plist)" | tail -n 1 |
+    sed -e 's/^[[:space:]]*//' -e 's/^<[a-z]*>//' -e 's/<\/[a-z]*>$//'
+}
+# The value of the variable $1 that the plist gives the agent, or nothing.
+launchd_env() {
+  sed -n '/<key>EnvironmentVariables<\/key>/,/<\/dict>/p' "$(launchd_plist)" |
+    grep -A1 -xF "$(printf '\t\t')<key>$1</key>" | tail -n +2 |
+    sed -e 's/^[[:space:]]*<string>//' -e 's/<\/string>$//' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
+}
+# The program launchd runs and its arguments, a line each, as the plist
+# holds them.
+launchd_argv() {
+  sed -n '/<key>ProgramArguments<\/key>/,/<\/array>/p' "$(launchd_plist)" |
+    sed -n 's/^[[:space:]]*<string>\(.*\)<\/string>$/\1/p' |
+    sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
+}
+# Run the agent's command as launchd runs it: with only HOME and the
+# variables the plist gives it.
+launchd_run() {
+  local argv=() line env=(HOME="$HOME" PATH="$(launchd_env PATH)") home
+  [ -f "$(launchd_plist)" ] || { echo "there is no plist to run"; return 1; }
+  while IFS= read -r line; do argv+=("$line"); done < <(launchd_argv)
+  home=$(launchd_env ENTOURAGE_HOME)
+  [ -z "$home" ] || env+=(ENTOURAGE_HOME="$home")
+  env -i "${env[@]}" "${argv[@]}" </dev/null 2>&1
+}
+# Fail unless the plist is one launchd reads, where macOS's plutil is there
+# to say so. $1 says what the case is.
+launchd_lint() {
+  [ -x /usr/bin/plutil ] || return 0
+  /usr/bin/plutil -lint "$(launchd_plist)" >/dev/null 2>&1 ||
+    fail "$1: the plist is not one launchd reads: $(/usr/bin/plutil -lint "$(launchd_plist)" 2>&1)"
+}
+
+# install writes the launchd agent that wakes entourage's watch on the
+# merges: launchd runs it once it is loaded and every minute after, with the
+# PATH install ran with, which has hc and gh, and with no ENTOURAGE_HOME when
+# none is set. It runs `entourage task merges --wake` through sh, naming its
+# own plist and service, so that it can remove itself. install loads it into
+# the user's own domain. A second install leaves it as it is, loaded.
+install_writes_the_launchd_agent() {
+  local plist
+  plist=$(launchd_plist)
+  out=$("$E" install) || fail "install exited non-zero: $out"
+  [ -f "$plist" ] || { fail "wrote no launchd agent: $out"; return; }
+  launchd_lint "install"
+  [ "$(launchd_value Label)" = "$LAUNCHD_LABEL" ] || fail "the agent's label is '$(launchd_value Label)'"
+  [ "$(grep -A1 -F '<key>RunAtLoad</key>' "$plist" | tail -n 1 | tr -d '[:space:]')" = '<true/>' ] ||
+    fail "launchd does not run it once loaded: $(cat "$plist")"
+  [ "$(launchd_value StartInterval)" = 60 ] || fail "launchd does not run it every minute: $(cat "$plist")"
+  [ "$(launchd_env PATH)" = "$PATH" ] || fail "the agent's PATH is '$(launchd_env PATH)', not install's: $PATH"
+  [ -z "$(launchd_env ENTOURAGE_HOME)" ] || fail "gave the agent an ENTOURAGE_HOME that was not set: $(launchd_env ENTOURAGE_HOME)"
+  local want
+  want="/bin/sh
+-c
+$(launchd_argv | sed -n 3p)
+$REPO/cli/entourage
+$plist
+$(launchd_service)"
+  [ "$(launchd_argv)" = "$want" ] || fail "the agent does not run sh with entourage, its plist and its service: $(launchd_argv)"
+  case $(launchd_argv | sed -n 3p) in
+    *'exec "$0" task merges --wake'*) ;;
+    *) fail "the agent does not run task merges --wake: $(launchd_argv | sed -n 3p)" ;;
+  esac
+  [ "$(launchctl_calls)" = "print $(launchd_service)
+bootstrap gui/$(id -u) $plist" ] || fail "did not load the agent into the user's domain: $(launchctl_calls)"
+  case $out in *"  loaded   $plist"*) ;; *) fail "install did not say it loaded the agent: $out" ;; esac
+
+  : > "$TMP/launchctl-calls.log"
+  local before
+  before=$(cksum < "$plist")
+  out=$("$E" install) || fail "a second install exited non-zero: $out"
+  [ "$(cksum < "$plist")" = "$before" ] || fail "a second install changed the plist"
+  [ "$(launchctl_calls)" = "print $(launchd_service)" ] || fail "a second install loaded the agent again: $(launchctl_calls)"
+  case $out in *"  already loaded $plist"*) ;; *) fail "a second install did not say the agent is loaded: $out" ;; esac
+}
+
+# update loads the agent again only when what it would write has changed:
+# here the PATH, and an ENTOURAGE_HOME that is set. It boots the old one out
+# first, since launchd keeps what it loaded. An agent booted out by hand,
+# its plist unchanged, is loaded again with nothing booted out.
+update_reloads_a_changed_launchd_agent() {
+  local plist more=$TMP/more home=$TMP/elsewhere/entourage
+  plist=$(launchd_plist)
+  "$E" install >/dev/null || fail "install exited non-zero"
+  : > "$TMP/launchctl-calls.log"
+  out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
+  [ "$(launchctl_calls)" = "print $(launchd_service)" ] || fail "update loaded an unchanged agent again: $(launchctl_calls)"
+  case $out in *"  already loaded $plist"*) ;; *) fail "update did not say the agent is loaded: $out" ;; esac
+
+  mkdir -p "$more" "$home"
+  : > "$TMP/launchctl-calls.log"
+  out=$(PATH=$more:$PATH ENTOURAGE_HOME=$home "$E" update --no-pull) || fail "update with a new PATH exited non-zero: $out"
+  [ "$(launchctl_calls)" = "print $(launchd_service)
+bootout $(launchd_service)
+bootstrap gui/$(id -u) $plist" ] || fail "did not boot out the old agent, then load the new one: $(launchctl_calls)"
+  [ "$(launchd_env PATH)" = "$more:$PATH" ] || fail "the agent's PATH is not update's: $(launchd_env PATH)"
+  [ "$(launchd_env ENTOURAGE_HOME)" = "$home" ] || fail "the agent's ENTOURAGE_HOME is not update's: $(launchd_env ENTOURAGE_HOME)"
+  launchd_lint "update"
+  case $out in *"  reloaded $plist (it had changed)"*) ;; *) fail "update did not say it reloaded the agent: $out" ;; esac
+
+  rm -f "$TMP/launchctl-print"
+  : > "$TMP/launchctl-calls.log"
+  out=$(PATH=$more:$PATH ENTOURAGE_HOME=$home "$E" update --no-pull) || fail "update with the agent booted out exited non-zero: $out"
+  [ "$(launchctl_calls)" = "print $(launchd_service)
+bootstrap gui/$(id -u) $plist" ] || fail "did not load the booted out agent, and only that: $(launchctl_calls)"
+  case $out in *"  loaded   $plist"*) ;; *) fail "update did not say it loaded the agent: $out" ;; esac
+
+  # launchctl refuses to load it: update says so, and does not stop.
+  rm -f "$TMP/launchctl-print"
+  : > "$TMP/launchctl-fails"
+  out=$(PATH=$more:$PATH ENTOURAGE_HOME=$home "$E" update --no-pull) || fail "update exited non-zero when launchctl refused: $out"
+  case $out in *"  problem  launchctl could not load $plist (Bootstrap failed: 5: Input/output error), so entourage's watch on the merges does not come back after a restart on its own. Run: entourage update"*) ;;
+    *) fail "update did not say launchctl refused: $out" ;; esac
+}
+
+# The agent's command, run as launchd runs it, wakes the watch while
+# entourage is there: with a card waiting on its merge and herdr-core
+# running, it starts entourage-merges, with the plist's PATH. Once the
+# entourage it names is gone, as after `npm uninstall`, it removes its plist
+# and boots itself out of launchd, and wakes nothing.
+launchd_agent_removes_itself_once_entourage_is_gone() {
+  local plist
+  plist=$(launchd_plist)
+  "$E" install >/dev/null || fail "install exited non-zero"
+  "$E" space new demo >/dev/null
+  record_unwoken ABC-1 "$PR_WAITS"
+  stub_core
+  : > "$TMP/launchctl-calls.log"
+  out=$(launchd_run) || fail "the agent's command exited non-zero: $out"
+  [ "$(hc_starts | grep -c '')" = 1 ] || fail "the agent did not start the watch: $(hc_calls) $out"
+  [ "$(hc_run_argv)" = "$(jq -cn --arg path "PATH=$PATH" --arg e "$REPO/cli/entourage" '["/usr/bin/env", $path, $e, "task", "merges"]')" ] ||
+    fail "the watch the agent started does not run task merges with its PATH: $(hc_run_argv)"
+  [ -f "$plist" ] || fail "the agent removed its plist with entourage there"
+  [ -z "$(launchctl_calls)" ] || fail "the agent called launchctl with entourage there: $(launchctl_calls)"
+
+  rm "$REPO/cli/entourage"
+  : > "$TMP/hc-calls.log"
+  out=$(launchd_run) || fail "the agent's command exited non-zero with entourage gone: $out"
+  [ ! -e "$plist" ] || fail "the agent left its plist with entourage gone"
+  [ "$(launchctl_calls)" = "bootout $(launchd_service)" ] || fail "the agent did not boot itself out: $(launchctl_calls)"
+  [ -z "$(hc_starts)" ] || fail "the agent woke something with entourage gone: $(hc_calls)"
+}
+
+# A machine with no launchctl, as one that is not a Mac, has no launchd:
+# install and update write no agent, and say that entourage's watch does not
+# come back after a restart on its own.
+install_without_launchctl_says_so() {
+  hide_cmd launchctl
+  local said="  skipped  launchctl is not on this machine, so entourage's watch on the merges does not come back after a restart on its own"
+  out=$("$E" install) || fail "install exited non-zero: $out"
+  [ ! -e "$(launchd_plist)" ] || fail "install wrote the agent with no launchctl"
+  case $out in *"$said"*) ;; *) fail "install did not say why it wrote no agent: $out" ;; esac
+  out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
+  [ ! -e "$(launchd_plist)" ] || fail "update wrote the agent with no launchctl"
+  case $out in *"$said"*) ;; *) fail "update did not say why it wrote no agent: $out" ;; esac
+  [ -z "$(launchctl_calls)" ] || fail "called a launchctl that is not there: $(launchctl_calls)"
+}
+
 fails_without_herdr() {
   rm "$TMP/bin/herdr-app"
   out=$("$E" install 2>&1) && fail "install exited zero without Herdr"
@@ -839,4 +1009,6 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   status_lists_the_review_profiles update_removes_a_review_profile_whose_source_is_gone
   status_says_the_settings_file_is_not_valid
   status_shows_billing status_says_api_without_a_key_is_a_problem
-  update_wakes_the_merges_watch update_wakes_nothing_while_no_card_waits"
+  update_wakes_the_merges_watch update_wakes_nothing_while_no_card_waits
+  install_writes_the_launchd_agent update_reloads_a_changed_launchd_agent
+  launchd_agent_removes_itself_once_entourage_is_gone install_without_launchctl_says_so"

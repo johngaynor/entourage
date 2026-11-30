@@ -67,9 +67,54 @@ fi
 exit 0
 EOF
   chmod +x "$TMP/bin/herdr-app"
+  # install and update load a launchd agent; no case may reach this
+  # machine's launchd.
+  stub_launchctl
   export PATH=$TMP/bin:/usr/bin:/bin
   E=$REPO/cli/entourage
 }
+
+# A stand-in for macOS's launchctl, which every case has, so that no case
+# loads anything into this machine's launchd. It logs each call's arguments
+# on a line of launchctl-calls.log, and answers, as launchctl does:
+#   print <service>        with $TMP/launchctl-print, while the agent is
+#                          loaded, or fails with 113 when it is not, as for a
+#                          service launchd does not know. A case writes the
+#                          file to have it loaded already.
+#   bootstrap <domain> <plist>
+#                          by writing $TMP/launchctl-print, or fails with 5,
+#                          as launchctl does, while the agent is loaded
+#                          already or while $TMP/launchctl-fails exists
+#   bootout <service>      by removing it, or fails with 3 while it is not
+#                          loaded
+# and fails for anything else.
+stub_launchctl() {
+  { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'EOF'; } > "$TMP/bin/launchctl"
+printf '%s\n' "$*" >> "$T/launchctl-calls.log"
+case ${1:-} in
+  print)
+    if [ -f "$T/launchctl-print" ]; then cat "$T/launchctl-print"; exit 0; fi
+    printf 'Bad request.\nCould not find service "%s" in domain for user gui: %s\n' "${2##*/}" "$(id -u)" >&2
+    exit 113 ;;
+  bootstrap)
+    if [ -e "$T/launchctl-fails" ] || [ -f "$T/launchctl-print" ]; then
+      echo 'Bootstrap failed: 5: Input/output error' >&2
+      exit 5
+    fi
+    printf '%s = {\n\tpath = %s\n\tstate = not running\n}\n' "$2" "$3" > "$T/launchctl-print"
+    exit 0 ;;
+  bootout)
+    if [ -f "$T/launchctl-print" ]; then rm -f "$T/launchctl-print"; exit 0; fi
+    echo 'Boot-out failed: 3: No such process' >&2
+    exit 3 ;;
+esac
+echo "Unrecognized subcommand: ${1:-}" >&2
+exit 64
+EOF
+  chmod +x "$TMP/bin/launchctl"
+}
+# Every call made to the stand-in launchctl, a line each.
+launchctl_calls() { cat "$TMP/launchctl-calls.log" 2>/dev/null; }
 
 # A case passes when it fails no check. The runner counts it from the case's
 # count of failures and shows only a case that failed, so a passing case
@@ -156,7 +201,10 @@ EOF
 #                    $TMP/hc-run.json as a JSON list, one string each, since
 #                    the first message they end with has several lines, and
 #                    the same list goes on a line of $TMP/hc-runs.jsonl, which
-#                    keeps every run.
+#                    keeps every run. A run with --name <name> fails instead,
+#                    running nothing and writing neither, while
+#                    $TMP/hc-live-<name> exists: as hc refuses a name that a
+#                    live terminal holds.
 #   ls --json        with $TMP/hc-ls.json, or no terminals, keeping those whose
 #                    "labels" have every --label given. As the real one does,
 #                    it shows no labels: `get` does.
@@ -194,6 +242,15 @@ case $1 in
     esac ;;
   run)
     shift
+    prev=''
+    for a in "$@"; do
+      [ "$a" != -- ] || break
+      if [ "$prev" = --name ] && [ -e "$T/hc-live-$a" ]; then
+        printf '{"error":{"kind":"conflict","message":"a live terminal is called %s already"}}\n' "$a" >&2
+        exit 1
+      fi
+      prev=$a
+    done
     # Through NULs, not jq's --args, which would take --bg for its own.
     printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]' > "$T/hc-run.json"
     cat "$T/hc-run.json" >> "$T/hc-runs.jsonl"
