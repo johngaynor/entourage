@@ -12,12 +12,16 @@ STORE=$ENT_HOME/entourage.db
 # The command that reads and writes it: one word, a command on PATH.
 SQLITE=${ENTOURAGE_SQLITE:-sqlite3}
 
-# The lines a block can have, in the order they are printed.
-HANDOFF_KEYS='step status next summary flags question options answer reason'
+# The lines a block can have, in the order they are printed. approved is on
+# breakdown's done block with start next alone, as `approved: setting`, when
+# the setting approved the card with the breakdown approval off (approval.sh),
+# so that the log can tell it from the human's approval, which is their
+# answered row.
+HANDOFF_KEYS='step status next summary flags approved question options answer reason'
 # The steps a block can name as its step or as what comes next. start is the
 # step after breakdown: `entourage task start`, which records its own row as
 # start (record_start). Breakdown hands on to it once the human approves the
-# card, but it is only ever what comes next in a block, since it is a command
+# card, or the setting does, but it is only ever what comes next in a block, since it is a command
 # that records its own row, not a skill: the write-up agent runs it, or the
 # human does when they hold the build phase for later. A review that finds the work done hands on to pr, the step that pushes
 # the task's branch, opens its pull requests and waits for the human to merge
@@ -42,7 +46,10 @@ question and options, may have summary), answered (needs answer: what the
 human replied to a needs-human hand-off) or failed (needs reason). step and
 next are one of: $HANDOFF_STEPS.
 start and merged are only ever next: \`entourage task start\` records start,
-and merged is where a card ends. Every value goes on one line."
+and merged is where a card ends. approved: setting goes on breakdown's done
+block with next: start alone, when the setting approved the card, and is
+refused while the breakdown approval is on: the human approves the card then.
+Every value goes on one line."
 
 have_sqlite() { command -v "$SQLITE" >/dev/null 2>&1; }
 
@@ -66,14 +73,25 @@ sql_str() {
   printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C sed "s/'/''/g")"
 }
 
-# Make the store if this is its first use.
+# Whether the store's table has the approved column. A store made before the
+# approved line has none, until a hand-off is recorded in it.
+store_has_approved() {
+  [ "$(store "$STORE" "select count(*) from pragma_table_info('handoffs') where name = 'approved';")" = 1 ]
+}
+
+# Make the store if this is its first use, and give a store made before the
+# approved line its column. Two hand-offs at once may both find it missing:
+# when adding it fails, it is there all the same if the other added it.
 store_ready() {
   mkdir -p "$ENT_HOME"
   store "$STORE" 'create table if not exists handoffs (
     id integer primary key, at text not null, space text not null,
     card text not null, step text not null, status text not null,
     next text, summary text, flags text, question text, options text,
-    answer text, reason text);'
+    answer text, reason text, approved text);' || return 1
+  store_has_approved ||
+    store "$STORE" 'alter table handoffs add column approved text;' ||
+    store_has_approved
 }
 
 # Record one hand-off, timed now in UTC, and print the new row's id, read in
@@ -83,7 +101,7 @@ store_ready() {
 # prints merged in place of an id. The check is in the insert itself, so
 # nothing can record between them. `task new` and `task start` record their
 # rows without it: `task new` starts a new run of the card.
-#   store_handoff [--unless-merged] <space> <card> <step> <status> <next> <summary> <flags> <question> <options> <answer> <reason>
+#   store_handoff [--unless-merged] <space> <card> <step> <status> <next> <summary> <flags> <question> <options> <answer> <reason> <approved>
 store_handoff() {
   local at values='' v guard=1
   if [ "$1" = --unless-merged ]; then
@@ -94,7 +112,7 @@ store_handoff() {
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   for v in "$at" "$@"; do values="$values${values:+, }$(sql_str "$v")"; done
   store "$STORE" "insert into handoffs
-    (at, space, card, step, status, next, summary, flags, question, options, answer, reason)
+    (at, space, card, step, status, next, summary, flags, question, options, answer, reason, approved)
     select $values where $guard;
     select case when changes() = 1 then last_insert_rowid() else 'merged' end;"
 }
@@ -119,7 +137,7 @@ record_start() {
     say "  note      $SQLITE is not installed, so hand-offs are not recorded"
     return 0
   fi
-  { store_ready && store_handoff "$1" "$2" "$step" done "$next" '' "$(plain_note "${4:-}")" '' '' '' '' >/dev/null; } ||
+  { store_ready && store_handoff "$1" "$2" "$step" done "$next" '' "$(plain_note "${4:-}")" '' '' '' '' '' >/dev/null; } ||
     say "  note      could not record the start in $STORE"
 }
 
@@ -164,7 +182,7 @@ task_handoff() {
   [ "$#" -le 2 ] || die "$HANDOFF_USAGE"
   [ ! -t 0 ] || die "$HANDOFF_USAGE"
 
-  local step='' status='' next='' summary='' flags='' question='' options='' answer='' reason=''
+  local step='' status='' next='' summary='' flags='' approved='' question='' options='' answer='' reason=''
   local line key value n=0 seen=' '
   local re='^[[:space:]]*([a-z]+):[[:space:]]*(.*)$' blank='^[[:space:]]*$' hint='^<.*>$'
   while IFS= read -r line || [ -n "$line" ]; do
@@ -217,11 +235,24 @@ task_handoff() {
   done
   [ -z "$next" ] || in_list "$next" "$HANDOFF_STEPS" ||
     die "'$next' is not a step that can come next. The steps are: $HANDOFF_STEPS."
+  # The setting approves a card only at breakdown's approval, and only while
+  # the breakdown approval is off, as the settings file says now. When the
+  # file cannot be read the approval may be on, so it is refused then too.
+  if [ -n "$approved" ]; then
+    [ "$step $status $next" = 'breakdown done start' ] ||
+      die "'approved:' goes only on breakdown's done block with next: start, when the setting approved the card. The setting approves nothing else, and the human approves the card at breakdown: take the line out. Nothing was recorded."
+    [ "$approved" = setting ] ||
+      die "'approved:' can only be 'setting', for a card the setting approved with the breakdown approval off. When the human approves the card, their answer is the approval: take the line out. Nothing was recorded."
+    settings_load ||
+      die "the breakdown approval cannot be read, so the setting cannot approve the card: the human approves the card then. Ask them, with the 'approved:' line out. Nothing was recorded. $SETTINGS_WHY"
+    [ "$SET_APPROVAL_BREAKDOWN" = false ] ||
+      die "the breakdown approval is on, so the setting cannot approve the card: the human approves the card then. Ask them, with the 'approved:' line out. Nothing was recorded."
+  fi
 
   have_sqlite ||
     die "$SQLITE is not installed, so the hand-off was not recorded. Write the block in your message instead."
   local id
-  { store_ready && id=$(store_handoff --unless-merged "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason"); } ||
+  { store_ready && id=$(store_handoff --unless-merged "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason" "$approved"); } ||
     die "the hand-off was not recorded: could not write to $STORE. Write the block in your message instead."
   # Once every pull request for the card has merged and that is recorded, by
   # its agent or by entourage's watch on the merges (merges.sh), the card's
@@ -316,13 +347,17 @@ sql_took() {
 
 # SQL that starts a query on one card's view, or on every card's in the
 # space, as the table `shown`. Each card's rows are worked out on their own.
+# A store made before the approved line has no column for it until a
+# hand-off is recorded in it, and the log never adds one, since it reads a
+# store it cannot write too: its rows are read with approved null.
 #   log_view <space> <card, or empty for all>
 log_view() {
-  local cards=''
+  local cards='' approved='null as approved'
   [ -z "$2" ] || cards="and card = $(sql_str "$2")"
+  ! store_has_approved || approved=approved
   printf "with base as (
       select id, at, card, step, status, next, summary, flags, question, options,
-        answer, reason,
+        answer, reason, %s,
         lag(at) over w as prev_at, lag(status) over w as before, lead(id) over w as after,
         sum(case when step = 'new' then 1 else 0 end) over w as run
       from handoffs where space = %s %s
@@ -361,7 +396,7 @@ log_view() {
           when status = 'done' and next = 'merged' then 'merged'
           else label || substr(what, length(status) + 1) end as state
       from labeled)" \
-    "$(sql_str "$1")" "$cards" \
+    "$approved" "$(sql_str "$1")" "$cards" \
     "$(sql_took seconds)" "$(sql_took seconds)" "$(sql_took seconds)" "$(sql_took seconds)" \
     "$(sql_took open_seconds)"
 }
@@ -461,7 +496,8 @@ task_log() {
           select json_object('run', run, 'at', at, 'clock', strftime('%H:%M', at, 'localtime'),
             'step', step, 'status', status, 'next', next, 'kind', kind, 'label', label,
             'took', took, 'short', short, 'seconds', seconds, 'waiting', nullif(waiting, ''),
-            'summary', summary, 'flags', flags, 'question', question, 'options', options,
+            'summary', summary, 'flags', flags, 'approved', approved,
+            'question', question, 'options', options,
             'answer', answer, 'reason', reason) as entry
           from shown order by id)));" ||
       die "could not read the hand-offs in $STORE. It may not be entourage's store."
@@ -471,23 +507,26 @@ task_log() {
   # The unit separator: no value can hold it, and unlike a tab it does not let
   # `read` run two empty fields together.
   local sep=$'\x1f' count=0 key
-  local at step what took summary flags question options answer reason waiting
+  local at step what took summary flags approved question options answer reason waiting
   if [ -e "$STORE" ]; then
     found=$(store -separator "$sep" "$STORE" "$view
       select at, step, what, took, coalesce(summary, ''), coalesce(flags, ''),
-        coalesce(question, ''), coalesce(options, ''), coalesce(answer, ''),
-        coalesce(reason, ''), waiting
+        coalesce(approved, ''), coalesce(question, ''), coalesce(options, ''),
+        coalesce(answer, ''), coalesce(reason, ''), waiting
       from shown order by id;") ||
       die "could not read the hand-offs in $STORE. It may not be entourage's store."
   fi
-  while IFS=$sep read -r at step what took summary flags question options answer reason waiting; do
+  while IFS=$sep read -r at step what took summary flags approved question options answer reason waiting; do
     [ -n "$at" ] || continue
     [ "$count" -gt 0 ] || say "$card in '$name'"
     count=$((count + 1))
     if [ -n "$took" ]; then printf '%s  %-10s %-22s %s\n' "$at" "$step" "$what" "$took"
     else printf '%s  %-10s %s\n' "$at" "$step" "$what"
     fi
-    for key in summary flags question options answer reason; do
+    # The setting's approval, so that it is not taken for the human's.
+    [ "$approved" != setting ] ||
+      approved='by the setting (entourage approval --breakdown off), not the human'
+    for key in summary flags approved question options answer reason; do
       [ -z "${!key}" ] || printf '    %s: %s\n' "$key" "${!key}"
     done
     [ -z "$waiting" ] || printf '    %s\n' "$waiting"

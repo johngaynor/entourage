@@ -1115,6 +1115,205 @@ summary: Approved as one piece.' >/dev/null 2>&1 || fail "task handoff refused b
     fail "wrong row: $(q 'select * from handoffs')"
 }
 
+# --- an approval by the setting ---------------------------------------------
+
+# Breakdown's approval when the setting gave it, with the breakdown approval
+# off: no one was asked, so there is no needs-human or answered row, and the
+# block says so in its approved line.
+SETTING_BLOCK='step: breakdown
+status: done
+next: start
+summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
+approved: setting'
+# The line task log prints under the row it is on.
+SETTING_LINE='    approved: by the setting (entourage approval --breakdown off), not the human'
+
+# Does the log in $out have the setting's approval line, as it is?
+log_has_setting_line() {
+  printf '%s\n' "$out" | grep -qxF -- "$SETTING_LINE" || fail "the log does not show the setting's approval: $out"
+}
+
+approval_off() { "$E" approval --breakdown off >/dev/null || fail "could not turn the breakdown approval off"; }
+# Define's and plan's hand-offs for ABC-122, before breakdown's.
+write_up_rows() {
+  hand "$DONE_BLOCK" >/dev/null || fail "task handoff refused define's block"
+  hand 'step: plan
+status: done
+next: breakdown
+summary: Appended the Plan.' >/dev/null || fail "task handoff refused plan's block"
+}
+
+# With the breakdown approval off, breakdown's approval says the setting gave
+# it. task log shows it as the one breakdown row, with a line under it saying
+# so, and --json carries it on that step. It moves the card and its slices as
+# the human's approval does.
+handoff_records_the_settings_approval() {
+  demo
+  approval_off
+  linear_for_moves "$(move_answer ABC-122 Backlog '' "[$(move_card ABC-123 Backlog),$(move_card PHY-8 Backlog "$PHY_STATUSES")]")" \
+    "$(moved_answer Todo)" "$(moved_answer Todo)" "$(moved_answer 'Ready for Dev' "$PHY_STATUSES")"
+  write_up_rows
+  out=$(hand "$SETTING_BLOCK" 2>"$TMP/err") || fail "task handoff refused the setting's approval: $(cat "$TMP/err")"
+  [ "$out" = "$SETTING_BLOCK" ] || fail "did not print the block back as it is: $out"
+  [ "$(rows)" = 3 ] || fail "expected three rows, got $(rows)"
+  [ "$(q "select step || '|' || approved from handoffs where approved is not null")" = 'breakdown|setting' ] ||
+    fail "did not keep the approved line on breakdown's row alone: $(q 'select step, approved from handoffs')"
+  case $(changes_sent | tr '\n' ' ') in
+    *'"id":"id-ABC-122"'*'"stateId":"s-todo"'*'"id":"id-ABC-123"'*'"stateId":"s-todo"'*'"id":"id-PHY-8"'*'"stateId":"p-ready"'*) ;;
+    *) fail "did not move the card, then each sub-issue, to its team's first not-started status: $(changes_sent)" ;;
+  esac
+  [ "$(cat "$TMP/err")" = 'ABC-122 moved to Todo in Linear (it was Backlog)
+ABC-123 moved to Todo in Linear (it was Backlog)
+PHY-8 moved to Ready for Dev in Linear (it was Backlog)' ] || fail "did not say each card moved: $(cat "$TMP/err")"
+
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero: $out"
+  [ "$(printf '%s\n' "$out" | grep -c '  breakdown  ')" = 1 ] || fail "the log does not have one breakdown row: $out"
+  log_has '  breakdown  done, then start +[0-9]+s$'
+  case $out in *needs-human* | *answered*) fail "the log shows a question or an answer for the approval: $out" ;; esac
+  # The approved line comes under the breakdown row, after its summary.
+  [ "$(printf '%s\n' "$out" | tail -n 2)" = "    summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
+$SETTING_LINE" ] || fail "the log does not end with the setting's approval under the breakdown row: $out"
+  [ "$(printf '%s\n' "$out" | grep -c 'approved:')" = 1 ] || fail "the log shows an approved line on another row: $out"
+
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero: $out"
+  j_is '.steps | length' 3
+  j_is '.steps[2].step' breakdown; j_is '.steps[2].approved' setting
+  j_is '.steps[0].approved' null; j_is '.steps[1].approved' null
+  j_is '[.steps[] | has("approved")] | all' true
+}
+
+# The setting counts as it is when breakdown hands off, not when the card was
+# started: turned off after define and plan were recorded, it approves the
+# card. Before it was turned off, the same block was refused.
+handoff_takes_the_settings_approval_once_it_is_turned_off() {
+  demo
+  write_up_rows
+  if out=$(hand "$SETTING_BLOCK" 2>&1); then fail "took the setting's approval while the approval is on"; fi
+  [ "$(rows)" = 2 ] || fail "recorded the refused approval: $(rows) rows"
+  approval_off
+  out=$(hand "$SETTING_BLOCK" 2>"$TMP/err") || fail "task handoff refused the setting's approval once it was off: $(cat "$TMP/err")"
+  [ "$out" = "$SETTING_BLOCK" ] || fail "did not print the block back as it is: $out"
+  [ "$(q "select step || '|' || status || '|' || next || '|' || approved from handoffs where id = 3")" = 'breakdown|done|start|setting' ] ||
+    fail "wrong row: $(q 'select * from handoffs')"
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero: $out"
+  log_has_setting_line
+}
+
+# A store made before the approved line has no column for it. task log still
+# reads it, the same when it cannot write to it, as a worktree's copy opens
+# it, and changes nothing. The next block recorded adds the column, and the
+# log shows the rows from before and after.
+log_reads_a_store_from_before_the_approved_line() {
+  demo
+  sqlite3 -init /dev/null "$(STORE)" 'create table handoffs (
+    id integer primary key, at text not null, space text not null,
+    card text not null, step text not null, status text not null,
+    next text, summary text, flags text, question text, options text,
+    answer text, reason text);' || fail "could not make a store as it was before"
+  put 2026-01-01T10:00:00Z define done plan
+  put 2026-01-01T10:00:50Z plan done breakdown
+  chmod 444 "$(STORE)"
+  local sum
+  sum=$(cksum < "$(STORE)")
+  out=$("$E" task log demo ABC-122) || fail "task log failed on a store from before: $out"
+  log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
+  log_has '^2026-01-01T10:00:50Z  plan +done, then breakdown +50s$'
+  case $out in *approved:*) fail "the log shows an approval nothing recorded: $out" ;; esac
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store from before: $out"
+  j_is '.steps | length' 2; j_is '.steps[1].approved' null
+  j_is '[.steps[] | has("approved")] | all' true
+  out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store from before: $out"
+  j_is '.cards[0].step' plan
+  [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed a store from before"
+  chmod 644 "$(STORE)"
+  [ "$(q "select count(*) from pragma_table_info('handoffs') where name = 'approved'")" = 0 ] ||
+    fail "task log added the column"
+
+  approval_off
+  out=$(hand "$SETTING_BLOCK" 2>"$TMP/err") || fail "task handoff refused a block for a store from before: $(cat "$TMP/err")"
+  [ "$out" = "$SETTING_BLOCK" ] || fail "did not print the block back as it is: $out"
+  [ "$(rows)" = 3 ] || fail "expected the two rows from before and one more, got $(rows)"
+  [ "$(q "select step || '|' || approved from handoffs where id = 3")" = 'breakdown|setting' ] ||
+    fail "did not record the approved line: $(q 'select * from handoffs')"
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero once the column was added: $out"
+  log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
+  log_has '^2026-01-01T10:00:50Z  plan +done, then breakdown +50s$'
+  log_has '  breakdown  done, then start '
+  log_has_setting_line
+  # A block with no approved line is taken as before.
+  hand "$DONE_BLOCK" >/dev/null || fail "task handoff refused a block with no approved line"
+  [ "$(rows)" = 4 ] || fail "expected four rows, got $(rows)"
+}
+
+# The setting approves a card only while the breakdown approval is off: with
+# no settings file, with the approval on and with a file that is not valid
+# settings, the block is refused, saying the human approves the card, and
+# nothing is recorded.
+handoff_refuses_the_settings_approval_while_the_approval_is_on() {
+  demo
+  local settings=$HOME/.config/entourage/settings.json
+  rm -f "$settings"
+  refused "$SETTING_BLOCK" 'the breakdown approval is on'
+  refused "$SETTING_BLOCK" 'the human approves the card'
+  printf '{"approval": {"breakdown": true}}\n' > "$settings"
+  refused "$SETTING_BLOCK" 'the breakdown approval is on'
+  refused "$SETTING_BLOCK" 'the human approves the card'
+  printf '{"approval": {"breakdown": false}\n' > "$settings"
+  refused "$SETTING_BLOCK" "$settings is not valid settings"
+  refused "$SETTING_BLOCK" 'the human approves the card'
+  printf '{"approval": {"breakdown": "off"}}\n' > "$settings"
+  refused "$SETTING_BLOCK" 'the human approves the card'
+  # Once the file is valid with the approval off, it is taken.
+  printf '{"approval": {"breakdown": false}}\n' > "$settings"
+  hand "$SETTING_BLOCK" >/dev/null 2>&1 || fail "task handoff refused the setting's approval with the approval off"
+  [ "$(rows)" = 1 ] || fail "expected one row, got $(rows)"
+}
+
+# Only breakdown's done block with start next says the setting approved the
+# card, and only as `approved: setting`. Anywhere else the line is refused,
+# with the approval off, saying the human approves the card, and nothing is
+# recorded.
+handoff_refuses_the_approved_line_anywhere_else() {
+  demo
+  approval_off
+  local block
+  for block in "$DONE_BLOCK
+approved: setting" 'step: plan
+status: done
+next: breakdown
+summary: Appended the Plan.
+approved: setting' 'step: breakdown
+status: needs-human
+question: Approve ABC-122 as specified, planned and broken down, and start its build phase now?
+options: approve and start | approve, start later
+approved: setting' 'step: breakdown
+status: answered
+answer: approve and start
+approved: setting' 'step: breakdown
+status: failed
+reason: Could not create the sub-issues.
+approved: setting' 'step: breakdown
+status: done
+next: build
+summary: Approved as one piece.
+approved: setting'; do
+    refused "$block" "'approved:' goes only on breakdown's done block with next: start"
+    refused "$block" 'the human approves the card'
+  done
+  for block in 'human' 'Setting' 'the setting'; do
+    refused "step: breakdown
+status: done
+next: start
+summary: Approved as one piece.
+approved: $block" "'approved:' can only be 'setting'"
+  done
+  refused 'step: breakdown
+status: done
+next: start
+summary: Approved as one piece.
+approved: human' 'the human approves the card'
+}
+
 # Put a row for a card of demo straight into the store at a set time. The
 # store has to exist first, so each case that uses this records one row for
 # another card.
@@ -1974,6 +2173,10 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_records_the_approval_when_linear_refuses_the_moves handoff_moves_the_card_only_on_approval
   handoff_keeps_the_cards_not_moved_in_the_log handoff_approval_puts_nothing_away
   handoff_takes_start_only_as_next an_old_setup_row_is_kept
+  handoff_records_the_settings_approval handoff_takes_the_settings_approval_once_it_is_turned_off
+  log_reads_a_store_from_before_the_approved_line
+  handoff_refuses_the_settings_approval_while_the_approval_is_on
+  handoff_refuses_the_approved_line_anywhere_else
   hand_offs_at_once_are_all_recorded log_reads_a_store_it_cannot_write
   log_shows_how_long_each_step_took log_shows_how_long_each_review_took
   log_shows_a_pull_request_through_to_its_merge

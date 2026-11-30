@@ -222,6 +222,25 @@ breakdown_approves_by_the_setting_when_it_is_off() {
     fail "the task-new prompt fills in more than the card and the space: $placeholders"
 }
 
+# When the setting approved the card, breakdown's done block says so in an
+# `approved: setting` line, which `task log` shows under the row. The command
+# refuses it while the approval is on, and then the skill asks the human.
+breakdown_hands_off_the_settings_approval() {
+  local section
+  section=$(breakdown_section '## Hand off')
+  section_says 'Hand off' "$section" \
+    'approved: setting' \
+    'When the setting approved the card, start the summary with' \
+    'and end the block with the line `approved: setting`, so that `entourage task log` shows that the setting approved the card, not the human' \
+    "The human's approval never has that line" \
+    "refuses the line while the breakdown approval is on, or while the settings file can't be read, and records nothing" \
+    'Then ask the human, as in Ask the human to approve above'
+  # The block for the human's approval has no such line.
+  case $(printf '%s\n' "$section" | awk '/^```$/ { n++ } n == 1') in
+    *approved:*) fail "sdlc-breakdown's hand-off block for the human's approval has an approved line" ;;
+  esac
+}
+
 # With it off, breakdown still asks, and waits, when it has a doubt to raise:
 # each doubt the skill says to raise when it asks. The questions define and
 # plan ask are theirs, and the setting is not theirs to read.
@@ -1360,7 +1379,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   breakdown_tells_the_human_when_the_approval_did_not_move_a_card breakdown_gives_the_type_and_title_without_a_key
   breakdown_says_when_the_write_up_session_is_put_away
   breakdown_asks_while_the_approval_is_on breakdown_approves_by_the_setting_when_it_is_off
-  breakdown_still_asks_a_doubt_with_the_approval_off
+  breakdown_still_asks_a_doubt_with_the_approval_off breakdown_hands_off_the_settings_approval
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_entourage_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief"

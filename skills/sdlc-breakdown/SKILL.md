@@ -176,7 +176,22 @@ flags: <anything that didn't go to plan, such as a blocking relation that couldn
 EOF
 ```
 
-Put your own words in place of each hint in angle brackets, and leave the `flags` line out when there is nothing to flag. When the setting approved the card, start the summary with `Approved by the setting, with the breakdown approval off, to start now.`, so that `entourage task log` shows that the human was not asked.
+Put your own words in place of each hint in angle brackets, and leave the `flags` line out when there is nothing to flag.
+
+When the setting approved the card, start the summary with `Approved by the setting, with the breakdown approval off, to start now.`, and end the block with the line `approved: setting`, so that `entourage task log` shows that the setting approved the card, not the human:
+
+```
+entourage task handoff <space> <card ID> <<'EOF'
+step: breakdown
+status: done
+next: start
+summary: Approved by the setting, with the breakdown approval off, to start now. <whether it is one piece or sliced; if sliced, the sub-issues in order with their IDs, and which one is first>
+flags: <anything that didn't go to plan>
+approved: setting
+EOF
+```
+
+The human's approval never has that line: their answer is the approval. The command refuses the line while the breakdown approval is on, or while the settings file can't be read, and records nothing, since the human approves the card then. That can happen when the human turns the approval on after you read it. Then ask the human, as in Ask the human to approve above, and say in the summary that the command refused the setting's approval, and why, in its words.
 
 Recording this hand-off moves the card in Linear to its team's first not-started status, Todo in Lab or Ready for Dev in PHY, and, when the card was sliced, each of its sub-issues too. A card already further along, done or canceled stays where it is. Below the block, the command says what happened to each card. When it says a card was not moved, tell the human in your message which card was not moved, and why, such as no Linear key saved or a key without Write permission. They can move it in Linear, or run `entourage linear move <card ID> approved` with the parent's ID once what stopped it is fixed. The hand-off is recorded either way, so don't record it again.
 
