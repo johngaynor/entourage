@@ -148,6 +148,11 @@ entourage space open my-space
 `space new` also takes the repos after the name, to do the first three
 lines in one: `entourage space new my-space ~/Dev/api ~/Dev/web`.
 
+`space open` shows the space in the Herdr app, so the app has to be open:
+with it closed, it says so and changes nothing. When the space's agents were
+started with the app closed, it shows the space the app put them in, rather
+than making a second one.
+
 In Herdr, the `+` at the top of the Entourage spaces panel does the same
 without a terminal: choose a repo's folder, name the space in the New space
 dialog, and it opens. The panel is the `entourage-spaces` mod, on the `test`
@@ -209,9 +214,11 @@ entourage task new my-space ABC-122
 The Herdr app does not have to be open. The agent runs in a herdr-core
 terminal either way: with the app open, the app opens its tab, as it always
 has; with the app closed, `task new` starts the terminal in herdr-core itself
-and says how to attach to it, and opening Herdr later shows it as a tab, though
-not yet under the card's name. When herdr-core is not running, `task new`
-starts it. See [herdr/README.md](herdr/README.md#writing-the-card-up).
+and says how to attach to it, and opening Herdr later shows it as a tab named
+after the card, in a space named after the space. Closing or quitting the app
+stops no agent, and opening it again shows them again. When herdr-core is not
+running, `task new` starts it. See
+[herdr/README.md](herdr/README.md#writing-the-card-up).
 
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a
@@ -255,7 +262,8 @@ entourage task start my-space ABC-122
 As with `task new`, the Herdr app does not have to be open. With the app
 open, the app opens the task's tab, as it always has; with it closed, `task
 start` starts the tab's terminal in herdr-core itself, in the folder the tab
-would start in, and says how to attach to it. When herdr-core is not running,
+would start in, and says how to attach to it, and opening Herdr later shows it
+as a tab named after the task. When herdr-core is not running,
 `task start` starts it; when Herdr is not installed, or herdr-core does not
 start, it stops before it makes anything. See
 [herdr/README.md](herdr/README.md#starting-the-work).

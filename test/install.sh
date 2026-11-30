@@ -110,6 +110,26 @@ test_layout_places_entourage_spaces() {
     fail "herdr/mods/entourage-spaces/mod.json is not titled Entourage spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/entourage-spaces/mod.json" 2>&1)"
 }
 
+# Both layouts place the names mod, which runs only while a layout places it:
+# once, as a block in the tab bar's row beside agent-settings, as small as a
+# block can be, since it draws nothing. Only a layout places it.
+test_layouts_place_names() {
+  local l
+  for l in default test; do
+    jq -e '
+      def nodes: ., (.children[]? | nodes);
+      [nodes | select(.content.mod? == "names")] as $ours
+      | ($ours | length) == 1
+        and ($ours[0] | .id == "names" and .type == "block" and (.hidden | not) and .size.px == 1)
+        and ([nodes | select(.type == "row" and ([.children[]? | .content.mod] | index(["agent-settings", "names"])))] | length) == 1' \
+      "$ROOT/herdr/layouts/$l.json" >/dev/null ||
+      fail "$l.json does not place the names mod once, in a 1px block beside agent-settings"
+  done
+  jq -e '.place == "none"' "$ROOT/herdr/mods/names/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/names/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/names/mod.json" 2>&1)"
+  [ -f "$ROOT/herdr/mods/names/main.js" ] || fail "there is no herdr/mods/names/main.js"
+}
+
 update_leaves_other_links_alone() {
   mkdir -p "$TMP/elsewhere/mine"
   ln -s "$TMP/elsewhere/mine" "$APP/mods/mine"
@@ -502,7 +522,7 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   update_links_a_new_mod update_removes_stale_links
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_entourage_spaces test_layout_places_entourage_spaces
-  update_leaves_other_links_alone
+  test_layouts_place_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
   fails_without_herdr fails_before_herdr_first_run npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
