@@ -277,6 +277,18 @@ update_links_mods_with_the_app_closed() {
   ! grep -q layout.switch "$TMP/herdr-calls.log" 2>/dev/null || fail "update switched layouts with the app closed"
 }
 
+install_links_mods_with_the_app_closed() {
+  : > "$TMP/herdr-closed"
+  out=$("$E" install 2>&1) || fail "install exited non-zero with the app closed: $out"
+  is_link_to "$APP/mods/cpu" "$REPO/herdr/mods/cpu" || fail "cpu mod not linked"
+  is_link_to "$APP/mods/layout-switch" "$REPO/herdr/mods/layout-switch" || fail "layout-switch not linked"
+  is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "default layout not linked"
+  case $out in *"  the Herdr app is not open; it picks everything up when it starts"*) ;;
+    *) fail "install did not say the Herdr app is not open: $out" ;; esac
+  case $out in *waiting*) fail "install said the mods and layouts wait: $out" ;; esac
+  ! grep -q layout.switch "$TMP/herdr-calls.log" 2>/dev/null || fail "install switched layouts with the app closed"
+}
+
 # --- status: Herdr and herdr-core -------------------------------------------
 
 # herdr-core runs each agent's terminal, so status asks it whether it is
@@ -693,7 +705,8 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   default_layout_places_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
   fails_without_herdr install_before_herdr_first_run update_before_herdr_first_run
-  update_links_mods_with_the_app_closed status_says_herdr_core_is_running
+  update_links_mods_with_the_app_closed install_links_mods_with_the_app_closed
+  status_says_herdr_core_is_running
   status_says_herdr_core_is_not_running status_says_herdr_is_not_installed
   status_in_order_with_the_app_closed status_in_order_before_herdr_first_run
   npm_install_skips_path_link
