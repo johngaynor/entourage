@@ -779,13 +779,16 @@ billing_says_a_broken_value() {
 {"billing":null}|its "billing" is null, which is not subscription or api
 {"billing":{"mode":"api"}}|its "billing" is {"mode":"api"}, which is not subscription or api
 EOF
+  # A file with "billing": "api" is valid settings. With a key saved, since
+  # status lists api with none saved as a problem of its own.
   settings_file '{"billing":"api","approval":{"breakdown":false},"tests":"queue","archive":true,"profiles":{"build":{"effort":"high"}}}'
+  printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null 2>&1 || fail "could not save a key"
   "$E" status >/dev/null || fail "status reported a file with \"billing\": \"api\""
   "$E" profile ls >/dev/null || fail "profile ls refused a file with \"billing\": \"api\""
   archive_says on
   tests_says queue
   approval_says off
-  billing_says api
+  billing_says api true
 }
 
 billing_needs_jq() {
@@ -848,8 +851,8 @@ layouts_place_agent_settings() {
 }
 
 # The mod holds no rules: it reads what entourage lists, choices included,
-# and the breakdown approval, archiving and the tests setting, each with its
-# own --json, and changes a value with entourage. It reads no file: the
+# and the breakdown approval, archiving, the tests setting and billing, each
+# with its own --json, and changes a value with entourage. It reads no file: the
 # settings file is entourage's to read and write.
 agent_settings_mod_asks_entourage() {
   local f=$ROOT/herdr/mods/agent-settings/main.js want
@@ -858,7 +861,8 @@ agent_settings_mod_asks_entourage() {
     '["approval", "--json"]' '["linear", "archive", "--json"]' '["tests", "--json"]' \
     '["approval", "--breakdown", "on"]' '["approval", "--breakdown", "off"]' \
     '["linear", "archive", "on"]' '["linear", "archive", "off"]' \
-    '["tests", "share"]' '["tests", "queue"]'; do
+    '["tests", "share"]' '["tests", "queue"]' \
+    '["billing", "--json"]' '["billing", "api"]' '["billing", "subscription"]'; do
     grep -qF -- "$want" "$f" || fail "main.js does not use $want"
   done
   # Its code, without comments or the sample `herdr-app check` draws.
