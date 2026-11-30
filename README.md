@@ -312,11 +312,11 @@ With the breakdown approval off (`entourage approval --breakdown off`, see
 [Setting up a machine](#setting-up-a-machine)), the agent does not ask you to
 approve a card it has no doubt about: the setting approves it. It writes the
 Breakdown, makes the sub-issues when the card is sliced, records the
-approval, which moves the card as yours does and whose summary says the
-setting gave it, and runs `task start` itself, as for an approval to start
-now. A card it has a doubt about still waits for you, with the doubt in the
-summary: one it thinks too big, one that looks like several cards, or a
-sub-issue that looks too big to stay one piece. So do the questions define
+approval, which moves the card as yours does and says the setting gave it,
+and runs `task start` itself, as for an approval to start now. A card it
+has a doubt about still waits for you, with the doubt in the summary: one
+it thinks too big, one that looks like several cards, or a sub-issue that
+looks too big to stay one piece. So do the questions define
 and plan ask earlier in the write-up. The agent reads the setting when it
 gets to the approval, so turning it off or on reaches a card already being
 written up.
@@ -330,6 +330,16 @@ there once the tab that printed it has gone:
 
 ```sh
 entourage task log my-space ABC-122
+```
+
+A card the setting approved, with the breakdown approval off, has no
+question or answer for the approval, since no one was asked. Its breakdown
+row has a line under it that says the setting approved it:
+
+```
+2026-11-30T10:41:53Z  breakdown  done, then start       2m 10s
+    summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
+    approved: by the setting (entourage approval --breakdown off), not the human
 ```
 
 Leave the card out to see every card in the space that has hand-offs,

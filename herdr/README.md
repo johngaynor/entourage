@@ -497,7 +497,8 @@ has merged.
 
 Each step of the write-up phase ends by handing off: which step it was, how it
 ended (`done`, `needs-human` or `failed`) and what comes next. Breakdown, the
-last of them, hands off `done` with `start` next once you approve the card:
+last of them, hands off `done` with `start` next once you approve the card,
+or once the setting does, with the breakdown approval off (see below):
 the next step is `entourage task start`, which the agent runs, or gives
 you to run when you chose to start later. Recording that hand-off moves the card in Linear to its team's first not-started status (Todo
 in Lab, Ready for Dev in PHY), and each of its sub-issues with it, by its own
@@ -645,6 +646,28 @@ entourage task log <space> [<card>]
   waited on you as a line of its own, counted in no step. A question with no
   answer yet shows how long it has been waiting. A step that followed a
   question with no recorded answer is marked as including the wait.
+- **It records when the setting approved a card, not you.** With the
+  breakdown approval off (see [The breakdown approval](#the-breakdown-approval)),
+  breakdown's `done` block with `start` next ends with `approved: setting`
+  when the setting approved the card, and `task log` shows it as a line under
+  the breakdown row:
+
+  ```
+  2026-11-30T10:41:53Z  breakdown  done, then start       2m 10s
+      summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
+      approved: by the setting (entourage approval --breakdown off), not the human
+  ```
+
+  No one was asked, so there is no `needs-human` or `answered` row for that
+  approval. Your approval is your `answered` row, and its block has no
+  `approved:` line. `--json` gives each step an `approved`, `"setting"` or
+  null. `task handoff` takes the line only on breakdown's `done` block with
+  `next: start`, only as `setting`, and only while the settings file is
+  valid settings with the breakdown approval off, as it is when the block is
+  recorded. Anything else it refuses, saying that you approve the card then,
+  and records nothing. A store made before the line has no column for it:
+  `task log` reads it as it is, changing nothing, and the next hand-off
+  recorded in it adds the column.
 - **With no card, it lists the space's cards.** `task log <space>` shows
   every card in the space that has hand-offs, newest first by its latest
   one, with where it stands (waiting on you, failed, the step it finished
@@ -1216,9 +1239,11 @@ entourage approval [--json | --breakdown on|off]
   approval, so the setting as it is then is the one it goes by, not the one
   when the card was started. With it off, it writes the Breakdown, makes the
   sub-issues when the card is sliced, records its `done` hand-off as an
-  approval to start now, whose summary says the setting gave it, and runs
+  approval to start now, whose summary and `approved: setting` line say the
+  setting gave it (see [Hand-offs](#hand-offs)), and runs
   `entourage task start` itself, without asking. Recording it moves the card
-  as your approval does.
+  as your approval does. `task handoff` refuses that line while the approval
+  is on, so a card the setting did not approve cannot be logged as one.
 - **A doubt still waits for you.** With it off, breakdown still asks, and
   waits, when it has a doubt to raise: a card it cannot cut that is large, one
   with more than six slices, which looks like several cards, or a sub-issue
