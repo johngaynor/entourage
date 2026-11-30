@@ -341,8 +341,11 @@ entourage task new <space> <card>
 - **`claude` starts with the write-up phase profile**,
   [../agents/entourage-write-up.md](../agents/entourage-write-up.md), linked
   into `~/.claude/agents`, on the `write-up` profile's model and effort:
-  `claude --agent=entourage-write-up --strict-mcp-config
+  `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude
+  --agent=entourage-write-up --strict-mcp-config
   --mcp-config=<repo>/agents/linear-mcp.json --model=opus --effort=xhigh`.
+  `env` keeps the two variables out, so the agent runs on your Claude
+  subscription (see [entourage's variables](#entourages-variables)).
   The profile gives the session only the tools the write-up phase uses, the
   MCP config gives it Linear's server alone, whatever your own sessions have,
   and the model and effort are the ones `~/.config/entourage/settings.json`
@@ -886,9 +889,10 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   [prompts/task-build.md](../prompts/task-build.md). `claude` starts with the
   build phase profile,
   [../agents/entourage-build.md](../agents/entourage-build.md), and Linear's
-  server alone, as `task new` starts the write-up phase's: the tools the build
-  phase uses, on the model and effort the settings file names for the `build`
-  profile. The first message has it build the card with `sdlc-build`, then
+  server alone, on your Claude subscription, as `task new` starts the write-up
+  phase's: the tools the build phase uses, on the model and effort the
+  settings file names for the `build` profile. The first message has it build
+  the card with `sdlc-build`, then
   check that work with `sdlc-review`, and go back to the build step when the
   review step sends it back. When the review step finds every item met,
   `sdlc-pr` pushes the branch and opens the pull requests, and waits for you
@@ -1769,6 +1773,15 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - **The Linear key stays with entourage.** The other variables are passed on to
   the programs entourage starts, so they find the same folders it does. The key
   from the file is not: it reaches only `curl`, on its stdin.
+- **An agent's `claude` runs on your Claude subscription.** `task new` and
+  `task build` start `claude` through `env -u ANTHROPIC_API_KEY -u
+  ANTHROPIC_AUTH_TOKEN`. Either variable, exported in your shell, would put
+  the agent on the API instead of the subscription you signed in to with
+  `/login`, since Claude Code takes them before that sign-in. They are taken
+  out as `claude` starts, not by entourage: `task new`'s agent starts in a
+  login shell that reads your shell profile again, and that profile may
+  export them. `CLAUDE_CODE_OAUTH_TOKEN`, a subscription token, reaches it as
+  it is. Another harness starts with every variable, as it always has.
 - **A Claude Code session's variables stay out of Herdr.** Run from inside
   Claude Code, as an agent runs it, entourage has that session's variables,
   such as `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`. It runs `hc` and
