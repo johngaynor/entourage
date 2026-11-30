@@ -177,8 +177,29 @@ cmd_status() {
     *) key_out=$(first_sentence "$key_out")
        printf '  %-10s %s\n' note "the key was not checked${key_out:+: $key_out}" ;;
   esac
+  # Which account the agents run on (billing.sh), and whether an Anthropic
+  # API key is saved, never the key itself. On api with none saved, task new
+  # and task build stop before an agent starts, so that is a problem. From a
+  # settings file that cannot be read, listed above, nothing is said.
+  local billing_problems=0
+  if [ -z "$unread" ]; then
+    say "Billing: $SETTINGS"
+    if [ "$SET_BILLING" = api ]; then
+      printf '  %-10s %s\n' mode "api: every agent task new and task build start runs on an Anthropic API key"
+    else
+      printf '  %-10s %s\n' mode "subscription: every agent task new and task build start runs on the Claude subscription Claude Code is signed in to"
+    fi
+    if [ -n "$SAVED_ANTHROPIC_KEY" ]; then
+      printf '  %-10s %s\n' key "an Anthropic API key is saved in $ENV_FILE"
+    elif [ "$SET_BILLING" = api ]; then
+      printf '  %-10s %s\n' problem "no Anthropic API key is saved, so task new and task build stop before an agent starts. Save one with: entourage billing key, or go back to the subscription with: entourage billing subscription"
+      billing_problems=1
+    else
+      printf '  %-10s %s\n' key "no Anthropic API key is saved, and the subscription needs none"
+    fi
+  fi
   if [ "$problems" -gt 0 ] || [ "$herdr_problems" -gt 0 ] || [ "$space_problems" -gt 0 ] ||
-    [ "$settings_problems" -gt 0 ] || [ "$key_problems" -gt 0 ]; then
+    [ "$settings_problems" -gt 0 ] || [ "$key_problems" -gt 0 ] || [ "$billing_problems" -gt 0 ]; then
     [ "$space_problems" = 0 ] || say "$space_problems space problem(s)."
     return 1
   fi

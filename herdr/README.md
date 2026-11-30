@@ -12,7 +12,7 @@ a layout (a whole-window arrangement of mods).
 | `mods/entourage-spaces/` | The Entourage spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
-| `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving and the tests setting, each of which a click changes. See [The settings button](#the-settings-button). |
+| `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names entourage gave them. See [Writing the card up](#writing-the-card-up). |
 | `layouts/default.json` | Herdr's own layout with entourage's panels: the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the settings button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
@@ -140,6 +140,19 @@ opened, and links them with the app open or closed once it has.
   | `note`, that this was not checked, and why | Linear went out of reach, something between this machine and Linear answered for it, or Linear's answer said neither. It does not say the key cannot change cards. | not changed |
 
   The key itself is never shown.
+
+  Last, it says which account the agents `task new` and `task build` start
+  run on, and whether an Anthropic API key is saved (see [Billing](#billing)),
+  under `Billing:` and the settings file's path:
+
+  | It says | When | Its exit code |
+  |---|---|---|
+  | `mode`, `subscription` or `api`, and what the agents run on | The settings file can be read. From one that cannot, a problem of its own, nothing is said of billing. | not changed |
+  | `key`, that an Anthropic API key is saved, and in which file | One is saved in the env file. | not changed |
+  | `key`, that none is saved, and the subscription needs none | None is saved, and billing is on the subscription. | not changed |
+  | `problem`, that none is saved, so `task new` and `task build` stop before an agent starts | None is saved, and billing is on `api`. Save one with `entourage billing key`, or go back with `entourage billing subscription`. An `ANTHROPIC_API_KEY` you export is not a saved key. | non-zero |
+
+  The Anthropic key is never shown either, and is not checked with Anthropic.
 - **Remove one from a machine:** delete its link in `~/.config/herdr-app/mods`
   or `layouts`. The next `entourage update` will link it again, so remove it
   from the repo to drop it everywhere.
@@ -1211,29 +1224,32 @@ room and drag the window as before, then the settings button at the right end.
   Picking one runs `entourage profile set`, then reads the profiles again, so
   the popup shows what the file now holds and `entourage profile ls` agrees.
   The next `task new` or `task build` starts with it.
-- **Below the profiles, a row for each of three settings**, each with its
+- **Below the profiles, a row for each of four settings**, each with its
   two values and the one it is set to marked: the breakdown approval, on or
   off ([The breakdown approval](#the-breakdown-approval)), archiving, on or off
-  ([Archiving merged cards](#archiving-merged-cards)), and test runs, share or
-  queue ([Test runs one at a time](#test-runs-one-at-a-time)). With nothing in
-  the settings file, they show the defaults: the approval on, archiving off
-  and the test runs sharing. Hover a name to see what it does.
+  ([Archiving merged cards](#archiving-merged-cards)), test runs, share or
+  queue ([Test runs one at a time](#test-runs-one-at-a-time)), and billing,
+  subscription or API key ([Billing](#billing)). With nothing in the settings
+  file, they show the defaults: the approval on, archiving off, the test runs
+  sharing and billing on the subscription. Hover a name to see what it does.
 - **A click on the value a setting is not set to sets it**, with
-  `entourage approval --breakdown on|off`, `entourage linear archive on|off`
-  or `entourage tests share|queue`. Then the popup reads the profiles and the
-  settings again, all at once, so it shows what the file now holds, and the
-  command says the same. The rest of the file stays as it was.
+  `entourage approval --breakdown on|off`, `entourage linear archive on|off`,
+  `entourage tests share|queue` or `entourage billing subscription|api`.
+  Then the popup reads the profiles and the settings again, all at once, so
+  it shows what the file now holds, and the command says the same. The rest
+  of the file stays as it was.
 - **What entourage refuses shows in the popup**, in its words, such as a
   settings file that is not valid settings, and the file is left as it was.
   A message that several reads gave shows once. A setting entourage could not
   read shows neither value, and cannot be clicked.
 - **It works nothing out itself.** The profiles, their values and the choices
   come from `entourage profile ls --json`, and a change is made with
-  `entourage profile set`. The three settings come from
-  `entourage approval --json`, `entourage linear archive --json` and
-  `entourage tests --json`, and are set with those commands. The mod reads no
-  file, so the button and the command always agree. When `entourage` is not
-  on Herdr's `PATH`, it runs the copy the mod is linked from.
+  `entourage profile set`. The four settings come from
+  `entourage approval --json`, `entourage linear archive --json`,
+  `entourage tests --json` and `entourage billing --json`, and are set with
+  those commands. The mod reads no file, so the button and the command
+  always agree. When `entourage` is not on Herdr's `PATH`, it runs the copy
+  the mod is linked from.
 
 ### Archiving merged cards
 
@@ -1455,6 +1471,16 @@ entourage billing key
 - **A Claude Code signed in to a Console API key** with `/login` uses that key
   whatever billing says, since Claude Code takes it ahead of anything
   entourage sets.
+- **`entourage status` shows it**, below the Linear key: which is set, and
+  whether a key is saved. On `api` with no key saved, it lists that as a
+  problem, saying to run `entourage billing key`, and exits non-zero (see
+  [Keeping a machine up to date](#keeping-a-machine-up-to-date)).
+- **In Herdr, the settings button shows it and switches it** between
+  subscription and API key with a click, through `billing subscription` and
+  `billing api` (see [The settings button](#the-settings-button)). The key is
+  saved in a terminal, with `entourage billing key`: the button never asks
+  for it. Switched to API key with no key saved, the next `task new` or
+  `task build` stops until one is, and `entourage status` says so.
 - **In a worktree**, `./cli/entourage billing`, alone or with `--json`, reads
   as the installed copy does; `api`, `subscription`, `key` and `key --print`
   are refused.
@@ -1470,7 +1496,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, and where the steps' time went
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, and what to upgrade first
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1869,7 +1895,7 @@ Then come the steps, the phases and the test runs that used the most:
   tied to a card, the report says so in place of the lists. With some, a
   list that has none says `none recorded`.
 
-At the end comes where the steps' time went:
+Then comes where the steps' time went:
 
 - **All agents**: their time on the host, waiting on the model and the
   rest, from the splits in the period, each reading's split counted for the
@@ -1882,6 +1908,38 @@ At the end comes where the steps' time went:
   as of an agent started in another harness or while recording was off.
   With no split in the period, or a store made before the splits, the
   report says no step was split.
+
+Last comes the verdict on the host, one line after a blank one, with the
+numbers behind it, so that money goes on what slows the agents' work on the
+host. It is the first of these that holds:
+
+- **Too little data yet**, with fewer than 10 steps with their time split in
+  the period, each one card's own, or under 1 hour of the agents' time on
+  the host. It says how many steps and how long, against the 10 and the
+  hour. With no split in the period, or a store made before the splits,
+  both are none.
+- **The one to upgrade first**: of CPU, memory and disk, the one at its
+  limit, as above, for the most of the agents' time on the host, when that
+  is at least 10% of it; the CPU before memory, and memory before the disk,
+  when two were at their limit as long. The line gives its share of the
+  agents' time on the host, that time, and the other two's shares:
+  `upgrade memory first: it was at its limit for 23.0% of the agents' 6h
+  10m on the host (CPU 8.0%, disk 0.0%)`.
+- **The power state was the limit**, in place of an upgrade, when over half
+  of that one's time at its limit was on battery, in Low Power Mode, or with
+  the thermal state at serious or critical: plugging in, turning Low Power
+  Mode off or letting the machine cool costs nothing. The line gives how
+  much of that time it was, too. At exactly half it is an upgrade. A
+  reading from before the power state was read counts as on power.
+- **No upgrade is needed**, when none of the three was at its limit for 10%
+  of the agents' time on the host, with the three shares.
+
+The agents' time on the host is the seconds their tools ran, from the
+splits, an agent's second each: two agents on the host for a second are two
+seconds of it. A reading counts for the verdict by the agents' time on the
+host in it, each split counted for the part of its reading in the period,
+so time at the limit while the agents waited on the model or on you, or
+with no split, counts for none of it.
 
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
@@ -1928,6 +1986,8 @@ Where the steps' time went:
   LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
   LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
   1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
+
+Verdict: too little data yet: 2 steps had their time split, with 1h 02m of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`

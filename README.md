@@ -142,8 +142,8 @@ the file leaves out is Opus at `xhigh`. A file that is not valid settings
 stops `task new` and `task build` before an agent starts, saying what in it is
 wrong, and `entourage status` says so too. The file is read with `jq`. In
 Herdr, the settings button, a cog at the right end of the tab bar, shows and
-changes the same values, and below them archiving, the tests setting and the
-breakdown approval, which follow here, each with a click; see
+changes the same values, and below them archiving, the tests setting, the
+breakdown approval and billing, which follow here, each with a click; see
 [herdr/README.md](herdr/README.md#the-settings-button).
 
 The same file says whether a merged card is archived in Linear, as
@@ -254,6 +254,14 @@ they run in. `--json` prints it as one line, such as
 refused, with the file left as it was; a `"billing"` that is not
 `"subscription"` or `"api"` makes the file not valid settings. A Claude Code
 whose own `/login` is a Console API key uses that key whatever is set here.
+
+`entourage status` shows billing below the Linear key: a `mode` line saying
+which is set, and a `key` line saying whether a key is saved, never the key
+itself. On `api` with no key saved, a `problem` line takes the `key` line's
+place, saying to run `entourage billing key`, and `status` exits non-zero.
+In Herdr, the settings button shows which is set and switches it with a
+click, through `billing subscription` and `billing api`; the key is saved in a
+terminal, with `billing key`.
 
 ## Spaces
 
@@ -795,7 +803,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, and where the steps' time went
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, and what to upgrade first
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -893,10 +901,25 @@ the 10 of each that held the most memory at once, each one card's own, such
 as LAB-150's build step, with how long it ran. Then come the 10 test runs
 that used the most CPU time, and the 10 that held the most memory at once,
 each named by its card, its repo and when it started, with how long it ran.
-At the end it says where the steps' time went: the agents' time in all on
-the host, waiting on the model and the rest, then the same for the 10 steps
-open longest, each one card's own, such as LAB-152's build step, and how
-many steps had no split.
+Then it says where the steps' time went: the agents' time in all on the
+host, waiting on the model and the rest, then the same for the 10 steps open
+longest, each one card's own, such as LAB-152's build step, and how many
+steps had no split.
+
+Last comes the verdict, one line with the numbers behind it, so that money
+goes on what slows the agents' work on the host. It weighs each reading by
+the agents' time on the host in it, the seconds their tools ran, an agent's
+second each, from the splits. With fewer than 10 steps with their time
+split in the period, or under 1 hour of the agents' time on the host, there
+is too little data yet, and it says how many and how long. Otherwise, of
+CPU, memory and disk, the one at its limit for the most of the agents' time
+on the host, when that is at least 10% of it, is the one to upgrade first:
+`upgrade memory first: it was at its limit for 23.0% of the agents' 6h 10m
+on the host (CPU 8.0%, disk 0.0%)`. When over half of its time at its limit
+was on battery, in Low Power Mode or with the thermal state at serious or
+critical, the verdict is that the power state was the limit, in place of an
+upgrade: plugging in, or letting the machine cool, costs nothing. With none
+at its limit for 10%, no upgrade is needed.
 See [herdr/README.md](herdr/README.md#recording-the-host) for what a
 reading holds.
 

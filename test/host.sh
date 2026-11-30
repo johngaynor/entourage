@@ -2106,6 +2106,207 @@ report_says_when_no_step_was_split() {
   has_line "$out" "$(cpu_line 'ABC-1 build step' 10s 20s)"
 }
 
+# --- the verdict ------------------------------------------------------------
+
+# The report $1's verdict: its last line.
+verdict_of() { printf '%s\n' "$1" | tail -n 1; }
+# The verdicts, as the report words them. Too little data yet: how many
+# steps had their time split, $1, and the agents' time on the host, $2.
+little_verdict() {
+  local steps="$1 steps had their"
+  [ "$1" != 1 ] || steps='1 step had its'
+  printf "Verdict: too little data yet: %s time split, with %s of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.\n" "$steps" "$2"
+}
+# Upgrade $1 first, at its limit for $2 of the agents' $3 on the host, and
+# the other two at theirs for $4.
+upgrade_verdict() {
+  printf "Verdict: upgrade %s first: it was at its limit for %s of the agents' %s on the host (%s).\n" "$1" "$2" "$3" "$4"
+}
+# The power state was the limit, not $1, at its limit for $2 of the agents'
+# $3 on the host, $4 of that in the power state, and the other two at
+# theirs for $5.
+power_verdict() {
+  printf "Verdict: the power state was the limit, not %s: it was at its limit for %s of the agents' %s on the host, %s of that on battery, in Low Power Mode or with the thermal state at serious or critical (%s).\n" \
+    "$1" "$2" "$3" "$4" "$5"
+}
+# No upgrade is needed, with the agents' $1 on the host, and how much of it
+# each was at its limit, $2.
+none_verdict() {
+  printf "Verdict: no upgrade is needed: CPU, memory and disk were each at their limit for under 10%% of the agents' %s on the host (%s).\n" "$1" "$2"
+}
+# Fail unless the report $1 ends with the verdict $2, saying $3.
+verdict_is() { [ "$(verdict_of "$1")" = "$2" ] || fail "$3: $(verdict_of "$1")"; }
+
+# 100 readings in a row, the last at NOW, each of 100 seconds with one agent
+# on the host all through: 10000 seconds of the agents' time on the host,
+# 2h 46m, of which each reading is 1%. Reading i, from 1 to 100, is at
+# NOW - 100 * (100 - i), and its agent is in the build step of one of
+# ABC-1 to ABC-10, 10 readings each. Each is under its limit for CPU, memory
+# and disk, on power, with Low Power Mode off and the thermal state nominal,
+# until readings_set sets it otherwise.
+verdict_readings() {
+  host_sql "with recursive r(i) as (select 1 union all select i + 1 from r where i < 100)
+    insert into readings (at, secs, agents, cores, cpu_busy, mem_pressure, disk_free_pct, on_battery, low_power, thermal)
+      select $NOW - 100 * (100 - i), 100, 1, 4, 50, 1, 50, 0, 0, 0 from r;
+    insert into splits (at, card, phase, step, host_secs, model_secs)
+      select at, 'ABC-' || (($NOW - at) / 1000 + 1), 'build', 'build', 100, 0 from readings;" >/dev/null
+}
+# Set the readings of verdict_readings from the one numbered $1 to the one
+# numbered $2, as the SQL $3 says:
+#   readings_set <first> <last> <column = value, ...>
+readings_set() {
+  host_sql "update readings set $3 where at between $NOW - 100 * (100 - $1) and $NOW - 100 * (100 - $2);" >/dev/null
+}
+# Give the agent of the reading numbered $1 $2 seconds on the host.
+host_secs_set() { host_sql "update splits set host_secs = $2 where at = $NOW - 100 * (100 - $1);" >/dev/null; }
+
+# With no split, 1, and 9 steps with a split, the verdict is too little data
+# yet, though each was at its limit all through. A split with no step, as of
+# a write-up agent on none of its phase's steps, counts for the agents' time
+# on the host, and not as a step. Then 10 steps with 47m 30s on the host:
+# the first's reading starts 150 seconds before the hour, so only half of
+# its split counts. At 1 h on the host it is no longer too little. A store
+# made before the splits has none.
+report_says_too_little_data_yet() {
+  report_demo
+  local i out
+  reading $((NOW - 7000)) 10 95 4 3
+  out=$(report 2h)
+  verdict_is "$out" "$(little_verdict 0 0s)" 'did not say there was too little data with no split'
+  split_at $((NOW - 6000)) ABC-1 build build 6 2
+  out=$(report 2h)
+  verdict_is "$out" "$(little_verdict 1 6s)" 'did not say there was too little data with one step'
+  host_sql 'delete from readings; delete from shares; delete from splits;' >/dev/null
+  for i in 1 2 3 4 5 6 7 8 9; do split_at $((NOW - 600 * (i - 1))) "ABC-$i" build build 600 0 600; done
+  split_at $((NOW - 5400)) ABC-10 write-up '' 600 0 600
+  host_sql 'update readings set cpu_busy = 95, mem_pressure = 4, disk_free_pct = 3;' >/dev/null
+  out=$(report 2h)
+  verdict_is "$out" "$(little_verdict 9 '1h 40m')" 'did not say there was too little data with 9 steps'
+  host_sql 'delete from readings; delete from shares; delete from splits;' >/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do split_at $((NOW - 3600 + 150 + 300 * (i - 1))) "ABC-$i" build build 300 0 300; done
+  out=$(report 1h)
+  verdict_is "$out" "$(little_verdict 10 '47m 30s')" 'did not say there was too little data with 47m 30s on the host'
+  split_at "$NOW" ABC-10 build build 750 0 750
+  out=$(report 1h)
+  verdict_is "$out" "$(none_verdict '1h 00m' 'CPU 0.0%, memory 0.0%, disk 0.0%')" 'said there was too little data with 1 h on the host'
+  host_sql 'drop table splits;' >/dev/null
+  out=$(report 1h)
+  verdict_is "$out" "$(little_verdict 0 0s)" 'did not say there was too little data with a store made before the splits'
+}
+
+# The verdict is the report's last line, after where the steps' time went
+# and a blank line, and there is only one.
+report_ends_with_one_verdict() {
+  report_demo
+  reading $((NOW - 300)) 10 95 2 50
+  share_at $((NOW - 200)) ABC-1 build build 20 500
+  split_at $((NOW - 100)) ABC-2 build review 4 5
+  host_test_run ABC-1 entourage $((NOW - 250)) 60 30 500
+  local out
+  out=$(report 1h)
+  verdict_is "$out" "$(little_verdict 1 4s)" 'the report does not end with its verdict'
+  [ "$(printf '%s\n' "$out" | grep -c '^Verdict: ')" = 1 ] || fail "the report has more than one verdict: $out"
+  [ -z "$(printf '%s\n' "$out" | tail -n 2 | head -n 1)" ] || fail "no blank line before the verdict: $out"
+  case $out in *"$SPLIT_HEAD"*'Verdict: '*) ;; *) fail "the verdict is not after where the steps' time went: $out" ;; esac
+}
+
+# Memory at its limit for 23% of the agents' time on the host and the CPU
+# for 12%: upgrade memory first. Then the disk for 30%: the disk first. The
+# CPU alone at exactly 10% is named, and at 9.9% nothing is.
+report_names_the_resource_to_upgrade_first() {
+  report_demo
+  verdict_readings
+  readings_set 1 23 'mem_pressure = 2'
+  readings_set 24 35 'cpu_busy = 90'
+  local out
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict memory 23.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'did not name memory to upgrade first'
+  readings_set 36 65 'disk_free_pct = 9.9'
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict 'the disk' 30.0% '2h 46m' 'CPU 12.0%, memory 23.0%')" 'did not name the disk to upgrade first'
+  readings_set 1 100 'cpu_busy = 50, mem_pressure = 1, disk_free_pct = 50'
+  readings_set 1 10 'cpu_busy = 95'
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict 'the CPU' 10.0% '2h 46m' 'memory 0.0%, disk 0.0%')" 'did not name the CPU at 10%'
+  host_secs_set 10 90
+  host_secs_set 11 110
+  out=$(report 1d)
+  verdict_is "$out" "$(none_verdict '2h 46m' 'CPU 9.9%, memory 0.0%, disk 0.0%')" 'named the CPU at 9.9%'
+}
+
+# Memory at its limit for 23% of the agents' time on the host, 12 of its 23
+# readings on battery: the power state was the limit. So it was in Low Power
+# Mode, with the thermal state serious or critical, and with some of each,
+# each reading counted once; not with it fair. At exactly half, 11 of 22, it
+# is an upgrade, however long the host was on battery while memory was not
+# at its limit. A store whose readings have no power state counts them as
+# on power.
+report_says_the_limit_was_the_power_state() {
+  report_demo
+  verdict_readings
+  readings_set 1 23 'mem_pressure = 2'
+  readings_set 24 35 'cpu_busy = 95'
+  readings_set 1 12 'on_battery = 1'
+  local out want old
+  want=$(power_verdict memory 23.0% '2h 46m' 52.2% 'CPU 12.0%, disk 0.0%')
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'did not say the limit was being on battery'
+  readings_set 1 12 'on_battery = 0, low_power = 1'
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'did not say the limit was Low Power Mode'
+  readings_set 1 12 'low_power = 0, thermal = 2'
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'did not say the limit was the thermal state at serious'
+  readings_set 1 12 'thermal = 3'
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'did not say the limit was the thermal state at critical'
+  readings_set 1 12 'thermal = 0'
+  readings_set 1 4 'on_battery = 1, low_power = 1, thermal = 3'
+  readings_set 5 8 'low_power = 1'
+  readings_set 9 12 'thermal = 2'
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'did not count each reading in the power state once'
+  readings_set 1 12 'on_battery = 0, low_power = 0, thermal = 1'
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict memory 23.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'counted the thermal state at fair'
+  readings_set 1 11 'on_battery = 1'
+  readings_set 23 23 'mem_pressure = 1'
+  readings_set 24 100 'on_battery = 1'
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict memory 22.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'said the power state at exactly half'
+  readings_set 12 12 'on_battery = 1'
+  out=$(report 1d)
+  verdict_is "$out" "$(power_verdict memory 22.0% '2h 46m' 54.5% 'CPU 12.0%, disk 0.0%')" 'did not say the power state over half'
+  old='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self, cpu_agents, cpu_rest,
+    mem_pressure, mem_used_mb, mem_agents_mb, mem_rest_mb, swap_used_mb, swap_ins, swap_outs, compressed_mb,
+    disk_read_kb, disk_write_kb, disk_free_pct'
+  host_sql "create table old as select $old from readings; drop table readings; alter table old rename to readings;" >/dev/null
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict memory 22.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'did not count readings with no power state as on power'
+}
+
+# CPU, memory and disk each at their limit for under 10% of the agents' time
+# on the host: no upgrade is needed, with the three shares. A reading whose
+# agent was not on the host, and one with no split, count for none of it,
+# though at their limit.
+report_says_no_upgrade_is_needed() {
+  report_demo
+  verdict_readings
+  readings_set 1 5 'cpu_busy = 95'
+  readings_set 6 14 'mem_pressure = 4'
+  readings_set 15 16 'disk_free_pct = 3'
+  local out want
+  want=$(none_verdict '2h 46m' 'CPU 5.0%, memory 9.0%, disk 2.0%')
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'did not say no upgrade is needed'
+  host_secs_set 20 0
+  host_secs_set 21 200
+  readings_set 20 20 'cpu_busy = 95, mem_pressure = 4, disk_free_pct = 3'
+  reading $((NOW - 20000)) 100 95 4 3
+  out=$(report 1d)
+  verdict_is "$out" "$want" 'counted time at the limit when the agents were not on the host'
+}
+
 CASES="host_on_makes_the_store_and_wakes_the_recorder host_off_stops_the_recorder_and_deletes_every_reading
 host_on_when_on host_off_when_off host_on_refuses_another_os host_says_whether_recording_is_on
 host_on_leaves_nothing_to_start_with_the_machine
@@ -2138,4 +2339,6 @@ report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks
 report_names_the_longest_stretches_at_the_limit report_names_fewer_stretches_when_there_are_fewer
 report_says_how_much_of_a_stretch_each_agent_worked
 report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches
-report_splits_where_the_steps_time_went report_says_when_no_step_was_split"
+report_splits_where_the_steps_time_went report_says_when_no_step_was_split
+report_says_too_little_data_yet report_ends_with_one_verdict report_names_the_resource_to_upgrade_first
+report_says_the_limit_was_the_power_state report_says_no_upgrade_is_needed"
