@@ -1069,9 +1069,10 @@ time_calls() { cat "$TMP/time-calls.log" 2>/dev/null; }
 
 # A test run's row, put straight into the readings, started at $3, which
 # took $4 seconds, used $5 seconds of CPU and held $6 MB at most, with $7
-# seconds of recording's own CPU, or none:
-#   host_test_run <card> <repo> <started> <secs> <cpu secs> <mem MB> [<watch secs>]
+# seconds of recording's own CPU, or none, and $8 as the fingerprint of its
+# command, or none, as a run from before they were kept:
+#   host_test_run <card> <repo> <started> <secs> <cpu secs> <mem MB> [<watch secs>] [<cmd>]
 host_test_run() {
-  host_sql "insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, watch_secs, pid, cut)
-    values ('$1', '$2', $3, $3 + $4, $4, $5, $6, ${7:-NULL}, 99999, 0);" >/dev/null
+  host_sql "insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, watch_secs, pid, cut, cmd)
+    values ('$1', '$2', $3, $3 + $4, $4, $5, $6, ${7:-NULL}, 99999, 0, ${8:-NULL});" >/dev/null
 }

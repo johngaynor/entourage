@@ -105,16 +105,21 @@ tests_set() {
 # the CPU it and everything it waited for used, and the largest process's
 # peak memory: numbers only, whatever the run's length, so a run between two
 # readings is there too. The job's row goes in test_runs as it starts, with
-# its card, repo, start and the job's pid, and nothing of the command line.
-# While the job runs, the sampler adds up the memory of its processes every
-# second, and writes the most it saw to the row. When the job ends, the row
-# gets its end and the figures, and what this command and the sampler used
-# beside the job, watch_secs, which counts as recording's own CPU. On INT,
-# TERM or HUP, the signal goes on to the command, the row gets its end at
-# once, then its figures once the job has ended.
+# its card, repo, start and the job's pid, and the fingerprint of its
+# command, cmd: the first 15 hex digits of the SHA-256 of its arguments, each
+# ended by a NUL, as a number. It is the same for the same command, so that
+# `host report` can set runs of the same command in the same repo against
+# each other, and the command's text cannot be read back from it. It is all
+# that is kept of the command line. While the job runs, the sampler adds up
+# the memory of its processes every second, and writes the most it saw to
+# the row. When the job ends, the row gets its end and the figures, and what
+# this command and the sampler used beside the job, watch_secs, which counts
+# as recording's own CPU, the fingerprint's shasum included. On INT, TERM or
+# HUP, the signal goes on to the command, the row gets its end at once, then
+# its figures once the job has ended.
 TESTS_JOB='' TESTS_ID='' TESTS_GOT=''
 tests_run() {
-  local out started ended sampler='' code again figures secs cpu peak watch
+  local out started ended sampler='' code again figures secs cpu peak watch cmd
   [ "$#" -gt 0 ] || die "$TESTS_RUN_USAGE"
   tests_run_repo || exec "$@"
   host_table >/dev/null 2>&1 || true
@@ -123,6 +128,15 @@ tests_run() {
   # unrecorded.
   out=$HOST_DIR/run.$$
   { : > "$out"; } 2>/dev/null || exec "$@"
+  # The fingerprint, worked out in this shell's child, so that its CPU counts
+  # in watch_secs. Without shasum it is empty, and the run is still recorded.
+  cmd=$(printf '%s\0' "$@" | /usr/bin/shasum -a 256 2>/dev/null) || cmd=
+  cmd=${cmd:0:15}
+  case $cmd in
+    *[!0-9a-f]*) cmd=NULL ;;
+    ???????????????) cmd=$((16#$cmd)) ;;
+    *) cmd=NULL ;;
+  esac
   started=$(date +%s)
   trap 'tests_run_pass INT' INT
   trap 'tests_run_pass TERM' TERM
@@ -136,8 +150,8 @@ tests_run() {
   perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or do { print STDERR "entourage: $ARGV[0]: $!\n"; exit 127 }' \
     time -l -o "$out" "$@" <&0 &
   TESTS_JOB=$!
-  TESTS_ID=$(store "$HOST_DB" "insert into test_runs (card, repo, started, pid)
-    values ($(sql_str "$TESTS_CARD"), $(sql_str "$TESTS_REPO"), $started, $TESTS_JOB); select last_insert_rowid();") || TESTS_ID=
+  TESTS_ID=$(store "$HOST_DB" "insert into test_runs (card, repo, started, pid, cmd)
+    values ($(sql_str "$TESTS_CARD"), $(sql_str "$TESTS_REPO"), $started, $TESTS_JOB, $cmd); select last_insert_rowid();") || TESTS_ID=
   case $TESTS_ID in *[!0-9]*) TESTS_ID= ;; esac
   if [ -n "$TESTS_ID" ]; then
     tests_run_watch "$TESTS_JOB" "$TESTS_ID" &
