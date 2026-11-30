@@ -472,10 +472,17 @@ as your answer, so `task log` shows how long the pull requests waited on
 you, and hands off `done` with `merged` next, which ends the card: `task log`
 shows the card as merged, and recording it moves the card to Done in Linear,
 as your approval moved it to Todo, `task start` moved it to In Progress and
-opening the pull requests moved it to In Review. Each move picks the team's
-own status of that kind, goes only forward, never touches a card that is done
-or canceled, and needs your Linear key to have Write permission. A move that
-cannot be made is a note saying why, and the step goes on. With archiving on
+opening the pull requests moved it to In Review. A sliced card follows its
+slices: the first slice's `task start` moves it to In Progress, and a slice's
+merge moves it to Done once every one of its sub-issues is closed (done,
+canceled or a duplicate). While any is still open it stays where it is, and the note
+says so, such as `ABC-100 stays in In Progress: 2 of its 3 slices are still
+open (ABC-123, ABC-124)`. It is checked only when a slice's merge is
+recorded, so one whose last open slice is canceled or closed by hand stays
+for you to move. Each move picks the team's own status of that kind, goes
+only forward, never touches a card that is done or canceled, and needs your
+Linear key to have Write permission. A move that cannot be made is a note
+saying why, and the step goes on. With archiving on
 (`entourage linear archive on`, see above), recording the merge then archives
 the card in Linear, and every other done, canceled or duplicate card of the
 space's teams, leaving a card with a parent or sub-issues as it is. A card

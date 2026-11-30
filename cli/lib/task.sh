@@ -675,12 +675,18 @@ task_start() {
   fi
   [ "${#repos[@]}" -gt 1 ] || repo_trust_note "${repos[0]}"
   host_wake
-  # The work has started, so the card shows it in Linear. The task is made and
-  # open by now, so a card that cannot be moved is a note, never a failure.
-  local moved notes=''
-  if moved=$(linear_move_note "$card" started); then say "  card      $moved"
-  else start_note "$moved"
-  fi
+  # The work has started, so the card shows it in Linear, and so does the card
+  # it was sliced from, if it is a slice: linear_move says one line for each.
+  # The task is made and open by now, so a card that cannot be moved is a
+  # note, never a failure.
+  local moved said notes=''
+  moved=$(linear_move_note "$card" started) || true
+  while IFS= read -r said; do
+    [ -n "$said" ] || continue
+    if [[ $said =~ $NOT_MOVED_RE ]]; then start_note "$said"
+    else say "  card      $said"
+    fi
+  done <<< "$moved"
   # The start is recorded last, so that its flags hold every note above that
   # still needs the human, the move's too, joined by "; ".
   for note in ${START_NOTES[@]+"${START_NOTES[@]}"}; do notes=${notes:+$notes; }$note; done

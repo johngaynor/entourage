@@ -226,9 +226,11 @@ task_handoff() {
   #     that said so has gone.
   #   - Every pull request for the card has merged, so its work is finished.
   #     Whatever records the merge, a human's answer or a watch on the pull
-  #     requests, moves the card to its team's first completed status. Then,
-  #     with archiving on, the card is archived, and so is every other closed
-  #     card of the space's teams (archive.sh); with it off, Linear is
+  #     requests, moves the card to its team's first completed status, and for
+  #     a slice, the card it was sliced from too, once every one of that
+  #     card's sub-issues is closed; while any is open, the note names them.
+  #     Then, with archiving on, the card is archived, and so is every other
+  #     closed card of the space's teams (archive.sh); with it off, Linear is
   #     asked nothing more. A card that is not archived is a note too.
   if [ "$status" = done ] && [ "$step" = breakdown ] && [ "$next" = start ]; then
     local moves kept=''

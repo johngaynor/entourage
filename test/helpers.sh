@@ -472,10 +472,20 @@ move_card() {
 }
 # Linear's answer to a move's question: the card $1, in its team's status
 # named $2, with the team's statuses ($3 as JSON, or Lab's), and its
-# sub-issues ($4, a JSON list of move_card's, or none).
+# sub-issues ($4, a JSON list of move_card's, or none). For a slice, the card
+# it was sliced from: $5 its ID, $6 its status, by name, in the same team's
+# statuses, and $7 its sub-issues with their statuses, as JSON in Linear's
+# order, like {"ABC-122":"Done","ABC-123":"In Progress"}. With no $5 the card
+# has no parent.
 move_answer() {
-  jq -cn --argjson card "$(move_card "$1" "$2" "${3:-}")" --argjson subs "${4:-[]}" \
-    '{data: {issues: {nodes: [$card + {children: {nodes: $subs}}]}}}'
+  local parent=null none='{}'
+  [ -z "${5:-}" ] || parent=$(jq -cn --argjson card "$(move_card "$5" "$6" "${3:-}")" \
+    --argjson subs "${7:-$none}" --argjson states "${3:-$LAB_STATUSES}" \
+    '$card + {children: {nodes: [$subs | to_entries[]
+       | {identifier: .key, state: (.value as $now | $states[] | select(.name == $now) | {type})}],
+     pageInfo: {hasNextPage: false}}}')
+  jq -cn --argjson card "$(move_card "$1" "$2" "${3:-}")" --argjson subs "${4:-[]}" --argjson parent "$parent" \
+    '{data: {issues: {nodes: [$card + {children: {nodes: $subs}, parent: $parent}]}}}'
 }
 # Linear's answer to the move itself: the card now in the status named $1
 # ($2 the team's statuses as JSON, or Lab's).

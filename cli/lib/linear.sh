@@ -1153,11 +1153,14 @@ linear_slices() {
 # not-started status; `task start` moves it to its team's first started
 # status; `sdlc-pr` runs `linear move <card> review` once every pull request
 # for it is open, which moves it to the last started status; and the hand-off
-# that records its merge moves it to the first completed one. The status is
-# picked by its kind and its place in the team's order, never by its name,
-# which each team chooses. A card only moves forward, so a person who has
-# moved it further on by hand is never undone, and a card that is done,
-# canceled or a duplicate is never moved at all.
+# that records its merge moves it to the first completed one. A slice's
+# start and its merge move the card it was sliced from too: its start to the
+# first started status, and its merge to the first completed one once every
+# one of that card's sub-issues is closed. The status is picked by its kind
+# and its place in the team's order, never by its name, which each team
+# chooses. A card only moves forward, so a person who has moved it further on
+# by hand is never undone, and a card that is done, canceled or a duplicate
+# is never moved at all.
 
 # The kinds of status a card moves through, in order. A card in a completed
 # status, or one of any other kind, is closed.
@@ -1170,6 +1173,19 @@ MOVE_QUERY='query($team: String!, $number: Float!) {
   issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
     nodes { '$MOVE_FIELDS'
       team { states(first: 250) { nodes { id name type position } } } }
+  }
+}'
+# The question for a start's move and a merge's, which move a slice's parent
+# too: the same, and the card's parent with its status, its team's statuses
+# and its sub-issues with the kind of status each is in, so that the merge can
+# tell whether they are all closed. A card with no parent has null there.
+PARENT_QUERY='query($team: String!, $number: Float!) {
+  issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
+    nodes { '$MOVE_FIELDS'
+      team { states(first: 250) { nodes { id name type position } } }
+      parent { '$MOVE_FIELDS'
+        team { states(first: 250) { nodes { id name type position } } }
+        children(first: '$READ_SUBS') { nodes { identifier state { type } } pageInfo { hasNextPage } } } }
   }
 }'
 # The question for the approval's move, which moves the card's sub-issues
@@ -1185,18 +1201,25 @@ APPROVED_QUERY='query($team: String!, $number: Float!) {
   }
 }'
 
-# From the answer to MOVE_QUERY or APPROVED_QUERY, on stdin, what to do with
-# each card: a list of {card, plan}, the card first and then, for approved,
-# each of its sub-issues; or "none" when Linear has no such card. $card is the
-# card's ID, $to is where to move to, approved, started, review or completed,
-# and $order is MOVE_ORDER. The target is the status of that kind that comes
-# first in the card's team's order (approved is the first unstarted one); for
-# review it is the started status that comes last, which in a team with one
-# started status is that one. A card moves only when the target is further
-# along: a later kind, or a later place within the same kind. An answer with a
-# card in it that cannot be read did not come from Linear, so none is moved.
+# From the answer to MOVE_QUERY, PARENT_QUERY or APPROVED_QUERY, on stdin,
+# what to do with each card: a list of {card, plan}, the card first and then,
+# for approved, each of its sub-issues, or for started and completed, its
+# parent, if it has one, marked parent: true; or "none" when Linear has no
+# such card. $card is the card's ID, $to is where to move to, approved,
+# started, review or completed, and $order is MOVE_ORDER. The target is the
+# status of that kind that comes first in the card's team's order (approved is
+# the first unstarted one); for review it is the started status that comes
+# last, which in a team with one started status is that one. A card moves only
+# when the target is further along: a later kind, or a later place within the
+# same kind. For completed, a parent that would move stays instead while any
+# of its sub-issues other than the card is open, with a plan of "open" naming
+# them and how many it has in all; and one with more sub-issues than were
+# read is "unread", since one of the rest may be open. An answer with a card
+# in it that cannot be read did not come from Linear, so none is moved.
 MOVE_PLAN='
   def place: (.position | numbers) // 1000000;
+  def card_id: if (.identifier | type) != "string" or (.identifier | test("^[A-Za-z][A-Za-z0-9]*-[0-9]+$") | not)
+    then error("unreadable") else .identifier | ascii_upcase end;
   (if $to == "review" then "started" elif $to == "approved" then "unstarted" else $to end) as $kind
   | def plan:
       .state as $now
@@ -1219,19 +1242,36 @@ MOVE_PLAN='
     | [{card: $card, plan: plan}]
       + if $to != "approved" then []
         elif (.children.nodes | type) != "array" then error("no list of sub-issues")
-        else [.children.nodes[]
-          | if (.identifier | type) != "string" or (.identifier | test("^[A-Za-z][A-Za-z0-9]*-[0-9]+$") | not)
-            then error("unreadable") else . end
-          | {card: (.identifier | ascii_upcase), plan: plan}]
+        else [.children.nodes[] | {card: card_id, plan: plan}]
+        end
+      + if ($to != "started" and $to != "completed") or .parent == null then []
+        else .parent | card_id as $parent | plan as $plan
+          | if $to != "completed" or $plan.state != "move" then [{card: $parent, plan: $plan, parent: true}]
+            elif (.children.nodes | type) != "array" or (.children.pageInfo.hasNextPage | type) != "boolean"
+              then error("no list of sub-issues")
+            else [.children.nodes[]
+                | if (.state.type? | type) != "string" then error("unreadable") else . end
+                | {id: card_id, type: .state.type}] as $subs
+              | [$subs[] | select(.id != $card and $order[.type] != null and .type != "completed") | .id] as $open
+              | if .children.pageInfo.hasNextPage then [{card: $parent, plan: {state: "unread"}, parent: true}]
+                elif ($open | length) > 0
+                  then [{card: $parent, plan: {state: "open", now: $plan.was, open: $open, total: ($subs | length)}, parent: true}]
+                else [{card: $parent, plan: $plan, parent: true}]
+                end
+            end
         end
   end'
 
-# Ask Linear what to do with a card and, for approved, its sub-issues, and
-# print the list MOVE_PLAN makes, as one line of JSON; or stop and say why.
+# Ask Linear what to do with a card and, for approved, its sub-issues, or for
+# started and completed, its parent, and print the list MOVE_PLAN makes, as
+# one line of JSON; or stop and say why.
 #   move_plans <card ID, in upper case> <approved|started|review|completed>
 move_plans() {
   local card=$1 to=$2 query=$MOVE_QUERY key vars data plans
-  [ "$to" != approved ] || query=$APPROVED_QUERY
+  case $to in
+    approved) query=$APPROVED_QUERY ;;
+    started | completed) query=$PARENT_QUERY ;;
+  esac
   linear_tools
   key=$(linear_saved_key) || exit 1
   vars=$(jq -cn --arg team "${card%-*}" --arg number "${card##*-}" \
@@ -1249,7 +1289,8 @@ move_plans() {
 
 # Move one card by its plan from MOVE_PLAN, and read the change back: the
 # card has to be in the status asked for. It says where the card is now, or
-# stops and says why it was not moved.
+# stops and says why it was not moved. A parent whose other slices are open
+# stays where it is, which is not a failure.
 #   move_by_plan <card ID> <its plan, as JSON> <approved|started|review|completed>
 move_by_plan() {
   local card=$1 plan=$2 kind key data saved
@@ -1263,6 +1304,11 @@ move_by_plan() {
     there) say "$card is in $(printf '%s' "$plan" | jq -r '.now') already"; return ;;
     past) say "$card stays in $(printf '%s' "$plan" | jq -r '.now'), which is past $(printf '%s' "$plan" | jq -r '.name'): a card only moves forward"; return ;;
     closed) say "$card stays in $(printf '%s' "$plan" | jq -r '.now'), which is closed: a card that is done or canceled is never moved"; return ;;
+    open) say "$card stays in $(printf '%s' "$plan" | jq -r '
+        (.open | length) as $n
+        | "\(.now): \($n) of its \(.total) slices \(if $n == 1 then "is" else "are" end) still open (\(.open | join(", ")))"')"
+      return ;;
+    unread) die "it has more than $READ_SUBS sub-issues, more than entourage reads" ;;
     notarget) die "team ${card%-*} has no $kind status in Linear." ;;
     *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
   esac
@@ -1284,31 +1330,41 @@ NOT_MOVED_RE='^([A-Z][A-Z0-9]*-[0-9]+) was not moved in Linear(: (.*))?$'
 # last started one, or leave it where it is and say why. For approved, each of
 # the card's sub-issues is moved after it the same way, by its own team's
 # statuses: each card on its own, so one that stays or cannot be moved never
-# keeps another from moving. It says one line for each card: where it is now,
-# or "<card> was not moved in Linear: <why>". It returns 1 when a card was not
+# keeps another from moving. For started and completed, the card's parent, if
+# it has one, is moved after it the same way, by its own team's statuses; for
+# completed only once the card itself is closed, so a card that was not moved
+# leaves its parent untried, and only once every other sub-issue of the
+# parent is closed too. It says one line for each card: where it is now, or
+# "<card> was not moved in Linear: <why>". It returns 1 when a card was not
 # moved; when Linear cannot be asked, that is the card itself.
 #   linear_move <card ID, in upper case> <approved|started|review|completed>
 linear_move() {
-  local card=$1 to=$2 plans each out id plan failed=0
+  local card=$1 to=$2 plans each out id role plan failed=0 card_failed=0
   if ! plans=$(move_plans "$card" "$to" 2>&1); then
     out=${plans#entourage: }
     say "$card was not moved in Linear${out:+: ${out//$'\n'/ }}"
     return 1
   fi
-  # One line for each card: its ID, then its plan.
-  each=$(printf '%s' "$plans" | jq -r '.[] | .card + " " + (.plan | tojson)' 2>/dev/null) || each=
+  # One line for each card: its ID, whether it is the card's parent, then its
+  # plan.
+  each=$(printf '%s' "$plans" |
+    jq -r '.[] | .card + " " + (if .parent == true then "parent" else "card" end) + " " + (.plan | tojson)' 2>/dev/null) || each=
   if [ -z "$each" ]; then
     say "$card was not moved in Linear: Linear's answer was not one entourage can read"
     return 1
   fi
-  while read -r id plan; do
+  while read -r id role plan; do
     [ -n "$id" ] || continue
-    if out=$(move_by_plan "$id" "$plan" "$to" 2>&1); then
+    if [ "$role" = parent ] && [ "$to" = completed ] && [ "$card_failed" = 1 ]; then
+      say "$id was not moved in Linear: its slice $card was not moved"
+      failed=1
+    elif out=$(move_by_plan "$id" "$plan" "$to" 2>&1); then
       say "$out"
     else
       out=${out#entourage: }
       say "$id was not moved in Linear${out:+: ${out//$'\n'/ }}"
       failed=1
+      [ "$role" = parent ] || [ "$id" != "$card" ] || card_failed=1
     fi
   done <<< "$each"
   return "$failed"
@@ -1350,10 +1406,13 @@ MOVE_WORDS='approved started review done'
 # team's first not-started status (Todo in Lab, Ready for Dev in PHY), and
 # each of its sub-issues' too; started is its team's first started status,
 # review its last started one (In Review in Lab and PHY), and done its first
-# completed one. Moving the card is the whole of this command, unlike in
-# `task start` and `task handoff`, so a move that cannot be made stops it,
-# saying which card was not moved, and why. A card that is there already,
-# further on or closed stays where it is, and that is not a failure.
+# completed one. For a slice, started and done move the card it was sliced
+# from too, done only once every one of that card's sub-issues is closed.
+# Moving the card is the whole of this command, unlike in `task start` and
+# `task handoff`, so a move that cannot be made stops it, saying which card
+# was not moved, and why. A card that is there already, further on or closed
+# stays where it is, and so does a parent with slices still open, and that is
+# not a failure.
 #   entourage linear move <card> <approved|started|review|done>
 linear_move_cmd() {
   local card=${1:-} word=${2:-} to out line
