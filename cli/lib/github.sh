@@ -4,14 +4,14 @@
 # entourage's watch on the merges (merges.sh) asks GitHub about the pull
 # requests of every card that waits on its merge at once, in one GraphQL call
 # a pass, with `gh api graphql` (github_pulls), rather than with one `gh pr
-# list` in each worktree of each card, as `task watch` (watch.sh) still asks.
-# So while cards wait on their merges, GitHub is asked once a minute, however
-# many cards wait, in however many spaces and repos. The call names each
-# worktree's repo, from its origin (github_repo), and its branch, and asks
-# for that branch's newest pull request. Its answer is read by the rules of
-# WATCH_PR: only the newest pull request counts, an open one that GitHub
-# says conflicts with its default branch is conflict, and one whose
-# mergeable is still UNKNOWN, while GitHub works that out, is open. Asking
+# list` in each worktree of each card. So while cards wait on their merges,
+# GitHub is asked once a minute, however many cards wait, in however many
+# spaces and repos. The call names each worktree's repo, from its origin
+# (github_repo), and its branch, and asks for that branch's newest pull
+# request. Its answer is read by these rules (GITHUB_READ): only the newest
+# pull request counts, an open one that GitHub says conflicts with its
+# default branch is conflict, and one whose mergeable is still UNKNOWN,
+# while GitHub works that out, is open. Asking
 # GitHub sits here alone, so that another host, such as GitLab, can sit
 # beside it later.
 #

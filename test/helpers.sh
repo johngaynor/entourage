@@ -715,31 +715,25 @@ curl_count() { curl_calls | grep -c '' || true; }
 
 # --- GitHub -----------------------------------------------------------------
 
-# A stand-in for `gh`, for tests of the watches on a card's pull requests.
-# It answers from the files the case writes for each repo, by its name, one
+# A stand-in for `gh`, for tests of entourage's watch on the merges. It
+# answers from the files the case writes for each repo, by its name, one
 # answer per call that names the repo: the repo's Nth call gets
 # $TMP/gh/<repo>/N.json, or the last answer there is, and a repo with no
-# answers gets []. An answer is a list of pull requests, as `gh pr list`
-# gives them (pr_answer).
-#   gh pr list      in a worktree, for `task watch`, answers for the repo of
-#                   the worktree's folder. A task's worktrees are all on one
-#                   branch, so the folder, not the branch, tells them apart.
-#   gh api graphql  for `task merges`, answers each repository() of the
-#                   query, by the owner, name and branch passed for it with
-#                   -f, from the answers of the repo of that name: its pull
-#                   requests on that branch, or on any branch when they name
-#                   none (pr_on), newest first and as many as the query asks
-#                   for. A call counts once for each repo it names, however
-#                   many times. With $TMP/gh/<repo>/N.missing, GitHub cannot
-#                   find the repo at its Nth call: its part of the answer is
-#                   null, with an error, and gh exits 1 once it has printed
-#                   the answer, as it does.
+# answers gets []. An answer is a list of pull requests (pr_answer). It
+# answers `gh api graphql`, as `task merges` calls it, and nothing else:
+# each repository() of the query, by the owner, name and branch passed for
+# it with -f, from the answers of the repo of that name: its pull requests on
+# that branch, or on any branch when they name none (pr_on), newest first and
+# as many as the query asks for. A call counts once for each repo it names,
+# however many times. With $TMP/gh/<repo>/N.missing, GitHub cannot find the
+# repo at its Nth call: its part of the answer is null, with an error, and gh
+# exits 1 once it has printed the answer, as it does.
 # With $TMP/gh/<repo>/N.exit, the repo's Nth call fails with that code, as gh
 # does when it cannot reach GitHub, saying what $TMP/gh/<repo>/N.err says, or
-# that it could not connect; for `gh api graphql`, the whole call fails. Each
-# call goes on a line of gh-calls.log: for `gh pr list` the repo, then the
-# arguments; for `gh api graphql`, graphql, then <owner>/<name>:<branch> for
-# each repository() of the query, in its order.
+# that it could not connect, and the whole call fails. Each call goes on a
+# line of gh-calls.log: graphql, then <owner>/<name>:<branch> for each
+# repository() of the query, in its order. Any other command is logged as it
+# is, and fails.
 stub_gh() {
   mkdir -p "$TMP/gh"
   { printf '#!/usr/bin/env bash\nTMP=%q\n' "$TMP"; cat <<'EOF'
@@ -766,12 +760,9 @@ answer_at() {
 }
 
 if [ "${1:-} ${2:-}" != 'api graphql' ]; then
-  repo=${PWD##*/}
-  printf '%s %s\n' "$repo" "$*" >> "$TMP/gh-calls.log"
-  n=$(next_call "$repo")
-  fail_at "$repo" "$n"
-  answer_at "$repo" "$n"
-  exit 0
+  printf '%s\n' "$*" >> "$TMP/gh-calls.log"
+  echo "gh stand-in: answers only gh api graphql, not: $*" >&2
+  exit 2
 fi
 
 # gh api graphql -f query=<query> -f <variable>=<value>...
@@ -873,10 +864,10 @@ gh_answer_at() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$3" > "$TMP/gh/$1/$2.json
 gh_no_repo_at() { mkdir -p "$TMP/gh/$1"; : > "$TMP/gh/$1/$2.missing"; }
 
 # Forget every call to gh and to sleep, and every answer given so far, for a
-# second watch in the same case.
+# second pass in the same case.
 gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
 
-# `gh pr list`'s answer for one pull request: state $1 (OPEN, MERGED or
+# GitHub's answer for one pull request: state $1 (OPEN, MERGED or
 # CLOSED), URL $2, opened $3 seconds ago, and whether it can be merged, $4
 # (MERGEABLE when left out, CONFLICTING, or UNKNOWN while GitHub works it out).
 pr_answer() {

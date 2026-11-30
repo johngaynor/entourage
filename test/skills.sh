@@ -775,71 +775,67 @@ pr_wait_section() {
   awk '/^## / { if (on) exit } /^## [0-9]+\. Wait for the merge/ { on = 1 } on' "$REPO/skills/sdlc-pr/SKILL.md"
 }
 
-# While the pull requests wait, the agent watches them on GitHub in the
-# background, started after its needs-human hand-off with their links, so
-# that it learns of the merge without being told. Told "merged", it checks at
-# once, with --once.
-pr_watches_the_pull_requests() {
-  local wait asked watched
+# While the pull requests wait, the agent runs no watch of its own:
+# entourage's watch on the merges is the only one. The wait hands off
+# needs-human with the links, saying that entourage's watch records the
+# merge, and runs nothing in the background. Told "merged", the agent records
+# the answer, hands off needs-human again, saying entourage's watch records
+# the merge within a minute, and does nothing more: it checks nothing on
+# GitHub, records no merge and runs no `task finish`. Nothing in the skill
+# names `task watch`, which is gone.
+pr_waits_without_a_watch_of_its_own() {
+  local skill=$REPO/skills/sdlc-pr/SKILL.md wait merged
   wait=$(pr_wait_section)
   [ -n "$wait" ] || { fail "sdlc-pr has no section that waits for the merge"; return; }
   printf '%s\n' "$wait" | grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" |
     grep -qx 'status: needs-human' || fail "sdlc-pr does not show its needs-human hand-off with the links"
-  asked=$(printf '%s\n' "$wait" | grep -nx 'status: needs-human' | head -n1 | cut -d: -f1)
-  watched=$(printf '%s\n' "$wait" | grep -nF 'entourage task watch <space> <card ID>`' | head -n1 | cut -d: -f1)
-  if [ -z "$asked" ] || [ -z "$watched" ]; then
-    fail "sdlc-pr's wait does not hand off needs-human and start entourage task watch"
-  elif [ "$asked" -ge "$watched" ]; then
-    fail "sdlc-pr starts the watch before it hands off needs-human"
-  fi
-  case $wait in *'in the background'*) ;; *) fail "sdlc-pr does not run the watch in the background" ;; esac
+  printf '%s\n' "$wait" | grep -E '^question: Merge ' | grep -qF "entourage's watch" ||
+    fail "sdlc-pr's question does not say that entourage's watch records the merge"
+  printf '%s\n' "$wait" | grep -qx 'options: merged | a change you want made | stop here' ||
+    fail "sdlc-pr's wait does not take merged, a change or stop"
+  case $wait in *'`entourage task merges`'*) ;; *) fail "sdlc-pr's wait does not name entourage's watch, entourage task merges" ;; esac
+  case $wait in *'run nothing in the background'*) ;; *) fail "sdlc-pr's wait does not say to run nothing in the background" ;; esac
+  ! grep -qF 'task watch' "$skill" || fail "sdlc-pr still names task watch: $(grep -nF 'task watch' "$skill")"
+  ! grep -qF 'run_in_background' "$skill" || fail "sdlc-pr still runs something in the background"
+  merged=$(printf '%s\n' "$wait" | awk '/^- \*\*They say it has merged/ { on = 1; print; next } on && /^- \*\*/ { exit } on')
+  [ -n "$merged" ] || { fail "sdlc-pr does not say what to do when the human says it has merged"; return; }
   case $wait in
-    *'They say it has merged.'*'entourage task watch <space> <card ID> --once'*) ;;
-    *) fail "sdlc-pr does not check at once with --once when told it has merged" ;;
+    *'When the human answers in the tab, record the answer first'*'They say it has merged'*) ;;
+    *) fail "sdlc-pr does not record the human's answer before it hands off again" ;;
   esac
-  case $wait in *'gh pr view'*) fail "sdlc-pr's wait still checks with gh pr view" ;; esac
+  case $merged in *'`needs-human` again'*) ;; *) fail "sdlc-pr does not hand off needs-human again when told it has merged" ;; esac
+  case $merged in
+    *"entourage's watch records the merge within a minute"*) ;;
+    *) fail "sdlc-pr does not say that entourage's watch records the merge within a minute" ;;
+  esac
+  case $merged in
+    *'record no merge and run no `task finish`'*) ;;
+    *) fail "sdlc-pr does not say to record no merge and run no task finish when told it has merged" ;;
+  esac
+  case $merged in *'--once'* | *'gh pr view'*) fail "sdlc-pr still checks GitHub when told it has merged: $merged" ;; esac
+  grep -E '^\| The human says it has merged' "$skill" | grep -qF '`needs-human` again' ||
+    fail "sdlc-pr's 'If something goes wrong' has no row that hands off needs-human again when told it has merged"
 }
 
-# When the watch ends with every pull request for the card merged, and only
-# then, the agent records it as the human's answer, so the log shows the
-# wait, then hands off done with merged next, with no one typing in the tab.
-pr_records_a_merge_the_watch_sees() {
-  local wait ended
-  wait=$(pr_wait_section)
-  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 0/ { on = 1 } on && /^- \*\*It ends with [^0]/ { exit } on')
-  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 0"; return; }
-  case $ended in
-    *'every pull request for the card has merged'*) ;;
-    *) fail "sdlc-pr does not wait for every pull request for the card to merge" ;;
-  esac
-  case $ended in
-    *'status: answered'*'answer: merged on GitHub'*) ;;
-    *) fail "sdlc-pr does not record answered, merged on GitHub, when the watch ends with 0" ;;
-  esac
-  case $ended in *'section 7'*) ;; *) fail "sdlc-pr does not hand off as section 7 says once the watch sees the merge" ;; esac
-  grep -A4 -F "entourage task handoff <space> <card ID> <<'EOF'" "$REPO/skills/sdlc-pr/SKILL.md" |
-    grep -A2 -x 'status: done' | grep -qx 'next: merged' || fail "sdlc-pr's section 7 does not hand off done with merged next"
-}
-
-# When the watch ends with a pull request closed without merging, the agent
-# records that and asks the human whether to stop. Such a card never reaches
-# section 7, so the task stays: it runs no `task finish`.
+# When entourage's watch wakes the agent for a pull request closed without
+# merging, the agent records that, then asks the human whether to stop. Such
+# a card never reaches section 7, so the task stays: it runs no `task finish`.
 pr_asks_when_a_pull_request_is_closed() {
-  local wait ended
+  local wait closed
   wait=$(pr_wait_section)
-  # The watch's ending for it, from its bullet to the next one.
-  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 3: a pull request was closed without merging/ { on = 1; print; next }
-    on && /^- \*\*/ { exit } on')
-  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 3, a pull request closed without merging"; return; }
-  case $ended in
-    *'status: answered'*'answer: closed on GitHub'*) ;;
-    *) fail "sdlc-pr does not record answered, closed on GitHub, when the watch ends with 3" ;;
+  case $wait in
+    *'status: answered'*"\`closed on GitHub, seen by entourage's watch, <its link>\`"*) ;;
+    *) fail "sdlc-pr does not record answered, closed on GitHub, when entourage's watch wakes it for a closed one" ;;
   esac
-  case $ended in
+  # What to do for it, from its bullet to the next one or the paragraph after.
+  closed=$(printf '%s\n' "$wait" | awk '/^- \*\*A pull request closed without merging/ { on = 1; print; next }
+    on && (/^- \*\*/ || /^$/) { exit } on')
+  [ -n "$closed" ] || { fail "sdlc-pr does not say what to do for a pull request closed without merging"; return; }
+  case $closed in
     *'whether to stop'*'`needs-human`'* | *'`needs-human`'*'whether to stop'*) ;;
     *) fail "sdlc-pr does not ask the human whether to stop when a pull request was closed" ;;
   esac
-  case $ended in
+  case $closed in
     *'no `task finish`'*) ;;
     *) fail "sdlc-pr does not say it runs no task finish for a pull request closed without merging" ;;
   esac
@@ -848,25 +844,20 @@ pr_asks_when_a_pull_request_is_closed() {
     fail "sdlc-pr's 'If something goes wrong' row for a closed pull request does not say it runs no task finish"
 }
 
-# entourage's own watch records a merge that no agent is watching, and once
-# it has, `task handoff` refuses the agent's blocks. The agent knows that
-# refusal: the merge is recorded, so it records nothing more and runs no
-# `task finish`, both in its wait and in its table of what goes wrong. It
-# still starts its own watch: entourage's is for when that one is gone.
+# entourage's watch records the merge, and once it has, `task handoff`
+# refuses the agent's blocks. The agent knows that refusal: the merge is
+# recorded, so it records nothing more and runs no `task finish`, both in
+# section 7 and in its table of what goes wrong.
 pr_knows_a_merge_entourage_recorded() {
-  local wait row
-  wait=$(pr_wait_section)
-  case $wait in
-    *'`entourage task merges`'*'no agent is watching'*) ;;
-    *) fail "sdlc-pr's wait does not say that entourage's watch records a merge no agent is watching" ;;
+  local section row
+  case $(pr_wait_section) in
+    *'`entourage task merges`'*) ;;
+    *) fail "sdlc-pr's wait does not say that entourage's watch records the merge" ;;
   esac
-  case $wait in
-    *'does not take the place of starting it'*) ;;
-    *) fail "sdlc-pr's wait does not say to start its own watch all the same" ;;
-  esac
-  case $wait in
-    *'`entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already'*'record nothing more for the card, and run no `task finish`'*) ;;
-    *) fail "sdlc-pr's wait does not say what to do when task handoff says the merge is recorded already" ;;
+  section=$(pr_section 7)
+  case $section in
+    *'`entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already'*'ecord nothing more for the card, and run no `task finish`'*) ;;
+    *) fail "sdlc-pr's section 7 does not say what to do when task handoff says the merge is recorded already" ;;
   esac
   row=$(grep -E '^\| `entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already' "$REPO/skills/sdlc-pr/SKILL.md")
   [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a merge recorded already"; return; }
@@ -880,68 +871,46 @@ pr_knows_a_merge_entourage_recorded() {
 }
 
 # entourage's watch wakes the agent when a pull request comes into conflict
-# or is closed while the agent's own watch is not running: a message in the
-# tab that starts with entourage-merges:, or for a session that had exited,
-# `task build --continue` with it. The agent takes it as a watch that has
-# ended: it records the answer, seen by entourage's watch, starts its watch
-# again in the background, then goes on as for a watch that ends with 4, or
-# with 3 for a closed one. The watch it starts ends at once while the pull
-# request is so, which needs nothing more. So say its wait and its table of
-# what goes wrong, and the message is the one entourage's watch sends.
+# or is closed without merging: a message in the tab that starts with
+# entourage-merges:, or for a session that had exited, `task build
+# --continue` with it. The agent records the answer, seen by entourage's
+# watch, then takes it up, starting no watch: it brings one in conflict up to
+# date as section 8 says, or asks the human whether to stop for a closed one.
+# So say its wait and its table of what goes wrong, and the message is the
+# one entourage's watch sends, which starts no watch either.
 pr_takes_a_wake_from_entourages_watch() {
-  local skill=$REPO/skills/sdlc-pr/SKILL.md wait want row
+  local skill=$REPO/skills/sdlc-pr/SKILL.md wait wake want row
   wait=$(pr_wait_section)
   for want in '`entourage-merges:`' 'entourage task build <space> <card ID> --continue' \
     'not the human'\''s answer' 'status: answered' \
     "answer: in conflict on GitHub, seen by entourage's watch, <its link>" \
     "\`closed on GitHub, seen by entourage's watch, <its link>\`" \
-    'start `entourage task watch <space> <card ID>` in the background again' \
-    'as for a watch that ends with 4, after its answer: bring it up to date as section 8 says' \
-    'as for a watch that ends with 3, after its answer: ask the human whether to stop' \
-    'ends at once, with the same 4 or 3' 'needs nothing more' \
-    'never while your watch in the background runs'; do
+    'Then take it up, starting no watch' \
+    '- **A pull request in conflict.** Bring it up to date as section 8' \
+    '- **A pull request closed without merging.** Ask the human whether to stop'; do
     case $wait in *"$want"*) ;; *) fail "sdlc-pr's wait does not say: $want" ;; esac
   done
+  # From where the wake is told of to the end of the wait: no watch, and
+  # nothing in the background.
+  wake=$(printf '%s\n' "$wait" | awk '/entourage'\''s watch wakes you/ { on = 1 } on')
+  [ -n "$wake" ] || fail "sdlc-pr's wait does not say that entourage's watch wakes it"
+  case $wake in *'background'* | *'watch again'*) fail "sdlc-pr still starts a watch when woken: $wake" ;; esac
   row=$(grep -E '^\| A message from `entourage-merges` in the tab' "$skill")
   [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a message from entourage-merges"; return; }
   for want in "\`in conflict on GitHub, seen by entourage's watch, <its link>\`" \
-    "\`closed on GitHub, seen by entourage's watch, <its link>\`" 'Start the watch again in the background' \
-    'section 8' 'ask the human whether to stop' 'needs nothing more'; do
+    "\`closed on GitHub, seen by entourage's watch, <its link>\`" \
+    'section 8' 'ask the human whether to stop' 'Start no watch'; do
     case $row in *"$want"*) ;; *) fail "sdlc-pr's row for a message from entourage-merges does not say: $want" ;; esac
   done
+  case $row in *'Start the watch again'* | *'background'*) fail "sdlc-pr's row for a message from entourage-merges still starts a watch: $row" ;; esac
   # The message the skill names is the one entourage's watch sends, and the
   # answers it records are the ones that keep the watch from waking it again.
   grep -qF 'msg="entourage-merges: $target ' "$REPO/cli/lib/merges.sh" ||
     fail "entourage's watch does not send a message that starts with entourage-merges:, as sdlc-pr expects"
+  ! grep -F 'msg="entourage-merges: ' "$REPO/cli/lib/merges.sh" | grep -qF 'watch' ||
+    fail "entourage's watch sends a message that names a watch: $(grep -F 'msg="entourage-merges: ' "$REPO/cli/lib/merges.sh")"
   grep -qF "said='in conflict on GitHub'" "$REPO/cli/lib/merges.sh" && grep -qF "said='closed on GitHub'" "$REPO/cli/lib/merges.sh" ||
     fail "entourage's watch does not know the answers sdlc-pr records for what it was woken for"
-}
-
-# A watch that can no longer ask GitHub ends with 1, so the agent hears of
-# it: it hands off needs-human with what the watch said and what would put it
-# right, such as gh auth login, and starts the watch again once the human
-# says it is. --once's 1 is met the same way. Nothing waits on a watch that
-# "keeps saying" it could not ask, since the agent sleeps while it does.
-pr_asks_when_the_watch_cannot_ask_github() {
-  local skill=$REPO/skills/sdlc-pr/SKILL.md wait ended
-  wait=$(pr_wait_section)
-  case $wait in
-    *'in the background'*'ends with 1'*'cannot ask GitHub'*'When it ends:'*) ;;
-    *) fail "sdlc-pr does not say, where it starts the watch, that it ends with 1 when it cannot ask GitHub" ;;
-  esac
-  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 1/ { on = 1; print; next } on && /^- \*\*/ { exit } on')
-  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 1"; return; }
-  case $ended in *'`needs-human`'*) ;; *) fail "sdlc-pr does not hand off needs-human when the watch ends with 1" ;; esac
-  case $ended in *'gh auth login'*) ;; *) fail "sdlc-pr does not name gh auth login when the watch ends with 1" ;; esac
-  case $ended in *'start the watch again'*) ;; *) fail "sdlc-pr does not start the watch again once the human says it is right" ;; esac
-  case $wait in
-    *'--once'*'With 1,'*'`needs-human`'*) ;;
-    *) fail "sdlc-pr does not hand off needs-human when --once ends with 1" ;;
-  esac
-  grep -qF 'keeps saying it could not ask GitHub' "$skill" &&
-    fail "sdlc-pr still waits on a watch that keeps saying it could not ask GitHub"
-  grep -E '^\| The watch ends with 1' "$skill" | grep -qF 'gh auth login' ||
-    fail "sdlc-pr's 'If something goes wrong' row for a watch that ends with 1 does not name gh auth login"
 }
 
 # The human merges. No agent does, by hand or by auto-merge.
@@ -990,32 +959,56 @@ pr_section() {
     "$REPO/skills/sdlc-pr/SKILL.md"
 }
 
-# Once the merge is recorded, the agent finishes the task with `task finish`,
-# which removes its worktrees, branches and folder and closes its tab. It
-# runs after the done hand-off, since closing the tab ends the session.
-pr_finishes_the_task_after_the_merge() {
-  local section done_at finish_at prompt=$REPO/prompts/task-build.md
+# Once every pull request has merged, entourage's watch records the merge,
+# done with merged next, and finishes the task with `task finish`, which
+# closes the agent's tab: the agent records no merge and runs no `task
+# finish`, whatever happens. Section 7 says so, and shows what the watch
+# records, and the task-build prompt leaves both to the watch too. Before
+# this change, the agent recorded the merge its own watch saw, then ran
+# `task finish` as its last command.
+pr_leaves_the_merge_to_entourages_watch() {
+  local skill=$REPO/skills/sdlc-pr/SKILL.md section prompt=$REPO/prompts/task-build.md
   section=$(pr_section 7)
-  [ -n "$section" ] || fail "sdlc-pr has no section 7"
-  done_at=$(printf '%s\n' "$section" | grep -nx 'next: merged' | head -n1 | cut -d: -f1)
-  finish_at=$(printf '%s\n' "$section" | grep -nF 'entourage task finish <space> <card ID>' | head -n1 | cut -d: -f1)
-  if [ -z "$done_at" ]; then
-    fail "sdlc-pr's section 7 does not show its done hand-off with next: merged"
-  elif [ -z "$finish_at" ]; then
-    fail "sdlc-pr's section 7 does not run entourage task finish <space> <card ID>"
-  elif [ "$finish_at" -le "$done_at" ]; then
-    fail "sdlc-pr's section 7 runs task finish before it records the merge"
-  fi
+  [ -n "$section" ] || { fail "sdlc-pr has no section 7"; return; }
   case $section in
-    *'last command'*) ;;
-    *) fail "sdlc-pr's section 7 does not say task finish is the run's last command" ;;
+    *'Record no merge, and run no `task finish`: entourage'\''s watch does both'*) ;;
+    *) fail "sdlc-pr's section 7 does not leave the merge and task finish to entourage's watch" ;;
   esac
+  printf '%s\n' "$section" | grep -A1 -x 'status: done' | grep -qx 'next: merged' ||
+    fail "sdlc-pr's section 7 does not show the watch's done hand-off with next: merged"
+  case $section in
+    *"merged on GitHub, seen by entourage's watch"*) ;;
+    *) fail "sdlc-pr's section 7 does not name the answer entourage's watch records" ;;
+  esac
+  grep -qF "MERGES_ANSWER=\"merged on GitHub, seen by entourage's watch\"" "$REPO/cli/lib/merges.sh" ||
+    fail "entourage's watch does not record the answer sdlc-pr names"
+  case $section in
+    *'the watch finishes the task, with `entourage task finish <space> <card ID>`'*) ;;
+    *) fail "sdlc-pr's section 7 does not say that entourage's watch finishes the task" ;;
+  esac
+  case $section in
+    *"entourage task handoff <space> <card ID> <<'EOF'"*) fail "sdlc-pr's section 7 still has the agent record a hand-off" ;;
+  esac
+  ! grep -qx 'entourage task finish <space> <card ID>' "$skill" || fail "sdlc-pr still runs entourage task finish"
+  ! grep -qF 'answer: merged on GitHub, seen by the watch' "$skill" || fail "sdlc-pr still records the merge itself"
+  case $(profile_field "$skill" description) in
+    *'recording the merge once GitHub shows it'*) fail "sdlc-pr's description still says it records the merge" ;;
+    *"entourage's watch"*) ;;
+    *) fail "sdlc-pr's description does not say that entourage's watch records the merge" ;;
+  esac
+  # The prompt leaves the merge and the task to entourage's watch.
+  grep -F 'next: merged' "$prompt" | grep -qF "entourage's watch" ||
+    fail "the task-build prompt does not say that entourage's watch records the merge"
   grep -qF 'entourage task finish {space} {card}' "$prompt" ||
-    fail "the task-build prompt does not say the task is finished at next: merged"
+    fail "the task-build prompt does not name the task finish that ends the run"
+  ! grep -qF 'Then finish the task with' "$prompt" || fail "the task-build prompt still has the agent finish the task"
+  grep -qF 'run no `task finish`' "$prompt" || fail "the task-build prompt does not say to run no task finish"
 }
 
 # When finishing the task would lose work, `task finish` removes nothing and
-# names it. The agent tells the human all of it and changes nothing more.
+# names it, and entourage's watch leaves the task, with all it named on the
+# merge's flags. The agent records no other hand-off for it, and changes
+# nothing more: what to keep is the human's call.
 pr_says_what_finish_would_lose() {
   local section want
   section=$(pr_section 7)
@@ -1045,28 +1038,26 @@ pr_up_to_date_section() {
     "$REPO/skills/sdlc-pr/SKILL.md"
 }
 
-# When the watch ends with 4, a pull request conflicts with its default
-# branch. The agent records that as the answer and brings it up to date
-# without asking: it merges the default branch in, never by a rebase, which
-# would need a forced push, runs the whole test suite and commits the merge,
-# pushing nothing, then hands off done with review next. The review checks the
-# merge again and says so on its round line. Back in pr, the pull request is
-# open already: it pushes only a branch that moved, keeps the description's
-# added lines, adds one under Brought up to date:, and starts the watch again.
+# When entourage's watch wakes the agent for a pull request in conflict with
+# its default branch, the agent records that as the answer and brings it up
+# to date without asking: it merges the default branch in, never by a rebase,
+# which would need a forced push, runs the whole test suite and commits the
+# merge, pushing nothing, then hands off done with review next. The review
+# checks the merge again and says so on its round line. Back in pr, the pull
+# request is open already: it pushes only a branch that moved, keeps the
+# description's added lines, adds one under Brought up to date:, and waits
+# again.
 pr_brings_a_conflicting_branch_up_to_date() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md wait ended section open want
   wait=$(pr_wait_section)
-  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 4/ { on = 1 } on && /^- \*\*It ends with [^4]/ { exit } on')
-  [ -n "$ended" ] || fail "sdlc-pr does not say what to do when the watch ends with 4"
-  case $ended in
-    *'status: answered'*'answer: in conflict on GitHub'*'Bring a pull request up to date'*) ;;
-    *) fail "sdlc-pr does not record a conflict the watch sees as the answer, then bring the pull request up to date" ;;
-  esac
+  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*A pull request in conflict/ { on = 1; print; next } on && (/^- \*\*/ || /^$/) { exit } on')
+  [ -n "$ended" ] || fail "sdlc-pr does not say what to do when entourage's watch wakes it for a conflict"
   case $wait in
-    *'--once'*'With 4,'*'Bring a pull request up to date'*) ;;
-    *) fail "sdlc-pr does not bring a pull request up to date when --once ends with 4" ;;
+    *'status: answered'*'answer: in conflict on GitHub'*'- **A pull request in conflict.**'*'Bring a pull request up to date'*) ;;
+    *) fail "sdlc-pr does not record a conflict entourage's watch sees as the answer, then bring the pull request up to date" ;;
   esac
-  case $wait in *'started again'*) ;; *) fail "sdlc-pr does not start the watch again once a watch has ended" ;; esac
+  case $ended in *'without asking the human'*) ;; *) fail "sdlc-pr asks the human before it brings a pull request up to date" ;; esac
+  case $(pr_section 8) in *'waits for the merge again'*) ;; *) fail "sdlc-pr does not wait again once the pull request is brought up to date" ;; esac
 
   section=$(pr_up_to_date_section)
   [ -n "$section" ] || { fail "sdlc-pr has no section that brings a pull request up to date"; return; }
@@ -1194,23 +1185,26 @@ pr_moves_the_card_to_review_once_every_pull_request_is_open() {
 }
 
 # A move that fails does not stop the step: sdlc-pr says that the card was not
-# moved, and why, in flags, and goes on to wait for the merge.
+# moved, and why, in the summary of the hand-off that waits, and goes on to
+# wait for the merge. The hand-off that ends the card is entourage's watch's,
+# so the agent has no done hand-off of its own to flag it in.
 pr_goes_on_when_the_card_cannot_be_moved() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md section row
   section=$(awk '/^## / { if (on) exit } /^## [0-9]+\. Push the branch/ { on = 1 } on' "$skill")
   case $section in
-    *'exits non-zero'*'not moved'*'wait for the merge'*'`flags`'*) ;;
-    *) fail "sdlc-pr does not say to go on to wait for the merge, with the move in flags, when the card is not moved" ;;
+    *'exits non-zero'*'not moved'*'wait for the merge'*'summary of the hand-off that waits'*) ;;
+    *) fail "sdlc-pr does not say to go on to wait for the merge, with the move in the summary of the hand-off that waits, when the card is not moved" ;;
   esac
   row=$(grep -F '| `entourage linear move` exits non-zero |' "$skill")
   [ -n "$row" ] || fail "sdlc-pr's table of what goes wrong has no row for a move that fails"
   case $row in
-    *'`flags`'*'wait for the merge'*) ;;
-    *) fail "sdlc-pr's row for a move that fails does not say to flag it and wait for the merge: $row" ;;
+    *'summary of the hand-off that waits'*'wait for the merge'*) ;;
+    *) fail "sdlc-pr's row for a move that fails does not say to put it in the summary and wait for the merge: $row" ;;
   esac
-  # The hand-off that ends the step has room for it.
-  grep -A5 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -E '^flags: ' | grep -q 'not moved' ||
-    fail "sdlc-pr's done hand-off does not say a card that was not moved goes in flags"
+  # The hand-off that waits has room for it.
+  grep -A5 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -A3 -x 'status: needs-human' |
+    grep -E '^summary: ' | grep -q 'not moved' ||
+    fail "sdlc-pr's hand-off that waits does not say a card that was not moved goes in its summary"
 }
 
 # --- agent profiles ---------------------------------------------------------
@@ -1426,11 +1420,10 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   pr_follows_the_repos_rules_for_pull_requests
   no_agent_merges_a_pull_request pr_checks_it_can_push_before_pushing
   pr_makes_a_change_asked_for_in_the_tab
-  pr_watches_the_pull_requests pr_records_a_merge_the_watch_sees pr_asks_when_a_pull_request_is_closed
+  pr_waits_without_a_watch_of_its_own pr_asks_when_a_pull_request_is_closed
   pr_knows_a_merge_entourage_recorded pr_takes_a_wake_from_entourages_watch
-  pr_asks_when_the_watch_cannot_ask_github
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
-  pr_finishes_the_task_after_the_merge pr_says_what_finish_would_lose
+  pr_leaves_the_merge_to_entourages_watch pr_says_what_finish_would_lose
   pr_brings_a_conflicting_branch_up_to_date pr_asks_only_when_a_conflict_cannot_be_settled
   the_answer_is_recorded_first
   handoffs_are_recorded_with_the_command

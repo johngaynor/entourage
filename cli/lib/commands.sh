@@ -88,8 +88,8 @@ cmd_update() {
       say "  nothing changed"
     fi
   fi
-  # entourage's watch on the merges, for a card that waits on one with no
-  # agent watching it, such as one that waited before the watch was there.
+  # entourage's watch on the merges, for a card that waits on one, such as
+  # one that waited before the watch was there.
   # Only while herdr-core runs: an update never starts it (merges.sh).
   merges_wake
 }
