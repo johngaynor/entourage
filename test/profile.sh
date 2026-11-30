@@ -169,6 +169,7 @@ profile_set_refuses_a_broken_file() {
 # On a clone, a change to the reviewer's or the verifier's writes its file
 # again, and leaves the other one as it was.
 profile_set_rewrites_the_reviewer() {
+  stub_core
   "$E" install >/dev/null
   local ag=$HOME/.claude/agents verifier
   verifier=$(cat "$ag/entourage-verifier.md")
@@ -276,6 +277,7 @@ linear_archive_refuses_anything_else() {
 # An "archive" that is not true or false makes the file not valid settings:
 # linear archive and status say so, and nothing mends it on top.
 linear_archive_says_a_broken_value() {
+  stub_core
   "$E" install >/dev/null
   local body want
   while IFS='|' read -r body want; do

@@ -16,6 +16,7 @@ install_is_repeatable() {
 }
 
 works_through_the_path_link() {
+  stub_core
   "$E" install >/dev/null
   "$HOME/.local/bin/entourage" status >/dev/null || fail "status through the PATH link failed"
 }
@@ -139,7 +140,7 @@ install_says_to_pick_default() {
   local out last
   : >"$TMP/herdr-closed"
   out=$("$E" install) || fail "install exited non-zero with Herdr closed"
-  case $out in *"Herdr is not running"*) ;; *) fail "install did not see Herdr closed: $out" ;; esac
+  case $out in *"the Herdr app is not open"*) ;; *) fail "install did not see Herdr closed: $out" ;; esac
   last=$(printf '%s\n' "$out" | tail -n 1)
   case $last in *"the default layout"*ctrl-shift-l*"Herdr's own layout"*) ;;
     *) fail "install's last line with Herdr closed does not say to pick default, with ctrl-shift-l from Herdr's own layout: $last" ;; esac
@@ -212,6 +213,7 @@ update_refreshes_herdr() {
 }
 
 status_reports_missing_links() {
+  stub_core
   out=$("$E" status) && fail "status exited zero with nothing linked"
   case $out in *"missing"*) ;; *) fail "status did not report missing links" ;; esac
   "$E" install >/dev/null
@@ -225,11 +227,126 @@ fails_without_herdr() {
   [ ! -e "$APP/mods/cpu" ] || fail "linked something without Herdr"
 }
 
-fails_before_herdr_first_run() {
+# Herdr makes its folder on its first start. Before that, install and update
+# set up everything else, say once that the mods and layouts wait, and make
+# nothing in Herdr's folder, which the app would then find made already.
+HERDR_WAITS='  waiting  mods and layouts: Herdr has not been opened yet. Open it once, then run: entourage update'
+
+# Fail unless what install or update printed, $2, is what it says and does
+# before Herdr's first run. $1 names the command.
+set_up_before_herdr() {
+  local s
+  [ ! -e "$APP" ] || fail "$1 made Herdr's folder: $(ls -AR "$APP")"
+  for s in sdlc-define sdlc-build sdlc-pr; do
+    is_link_to "$SK/$s" "$REPO/skills/$s" || fail "$1 did not link $s"
+  done
+  is_link_to "$AG/entourage-build.md" "$REPO/agents/entourage-build.md" || fail "$1 did not link the build profile"
+  is_link_to "$AG/entourage-write-up.md" "$REPO/agents/entourage-write-up.md" || fail "$1 did not link the write-up profile"
+  settings_are_the_defaults
+  [ "$(printf '%s\n' "$2" | grep -cxF "$HERDR_WAITS")" = 1 ] || fail "$1 did not say once that the mods and layouts wait: $2"
+  case $2 in *"mods/"* | *"layouts/"*) fail "$1 named a mod or a layout: $2" ;; esac
+  # The app picks up nothing when it starts until update has linked it.
+  case $2 in *"picks everything up"* | *"refreshed Herdr"*) fail "$1 said Herdr picks the mods up: $2" ;; esac
+  ! grep -q layout.switch "$TMP/herdr-calls.log" 2>/dev/null || fail "$1 switched Herdr's layout: $(cat "$TMP/herdr-calls.log")"
+}
+
+install_before_herdr_first_run() {
   rm -rf "$APP"
-  out=$("$E" install 2>&1) && fail "install exited zero without Herdr's folder"
-  case $out in *"Open Herdr once"*) ;; *) fail "no hint to open Herdr" ;; esac
-  [ ! -d "$APP" ] || fail "created Herdr's folder itself"
+  out=$("$E" install 2>&1) || fail "install exited non-zero before Herdr's first run: $out"
+  set_up_before_herdr install "$out"
+}
+
+update_before_herdr_first_run() {
+  rm -rf "$APP"
+  out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero before Herdr's first run: $out"
+  set_up_before_herdr update "$out"
+}
+
+# Once Herdr has been opened, its folder is there whether or not the app is
+# open now, and update links into it as it always has. With the app closed
+# there is nothing to refresh: it reads the links when it starts.
+update_links_mods_with_the_app_closed() {
+  : > "$TMP/herdr-closed"
+  out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero with the app closed: $out"
+  is_link_to "$APP/mods/cpu" "$REPO/herdr/mods/cpu" || fail "cpu mod not linked"
+  is_link_to "$APP/mods/layout-switch" "$REPO/herdr/mods/layout-switch" || fail "layout-switch not linked"
+  is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "default layout not linked"
+  case $out in *"  the Herdr app is not open; it picks everything up when it starts"*) ;;
+    *) fail "update did not say the Herdr app is not open: $out" ;; esac
+  case $out in *waiting*) fail "update said the mods and layouts wait: $out" ;; esac
+  ! grep -q layout.switch "$TMP/herdr-calls.log" 2>/dev/null || fail "update switched layouts with the app closed"
+}
+
+install_links_mods_with_the_app_closed() {
+  : > "$TMP/herdr-closed"
+  out=$("$E" install 2>&1) || fail "install exited non-zero with the app closed: $out"
+  is_link_to "$APP/mods/cpu" "$REPO/herdr/mods/cpu" || fail "cpu mod not linked"
+  is_link_to "$APP/mods/layout-switch" "$REPO/herdr/mods/layout-switch" || fail "layout-switch not linked"
+  is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "default layout not linked"
+  case $out in *"  the Herdr app is not open; it picks everything up when it starts"*) ;;
+    *) fail "install did not say the Herdr app is not open: $out" ;; esac
+  case $out in *waiting*) fail "install said the mods and layouts wait: $out" ;; esac
+  ! grep -q layout.switch "$TMP/herdr-calls.log" 2>/dev/null || fail "install switched layouts with the app closed"
+}
+
+# --- status: Herdr and herdr-core -------------------------------------------
+
+# herdr-core runs each agent's terminal, so status asks it whether it is
+# running. Not running is in order, since entourage starts it when a task
+# needs it.
+status_says_herdr_core_is_running() {
+  stub_core
+  "$E" install >/dev/null
+  out=$("$E" status) || fail "status exited non-zero with herdr-core running: $out"
+  printf '%s\n' "$out" | grep -qx '  herdr-core running' || fail "status did not say herdr-core is running: $out"
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order: $out" ;; esac
+  grep -qx 'server status --json' "$TMP/hc-calls.log" || fail "status did not ask herdr-core: $(hc_calls)"
+}
+
+status_says_herdr_core_is_not_running() {
+  stub_core
+  "$E" install >/dev/null
+  : > "$TMP/core-stopped"
+  out=$("$E" status) || fail "status exited non-zero with herdr-core not running: $out"
+  printf '%s\n' "$out" | grep -qx '  herdr-core not running; entourage starts it when a task needs it' ||
+    fail "status did not say herdr-core is not running: $out"
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order: $out" ;; esac
+  [ -e "$TMP/core-stopped" ] && ! grep -q 'server start' "$TMP/hc-calls.log" || fail "status started herdr-core: $(hc_calls)"
+}
+
+# With no hc there is no herdr-core either: Herdr is not installed.
+status_says_herdr_is_not_installed() {
+  "$E" install >/dev/null
+  out=$("$E" status) && fail "status exited zero with Herdr not installed: $out"
+  case $out in *"  problem    Herdr is not installed. Install it: curl -fsSL https://releases.herdr.dev/app/install.sh | sh"*) ;;
+    *) fail "status did not list Herdr not installed as a problem, with the install line: $out" ;; esac
+  case $out in *"Everything is in order."*) fail "status said everything is in order: $out" ;; esac
+}
+
+# status never asks the app anything, so the app being closed changes nothing.
+status_in_order_with_the_app_closed() {
+  stub_core
+  "$E" install >/dev/null
+  : > "$TMP/herdr-closed"
+  out=$("$E" status) || fail "status exited non-zero with the app closed: $out"
+  case $out in *"linked     mods/cpu"*"linked     layouts/default.json"*) ;; *) fail "status did not list the mods and layouts linked: $out" ;; esac
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order: $out" ;; esac
+}
+
+# Before Herdr's first run the mods and layouts wait, which is in order.
+status_in_order_before_herdr_first_run() {
+  stub_core
+  rm -rf "$APP"
+  "$E" install >/dev/null
+  out=$("$E" status) || fail "status exited non-zero before Herdr's first run: $out"
+  case $out in *"  waiting    mods/cpu"*"  waiting    layouts/default.json"*) ;;
+    *) fail "status did not list the mods and layouts as waiting: $out" ;; esac
+  case $out in *"Herdr has not been opened yet, so the mods and layouts wait. Open it once, then run: entourage update"*) ;;
+    *) fail "status did not say why they wait: $out" ;; esac
+  case $out in *"missing    mods/"* | *"not linked or not up to date"*) fail "status counted a waiting mod as a problem: $out" ;; esac
+  printf '%s\n' "$out" | grep -qx '  herdr-core running' || fail "status did not say herdr-core is running: $out"
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order: $out" ;; esac
+  [ ! -e "$APP" ] || fail "status made Herdr's folder"
 }
 
 # An npm install has no .git: it must not link itself onto PATH (npm did that).
@@ -275,6 +392,7 @@ install_links_skills() {
 }
 
 status_lists_skills() {
+  stub_core
   out=$("$E" status) && fail "status exited zero with no skills linked"
   case $out in *"missing    skills/sdlc-define"*) ;; *) fail "status did not report the missing skill: $out" ;; esac
   "$E" install >/dev/null
@@ -368,6 +486,7 @@ install_links_the_profiles() {
 }
 
 status_lists_the_profiles() {
+  stub_core
   out=$("$E" status) && fail "status exited zero with no profiles linked"
   case $out in *"missing    agents/entourage-write-up.md"*) ;; *) fail "status did not report the missing profile: $out" ;; esac
   case $out in *"Agents: $HOME/.claude/agents"*) ;; *) fail "status did not say where profiles are linked: $out" ;; esac
@@ -492,6 +611,7 @@ install_writes_the_review_profiles() {
 # A review subagent is stale when the settings or its source have changed
 # since it was written. update writes it again, and only it.
 update_rewrites_a_stale_review_profile() {
+  stub_core
   "$E" install >/dev/null
   local f=$HOME/.config/entourage/settings.json
   jq '.profiles.reviewer.effort = "high"' "$f" > "$f.new" && mv "$f.new" "$f"
@@ -510,6 +630,7 @@ update_rewrites_a_stale_review_profile() {
 # A file entourage did not write is someone's own, and is never changed:
 # one with no mark, or a link.
 a_persons_reviewer_file_is_left_alone() {
+  stub_core
   mkdir -p "$AG" "$TMP/elsewhere"
   printf -- '---\nname: entourage-reviewer\nmodel: haiku\n---\nmine\n' > "$AG/entourage-reviewer.md"
   echo theirs > "$TMP/elsewhere/verifier.md"
@@ -531,6 +652,7 @@ a_persons_reviewer_file_is_left_alone() {
 # Only a clone works on entourage, so an npm install writes neither, and
 # status does not list them.
 npm_install_writes_no_review_profiles() {
+  stub_core
   rmdir "$REPO/.git"
   out=$("$E" install) || fail "install exited non-zero: $out"
   [ ! -e "$AG/entourage-reviewer.md" ] && [ ! -e "$AG/entourage-verifier.md" ] || fail "an npm install wrote a review subagent"
@@ -541,6 +663,7 @@ npm_install_writes_no_review_profiles() {
 }
 
 status_lists_the_review_profiles() {
+  stub_core
   out=$("$E" status) && fail "status exited zero with nothing written"
   case $out in *"missing    agents/entourage-reviewer.md"*"missing    agents/entourage-verifier.md"*) ;; *) fail "status did not list them as missing: $out" ;; esac
   "$E" install >/dev/null
@@ -564,6 +687,7 @@ update_removes_a_review_profile_whose_source_is_gone() {
 # A file that is not valid settings stops task new and task build, so status
 # says so, on an npm install too.
 status_says_the_settings_file_is_not_valid() {
+  stub_core
   rmdir "$REPO/.git"
   "$E" install >/dev/null
   "$E" status >/dev/null || fail "status exited non-zero with valid settings"
@@ -580,7 +704,12 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   the_repo_ships_one_layout install_says_to_pick_default readmes_name_one_layout
   default_layout_places_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
-  fails_without_herdr fails_before_herdr_first_run npm_install_skips_path_link
+  fails_without_herdr install_before_herdr_first_run update_before_herdr_first_run
+  update_links_mods_with_the_app_closed install_links_mods_with_the_app_closed
+  status_says_herdr_core_is_running
+  status_says_herdr_core_is_not_running status_says_herdr_is_not_installed
+  status_in_order_with_the_app_closed status_in_order_before_herdr_first_run
+  npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
   install_links_skills status_lists_skills update_links_a_new_skill
   update_removes_a_stale_skill_link update_drops_a_skill_left_without_skill_file

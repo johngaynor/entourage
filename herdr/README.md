@@ -45,8 +45,10 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
    is the host of the agent in each tab), and the `herdr-app` and `hc`
    commands in `~/.local/bin`.
 
-2. Open Herdr once and sign in. The first start creates
-   `~/.config/herdr-app` and fills it with Herdr's own mods and layouts.
+2. Open Herdr once and sign in, now or after the next two steps. The first
+   start creates `~/.config/herdr-app` and fills it with Herdr's own mods
+   and layouts. entourage links its own mods and layout into that folder, so
+   they wait until it is there.
 
 3. Install entourage (needs Node):
 
@@ -62,12 +64,23 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
 
    It links every mod and layout into Herdr, every skill into
    `~/.claude/skills` and both phase profiles into `~/.claude/agents`, and
-   refreshes Herdr if it is running. It also makes
+   refreshes Herdr if the app is open. It also makes
    `~/.config/entourage/settings.json`, the model and effort each of the four
    profiles runs on, with every profile on Opus at `xhigh` effort (see
    [Agent settings](#agent-settings)). It is safe to re-run, and it never
    replaces a real file or someone else's link that is already there, or a
    settings file that is there.
+
+   The app does not have to be open. With it closed, Herdr reads the links
+   when it starts. Before Herdr has been opened, `install` does all of this
+   but the mods and layouts, makes nothing in `~/.config/herdr-app`, and says
+   so on a line of its own:
+
+   ```
+     waiting  mods and layouts: Herdr has not been opened yet. Open it once, then run: entourage update
+   ```
+
+   Once Herdr has been opened, `entourage update` links them.
 
 5. Switch Herdr to the `default` layout, which holds entourage's panels:
    press `ctrl-shift-l` until it shows. Herdr starts on its own layout, which
@@ -84,12 +97,26 @@ This reinstalls the latest entourage through npm, links any mod, layout, skill
 or phase profile that is new, removes links to ones that were deleted or
 renamed, makes the settings file if it is missing, writes the dev profiles'
 subagents again on a clone (see [Agent settings](#agent-settings)), and
-refreshes Herdr so it re-reads everything.
+refreshes Herdr so it re-reads everything, when the app is open. As
+`install` does, it leaves the mods and layouts waiting before Herdr has been
+opened, and links them with the app open or closed once it has.
 
-- **Check a machine:** `entourage status` lists each mod, layout, skill and
-  phase profile and whether it is linked, and on a clone each dev profile's
-  subagent and whether it is written. A settings file that is not valid
-  settings is a problem it names. Then it checks your Linear key (see
+- **Check a machine:** `entourage status` first says whether herdr-core,
+  which runs each agent's terminal, is running. It asks herdr-core alone,
+  never the app, so the app being closed is in order:
+
+  | It says | When | Its exit code |
+  |---|---|---|
+  | `herdr-core running` | herdr-core answers. | not changed |
+  | `herdr-core not running; entourage starts it when a task needs it` | herdr-core does not answer. `task new` and `task start` start it. | not changed |
+  | `problem`, that Herdr is not installed, with the line that installs it | `herdr-app` or `hc` is neither on your `PATH` nor in `~/.local/bin`. | non-zero |
+
+  Then it lists each mod, layout, skill and phase profile and whether it is
+  linked, and on a clone each dev profile's subagent and whether it is
+  written. Before Herdr has been opened, each mod and layout is `waiting`,
+  which is in order too, and a line says to open Herdr once, then run
+  `entourage update`. A settings file that is not valid settings is a
+  problem it names. Then it checks your Linear key (see
   [Seeing a space's cards](#seeing-a-spaces-cards)), by asking Linear whose
   it is, and says where the key is set and one of these:
 

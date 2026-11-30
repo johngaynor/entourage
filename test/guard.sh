@@ -242,13 +242,15 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
-  # of a card's terminals is doing. Each of those only reads, and no read asks
-  # Herdr or hc for anything else.
+  # of a card's terminals is doing, and `status` asks herdr-core whether it is
+  # running. Each of those only reads, and no read asks Herdr or hc for
+  # anything else.
   ! grep -Evx 'status|ls' "$TMP/herdr-calls.log" >/dev/null 2>&1 ||
     fail "a read asked Herdr for more than what it shows: $(grep -Evx 'status|ls' "$TMP/herdr-calls.log")"
   grep -qx 'get t1 --json' "$TMP/hc-calls.log" 2>/dev/null || fail "task log did not ask hc about the card's tab: $(hc_calls)"
-  ! grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
-    fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo' "$TMP/hc-calls.log")"
+  grep -qx 'server status --json' "$TMP/hc-calls.log" 2>/dev/null || fail "status did not ask herdr-core whether it is running: $(hc_calls)"
+  ! grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo|server status --json' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
+    fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo|server status --json' "$TMP/hc-calls.log")"
 }
 
 # The space commands that read run in a worktree. Making a space is refused.
