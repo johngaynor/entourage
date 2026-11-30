@@ -1124,6 +1124,31 @@ tests_run_records_a_test_run() {
     fail "did not record each run as api's: $(test_runs)"
 }
 
+# Each run keeps a fingerprint of its command: the first 15 hex digits of
+# the SHA-256 of its arguments, each ended by a NUL, as a number, so its text
+# cannot be read back from it. The same command gets the same one, from the
+# task's worktree and from the repo's own checkout. One argument changed, or
+# the same words split into other arguments, gets another.
+tests_run_keeps_a_fingerprint_of_its_command() {
+  run_demo
+  stub_time 1.00 0.50 0.10 1048576
+  local want
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 a b </dev/null >/dev/null) || fail "the first run exited non-zero"
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 a b </dev/null >/dev/null) || fail "the second run exited non-zero"
+  (cd "$API" && "$E" tests run "$TMP/suite" 0 a b </dev/null >/dev/null) || fail "the run in the repo's checkout exited non-zero"
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 a c </dev/null >/dev/null) || fail "the run with another argument exited non-zero"
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 'a b' </dev/null >/dev/null) || fail "the run with the words split otherwise exited non-zero"
+  want=$((16#$(printf '%s\0' "$TMP/suite" 0 a b | /usr/bin/shasum -a 256 | cut -c1-15)))
+  [ "$(host_sql 'select group_concat(typeof(cmd), " ") from (select cmd from test_runs order by id);')" = \
+    'integer integer integer integer integer' ] || fail "a run's fingerprint is not a number: $(test_runs)"
+  [ "$(host_sql 'select cmd from test_runs where id = 1;')" = "$want" ] ||
+    fail "the fingerprint is not the start of the SHA-256 of the arguments, $want: $(test_runs)"
+  [ "$(host_sql 'select count(distinct cmd) from test_runs where id <= 3;')" = 1 ] ||
+    fail "the same command got another fingerprint: $(test_runs)"
+  [ "$(host_sql 'select count(distinct cmd) from test_runs;')" = 3 ] ||
+    fail "another command got the same fingerprint: $(test_runs)"
+}
+
 # A run that starts and ends between two readings, with no recorder going,
 # is there too, with the peak time saw as its memory.
 tests_run_records_a_run_between_two_readings() {
@@ -1446,6 +1471,26 @@ uncounted_line() { printf '  not counted %s, by readings from before the agents 
 # The report $1's lines from the heading of the agents working at once to
 # the blank line after them.
 working_of() { printf '%s\n' "$1" | sed -n '/^Agents working at once:$/,/^$/p'; }
+# The line under the agents working that says how much slower test runs
+# were than with one working, $1, as 30% slower, from $2 runs of $3
+# commands, against $4 runs with one working.
+slower_line() {
+  local cmds=commands
+  [ "$3" != 1 ] || cmds=command
+  printf '              test runs %s than with 1 working, from %s runs of %s %s against %s with 1 working\n' "$1" "$2" "$3" "$cmds" "$4"
+}
+# The line under $1 working that says it cannot tell yet.
+cannot_tell_line() {
+  printf '              test runs: cannot tell yet, as no command ran at least 3 times with %s working and 3 times with 1\n' "$1"
+}
+# A test run of ABC-1's in the repo $1, of the command whose fingerprint is
+# $2, $3 seconds long, starting at each of the times after them:
+#   timed_runs <repo> <cmd> <secs> <started>...
+timed_runs() {
+  local repo=$1 cmd=$2 secs=$3 started
+  shift 3
+  for started in "$@"; do host_test_run ABC-1 "$repo" "$started" "$secs" 1 100 '' "$cmd"; done
+}
 # The lines that say whether the host was the limit.
 NOT_THE_LIMIT='  The host was not the limit at any number of working agents in this period: at each, the CPU or memory was at its limit for under a quarter of the time.'
 NOT_COUNTED='  No reading in this period counted the agents working.'
@@ -1453,7 +1498,8 @@ NOT_COUNTED='  No reading in this period counted the agents working.'
 # For each number of agents working, from none up, how long that many were
 # working, and how much of that the CPU or memory was at its limit: 0%, 10%,
 # 25% and 60%. From 2, the host was the limit, as exactly a quarter of the
-# time counts. The readings are not in the order of their numbers.
+# time counts. The readings are not in the order of their numbers. With no
+# test run, each number from 2 up cannot tell yet how much slower they were.
 report_shows_each_number_of_agents_working() {
   report_demo
   working_readings $((NOW - 3000)) 3 20 12
@@ -1467,7 +1513,9 @@ report_shows_each_number_of_agents_working() {
     working_line 0 '3m 20s' 0s 0.0%
     working_line 1 '3m 20s' 20s 10.0%
     working_line 2 '3m 20s' 50s 25.0%
+    cannot_tell_line 2
     working_line 3 '3m 20s' '2m 00s' 60.0%
+    cannot_tell_line 3
     echo '  The host was the limit from 2 working agents: the fewest at which the CPU or memory was at its limit for at least a quarter of the time.')
   [ "$(working_of "$out")" = "$want" ] ||
     fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
@@ -1493,6 +1541,7 @@ report_says_the_host_was_not_the_limit_at_any_number() {
     echo 'Agents working at once:'
     working_line 1 '1m 40s' 0s 0.0%
     working_line 2 '4m 10s' '1m 00s' 24.0%
+    cannot_tell_line 2
     echo "$NOT_THE_LIMIT")
   [ "$(working_of "$out")" = "$want" ] ||
     fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
@@ -1526,6 +1575,126 @@ report_leaves_out_readings_from_before() {
     echo "$NOT_COUNTED")
   [ "$(working_of "$out")" = "$want" ] ||
     fail "counted the readings from before: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+}
+
+# --- how much slower test runs were -----------------------------------------
+
+# The command 101 ran in api 3 times in 10 seconds with one agent working,
+# and 3 times in 13 with 2: test runs were 30% slower with 2. The command
+# 202 ran only twice with 2, and so does not count, though it was 3 times
+# slower. Nor do the runs of 101 in web, which ran only twice with one: set
+# against api's, they would make it 215% slower. With 3 working, no command
+# ran at all, so it cannot tell yet. With 2 working faster, it says so.
+report_says_how_much_slower_test_runs_were() {
+  report_demo
+  working_readings $((NOW - 3000)) 1 30 0
+  working_readings $((NOW - 2000)) 2 30 0
+  working_readings $((NOW - 1000)) 3 10 0
+  timed_runs api 101 10 $((NOW - 3000)) $((NOW - 2980)) $((NOW - 2960))
+  timed_runs api 101 13 $((NOW - 2000)) $((NOW - 1980)) $((NOW - 1960))
+  timed_runs api 202 10 $((NOW - 2940)) $((NOW - 2920)) $((NOW - 2900))
+  timed_runs api 202 30 $((NOW - 1940)) $((NOW - 1920))
+  timed_runs web 101 10 $((NOW - 2880)) $((NOW - 2860))
+  timed_runs web 101 50 $((NOW - 1900)) $((NOW - 1880)) $((NOW - 1860))
+  local out want
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    working_line 1 '5m 00s' 0s 0.0%
+    working_line 2 '5m 00s' 0s 0.0%
+    slower_line '30% slower' 3 1 3
+    working_line 3 '1m 40s' 0s 0.0%
+    cannot_tell_line 3
+    echo "$NOT_THE_LIMIT")
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "wrong slowdown: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+  host_sql "update test_runs set secs = 8 where repo = 'api' and cmd = 101 and secs = 13;" >/dev/null
+  out=$(report 1h)
+  has_line "$out" "$(slower_line '20% faster' 3 1 3)"
+}
+
+# With one agent working, the command ran 3 times, and with 2 only twice:
+# it cannot tell yet. A third run with 2 working is enough, and with one of
+# the runs with one working gone, it cannot tell again.
+report_cannot_tell_yet_with_too_few_runs() {
+  report_demo
+  working_readings $((NOW - 3000)) 1 30 0
+  working_readings $((NOW - 2000)) 2 30 0
+  timed_runs api 101 10 $((NOW - 3000)) $((NOW - 2980)) $((NOW - 2960))
+  timed_runs api 101 13 $((NOW - 2000)) $((NOW - 1980))
+  local out want
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    working_line 1 '5m 00s' 0s 0.0%
+    working_line 2 '5m 00s' 0s 0.0%
+    cannot_tell_line 2
+    echo "$NOT_THE_LIMIT")
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "told with too few runs: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+  timed_runs api 101 13 $((NOW - 1960))
+  out=$(report 1h)
+  has_line "$out" "$(slower_line '30% slower' 3 1 3)"
+  host_sql 'delete from test_runs where id = 1;' >/dev/null
+  out=$(report 1h)
+  has_line "$out" "$(cannot_tell_line 2)"
+}
+
+# A run counts at the number of agents working that covers most of its time,
+# and at the larger number on a tie. One run is 4 seconds over readings with
+# one working and 9 over readings with 2, and another 6 over each: both count
+# at 2, beside one run all at 2, against 3 runs at 1. Left out are a run cut
+# short, a run still going, a run with no fingerprint, as from before they
+# were kept, and a run over readings with no count of the agents working.
+# Counted at 2, any of them would make it more than 3 runs, and either run
+# over both numbers counted at 1 would leave too few at 2.
+report_counts_a_run_at_the_number_working_for_most_of_it() {
+  report_demo
+  local b=$((NOW - 3000)) i
+  working_readings "$b" 1 10 0
+  working_readings $((b + 100)) 2 10 0
+  working_readings $((b + 200)) 1 10 0
+  for i in 1 2 3; do reading $((NOW - 1000 + 10 * i)) 10 50 1 50; done
+  timed_runs api 101 10 $((b - 10)) $((b + 10)) $((b + 30))
+  timed_runs api 101 13 $((b + 120)) $((b + 86))
+  timed_runs api 101 12 $((b + 184))
+  host_sql "insert into test_runs (card, repo, started, ended, secs, mem_mb, pid, cut, cmd) values
+    ('ABC-1', 'api', $((b + 100)), $((b + 180)), 80, 100, 4242, 1, 101);
+    insert into test_runs (card, repo, started, pid, cmd) values ('ABC-1', 'api', $((b + 110)), 4243, 101);" >/dev/null
+  host_test_run ABC-1 api $((b + 130)) 13 1 100
+  timed_runs api 101 13 $((NOW - 1005))
+  local out
+  out=$(report 1h)
+  has_line "$out" "$(slower_line '30% slower' 3 1 3)"
+}
+
+# A store whose test runs are from before they kept a fingerprint has no
+# column for it. The report reads it as it is, leaves out how much slower
+# the test runs were, and changes nothing in it. The next test run adds it.
+report_leaves_out_the_slowdown_in_an_older_store() {
+  report_demo
+  host_sql 'drop table test_runs;
+    create table test_runs (id integer primary key, card text not null, repo text not null,
+      started integer not null, ended integer, secs real, cpu_secs real,
+      mem_mb integer, watch_secs real, pid integer, cut integer not null default 0);' >/dev/null
+  working_readings $((NOW - 3000)) 1 10 0
+  working_readings $((NOW - 2000)) 2 10 0
+  local out want schema
+  schema=$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    working_line 1 '1m 40s' 0s 0.0%
+    working_line 2 '1m 40s' 0s 0.0%
+    echo "$NOT_THE_LIMIT")
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "wrong agents working in an older store: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+  [ "$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)" = "$schema" ] ||
+    fail "the report changed the store: $(diff <(printf '%s\n' "$schema") <(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1))"
+  run_repo
+  stub_time 1.00 0.50 0.10 1048576
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "tests run exited non-zero"
+  [ "$(host_sql 'select typeof(cmd) from test_runs;')" = integer ] || fail "did not add the fingerprint: $(test_runs)"
 }
 
 # --- the steps and phases that used the most ------------------------------
@@ -2159,11 +2328,13 @@ history_names_work_only_by_card_phase_step_and_repo host_mark_reads_nothing_of_t
 recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
 tests_run_records_a_test_run tests_run_records_a_run_between_two_readings tests_run_keeps_the_most_memory_it_saw
 tests_run_finishes_its_row_when_stopped tests_run_runs_the_command_alone_while_recording_is_off tests_run_records_nothing_outside_a_task
-recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command
+recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command tests_run_keeps_a_fingerprint_of_its_command
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
 report_says_what_recording_cost
 report_shows_each_number_of_agents_working report_says_the_host_was_not_the_limit_at_any_number report_leaves_out_readings_from_before
+report_says_how_much_slower_test_runs_were report_cannot_tell_yet_with_too_few_runs
+report_counts_a_run_at_the_number_working_for_most_of_it report_leaves_out_the_slowdown_in_an_older_store
 report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs
 report_names_the_longest_stretches_at_the_limit report_names_fewer_stretches_when_there_are_fewer
 report_says_how_much_of_a_stretch_each_agent_worked

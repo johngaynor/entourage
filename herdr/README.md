@@ -1496,7 +1496,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, where the steps' time went, and what to upgrade first
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, and what to upgrade first
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1698,6 +1698,15 @@ entourage tests run <command>     # run a test command, and record the test run
     most it held at once is the larger of that and time's peak. bash leaves
     Ctrl-C ignored in a job it starts, so `perl` puts it back, and the job
     stops as the command run alone would.
+  - **The fingerprint of its command.** Before the job starts,
+    `/usr/bin/shasum -a 256` hashes the command's arguments, each ended by a
+    NUL, and the first 15 hex digits of the hash, as a number, are the run's
+    `cmd`. The same arguments give the same number, so `host report` can set
+    runs of the same command in the same repo against each other, and the
+    command's text cannot be read back from it. It is all that is kept of
+    the command line. `shasum` runs as part of watching the run, so its CPU
+    is in the run's `watch_secs`; without it, `cmd` is empty and the run is
+    still recorded.
   - **Its row** goes in the table `test_runs` as it starts, and gets its end
     and its figures when the job ends, or on Ctrl-C, `TERM` or a hangup,
     which go on to the command first. A run whose process has gone with no
@@ -1715,6 +1724,7 @@ entourage tests run <command>     # run a test command, and record the test run
   | `watch_secs` | The CPU watching it used, which counts as recording's own |
   | `pid` | Its job's process, by which the recorder tells a run that has gone |
   | `cut` | 1 when the recorder ended it, 0 otherwise |
+  | `cmd` | The fingerprint of its command; empty in a run from before they were kept |
 - **Each test run's share.** With each reading go the shares of the test
   runs going then, one each. The recorder reads the test runs with no end
   from `test_runs` before it walks the processes, and a run's share is the
@@ -1764,10 +1774,11 @@ entourage tests run <command>     # run a test command, and record the test run
   entourage gives them: a card ID, `write-up` or `build`, one of that
   phase's steps, and the name of one of the space's repos. Any other value,
   such as a label that is not a card ID, is left empty. The space's name and
-  the tab's are never kept, and nothing of a test run's command line, its
-  folder or its branch: time's file holds numbers, and goes with the run.
-  A marks file holds a mark and a time a line, and nothing of what the
-  agent was given or did; its space and card are only in its path.
+  the tab's are never kept, and nothing of a test run's command line but its
+  fingerprint, nor its folder or its branch: time's file holds numbers, and
+  goes with the run. A marks file holds a mark and a time a line, and
+  nothing of what the agent was given or did; its space and card are only
+  in its path.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
@@ -1776,9 +1787,10 @@ entourage tests run <command>     # run a test command, and record the test run
   runs that started then, and the marks files untouched for 90 days, when
   the recorder starts and every hour of readings. A reading takes about a quarter of a
   second of CPU, and watching a test run about 20 ms of CPU a second while
-  it runs, for one `ps` and the sums, so recording uses well under 1% of the
-  CPU, all cores together, and `host report` says how much it used,
-  watching the test runs included.
+  it runs, for one `ps` and the sums, and about 20 ms once, for the
+  fingerprint of its command, so recording uses well under 1% of the CPU,
+  all cores together, and `host report` says how much it used, watching
+  the test runs included.
 
 `host report` takes the period it reports on:
 
@@ -1812,6 +1824,30 @@ tell how many agents to run at once:
 - **Readings from before the agents working were counted** hold no count.
   They are left out of these lines, never counted as none working, and
   their time is on a line of its own, `not counted`.
+- **How much slower test runs were.** Under each number from 2 up comes
+  how much slower test runs were than with one agent working, as
+  `test runs 30% slower than with 1 working, from 3 runs of 1 command
+  against 3 with 1 working`, or as `faster` when they were faster:
+  - **A test run counts at one number of agents working**: the one that
+    covers most of its time, from when it started for as long as it took,
+    over the readings that counted them, and the larger number on a tie. A
+    run under 10 seconds, shorter than a reading, counts at the number of
+    the reading that holds most of it. Runs that started in the period
+    count, but a run cut short, one still going, one with no `cmd`, from
+    before the fingerprints were kept, and one that overlaps no reading
+    with a count of the agents working are left out.
+  - **A command is a repo and a `cmd`**, so only runs of the same command
+    in the same repo are set against each other. A command counts at a
+    number when it ran at least 3 times with that many working and 3 times
+    with one. Its ratio is the median time of its runs at that number over
+    the median of its runs at one, and the figure is the median of those
+    commands' ratios, with the runs and the commands it rests on, and the
+    runs with one working. Medians keep one odd run, such as one that
+    failed early, from moving the figure.
+  - **With no such command**, it says it cannot tell yet for that number.
+  - **A store from before the fingerprints** has no `cmd`, and the report
+    leaves these lines out. It never alters the store: the next test run or
+    recorder start adds the column.
 - **The last line names the number from which the host was the limit**:
   the fewest working at which the CPU or memory was at its limit for at
   least a quarter of the time. With no such number, it says the host was
