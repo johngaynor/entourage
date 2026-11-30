@@ -15,7 +15,7 @@ Six skills do the work, one for each step an agent runs:
 |---|---|
 | `sdlc-define` | The define step: sets a card's type and writes its Specification |
 | `sdlc-plan` | The plan step: reads the card and the code, and writes the Plan |
-| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it |
+| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it, unless you have turned that approval off |
 | `sdlc-build` | The build step: builds an approved card in its task, making the change the Plan describes, running the tests and committing, pushing nothing |
 | `sdlc-review` | The review step: checks the build step's work against the card's Done when, writes what it found on the card as its Review, and sends what is not met back to the build step |
 | `sdlc-pr` | The pr step: pushes a reviewed card's branch, opens its pull requests, moves the card to In Review, watches GitHub while you merge them and records the merge once it sees it. It never merges |
@@ -180,6 +180,30 @@ refused, naming both, with the file left as it was; a `"tests"` that is not
 `"share"` or `"queue"` makes the file not valid settings. A test run reads
 the file with `jq` alone, and shares when it does not find `"queue"` there.
 
+The file also says whether breakdown, the last step of the write-up phase,
+asks you to approve each card, as `"approval": {"breakdown": true}` or
+`false`. It is on until you turn it off: with no `"approval"` in the file, or
+no file, and `install` and `update` never write one.
+
+```sh
+entourage approval                   # say whether it is on (--json for programs)
+entourage approval --breakdown off   # have breakdown approve a card it has no doubt about
+entourage approval --breakdown on    # have it ask you again
+```
+
+With it on, breakdown asks you to approve the card and waits for your
+answer. With it off, it approves a card it has no doubt about by itself and
+starts its build phase, without asking; see [Tasks](#tasks). It reads the
+setting when it gets to the approval, so a change reaches every card whose
+breakdown has not got there yet. `--json` prints it as one line, such as
+`{"file":"…/settings.json","approval":{"breakdown":true}}`. `--breakdown on`
+and `--breakdown off` leave the rest of the file as it is, and anything else
+is refused, saying what it takes, with the file left as it was. An
+`"approval"` that is not an object, that names an approval other than
+`breakdown`, or whose `breakdown` is not `true` or `false`, makes the file not
+valid settings. When breakdown cannot read the setting, it asks you, and says
+why.
+
 ## Spaces
 
 A space groups the repos that belong together, with a `SPACE.md` saying
@@ -253,7 +277,8 @@ See [herdr/README.md](herdr/README.md#seeing-a-spaces-cards) for the details.
 `task new` writes the card up. It opens a tab in the space, in Herdr, and
 starts an agent there for the write-up phase, with the `entourage-write-up`
 phase profile on the `write-up` profile's model and effort. The agent runs
-the phase's three skills on the card and then asks you to approve it:
+the phase's three skills on the card and then asks you to approve it, unless
+the breakdown approval is off (see below):
 
 ```sh
 entourage task new my-space ABC-122
@@ -276,6 +301,19 @@ Then the agent starts the build phase with `task start`, unless you hold it
 for later. The approval itself closes nothing: the write-up session stays
 open until `task start` has opened the build tab, which then puts it away
 (see below).
+
+With the breakdown approval off (`entourage approval --breakdown off`, see
+[Setting up a machine](#setting-up-a-machine)), the agent does not ask you to
+approve a card it has no doubt about: the setting approves it. It writes the
+Breakdown, makes the sub-issues when the card is sliced, records the
+approval, which moves the card as yours does and whose summary says the
+setting gave it, and runs `task start` itself, as for an approval to start
+now. A card it has a doubt about still waits for you, with the doubt in the
+summary: one it thinks too big, one that looks like several cards, or a
+sub-issue that looks too big to stay one piece. So do the questions define
+and plan ask earlier in the write-up. The agent reads the setting when it
+gets to the approval, so turning it off or on reaches a card already being
+written up.
 
 As it goes, the agent records how each step ended. `task log` lists that for
 a card, oldest first, with how long each step took and how long a question
@@ -575,8 +613,8 @@ A git worktree of the repo, such as the one `task start` makes for one of
 entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `tests` (alone), `task ls`, `task log`, `task watch`, `host`
-and `host report`.
+with `--json`), `tests` (alone), `approval` (alone or with `--json`),
+`task ls`, `task log`, `task watch`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder

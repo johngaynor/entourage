@@ -1,13 +1,14 @@
 # The model and effort each agent profile runs on, whether a merged card is
-# archived, and how the runs of entourage's own tests use the processors,
-# kept in entourage's settings file. Sourced by cli/entourage.
+# archived, how the runs of entourage's own tests use the processors, and
+# whether breakdown asks the human to approve a card, kept in entourage's
+# settings file. Sourced by cli/entourage.
 
 # The file is $SETTINGS, ~/.config/entourage/settings.json, beside the
 # spaces. It is JSON, not lines of the env file: the Agent settings mod in
 # Herdr reads and changes it through `entourage profile`, and the env file
 # holds the Linear key.
 #   {"profiles": {"write-up": {"model": "opus", "effort": "xhigh"}, ...},
-#    "archive": true, "tests": "queue"}
+#    "archive": true, "tests": "queue", "approval": {"breakdown": false}}
 # `install` and `update` make it when it is missing, and never change one
 # that is there. A profile or a value the file leaves out is the default.
 # "archive" is true or false, and off when the file leaves it out; neither
@@ -16,6 +17,10 @@
 # share or queue, and share when the file leaves it out; neither writes it
 # either, so the test runs go one at a time only once the human sets it with
 # `entourage tests queue` (tests.sh). test/run.sh reads it with jq alone.
+# "approval" is an object holding true or false for each approval there is,
+# which today is breakdown alone, and an approval it leaves out is on;
+# neither writes it, so breakdown approves a card by itself only once the
+# human sets it with `entourage approval --breakdown off` (approval.sh).
 #
 # Each profile's values reach claude in their own way:
 #   write-up, build     `task new` and `task build` start claude with
@@ -79,19 +84,23 @@ profile_for() {
 
 # What settings_load read: each profile's model and effort, in the order of
 # PROFILES, the default where the file names none, whether archiving is on,
-# true or false, and how the test runs use the processors, share or queue.
-# When the file cannot be read, SETTINGS_WHY says why, as a message that
-# stops a command.
-SET_MODELS=() SET_EFFORTS=() SET_ARCHIVE=false SET_TESTS=share SETTINGS_WHY='' SETTINGS_LOADED=0
+# true or false, how the test runs use the processors, share or queue, and
+# whether the breakdown approval is on, true or false. When the file cannot
+# be read, SETTINGS_WHY says why, as a message that stops a command.
+SET_MODELS=() SET_EFFORTS=() SET_ARCHIVE=false SET_TESTS=share SET_APPROVAL_BREAKDOWN=true
+SETTINGS_WHY='' SETTINGS_LOADED=0
 
 # Every value the file holds, read with jq: one line for each profile it
 # names, holding the profile, what its value is, its model and its effort,
 # each as JSON and separated by tabs, so that no text in the file can add a
 # line or a field. When the file has an "archive" or a "tests", a line
 # @archive or @tests and its value, as JSON, comes first: a profile's name is
-# a JSON string, so it never starts with @. A line starting with ! says what
-# is wrong with the file as a whole. -s reads every value in the file, so
-# that an empty file, or one with two values, is caught.
+# a JSON string, so it never starts with @. When it has an "approval" that is
+# an object, a line @approval, the approval's name and its value, each as
+# JSON, comes next for each approval it names. A line starting with ! says
+# what is wrong with the file as a whole, an "approval" that is not an object
+# among them. -s reads every value in the file, so that an empty file, or one
+# with two values, is caught.
 SETTINGS_JQ='
   if length == 0 then "!it is empty"
   elif length > 1 then "!it holds more than one JSON value"
@@ -100,6 +109,11 @@ SETTINGS_JQ='
     else
       (if has("archive") then "@archive\t" + (.archive | tojson) else empty end),
       (if has("tests") then "@tests\t" + (.tests | tojson) else empty end),
+      (if has("approval") | not then empty
+       elif (.approval | type) != "object"
+         then "!its \"approval\" is " + (.approval | tojson) + ", which is not an object like {\"breakdown\":false}"
+       else .approval | to_entries[] | ["@approval", (.key | tojson), (.value | tojson)] | join("\t")
+       end),
       (if .profiles == null then empty
        elif (.profiles | type) != "object" then "!its \"profiles\" is not an object"
        else .profiles | to_entries[] |
@@ -120,12 +134,13 @@ json_plain() {
   esac
 }
 
-# Read the settings file into SET_MODELS, SET_EFFORTS, SET_ARCHIVE and
-# SET_TESTS, or return 1 with SETTINGS_WHY saying what is wrong. With no file
-# there is nothing to read, and no jq is needed.
+# Read the settings file into SET_MODELS, SET_EFFORTS, SET_ARCHIVE, SET_TESTS
+# and SET_APPROVAL_BREAKDOWN, or return 1 with SETTINGS_WHY saying what is
+# wrong. With no file there is nothing to read, and no jq is needed.
 settings_load() {
   local out name kind model effort p i why=''
-  SET_MODELS=() SET_EFFORTS=() SET_ARCHIVE=false SET_TESTS=share SETTINGS_WHY='' SETTINGS_LOADED=0
+  SET_MODELS=() SET_EFFORTS=() SET_ARCHIVE=false SET_TESTS=share SET_APPROVAL_BREAKDOWN=true
+  SETTINGS_WHY='' SETTINGS_LOADED=0
   for p in $PROFILES; do SET_MODELS+=("$DEFAULT_MODEL"); SET_EFFORTS+=("$DEFAULT_EFFORT"); done
   if [ ! -e "$SETTINGS" ] && [ ! -L "$SETTINGS" ]; then SETTINGS_LOADED=1; return 0; fi
   if [ ! -f "$SETTINGS" ]; then
@@ -157,6 +172,17 @@ settings_load() {
         case $kind in
           '"share"' | '"queue"') SET_TESTS=$(json_plain "$kind") ;;
           *) why="its \"tests\" is $kind, which is not share or queue"; break ;;
+        esac
+        continue
+      fi
+      # The approval's name is in kind, and its value in model.
+      if [ "$name" = @approval ]; then
+        if [ "$kind" != '"breakdown"' ]; then
+          why="its \"approval\" names $kind, which is not an approval: breakdown is the only one"; break
+        fi
+        case $model in
+          true | false) SET_APPROVAL_BREAKDOWN=$model ;;
+          *) why="its \"approval\" has \"breakdown\": $model, which is not true or false"; break ;;
         esac
         continue
       fi

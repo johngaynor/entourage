@@ -1,6 +1,6 @@
 ---
 name: sdlc-breakdown
-description: Decide whether a planned Linear card is one piece or several, by cutting it into thin end-to-end slices (elephant carpaccio) where it can be cut, then, once the human approves, creating each slice as a sub-issue. Use this after plan on every card, and whenever asked to break down, slice or split a card, or to judge whether a card is too big for one pull request.
+description: Decide whether a planned Linear card is one piece or several, by cutting it into thin end-to-end slices (elephant carpaccio) where it can be cut, then, once the card is approved, creating each slice as a sub-issue. Use this after plan on every card, and whenever asked to break down, slice or split a card, or to judge whether a card is too big for one pull request.
 ---
 
 # Break down a card
@@ -11,7 +11,7 @@ The method is elephant carpaccio: cut the work into slices so thin that each one
 
 Thin slices matter more when an agent is building. Each slice can be checked end to end as soon as it merges, a mistake stays inside one small pull request, and if the third slice never ships, the first two still work.
 
-This skill has two parts. Proposing, and asking the human to approve, happens on every card. Creating sub-issues happens only after they approve a card that was sliced.
+This skill has two parts. Proposing, and the approval, happen on every card: the human approves it, unless they have turned the breakdown approval off and you have no doubt to raise. Creating sub-issues happens only once a card that was sliced is approved.
 
 ## Before you write anything
 
@@ -95,9 +95,18 @@ Create nothing else in Linear yet. A proposal the human turns down should leave 
 
 ### Ask the human to approve
 
-Breakdown is the last step of the write-up phase, so it ends by asking the human to approve the whole card: the Specification, the Plan and the Breakdown together. This happens on every card, sliced or not.
+Breakdown is the last step of the write-up phase, so it ends with the whole card approved: the Specification, the Plan and the Breakdown together. This happens on every card, sliced or not. The human approves it, unless they have turned the breakdown approval off.
 
-Give them a summary they can answer from without opening Linear:
+First read the breakdown approval, with `entourage approval --json`. Read it when you get to the approval, not before: the human may turn it on or off while the card is written up, and the setting as it is now is the one that counts. It prints one line, such as `{"file":"…/settings.json","approval":{"breakdown":true}}`.
+
+- **`"breakdown": true`**: ask the human, as below. With nothing set, no setting in the file or no file, it is `true`.
+- **`"breakdown": false`, and you have no doubt to raise**: don't ask. The setting approves the card, and its approval is one to start now. When the card is sliced, go on to part 2, then hand off. When it is one piece, hand off. Both are described below.
+- **`"breakdown": false`, and you have a doubt to raise**: ask the human, as below, and put the doubt in the summary. A doubt is what this skill says to raise when you ask the human to approve: a sub-issue that looks too big to stay one piece, more than six slices, which makes the card look like several cards, or a card that can't be cut and is large.
+- **The command fails, or prints anything else**, such as when the settings file is not valid settings or this machine's `entourage` has no `approval` command: ask the human, as below, and say in the summary that the breakdown approval could not be read, and why, in the command's words.
+
+The setting is for this approval alone. A question define or plan asked earlier in the write-up waited for the human's answer, and so does one this skill asks before it gets here, such as whether to revise a Breakdown the card already has.
+
+When you ask, give them a summary they can answer from without opening Linear:
 
 - The type.
 - The Done when list.
@@ -124,11 +133,11 @@ Wait for their answer.
 | Approve, and the card is one piece | The card is ready to build. Hand off, as described below |
 | Approve, and the card is sliced | Go on to part 2 |
 
-Approve and start, and approve, start later, are both an approval: everything above and below is the same for each, and only what follows the hand-off differs. Go by what they mean, not by the exact words. An approval that does not hold the build phase back, such as `approve` or `yes`, is one to start now. One that holds it back in any words, such as later, not yet or I'll start it, is one to start later. If you can't tell which, ask. When you record their answer, say which they chose, so that `entourage task log` shows it.
+Approve and start, and approve, start later, are both an approval: everything above and below is the same for each, and only what follows the hand-off differs. Go by what they mean, not by the exact words. An approval that does not hold the build phase back, such as `approve` or `yes`, is one to start now. One that holds it back in any words, such as later, not yet or I'll start it, is one to start later. If you can't tell which, ask. When you record their answer, say which they chose, so that `entourage task log` shows it. An approval by the setting, with the breakdown approval off, is one to start now, and since no one was asked, there is no answer to record.
 
 ## Part 2: Create the sub-issues
 
-Do this only when the human has approved the card in this session, and only when the breakdown has more than one slice.
+Do this only when the card has been approved in this session, by the human or by the setting, and only when the breakdown has more than one slice.
 
 1. **Make the slices**, all of them with one command. Give it the slices in order on stdin: for each, a line with its number and its name, as the Breakdown has it but without the `**`, and below it, indented, one or two sentences saying what the slice delivers, and nothing else: its sections come next.
 
@@ -155,19 +164,19 @@ Read the parent and each sub-issue back, then hand off.
 
 ## Hand off
 
-Breakdown is finished when the human has approved the card and, if it was sliced, its sub-issues exist. Then record the hand-off:
+Breakdown is finished when the card is approved, by the human or by the setting, and, if it was sliced, its sub-issues exist. Then record the hand-off:
 
 ```
 entourage task handoff <space> <card ID> <<'EOF'
 step: breakdown
 status: done
 next: start
-summary: <that the card is approved, to start now or later; whether it is one piece or sliced; if sliced, the sub-issues in order with their IDs, and which one is first>
+summary: <that the card is approved, by the human or by the setting, to start now or later; whether it is one piece or sliced; if sliced, the sub-issues in order with their IDs, and which one is first>
 flags: <anything that didn't go to plan, such as a blocking relation that couldn't be set>
 EOF
 ```
 
-Put your own words in place of each hint in angle brackets, and leave the `flags` line out when there is nothing to flag.
+Put your own words in place of each hint in angle brackets, and leave the `flags` line out when there is nothing to flag. When the setting approved the card, start the summary with `Approved by the setting, with the breakdown approval off, to start now.`, so that `entourage task log` shows that the human was not asked.
 
 Recording this hand-off moves the card in Linear to its team's first not-started status, Todo in Lab or Ready for Dev in PHY, and, when the card was sliced, each of its sub-issues too. A card already further along, done or canceled stays where it is. Below the block, the command says what happened to each card. When it says a card was not moved, tell the human in your message which card was not moved, and why, such as no Linear key saved or a key without Write permission. They can move it in Linear, or run `entourage linear move <card ID> approved` with the parent's ID once what stopped it is fixed. The hand-off is recorded either way, so don't record it again.
 
@@ -184,6 +193,8 @@ entourage task start <space> <ID> --type <type> --title '<title>'
 Put the title between single quotes as Linear has it, and write each `'` in it as `'\''`, so the command runs as pasted whatever the title holds: `Ada's export` is `--title 'Ada'\''s export'`. With any other note, or none, the command is the plain `entourage task start <space> <ID>`.
 
 Once `task start` has opened the build tab, it puts this write-up session away: once this session's turn has ended, it ends the Claude session with `/exit` and closes this tab, which archives the session in the Claude app's list. For a sliced card it does the same once a sub-issue is started, since this tab is named after the card the sub-issue was sliced from.
+
+An approval by the setting is one to start now. Run the command as for the human's approval to start now, below.
 
 - **The human chose to start later:** give them the command, `entourage task start <space> <ID>`, and run nothing. This session stays open until that command is run, from any terminal, and that puts it away.
 - **The human chose to start now:** run that command yourself, once, after the hand-off above is recorded, or written in your message when it could not be recorded. Then tell the human the tab it opened, and pass on every `agent` and `note` line it printed: those say what still needs them, such as an agent it could not start, a repo Claude Code will ask about trusting, or a card it did not move in Linear. Its `write-up` line says this session is put away once this turn ends. So say everything in this turn and ask nothing after it: once the turn ends, this session is gone.

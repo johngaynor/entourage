@@ -420,6 +420,150 @@ tests_needs_jq() {
   refuses_tests 'jq is not installed' queue
 }
 
+# --- the breakdown approval -------------------------------------------------
+
+# Whether `approval` and its --json form both say the breakdown approval is
+# $1 (on or off), the JSON naming the settings file.
+approval_says() {
+  local want=$1 json=false out
+  [ "$want" = off ] || json=true
+  out=$("$E" approval 2>&1) || { fail "approval exited non-zero: $out"; return; }
+  case $out in "The breakdown approval is $want:"*) ;; *) fail "approval did not say the breakdown approval is $want: $out" ;; esac
+  out=$("$E" approval --json 2>&1) || { fail "approval --json exited non-zero: $out"; return; }
+  [ "$(printf '%s\n' "$out" | grep -c '')" = 1 ] || fail "approval --json is not one line: $out"
+  printf '%s' "$out" | jq -e --arg f "$(settings)" --argjson on "$json" \
+    '.file == $f and .approval == {"breakdown": $on}' >/dev/null ||
+    fail "approval --json does not say $json for $(settings): $out"
+}
+
+# Run `approval` with the arguments given, which it must refuse with a
+# message holding $1, leaving the settings file byte for byte as it was.
+refuses_approval() {
+  local want=$1 before out
+  shift
+  before=$(cksum < "$(settings)")
+  if out=$("$E" approval "$@" 2>&1); then fail "approval $* exited zero: $out"; fi
+  case $out in *"$want"*) ;; *) fail "approval $* did not say $want: $out" ;; esac
+  [ "$(cksum < "$(settings)")" = "$before" ] || fail "approval $* changed the file: $(cat "$(settings)")"
+}
+
+# The breakdown approval is on with no file, and with the file install
+# makes, which has no "approval" in it; update adds none either.
+approval_is_on_by_default() {
+  approval_says on
+  [ ! -e "$(settings)" ] || fail "approval made the file"
+  "$E" install >/dev/null
+  approval_says on
+  jq -e 'has("approval") | not' "$(settings)" >/dev/null || fail "install wrote \"approval\": $(cat "$(settings)")"
+  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
+  approval_says on
+  jq -e 'has("approval") | not' "$(settings)" >/dev/null || fail "update wrote \"approval\": $(cat "$(settings)")"
+}
+
+# --breakdown off and on set "approval" in the file, and the profiles,
+# "archive" and "tests" stay as they were.
+approval_off_and_on_keep_the_rest() {
+  "$E" install >/dev/null
+  "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
+  "$E" linear archive on >/dev/null || fail "could not turn archiving on to start from"
+  "$E" tests queue >/dev/null || fail "could not have the test runs queue to start from"
+  local before
+  before=$(jq -c '{profiles, archive, tests}' "$(settings)")
+  out=$("$E" approval --breakdown off) || fail "approval --breakdown off exited non-zero: $out"
+  case $out in "The breakdown approval is off now."*) ;; *) fail "approval --breakdown off did not say it is off: $out" ;; esac
+  [ "$(jq -c '.approval' "$(settings)")" = '{"breakdown":false}' ] ||
+    fail "the file does not hold \"approval\": {\"breakdown\": false}: $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive, tests}' "$(settings)")" = "$before" ] || fail "approval --breakdown off changed the rest: $(cat "$(settings)")"
+  approval_says off
+  out=$("$E" approval --breakdown on) || fail "approval --breakdown on exited non-zero: $out"
+  case $out in "The breakdown approval is on now."*) ;; *) fail "approval --breakdown on did not say it is on: $out" ;; esac
+  [ "$(jq -c '.approval' "$(settings)")" = '{"breakdown":true}' ] ||
+    fail "the file does not hold \"approval\": {\"breakdown\": true}: $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive, tests}' "$(settings)")" = "$before" ] || fail "approval --breakdown on changed the rest: $(cat "$(settings)")"
+  approval_says on
+  "$E" profile ls >/dev/null || fail "profile ls exited non-zero after the changes"
+  archive_says on
+  tests_says queue
+}
+
+# With no file yet, turning it off makes one, with every profile on the
+# defaults.
+approval_off_makes_a_missing_file() {
+  "$E" approval --breakdown off >/dev/null || fail "approval --breakdown off exited non-zero with no file"
+  [ "$(jq -c '.approval' "$(settings)" 2>&1)" = '{"breakdown":false}' ] ||
+    fail "the file made does not hold \"approval\": {\"breakdown\": false}: $(cat "$(settings)" 2>&1)"
+  [ "$(all_values)" = "$(printf '%s\n' 'build opus xhigh' 'reviewer opus xhigh' 'verifier opus xhigh' 'write-up opus xhigh')" ] ||
+    fail "the file made does not name every profile on the defaults: $(cat "$(settings)" 2>&1)"
+  approval_says off
+}
+
+# Anything but --breakdown on or off, --json or nothing is refused, naming
+# what it takes, and the file is left as it was.
+approval_refuses_anything_else() {
+  "$E" install >/dev/null
+  local takes='--breakdown on or --breakdown off, or nothing'
+  local v
+  for v in On ON yes true 1 Off '' 'on off'; do refuses_approval "$takes" --breakdown "$v"; done
+  for v in on off yes --breakdown --on --Breakdown --plan --define nonsense ''; do refuses_approval "$takes" "$v"; done
+  refuses_approval "$takes" --plan on
+  refuses_approval "$takes" --plan off
+  refuses_approval "$takes" on --breakdown
+  refuses_approval "$takes" --json --breakdown
+  refuses_approval "$takes" --breakdown off --json
+  refuses_approval "$takes" --json --breakdown off
+  refuses_approval "$takes" --breakdown off --plan on
+  refuses_approval "$takes" --breakdown off extra
+  "$E" approval --breakdown off >/dev/null
+  refuses_approval "$takes" --breakdown yes
+  [ "$(jq -c '.approval' "$(settings)")" = '{"breakdown":false}' ] || fail "a refusal undid the setting: $(cat "$(settings)")"
+}
+
+# An "approval" that is not an object, names an approval other than
+# breakdown, or holds anything but true or false makes the file not valid
+# settings: approval and status say so, and nothing mends it on top.
+approval_says_a_broken_value() {
+  stub_core
+  "$E" install >/dev/null
+  local body want
+  while IFS='|' read -r body want; do
+    settings_file "$body"
+    if out=$("$E" approval 2>&1); then fail "approval exited zero with the file '$body': $out"; continue; fi
+    case $out in *"$(settings) is not valid settings: $want"*) ;; *) fail "the file '$body' did not give '$want': $out" ;; esac
+    if out=$("$E" approval --json 2>&1); then fail "approval --json exited zero with the file '$body': $out"; fi
+    if out=$("$E" status 2>&1); then fail "status exited zero with the file '$body'"; fi
+    case $out in *"problem    $(settings) is not valid settings: $want"*) ;; *) fail "status did not report '$want': $out" ;; esac
+    refuses_approval "$want" --breakdown off
+  done <<'EOF'
+{"approval":"off"}|its "approval" is "off", which is not an object like {"breakdown":false}
+{"approval":false,"profiles":{}}|its "approval" is false, which is not an object like {"breakdown":false}
+{"approval":null}|its "approval" is null, which is not an object like {"breakdown":false}
+{"approval":["breakdown"]}|its "approval" is ["breakdown"], which is not an object like {"breakdown":false}
+{"approval":{"plan":false}}|its "approval" names "plan", which is not an approval: breakdown is the only one
+{"approval":{"breakdown":false,"Breakdown":true}}|its "approval" names "Breakdown", which is not an approval: breakdown is the only one
+{"approval":{"breakdown":"off"}}|its "approval" has "breakdown": "off", which is not true or false
+{"approval":{"breakdown":0}}|its "approval" has "breakdown": 0, which is not true or false
+{"approval":{"breakdown":null}}|its "approval" has "breakdown": null, which is not true or false
+EOF
+  settings_file '{"approval":{},"profiles":{}}'
+  approval_says on
+  settings_file '{"approval":{"breakdown":false},"tests":"queue","archive":true,"profiles":{"build":{"effort":"high"}}}'
+  "$E" status >/dev/null || fail "status reported a file with \"approval\": {\"breakdown\": false}"
+  "$E" profile ls >/dev/null || fail "profile ls refused a file with \"approval\": {\"breakdown\": false}"
+  archive_says on
+  tests_says queue
+  approval_says off
+}
+
+approval_needs_jq() {
+  "$E" install >/dev/null
+  hide_cmd jq
+  out=$("$E" approval 2>&1) && fail "approval exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
+  out=$("$E" approval --json 2>&1) && fail "approval --json exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "--json did not say jq is missing: $out" ;; esac
+  refuses_approval 'jq is not installed' --breakdown off
+}
+
 # --- in Herdr ---------------------------------------------------------------
 
 # The default layout puts the Agent settings button at the right end of the
@@ -470,4 +614,6 @@ CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_e
   linear_archive_says_a_broken_value linear_archive_needs_jq
   tests_share_by_default tests_share_and_queue_keep_the_rest tests_queue_makes_a_missing_file
   tests_refuses_anything_else tests_says_a_broken_value tests_needs_jq
+  approval_is_on_by_default approval_off_and_on_keep_the_rest approval_off_makes_a_missing_file
+  approval_refuses_anything_else approval_says_a_broken_value approval_needs_jq
   layouts_place_agent_settings agent_settings_mod_asks_entourage"
