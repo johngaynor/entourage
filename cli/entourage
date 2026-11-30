@@ -40,8 +40,8 @@ Usage:
                                            its branch in each repo and its folder, and close its tab
   entourage task watch <space> <card> [--once]
                                            watch the card's pull requests on GitHub, checking every minute,
-                                           until every one has merged, or one is closed or in conflict
-                                           (--once: check once)
+                                           until every one has merged, or one is closed or in conflict,
+                                           or GitHub cannot be asked (--once: check once)
   entourage task merges [--once]           entourage's own watch: record the merge of each card whose pull
                                            requests have all merged while no agent watches them, checking
                                            every minute until no card waits (--once: check once)
@@ -68,10 +68,15 @@ Usage:
                                            that on or off (--json for programs)
   entourage tests [share|queue]            say whether the runs of entourage's own tests on this
                                            machine share its processors or go one at a time, or set it
+  entourage approval [--json | --breakdown on|off]
+                                           say whether breakdown asks you to approve each card, or turn
+                                           that off, so it approves a card it has no doubt about and
+                                           starts it (--json for programs)
   entourage host                           say whether how hard this machine works is recorded
   entourage host on                        record it every 10 seconds while an agent is open
   entourage host off                       stop recording, and delete every reading
-  entourage host report [<period>]         how often CPU, memory and disk were at their limit: <n>d or
+  entourage host report [<period>]         how often CPU, memory and disk were at their limit, and the
+                                           steps and phases that used the most CPU and memory: <n>d or
                                            <n>h back from now (7d when none is given), a day YYYY-MM-DD,
                                            or <day>..<day>
   entourage help
@@ -104,6 +109,8 @@ with jq.
 in Herdr, and starts an agent there, which writes the card up with the
 sdlc-define, sdlc-plan and sdlc-breakdown skills and asks you to approve it.
 Once you do, it runs task start, unless you hold the build phase for later.
+With the breakdown approval off (see `approval` below), it asks only about a
+card it has a doubt about, and approves and starts any other by itself.
 The Herdr app need not be open: with it closed, the agent starts in a
 herdr-core terminal, which `hc attach` shows and which the app shows as a tab
 once it is opened. herdr-core is started when it is not running.
@@ -174,12 +181,15 @@ in PHY), and each of its sub-issues with it; once `task start` has opened
 the tab, to the first started status (In Progress); once sdlc-pr has opened
 every pull request, with `linear move <card> review`, to its last started
 one (In Review); and once the merge is recorded, to its first completed one
-(Done). A status is picked by its kind and its place in the team's order,
-not by its name; a card only moves forward, one that is done or canceled is
-never moved, and the key needs Write permission. A move that cannot be made
-never stops the step: the approval, `task start` and the merge say so in a
-note naming each card not moved, and sdlc-pr in its hand-off. `linear move`
-alone exits non-zero then, saying why.
+(Done). A slice's start and its merge move the card it was sliced from too:
+its start to In Progress, and its merge to Done once every one of that
+card's sub-issues is closed, while the note names any still open. A status
+is picked by its kind and its place in the team's order, not by its name; a
+card only moves forward, one that is done or canceled is never moved, and
+the key needs Write permission. A move that cannot be made never stops the
+step: the approval, `task start` and the merge say so in a note naming each
+card not moved, and sdlc-pr in its hand-off. `linear move` alone exits
+non-zero then, saying why.
 Each skill also runs alone in an agent: `/sdlc-build ABC-122`,
 `/sdlc-review ABC-122`, `/sdlc-pr ABC-122`.
 `task watch` asks GitHub, with gh, for the pull request of each worktree of
@@ -189,7 +199,11 @@ default branch), then its URL. It checks every minute, however long the pull
 requests have been open, and ends once every one has merged (exit 0), one is
 closed without merging (exit 3) or one is in conflict (exit 4), a closed one
 first. With --once it checks once, and exits 2 while one is still open. It
-changes nothing.
+ends with 1 at a check where gh is signed out or GitHub refuses its token,
+saying to run gh auth login, with or without --once, and after 10 checks in a
+row that could not ask GitHub about a pull request, saying why the last one
+failed. A check that asks GitHub about every one starts that count again, so
+a short drop in the network does not end it. It changes nothing.
 Once `task start` has opened the build tab, it puts the card's write-up
 session away, and for a sub-issue the session of the card it was sliced
 from: it starts `task close` for it in herdr-core, detached, with no tab.
@@ -226,20 +240,25 @@ reading. It is off until turned on, and works on macOS only. While it is on,
 herdr-core called entourage-host, which `hc attach entourage-host` shows. It
 takes a reading every 10 seconds while an agent is open, and stops once none
 is. Nothing starts it with the machine: after a restart it starts again with
-the next agent. A reading is numbers only: CPU (busy, system, and by core
-type where the Mac has them), memory (pressure, used, swap, compressed),
-disk (read, written, free space on the home folder's disk), network (bytes
-in and out, Wi-Fi or wired, the share of TCP bytes sent again, Wi-Fi signal
-and noise) and power and heat (on battery, Low Power Mode, thermal state).
-It holds no app's name, command line, file, window title, prompt or reply,
-no address, host or site reached, and not the network's name. It needs no
-admin rights, and is never sent off the machine. Readings are kept for 90
-days, in ~/.config/entourage/host/readings.db. `host report` says, for a
-period, how much of it was recorded and how much of that CPU, memory and
-disk were each at their limit: CPU at least 90% busy across all cores,
-memory pressure at warning or critical, and under 10% of the home folder's
-disk free. Time with no reading, such as when no agent was open, is shown
-as missing, never as idle. It also says how much of the CPU recording used.
+the next agent. A reading is numbers: CPU (busy, system, and by core type
+where the Mac has them), memory (pressure, used, swap, compressed), disk
+(read, written, free space on the home folder's disk), network (bytes in
+and out, Wi-Fi or wired, the share of TCP bytes sent again, Wi-Fi signal and
+noise) and power and heat (on battery, Low Power Mode, thermal state). With
+it goes each agent's share of the CPU and memory, everything it started
+included, named by the card it works on, its phase and the step that card
+is in: the only names the readings hold. They hold no app's name, command
+line, file, window title, prompt or reply, no address, host or site reached,
+and not the network's name. It needs no admin rights, and is never sent off
+the machine. Readings are kept for 90 days, in
+~/.config/entourage/host/readings.db. `host report` says, for a period, how
+much of it was recorded and how much of that CPU, memory and disk were each
+at their limit: CPU at least 90% busy across all cores, memory pressure at
+warning or critical, and under 10% of the home folder's disk free. Time with
+no reading, such as when no agent was open, is shown as missing, never as
+idle. It also says how much of the CPU recording used, and lists the 10
+steps and the 10 phases, each one card's own, that used the most CPU time,
+and that held the most memory at once.
 
 Herdr's folder is ~/.config/herdr-app (HERDR_APP_HOME picks another), which
 Herdr makes when it is first opened. Until then install and update link the
@@ -303,6 +322,17 @@ how many runs are ahead of it, and starts no case until none that started
 before it is going; then it has every processor. A run with
 ENTOURAGE_TEST_JOBS set waits its turn too. Each run reads the file as it
 starts.
+The file holds "approval" too, as {"breakdown": true} or false: whether
+breakdown, the last step of the write-up phase, asks you to approve each card
+and waits for your answer. `approval --breakdown off` turns that off and
+`approval --breakdown on` turns it on again, leaving the rest of the file as
+it is, and `approval` says which is set. It is on with no "approval", and
+`install` and `update` never write one. With it off, breakdown approves a card
+it has no doubt about by itself and runs `task start`, as for an approval to
+start now, without asking. A card it has a doubt about still waits for you:
+one it thinks too big, one that looks like several cards, or a sub-issue that
+looks too big to stay one piece. So do the questions define and plan ask
+earlier. Breakdown reads the setting when it gets to the approval.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/entourage/.env, which
@@ -315,11 +345,11 @@ ENTOURAGE_LIVE are the variables the file cannot set.
 The copy of entourage in a git worktree of the entourage repo, run as
 ./cli/entourage, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
-profile ls, linear archive alone or with --json, tests alone, task ls,
-task log and task watch. Every other command stops before it does anything,
-says why, and leaves this machine as it was. ENTOURAGE_LIVE=1, set for that
-one run, runs it for real. The installed entourage is never stopped,
-whatever folder it is run from.
+profile ls, linear archive alone or with --json, tests alone, approval
+alone or with --json, task ls, task log and task watch. Every other command
+stops before it does anything, says why, and leaves this machine as it was.
+ENTOURAGE_LIVE=1, set for that one run, runs it for real. The installed
+entourage is never stopped, whatever folder it is run from.
 EOF
 }
 
@@ -457,7 +487,7 @@ TEMPLATE_MARK='<!-- entourage:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests task finish close watch agents merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval task finish close watch agents merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'entourage: %s is missing; reinstall entourage\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -476,6 +506,7 @@ case ${1:-help} in
   linear) shift; cmd_linear "$@" ;;
   profile) shift; cmd_profile "$@" ;;
   tests) shift; cmd_tests "$@" ;;
+  approval) shift; cmd_approval "$@" ;;
   host) shift; cmd_host "$@" ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;

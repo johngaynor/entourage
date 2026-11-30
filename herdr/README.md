@@ -359,8 +359,12 @@ entourage task new <space> <card>
   with the card and space filled in. It tells the agent to start with
   `sdlc-define` and follow each skill's handoff block to the next
   (`sdlc-plan`, then `sdlc-breakdown`), in that one session, and to wait for
-  your approval at the end, then start the build phase unless you hold it. Edit that
-  file to change what the agent is told.
+  your approval at the end, then start the build phase unless you hold it.
+  With the breakdown approval off, it tells the agent that `sdlc-breakdown`
+  approves a card it has no doubt about by itself, and that the agent then
+  runs `task start` as for an approval to start now (see
+  [The breakdown approval](#the-breakdown-approval)). Edit that file to change
+  what the agent is told.
 - **Your approval moves the card.** Once you approve it, and its sub-issues
   exist when it was sliced, the agent records the approval, and recording it
   moves the card in Linear to its team's first not-started status (Todo in
@@ -368,6 +372,9 @@ entourage task new <space> <card>
   team's statuses (see [Hand-offs](#hand-offs)). A card already further
   along, done or canceled stays where it is. When a card cannot be moved, the
   approval is still recorded, and the agent tells you which card, and why.
+  With the breakdown approval off, an approval the setting gave, on a card
+  the agent has no doubt about, moves the card the same way, and its summary
+  says that the setting gave it.
 - **Your approval starts the build phase, unless you hold it.** The approval
   asks whether to start the build phase now. With `approve and start`, or any approval
   that does not hold it back, the agent runs `entourage task start` itself
@@ -384,7 +391,10 @@ entourage task new <space> <card>
   that is fixed. `task log` shows which you chose, in your answer and the
   approval's summary. A started task adds a `start` row under the card it
   started, which for a sliced card is the sub-issue, so it is in that
-  sub-issue's log.
+  sub-issue's log. With the breakdown approval off, the agent asks you
+  nothing on a card it has no doubt about: the setting's approval is one to
+  start now, so it runs `task start` itself. A card it has a doubt about still
+  waits for your answer.
 - **The write-up session is put away once the build phase starts.** The
   approval itself closes nothing. Once `task start` has opened the build tab,
   the write-up agent's session ends when its turn does, and its tab closes
@@ -422,7 +432,7 @@ entourage task new <space> <card>
   | `entourage linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
   | `entourage linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
   | `entourage linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
-  | `entourage linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
+  | `entourage linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. For a slice, `started` and `done` move the card it was sliced from after it the same way: `started` as `task start` does, and `done` as the merge does, only once the slice is closed and every other sub-issue of that card is closed too, done, canceled or a duplicate. While any is open the parent stays where it is, and the command names the open ones, as `ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)`, and exits zero. A parent with more than 50 sub-issues is not moved, since one it did not read may be open, and neither is the parent of a slice that was not moved. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
 
   The four that write read back what Linear saved before they say they are
   done: one type, the one asked for; the section there once, and the text
@@ -444,7 +454,9 @@ writes the card up. Each card is under its status in Linear, which shows where
 its work is: your approval moves a card and its sub-issues to Todo,
 `task start` moves it to In Progress, opening its pull requests moves it to In
 Review, and recording its merge moves it to Done, which takes it off the list
-(see [Starting the work](#starting-the-work)).
+(see [Starting the work](#starting-the-work)). A sliced card follows its
+slices: to In Progress when the first starts, and to Done once the last
+has merged.
 
 - **It shows what `task ls` lists**: the same statuses in the same order, each
   with its count, and the cards under them. A click on a status closes its
@@ -516,11 +528,14 @@ merged, it records that as your answer, `answered`, so the log shows how long
 the pull requests waited on you, and hands off `done` with `merged` next.
 Recording that hand-off moves the card in Linear to its team's first completed
 status (Done), whatever recorded it: your answer, or a watch on the pull
-requests. A card that is done or canceled already stays as it is. When no
-agent is watching the pull requests, because the agent has exited, its tab is
-closed or its watch in the background has stopped, entourage's own watch on
-the merges records the merge in its place, with the same `answered` and
-`done` rows and the same move (see below). With
+requests. A card that is done or canceled already stays as it is. For a
+slice, it then moves the card it was sliced from to Done too, once every one
+of that card's sub-issues is closed; while any is open, that card stays where
+it is and the note names the open ones. When no agent is watching the pull
+requests, because the agent has exited, its tab is closed or its watch in the
+background has stopped, entourage's own watch on the merges records the merge
+in its place, with the same `answered` and `done` rows and the same moves (see
+below). With
 archiving on (see [Archiving merged cards](#archiving-merged-cards)), it then
 archives the card in Linear, and every other done, canceled or duplicate card
 of the space's teams; a card that is not archived is a note naming it and
@@ -823,7 +838,12 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   pull request (`merged`, `open`, `closed` or `conflict`, and its URL),
   and ends once every one has merged (exit 0), one is closed without merging
   (exit 3) or one is in conflict with its default branch (exit 4), which the
-  agent then brings up to date. A closed one comes first. It changes nothing, and wakes the agent only when it ends. Telling the agent in
+  agent then brings up to date. A closed one comes first. It ends with 1 when
+  it cannot ask GitHub: at once when `gh` is signed out or GitHub refuses its
+  token, and after 10 checks in a row that could not ask GitHub, though a
+  short drop in the network does not end it. The agent then asks you, as
+  `needs-human`, with what would put it right, such as `gh auth login`, and
+  starts the watch again once you say it is. It changes nothing, and wakes the agent only when it ends. Telling the agent in
   the tab that they have merged makes it check at once, with `--once`, which
   checks once and exits 2 while one is still open. Once it hands off with
   `merged` next, it finishes the task with `task finish`, which closes the
@@ -842,7 +862,9 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   Linear cannot be reached, or it refuses the move, the task is still made
   and open, and the output says that the card was not moved, and why. The
   note is kept in `task log` too, under the start row (see
-  [Hand-offs](#hand-offs)). Move it by hand then.
+  [Hand-offs](#hand-offs)). Move it by hand then. For a slice, the card it
+  was sliced from moves the same way, after it, on a `card` line of its own,
+  and one that cannot be moved is a note too.
   Once every pull request is open, `sdlc-pr` moves it to In Review, and once
   every one has merged, recording the merge moves it to Done (see
   [Hand-offs](#hand-offs)).
@@ -1162,6 +1184,52 @@ entourage tests [share|queue]
 - **In a worktree**, `./cli/entourage tests` alone reads as the installed
   copy does; `share` and `queue` are refused.
 
+### The breakdown approval
+
+The settings file also says whether breakdown, the last step of the write-up
+phase, asks you to approve each card, as `"approval": {"breakdown": true}` or
+`false` beside `"profiles"`. It is an object so that a later approval gets a
+key beside `breakdown`.
+
+```sh
+entourage approval [--json | --breakdown on|off]
+```
+
+- **It is on until you turn it off.** With no `"approval"` in the file, or no
+  file, or an `"approval"` that leaves `breakdown` out, it is on, and
+  `install` and `update` never write one. With it on, breakdown asks you to
+  approve the card and waits for your answer, as in
+  [Writing the card up](#writing-the-card-up).
+- **`approval` says whether it is on.** `--json` prints the same as one line
+  for programs, with the file it is kept in:
+  `{"file":"…/settings.json","approval":{"breakdown":true}}`.
+- **`approval --breakdown off` and `approval --breakdown on` set it**, and
+  leave the profiles, `"archive"` and `"tests"` as they are. Anything else is
+  refused, saying what it takes, and the file is left as it was. With no file
+  yet, either makes one that names every profile on the defaults. An
+  `"approval"` that is not an object, that names an approval other than
+  `breakdown`, or whose `breakdown` is not `true` or `false`, makes the file
+  not valid settings, which `approval`, `profile`, `linear archive`, `tests`,
+  `task new`, `task build` and `entourage status` all say.
+- **With it off, breakdown approves a card it has no doubt about.**
+  `sdlc-breakdown` runs `entourage approval --json` when it gets to the
+  approval, so the setting as it is then is the one it goes by, not the one
+  when the card was started. With it off, it writes the Breakdown, makes the
+  sub-issues when the card is sliced, records its `done` hand-off as an
+  approval to start now, whose summary says the setting gave it, and runs
+  `entourage task start` itself, without asking. Recording it moves the card
+  as your approval does.
+- **A doubt still waits for you.** With it off, breakdown still asks, and
+  waits, when it has a doubt to raise: a card it cannot cut that is large, one
+  with more than six slices, which looks like several cards, or a sub-issue
+  that looks too big to stay one piece. The questions define and plan ask
+  earlier in the write-up wait for you too. When breakdown cannot read the
+  setting, such as when the file is not valid settings, it asks you, and
+  says why.
+- **In a worktree**, `./cli/entourage approval`, alone or with `--json`,
+  reads as the installed copy does; `--breakdown on` and `--breakdown off`
+  are refused.
+
 ## Recording the host
 
 entourage can keep a record of how hard the host, the machine it runs on,
@@ -1173,16 +1241,17 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
 ```
 
 - **On and off.** `host on` makes `~/.config/entourage/host/`, with the
   readings in `readings.db` there, and recording is on while that folder is
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
-  the folder, every reading with it. The hand-offs are kept elsewhere, in
-  `entourage.db`, so `host off` never touches one. Each says so when
-  recording is already on or off.
+  the folder, every reading with it, each agent's share and the work it
+  names included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  `host off` never touches one. Each says so when recording is already on
+  or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
   running `entourage host record`. `hc attach entourage-host` shows it.
   `host on`, `task new`, `task start` and `task build` start it while
@@ -1204,6 +1273,28 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   number each, and the recorder's own CPU apart from both. A process that
   leaves its terminal, such as one launchd takes over when its parent exits,
   counts in the rest from then on, as a task's containers do.
+- **Each agent's share, and its work.** With each reading go the shares of
+  the terminals labelled with one of your spaces, one each: the CPU and
+  memory of every process under that terminal, the agent and every command
+  it started, such as a test run, included. A process is under the first
+  terminal that reaches it, so none counts toward two, and the shares add up
+  to the reading's `cpu_agents` and `mem_agents_mb`. A tab that holds its
+  shell alone has a share too, marked as not open. Each share names its
+  terminal's work, from what herdr-core and the hand-offs say:
+  - **its card**, the terminal's `entourage.card` label, which `task new`
+    and `task start` give it, when that is a card ID;
+  - **its phase**, the write-up phase when its tab, its `entourage.tab`
+    label, is named after the card, as `task new` names it, and the build
+    phase otherwise, as `task start` names the tab after the task;
+  - **the step that card is in**, from its latest hand-off in its space: the
+    step it names as next when it is done, and its own step otherwise. It is
+    left empty when it is not one of the phase's steps, as for a write-up tab
+    still open once `task start` has started the build phase.
+
+  hc is asked for a terminal's labels once, with its process. The step is
+  read once a reading, with one `sqlite3` that opens `entourage.db`
+  read-only, so the recorder never changes a hand-off, and never makes the
+  store when there is none.
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1230,10 +1321,23 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   | `wifi_rssi`, `wifi_noise` | The Wi-Fi's signal and noise, in dBm; empty when the host is not on Wi-Fi |
   | `on_battery`, `low_power` | 1 when the host runs on its battery, and when Low Power Mode is on, 0 when not |
   | `thermal` | macOS's thermal state: 0 nominal, 1 fair, 2 serious, 3 critical, when the host slows itself down to cool |
+  | `cores` | How many cores the reading counted, so that a share of all cores' time can be made CPU time again |
 
   Offline, every network column is empty, and power and heat are still
   read. A value that cannot be read is empty, and the rest of the reading is
   kept.
+
+  Each share is a row of the table `shares`:
+
+  | Column | What it holds |
+  |---|---|
+  | `at` | The `at` of its reading |
+  | `card` | The card the agent works on, as `LAB-150`; empty when its terminal's label is not a card ID |
+  | `phase` | `write-up` or `build`; empty with no card |
+  | `step` | `define`, `plan` or `breakdown` in the write-up phase, `build`, `review` or `pr` in the build phase; empty when the card is in none of its phase's steps |
+  | `open` | 1 when its agent was open, 0 when its tab held its shell alone |
+  | `cpu` | The share of all cores' time its processes used, as `cpu_agents` counts it |
+  | `mem_mb` | The memory its processes held, as `mem_agents_mb` counts it |
 
   It comes from macOS's own tools, run as you: `ps` for the agents'
   processes and their memory, one `osascript` that asks the kernel for each
@@ -1255,13 +1359,17 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   `nettop` lists every process with its bytes; their names are dropped as
   they are read, and their numbers and bytes are kept in the recorder's
   memory until the next reading, never in a file. Whatever else a tool
-  prints is never kept. Every column is a number.
+  prints is never kept. Every column is a number but a share's card, phase
+  and step, and those hold only the values entourage gives them: a card ID,
+  `write-up` or `build`, and one of that phase's steps. Any other value, such
+  as a label that is not a card ID, is left empty. The space's name and the
+  tab's are never kept.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
   is the traffic already there. Readings older
-  than 90 days are deleted, when the recorder starts and every hour of
-  readings. A reading takes about a quarter of a second of CPU, so recording
+  than 90 days are deleted, with their shares, when the recorder starts and
+  every hour of readings. A reading takes about a quarter of a second of CPU, so recording
   uses well under 1% of the CPU, all cores together, and `host report` says
   how much it used.
 
@@ -1287,6 +1395,18 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
+Last come the steps and the phases that used the most:
+
+- **The 10 steps and the 10 phases that used the most CPU time** in the
+  period, and **the 10 of each that held the most memory at once**. Each is
+  one card's own, such as LAB-150's build step or its write-up phase. A
+  step's CPU time is its shares' CPU, as a share of all cores, over the part
+  of each reading in the period, on that reading's cores, and a phase's is
+  its steps' together. Its memory is the most its shares held in one
+  reading. Beside each is how long it ran: the recorded time it was in.
+- **With no step or phase in the period**, as when no agent was tied to a
+  card, the report says so in place of the lists.
+
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   recorded   9h 41m of 7d 00h
@@ -1295,6 +1415,22 @@ The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   memory     at its limit 0s, 0.0% of the recorded time (memory pressure at warning or critical)
   disk       at its limit 0s, 0.0% of the recorded time (under 10% free on the disk holding the home folder)
   recording  used 0.22% of the CPU, all cores together, on average
+
+By day:
+  ...
+
+Steps that used the most CPU time:
+  LAB-150 build step       CPU time 1h 12m, ran 2h 40m
+  LAB-149 review step      CPU time 22m 05s, ran 51m 10s
+Steps that held the most memory at once:
+  LAB-150 build step       memory 3412 MB, ran 2h 40m
+  LAB-149 review step      memory 1890 MB, ran 51m 10s
+Phases that used the most CPU time:
+  LAB-150 build phase      CPU time 1h 31m, ran 3h 48m
+  LAB-151 write-up phase   CPU time 9m 40s, ran 1h 05m
+Phases that held the most memory at once:
+  LAB-150 build phase      memory 3412 MB, ran 3h 48m
+  LAB-151 write-up phase   memory 1204 MB, ran 1h 05m
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`

@@ -43,7 +43,9 @@ host_on_makes_the_store_and_wakes_the_recorder() {
 host_off_stops_the_recorder_and_deletes_every_reading() {
   host_demo; recording_on
   "$E" task handoff demo ABC-1 <<< "$BLOCK" >/dev/null || fail "could not record a hand-off to start from"
-  host_sql "insert into readings (at, secs, agents) values (1800000000, 10, 1);" >/dev/null
+  host_sql "insert into readings (at, secs, agents) values (1800000000, 10, 1);
+    insert into shares (at, card, phase, step, open, cpu, mem_mb) values (1800000000, 'ABC-1', 'build', 'build', 1, 5, 100);" >/dev/null
+  [ "$(host_sql 'select count(*) from shares;')" = 1 ] || fail "could not store a share to start from: $(host_sql 'select count(*) from shares;')"
   # The recorder is live until hc kill has stopped it, which takes one wait.
   printf '%s\n' '{"address":"t3","name":"entourage-host","state":"live"}' > "$TMP/hc-get-entourage-host.json"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nrm -f "%s"\n' "$TMP/sleep-calls.log" "$TMP/hc-get-entourage-host.json" > "$TMP/bin/sleep"
@@ -356,6 +358,139 @@ recorder_keeps_the_rest_at_zero_or_more() {
   [ "$(agents_row)" = '100.0|0.0|3000|0' ] || fail "the rest went below 0: $(agents_row)"
 }
 
+# --- each agent's card, phase and step --------------------------------------
+
+# Sample $1 of mac_sample's Mac, at the time $2, with no terminal yet, and ps
+# showing launchd alone: host_terminal adds each terminal and its processes.
+work_sample() {
+  mac_sample "$1" "$2"
+  echo '{"terminals":[]}' > "$TMP/host/$1/hc-ls.json"
+  host_tool "$1" ps '    1     0  20480'
+  [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+}
+# A hand-off row for the card $1 of demo, put straight into the store, which
+# a hand-off recorded for another card makes first:
+#   handoff_row <card> <step> <status> [<next>]
+handoff_row() {
+  local db=$HOME/.config/entourage/entourage.db
+  [ -f "$db" ] || "$E" task handoff demo ZZZ-9 <<< "$BLOCK" >/dev/null || fail "could not make the store"
+  sqlite3 -init /dev/null "$db" "insert into handoffs (at, space, card, step, status, next)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'demo', '$1', '$2', '$3', nullif('${4:-}', ''));" ||
+    fail "could not put a hand-off for $1"
+}
+# Each share of the reading at $1, or of every reading, a line each, in
+# order of card, phase and step: card|phase|step|open|cpu|mem_mb, with an
+# empty value as -.
+shares_of() {
+  host_sql "select coalesce(card, '-') || '|' || coalesce(phase, '-') || '|' || coalesce(step, '-') || '|' || open
+      || '|' || coalesce(cpu, '-') || '|' || coalesce(mem_mb, '-')
+    from shares ${1:+where at = $1} order by card, phase, step;"
+}
+# Whether the shares of each reading add up to its cpu_agents and
+# mem_agents_mb, or are empty when it is: 1 for each reading that they do.
+shares_add_up() {
+  host_sql 'select (select round(sum(cpu), 2) from shares s where s.at = r.at) is round(r.cpu_agents, 2)
+      and (select sum(mem_mb) from shares s where s.at = r.at) is r.mem_agents_mb
+    from readings r order by at;'
+}
+
+# A write-up tab, ABC-1, on its card's plan step, and a build tab, named
+# after its task, whose card task start has just started. Each has a tree of
+# processes of its own: the shell, the harness and, for the build agent, a
+# test run.
+recorder_ties_each_agent_to_its_card_phase_and_step() {
+  host_demo; recording_on
+  handoff_row ABC-1 new done define
+  handoff_row ABC-1 define done plan
+  handoff_row ABC-2 start done build
+  local n
+  for n in 1 2; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_terminal "$n" t1 ABC-1 ABC-1 '77 1 4096' '500 77 409600'
+    host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 204800' '801 800 102400'
+  done
+  host_no_agent 3
+  agent_times 1 77 1.000 500 10.000 88 1.000 800 20.000 801 5.000
+  agent_times 2 77 1.000 500 11.000 88 1.000 800 22.000 801 6.000
+  record
+  [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  # 1 second, and 3, of the two cores' 20; 404 MB, and 304.
+  [ "$(shares_of | tr '\n' ' ')" = 'ABC-1|write-up|plan|1|5.0|404 ABC-2|build|build|1|15.0|304 ' ] ||
+    fail "wrong share for each agent: $(shares_of | tr '\n' ' ')"
+  [ "$(host_sql 'select cpu_agents, mem_agents_mb, cores from readings;')" = '20.0|708|2' ] ||
+    fail "wrong totals for the agents: $(host_sql 'select cpu_agents, mem_agents_mb, cores from readings;')"
+  [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
+}
+
+# Under the build agent's harness, 800, a test run, 810, and its child, 811,
+# exit, and the harness waited for them; a new process, 900, starts. Their
+# time counts in ABC-2's share, and in no other: the harness's 4.5 seconds
+# hold their 3 counted before, and the new one's 1 second is all its own.
+recorder_counts_what_an_agent_ran_as_its_own() {
+  host_demo; recording_on
+  handoff_row ABC-1 define done plan
+  handoff_row ABC-2 start done build
+  work_sample 1 1800000000; work_sample 2 1800000010; host_no_agent 3
+  host_terminal 1 t1 ABC-1 ABC-1 '77 1 4096' '500 77 409600'
+  host_terminal 1 t2 ABC-2 abc-2-export '88 1 4096' '800 88 409600' '810 800 10240' '811 810 10240'
+  host_terminal 2 t1 ABC-1 ABC-1 '77 1 4096' '500 77 409600'
+  host_terminal 2 t2 ABC-2 abc-2-export '88 1 4096' '800 88 409600' '900 800 102400'
+  agent_times 1 77 1.000 500 10.000 88 1.000 800 10.000 810 2.000 811 1.000
+  agent_times 2 77 1.000 500 10.500 88 1.000 800 14.500 900 1.000
+  record
+  # ABC-1's harness used 0.5 seconds, and ABC-2's agent 2.5.
+  [ "$(shares_of | tr '\n' ' ')" = 'ABC-1|write-up|plan|1|2.5|404 ABC-2|build|build|1|12.5|504 ' ] ||
+    fail "did not count what the build agent ran as its own: $(shares_of | tr '\n' ' ')"
+  [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
+}
+
+# ABC-1's write-up tab is still open after task start, beside its build tab,
+# so its card is on the build step: the write-up agent is on no step of its
+# phase. ABC-3's pull requests have merged, which is in no phase, and ABC-4
+# has no hand-off. A tab that holds its shell alone has a share too, with
+# open 0, so that the shares still add up.
+recorder_leaves_out_a_step_outside_the_agents_phase() {
+  host_demo; recording_on
+  handoff_row ABC-1 define done plan
+  handoff_row ABC-1 start done build
+  handoff_row ABC-3 pr done merged
+  local n
+  for n in 1 2; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_terminal "$n" t1 ABC-1 ABC-1 '77 1 4096' '500 77 409600'
+    host_terminal "$n" t2 ABC-1 abc-1-export '88 1 4096' '800 88 409600'
+    host_terminal "$n" t3 ABC-3 abc-3-fix '99 1 4096' '900 99 409600'
+    host_terminal "$n" t4 ABC-4 abc-4-new '66 1 4096'
+  done
+  host_no_agent 3
+  record
+  [ "$(shares_of | cut -d'|' -f1-4 | tr '\n' ' ')" = 'ABC-1|build|build|1 ABC-1|write-up|-|1 ABC-3|build|-|1 ABC-4|build|-|0 ' ] ||
+    fail "gave an agent a step outside its phase: $(shares_of | tr '\n' ' ')"
+  [ "$(host_sql 'select agents from readings;')" = 3 ] || fail "counted the tab with its shell alone as open: $(host_sql 'select agents from readings;')"
+  [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
+}
+
+# A card label that is not a card ID, as entourage gives none, ties the
+# agent to no card, so to no phase or step; its share is kept, so that the
+# shares still add up. A lower-case one is a card's, in its usual form.
+recorder_leaves_out_a_label_that_is_not_a_card() {
+  host_demo; recording_on
+  handoff_row ABC-5 define done plan
+  local n
+  for n in 1 2; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_terminal "$n" t1 'abc 1' 'abc 1' '77 1 4096' '500 77 409600'
+    host_terminal "$n" t2 ABC- ABC- '88 1 4096' '800 88 409600'
+    host_terminal "$n" t3 '' abc-3-fix '99 1 4096' '900 99 409600'
+    host_terminal "$n" t4 abc-5 abc-5 '66 1 4096' '600 66 409600'
+  done
+  host_no_agent 3
+  record
+  [ "$(shares_of | cut -d'|' -f1-4 | tr '\n' ' ')" = '-|-|-|1 -|-|-|1 -|-|-|1 ABC-5|write-up|plan|1 ' ] ||
+    fail "kept a label that is not a card: $(shares_of | tr '\n' ' ')"
+  [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
+}
+
 # --- the network, and power and heat ----------------------------------------
 
 # The cores' ticks of mac_sample's sample $1, for an osascript written again.
@@ -447,21 +582,39 @@ recorder_adds_the_new_columns_to_an_older_store() {
       disk_read_kb integer, disk_write_kb integer, disk_free_pct real);
     insert into readings (at, secs, agents) values (1799999990, 10, 1);' >/dev/null
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  # The report reads it as it is, before the recorder has added them.
+  local out
+  out=$("$E" host report 1h 2>&1) || fail "host report exited non-zero on an older store: $out"
+  has_line "$out" '  recorded   10s of 1h 00m'
+  has_line "$out" 'No step or phase was recorded in this period.'
   record
-  [ "$(host_sql "select group_concat(at || ':' || coalesce(net_wifi, '-') || ':' || coalesce(thermal, '-'), ' ') from (select * from readings order by at);")" = \
-    '1799999990:-:- 1800000010:1:0' ] || fail "did not add the columns and keep the reading: $(host_sql 'select * from readings;')"
+  [ "$(host_sql "select group_concat(at || ':' || coalesce(net_wifi, '-') || ':' || coalesce(thermal, '-') || ':' || coalesce(cores, '-'), ' ')
+      from (select * from readings order by at);")" = '1799999990:-:-:- 1800000010:1:0:2' ] ||
+    fail "did not add the columns and keep the reading: $(host_sql 'select * from readings;')"
+  # mac_sample's agent, t1, has no card label, so its share names no work.
+  [ "$(shares_of | tr '\n' ' ')" = '-|-|-|1|-|404 ' ] || fail "did not add the shares: $(shares_of)"
 }
 
 # --- what a reading never holds ---------------------------------------------
 
-readings_hold_only_numbers() {
+# Every value is a number but a share's card, phase and step, which hold
+# only the values entourage gives them.
+history_names_work_only_by_card_phase_and_step() {
   host_demo; recording_on
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
   # Tools that print names, a command line and a secret beside the numbers,
   # as ps does when asked for them, after each process's pid, ppid and RSS.
   host_tool 2 ps $'    1     0  20480 /sbin/launchd\n   77     1   4096 -zsh\n  500    77 409600 claude --token=SECRET-TOKEN\n123456     1 921600 /Applications/Slack.app/Contents/MacOS/Slack'
-  agent_times 1 77 1.000 500 10.000
-  agent_times 2 77 1.000 500 11.000
+  # The agent's terminal, t1, has a card label that holds a quote and a
+  # space, and a second agent, t2, is on its card's build step, in a tab named
+  # after its task.
+  printf '%s\n' '{"address":"t1","pid":77,"state":"live","labels":{"entourage.space":"demo","entourage.card":"EVIL'"'"' ONE","entourage.tab":"EVIL'"'"' ONE"}}' \
+    > "$TMP/hc-get-t1.json"
+  handoff_row ABC-2 start done build
+  host_terminal 1 t2 ABC-2 abc-2-export '88 1 4096' '800 88 102400'
+  host_terminal 2 t2 ABC-2 abc-2-export '88 1 4096' '800 88 102400'
+  agent_times 1 77 1.000 500 10.000 88 1.000 800 2.000
+  agent_times 2 77 1.000 500 11.000 88 1.000 800 3.000
   host_tool 2 ioreg "$(ioreg_out 2097152 4194304)
     \"Product Name\" = \"Slack Disk\""
   host_tool 2 df "Filesystem   1024-blocks      Used Available Capacity iused      ifree %iused  Mounted on
@@ -475,19 +628,33 @@ readings_hold_only_numbers() {
   printf '%s\n' @wifi 'CoffeeShopWiFi 192.168.77.1 router.home' >> "$TMP/host/2/osascript"
   record
   [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
-  local types word
-  types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('readings');")
-  [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
-    fail "a column is not a number: $types"
+  local table types word card phase step
+  for table in readings shares; do
+    types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('$table') where name not in ('card', 'phase', 'step');")
+    [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
+      fail "a column of $table is not a number: $types"
+  done
+  [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('shares') where type not in ('INTEGER', 'REAL');")" = \
+    'card:TEXT phase:TEXT step:TEXT' ] || fail "a column of shares but card, phase and step is not a number: $(host_sql "select * from pragma_table_info('shares');")"
+  while IFS='|' read -r card phase step; do
+    [ -z "$card" ] || [[ $card =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || fail "a share's card is not a card ID: $card"
+    case $phase in '' | write-up | build) ;; *) fail "a share's phase is not a phase: $phase" ;; esac
+    case $step in '' | define | plan | breakdown | build | review | pr) ;; *) fail "a share's step is not a step of a phase: $step" ;; esac
+  done <<< "$(host_sql 'select card, phase, step from shares;')"
+  # t1's label names no card, so its share names no work.
+  [ "$(shares_of | tr '\n' ' ')" = '-|-|-|1|5.0|404 ABC-2|build|build|1|5.0|104 ' ] ||
+    fail "wrong share for each agent: $(shares_of | tr '\n' ' ')"
   sqlite3 -init /dev/null "$(host_db)" .dump > "$TMP/dump" 2>&1
   # Slack's pid, 123456, is outside the agents' terminals, so it is neither
-  # written down nor asked about, though nettop lists it with its bytes.
-  for word in Slack SECRET-TOKEN claude zsh launchd Volumes 123456 CoffeeShopWiFi 192.168.77 2603:900a example.com router.home; do
+  # written down nor asked about, though nettop lists it with its bytes. The
+  # tab's name and the space's are never kept.
+  for word in Slack SECRET-TOKEN claude zsh launchd Volumes 123456 CoffeeShopWiFi 192.168.77 2603:900a example.com router.home \
+      EVIL export demo; do
     ! grep -q -- "$word" "$TMP/dump" || fail "a reading holds '$word': $(grep -- "$word" "$TMP/dump")"
     ! grep -rq -- "$word" "$(host_dir)" || fail "the host folder holds '$word': $(grep -rl -- "$word" "$(host_dir)")"
   done
   ! grep -q 123456 "$TMP/osascript-args.log" || fail "osascript was asked about Slack: $(cat "$TMP/osascript-args.log")"
-  [ "$(host_sql 'select cpu_agents, mem_agents_mb from readings;')" = '5.0|404' ] ||
+  [ "$(host_sql 'select cpu_agents, mem_agents_mb from readings;')" = '10.0|508' ] ||
     fail "the agents' share is not in the reading: $(host_sql 'select cpu_agents, mem_agents_mb from readings;')"
   # curl sent 100000 bytes, 1000 of them again, and Slack's 500000 are new.
   [ "$(host_sql 'select net_wifi, wifi_rssi, net_resent_pct from readings;')" = '1|-60|0.17' ] ||
@@ -503,14 +670,22 @@ recorder_never_asks_for_the_network_name() {
   ! printf '%s\n' "$jxa" | grep -qi ssid || fail "the JXA asks for the network's name: $(printf '%s\n' "$jxa" | grep -i ssid)"
 }
 
+# With an agent tied to its card's step, which the recorder reads from the
+# hand-off store: the store is read, and never written to.
 recorder_runs_no_admin_or_network_command() {
   host_demo; recording_on
+  handoff_row ABC-2 start done build
   local n before tool
-  for n in 1 2 3; do mac_sample "$n" $((1800000000 + 10 * (n - 1))); done
+  for n in 1 2 3; do
+    mac_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 102400'
+  done
   host_no_agent 4
   before=$(outside_host)
   record
   [ "$(host_rows)" = 2 ] || fail "expected 2 readings, got $(host_rows)"
+  [ "$(host_sql "select count(*) from shares where card = 'ABC-2' and step = 'build';")" = 2 ] ||
+    fail "did not tie the agent to its step: $(shares_of | tr '\n' ' ')"
   for tool in sudo powermetrics wdutil curl ssh nc; do
     [ ! -e "$TMP/$tool-calls.log" ] || fail "ran $tool: $(cat "$TMP/$tool-calls.log")"
   done
@@ -521,11 +696,15 @@ recorder_runs_no_admin_or_network_command() {
 recorder_drops_readings_older_than_90_days() {
   host_demo; recording_on
   local now=1800000000
-  host_sql "insert into readings (at, secs, agents) values ($((now - 91 * 86400)), 10, 1), ($((now - 89 * 86400)), 10, 1);" >/dev/null
+  host_sql "insert into readings (at, secs, agents) values ($((now - 91 * 86400)), 10, 1), ($((now - 89 * 86400)), 10, 1);
+    insert into shares (at, card, phase, step, open, cpu, mem_mb) values
+      ($((now - 91 * 86400)), 'ABC-1', 'build', 'build', 1, 5, 100), ($((now - 89 * 86400)), 'ABC-1', 'build', 'review', 1, 5, 100);" >/dev/null
   host_tool 1 date "$now"; host_no_agent 1
   record
   [ "$(host_sql 'select at from readings;')" = "$((now - 89 * 86400))" ] ||
     fail "kept the wrong readings: $(host_sql 'select at from readings;')"
+  [ "$(host_sql 'select at || step from shares;')" = "$((now - 89 * 86400))review" ] ||
+    fail "kept the wrong shares: $(host_sql 'select * from shares;')"
 }
 
 # --- the report -------------------------------------------------------------
@@ -672,6 +851,84 @@ report_says_what_recording_cost() {
   has_line "$out" '  recording  used 0.35% of the CPU, all cores together, on average'
 }
 
+# --- the steps and phases that used the most ------------------------------
+
+# A reading at $1 covering the 10 seconds before it, on a Mac of 4 cores,
+# with one agent, whose share is the card $2, the phase $3 and the step $4,
+# at $5% of the cores and $6 MB.
+#   share_at <at> <card> <phase> <step> <cpu> <mem>
+share_at() {
+  host_sql "insert into readings (at, secs, agents, cores) values ($1, 10, 1, 4);
+    insert into shares (at, card, phase, step, open, cpu, mem_mb)
+      values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6);" >/dev/null
+}
+# A line of the report's lists: a step or phase, $1, with its CPU time, $2,
+# or the most memory it held at once, in MB, and how long it ran, $3, or a
+# minute.
+cpu_line() { printf '  %-24s CPU time %s, ran %s\n' "$1" "$2" "${3:-1m 00s}"; }
+mem_line() { printf '  %-24s memory %s MB, ran %s\n' "$1" "$2" "${3:-1m 00s}"; }
+# The report $1's lines from the heading $2 to the end.
+report_from() { printf '%s\n' "$1" | sed -n "/^$2\$/,\$p"; }
+
+# 12 steps, across 6 cards and both phases, each with six readings, a minute
+# of them. Step i used 5i% of the 4 cores, 12i seconds of CPU time over its
+# minute, and held 100 * (13 - i) MB at most in one reading, 50 less in the
+# rest. ABC-6's build phase holds two steps, so it ran for 2 minutes, and its
+# CPU time is theirs together.
+report_ranks_steps_and_phases() {
+  report_demo
+  local i j card phase step out want
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    card=ABC-$(((i + 1) / 2)) phase=write-up step=plan
+    [ $((i % 2)) = 1 ] || phase=build step=build
+    [ "$i" -lt 11 ] || { card=ABC-6 phase=build step=build; }
+    [ "$i" != 12 ] || step=review
+    for j in 0 1 2 3 4 5; do
+      share_at $((NOW - 3600 + 60 * i + 10 * j)) "$card" "$phase" "$step" $((5 * i)) $((100 * (13 - i) - (j > 0 ? 50 : 0)))
+    done
+  done
+  out=$(report 1h)
+  want=$(
+    echo 'Steps that used the most CPU time:'
+    cpu_line 'ABC-6 review step' '2m 24s'; cpu_line 'ABC-6 build step' '2m 12s'; cpu_line 'ABC-5 build step' '2m 00s'
+    cpu_line 'ABC-5 plan step' '1m 48s'; cpu_line 'ABC-4 build step' '1m 36s'; cpu_line 'ABC-4 plan step' '1m 24s'
+    cpu_line 'ABC-3 build step' '1m 12s'; cpu_line 'ABC-3 plan step' '1m 00s'; cpu_line 'ABC-2 build step' 48s; cpu_line 'ABC-2 plan step' 36s
+    echo 'Steps that held the most memory at once:'
+    mem_line 'ABC-1 plan step' 1200; mem_line 'ABC-1 build step' 1100; mem_line 'ABC-2 plan step' 1000; mem_line 'ABC-2 build step' 900
+    mem_line 'ABC-3 plan step' 800; mem_line 'ABC-3 build step' 700; mem_line 'ABC-4 plan step' 600; mem_line 'ABC-4 build step' 500
+    mem_line 'ABC-5 plan step' 400; mem_line 'ABC-5 build step' 300
+    echo 'Phases that used the most CPU time:'
+    cpu_line 'ABC-6 build phase' '4m 36s' '2m 00s'; cpu_line 'ABC-5 build phase' '2m 00s'; cpu_line 'ABC-5 write-up phase' '1m 48s'
+    cpu_line 'ABC-4 build phase' '1m 36s'; cpu_line 'ABC-4 write-up phase' '1m 24s'; cpu_line 'ABC-3 build phase' '1m 12s'
+    cpu_line 'ABC-3 write-up phase' '1m 00s'; cpu_line 'ABC-2 build phase' 48s; cpu_line 'ABC-2 write-up phase' 36s; cpu_line 'ABC-1 build phase' 24s
+    echo 'Phases that held the most memory at once:'
+    mem_line 'ABC-1 write-up phase' 1200; mem_line 'ABC-1 build phase' 1100; mem_line 'ABC-2 write-up phase' 1000; mem_line 'ABC-2 build phase' 900
+    mem_line 'ABC-3 write-up phase' 800; mem_line 'ABC-3 build phase' 700; mem_line 'ABC-4 write-up phase' 600; mem_line 'ABC-4 build phase' 500
+    mem_line 'ABC-5 write-up phase' 400; mem_line 'ABC-5 build phase' 300)
+  [ "$(report_from "$out" 'Steps that used the most CPU time:')" = "$want" ] ||
+    fail "wrong steps and phases: $(diff <(printf '%s\n' "$want") <(report_from "$out" 'Steps that used the most CPU time:'))"
+  # They come after the days.
+  case $out in *'By day:'*'2026-11-29  recorded 12m 00s'*'Steps that used the most CPU time:'*) ;;
+    *) fail "the steps and phases are not after the days: $out" ;; esac
+  case $out in *'No step or phase'*) fail "said there was no step or phase: $out" ;; esac
+}
+
+# Readings with no share, a share that names no work, and a step outside
+# the period: no step or phase was recorded in it.
+report_says_when_no_step_or_phase_was_recorded() {
+  report_demo
+  reading $((NOW - 100)) 10 50 1 50
+  share_at $((NOW - 90)) '' '' '' 20 500
+  share_at $((NOW - 7200)) ABC-1 build build 20 500
+  local out
+  out=$(report 1h)
+  has_line "$out" '  recorded   20s of 1h 00m'
+  has_line "$out" 'No step or phase was recorded in this period.'
+  case $out in *'Steps that'* | *'Phases that'*) fail "listed steps or phases: $out" ;; esac
+  out=$(report 3h)
+  has_line "$out" "$(cpu_line 'ABC-1 build step' 8s 10s)"
+}
+
 CASES="host_on_makes_the_store_and_wakes_the_recorder host_off_stops_the_recorder_and_deletes_every_reading
 host_on_when_on host_off_when_off host_on_refuses_another_os host_says_whether_recording_is_on
 host_on_leaves_nothing_to_start_with_the_machine
@@ -681,9 +938,11 @@ recorder_stops_when_the_folder_goes recorder_stops_on_a_hangup recorder_starts_a
 recorder_keeps_the_agents_apart recorder_counts_a_new_process_under_an_agent recorder_counts_an_exited_process_once
 recorder_stops_counting_a_process_launchd_takes_over recorder_counts_a_tab_that_starts_again_once
 recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_at_zero_or_more
+recorder_ties_each_agent_to_its_card_phase_and_step recorder_counts_what_an_agent_ran_as_its_own
+recorder_leaves_out_a_step_outside_the_agents_phase recorder_leaves_out_a_label_that_is_not_a_card
 recorder_reads_the_network_and_power recorder_reads_a_wired_host recorder_reads_an_offline_host
 recorder_reads_the_host_on_battery_in_low_power_mode_and_hot recorder_adds_the_new_columns_to_an_older_store
-readings_hold_only_numbers recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
+history_names_work_only_by_card_phase_and_step recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
-report_says_what_recording_cost"
+report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_step_or_phase_was_recorded"

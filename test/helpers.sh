@@ -511,10 +511,20 @@ move_card() {
 }
 # Linear's answer to a move's question: the card $1, in its team's status
 # named $2, with the team's statuses ($3 as JSON, or Lab's), and its
-# sub-issues ($4, a JSON list of move_card's, or none).
+# sub-issues ($4, a JSON list of move_card's, or none). For a slice, the card
+# it was sliced from: $5 its ID, $6 its status, by name, in the same team's
+# statuses, and $7 its sub-issues with their statuses, as JSON in Linear's
+# order, like {"ABC-122":"Done","ABC-123":"In Progress"}. With no $5 the card
+# has no parent.
 move_answer() {
-  jq -cn --argjson card "$(move_card "$1" "$2" "${3:-}")" --argjson subs "${4:-[]}" \
-    '{data: {issues: {nodes: [$card + {children: {nodes: $subs}}]}}}'
+  local parent=null none='{}'
+  [ -z "${5:-}" ] || parent=$(jq -cn --argjson card "$(move_card "$5" "$6" "${3:-}")" \
+    --argjson subs "${7:-$none}" --argjson states "${3:-$LAB_STATUSES}" \
+    '$card + {children: {nodes: [$subs | to_entries[]
+       | {identifier: .key, state: (.value as $now | $states[] | select(.name == $now) | {type})}],
+     pageInfo: {hasNextPage: false}}}')
+  jq -cn --argjson card "$(move_card "$1" "$2" "${3:-}")" --argjson subs "${4:-[]}" --argjson parent "$parent" \
+    '{data: {issues: {nodes: [$card + {children: {nodes: $subs}, parent: $parent}]}}}'
 }
 # Linear's answer to the move itself: the card now in the status named $1
 # ($2 the team's statuses as JSON, or Lab's).
@@ -580,8 +590,9 @@ curl_count() { curl_calls | grep -c '' || true; }
 # call gets $TMP/gh/<repo>/N.json, or the last answer there is, and a repo
 # with no answers gets []. A task's worktrees are all on one branch, so the
 # folder, not the branch, tells them apart. With $TMP/gh/<repo>/N.exit that
-# call fails with that code, as gh does when it cannot reach GitHub. Each call
-# goes on a line of gh-calls.log: the repo, then the arguments.
+# call fails with that code, as gh does when it cannot reach GitHub, saying
+# what $TMP/gh/<repo>/N.err says, or that it could not connect. Each call goes
+# on a line of gh-calls.log: the repo, then the arguments.
 stub_gh() {
   mkdir -p "$TMP/gh"
   cat > "$TMP/bin/gh" <<EOF
@@ -593,7 +604,7 @@ mkdir -p "\$d"
 n=\$(( \$(cat "\$d/count" 2>/dev/null || echo 0) + 1 ))
 echo "\$n" > "\$d/count"
 if [ -f "\$d/\$n.exit" ]; then
-  echo "error connecting to api.github.com" >&2
+  if [ -f "\$d/\$n.err" ]; then cat "\$d/\$n.err" >&2; else echo "error connecting to api.github.com" >&2; fi
   exit "\$(cat "\$d/\$n.exit")"
 fi
 while [ ! -f "\$d/\$n.json" ] && [ "\$n" -gt 1 ]; do n=\$((n - 1)); done
@@ -612,6 +623,29 @@ gh_answers() {
 
 # The Nth check of the repo $1 fails: gh_fails_at <repo> <N>.
 gh_fails_at() { mkdir -p "$TMP/gh/$1"; echo 1 > "$TMP/gh/$1/$2.exit"; }
+
+# At the Nth check of the repo $1, gh is signed out: it exits 4, its code for
+# a command that needs signing in, saying so as gh does.
+gh_signed_out_at() {
+  mkdir -p "$TMP/gh/$1"
+  echo 4 > "$TMP/gh/$1/$2.exit"
+  printf '%s\n' 'To get started with GitHub CLI, please run:  gh auth login' \
+    'Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.' \
+    > "$TMP/gh/$1/$2.err"
+}
+
+# At the Nth check of the repo $1, GitHub refuses gh's token: gh exits 1,
+# naming HTTP 401, as it does for a token that has expired or been revoked.
+gh_refused_at() {
+  mkdir -p "$TMP/gh/$1"
+  echo 1 > "$TMP/gh/$1/$2.exit"
+  printf '%s\n' 'HTTP 401: Bad credentials (https://api.github.com/graphql)' \
+    'Try authenticating with:  gh auth login' > "$TMP/gh/$1/$2.err"
+}
+
+# What GitHub answers for the repo $1 from its Nth check on, until the next
+# answer given: gh_answer_at <repo> <N> <answer>.
+gh_answer_at() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$3" > "$TMP/gh/$1/$2.json"; }
 
 # Forget every call to gh and to sleep, and every answer given so far, for a
 # second watch in the same case.
@@ -823,6 +857,33 @@ host_no_agent() {
   echo '{"terminals":[]}' > "$TMP/host/$1/hc-ls.json"
   host_tool "$1" ps $'    1     0  20480\n   77     1   4096\n  500    77 409600'
   [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+}
+# A terminal open in sample $1, in the space demo, labelled as `task new` and
+# `task start` label an agent's: herdr-core lists the terminal $2, labelled
+# with the space, the card $3 and the tab $4, and `hc get` gives it those
+# labels and its shell, the first of its processes. Each process, as
+# "pid ppid rss", goes on the sample's ps after those already there, and the
+# terminal on its list after those already there, so a sample can hold
+# several. It goes after mac_sample, and after work_sample in test/host.sh,
+# which leaves a sample with no terminal:
+#   host_terminal <n> <terminal> <card> <tab> <pid ppid rss>...
+host_terminal() {
+  local n=$1 t=$2 card=$3 tab=$4 list p pp rss
+  shift 4
+  mkdir -p "$TMP/host/$n"
+  list=$(cat "$TMP/host/$n/hc-ls.json" 2>/dev/null) || list='{"terminals":[]}'
+  printf '%s' "$list" | jq -c --arg t "$t" --arg card "$card" --arg tab "$tab" \
+    '.terminals += [{address: $t, agent: "claude", state: "live",
+      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}]' > "$TMP/host/$n/hc-ls.json"
+  read -r p pp rss <<< "$1"
+  jq -nc --arg t "$t" --argjson pid "$p" --arg card "$card" --arg tab "$tab" \
+    '{address: $t, pid: $pid, state: "live",
+      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}' > "$TMP/hc-get-$t.json"
+  for p in "$@"; do
+    read -r p pp rss <<< "$p"
+    printf '%5s %5s %6s\n' "$p" "$pp" "$rss" >> "$TMP/host/$n/ps"
+  done
+  [ "$n" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
 }
 # The CPU time of the agents' processes that osascript prints in sample $1,
 # after the cores' ticks, so it goes after mac_sample or host_tool has

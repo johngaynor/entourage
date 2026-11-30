@@ -146,6 +146,18 @@ tests_is_refused_in_a_worktree() {
   refused tests nonsense
 }
 
+# Turning the breakdown approval off or on changes the settings file, so
+# `approval --breakdown off` and `approval --breakdown on` are refused, and
+# so is anything else after it. Only `approval` alone, or with --json, reads.
+approval_is_refused_in_a_worktree() {
+  guard_machine
+  refused approval --breakdown off
+  refused approval --breakdown on
+  refused approval --breakdown off --json
+  refused approval --json --breakdown off
+  refused approval nonsense
+}
+
 # The guard lists what may run, so a command it does not know is refused,
 # such as one added after it. `project` is no command, so its ls is not a
 # read either.
@@ -196,6 +208,8 @@ profile ls --json
 linear archive
 linear archive --json
 tests
+approval
+approval --json
 task ls demo
 task ls demo --json
 task log demo
@@ -244,6 +258,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
   case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
+  case $usual in *'$ entourage approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing, and `status` asks herdr-core whether it is
@@ -444,7 +459,7 @@ guard_quotes_the_command_it_gives() {
 
 CASES="guard_refuses_install_and_update guard_refuses_space_changes
 guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_changes
-tests_is_refused_in_a_worktree
+tests_is_refused_in_a_worktree approval_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
 guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made

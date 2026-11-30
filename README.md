@@ -16,7 +16,7 @@ Six skills do the work, one for each step an agent runs, and a seventh,
 |---|---|
 | `sdlc-define` | The define step: sets a card's type and writes its Specification |
 | `sdlc-plan` | The plan step: reads the card and the code, and writes the Plan |
-| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it |
+| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it, unless you have turned that approval off |
 | `sdlc-build` | The build step: builds an approved card in its task, making the change the Plan describes, running the tests and committing, pushing nothing |
 | `sdlc-review` | The review step: checks the build step's work against the card's Done when, writes what it found on the card as its Review, and sends what is not met back to the build step |
 | `sdlc-pr` | The pr step: pushes a reviewed card's branch, opens its pull requests, moves the card to In Review, watches GitHub while you merge them and records the merge once it sees it. It never merges |
@@ -186,6 +186,30 @@ refused, naming both, with the file left as it was; a `"tests"` that is not
 `"share"` or `"queue"` makes the file not valid settings. A test run reads
 the file with `jq` alone, and shares when it does not find `"queue"` there.
 
+The file also says whether breakdown, the last step of the write-up phase,
+asks you to approve each card, as `"approval": {"breakdown": true}` or
+`false`. It is on until you turn it off: with no `"approval"` in the file, or
+no file, and `install` and `update` never write one.
+
+```sh
+entourage approval                   # say whether it is on (--json for programs)
+entourage approval --breakdown off   # have breakdown approve a card it has no doubt about
+entourage approval --breakdown on    # have it ask you again
+```
+
+With it on, breakdown asks you to approve the card and waits for your
+answer. With it off, it approves a card it has no doubt about by itself and
+starts its build phase, without asking; see [Tasks](#tasks). It reads the
+setting when it gets to the approval, so a change reaches every card whose
+breakdown has not got there yet. `--json` prints it as one line, such as
+`{"file":"…/settings.json","approval":{"breakdown":true}}`. `--breakdown on`
+and `--breakdown off` leave the rest of the file as it is, and anything else
+is refused, saying what it takes, with the file left as it was. An
+`"approval"` that is not an object, that names an approval other than
+`breakdown`, or whose `breakdown` is not `true` or `false`, makes the file not
+valid settings. When breakdown cannot read the setting, it asks you, and says
+why.
+
 ## Spaces
 
 A space groups the repos that belong together, with a `SPACE.md` saying
@@ -259,7 +283,8 @@ See [herdr/README.md](herdr/README.md#seeing-a-spaces-cards) for the details.
 `task new` writes the card up. It opens a tab in the space, in Herdr, and
 starts an agent there for the write-up phase, with the `entourage-write-up`
 phase profile on the `write-up` profile's model and effort. The agent runs
-the phase's three skills on the card and then asks you to approve it:
+the phase's three skills on the card and then asks you to approve it, unless
+the breakdown approval is off (see below):
 
 ```sh
 entourage task new my-space ABC-122
@@ -282,6 +307,19 @@ Then the agent starts the build phase with `task start`, unless you hold it
 for later. The approval itself closes nothing: the write-up session stays
 open until `task start` has opened the build tab, which then puts it away
 (see below).
+
+With the breakdown approval off (`entourage approval --breakdown off`, see
+[Setting up a machine](#setting-up-a-machine)), the agent does not ask you to
+approve a card it has no doubt about: the setting approves it. It writes the
+Breakdown, makes the sub-issues when the card is sliced, records the
+approval, which moves the card as yours does and whose summary says the
+setting gave it, and runs `task start` itself, as for an approval to start
+now. A card it has a doubt about still waits for you, with the doubt in the
+summary: one it thinks too big, one that looks like several cards, or a
+sub-issue that looks too big to stay one piece. So do the questions define
+and plan ask earlier in the write-up. The agent reads the setting when it
+gets to the approval, so turning it off or on reaches a card already being
+written up.
 
 As it goes, the agent records how each step ended. `task log` lists that for
 a card, oldest first, with how long each step took and how long a question
@@ -473,17 +511,27 @@ one on GitHub yourself; you don't have to tell the agent. It watches them
 with `entourage task watch`, run in the background: it asks GitHub every
 minute, however long the pull requests have been open, so the agent sees a
 merge within a minute or so, and the agent is woken only when that is
-settled. When no agent is watching them, because the agent has exited, its
+settled, or when the watch can no longer ask GitHub: then the agent asks
+you, as `needs-human`, with what the watch said and what would put it right,
+such as `gh auth login`, and starts the watch again once you say it is put
+right. When no agent is watching them, because the agent has exited, its
 tab is closed or that watch has stopped, entourage's own watch sees the merge
 instead (see below). Once every one has merged, the agent records the merge
 as your answer, so `task log` shows how long the pull requests waited on
 you, and hands off `done` with `merged` next, which ends the card: `task log`
 shows the card as merged, and recording it moves the card to Done in Linear,
 as your approval moved it to Todo, `task start` moved it to In Progress and
-opening the pull requests moved it to In Review. Each move picks the team's
-own status of that kind, goes only forward, never touches a card that is done
-or canceled, and needs your Linear key to have Write permission. A move that
-cannot be made is a note saying why, and the step goes on. With archiving on
+opening the pull requests moved it to In Review. A sliced card follows its
+slices: the first slice's `task start` moves it to In Progress, and a slice's
+merge moves it to Done once every one of its sub-issues is closed (done,
+canceled or a duplicate). While any is still open it stays where it is, and the note
+says so, such as `ABC-100 stays in In Progress: 2 of its 3 slices are still
+open (ABC-123, ABC-124)`. It is checked only when a slice's merge is
+recorded, so one whose last open slice is canceled or closed by hand stays
+for you to move. Each move picks the team's own status of that kind, goes
+only forward, never touches a card that is done or canceled, and needs your
+Linear key to have Write permission. A move that cannot be made is a note
+saying why, and the step goes on. With archiving on
 (`entourage linear archive on`, see above), recording the merge then archives
 the card in Linear, and every other done, canceled or duplicate card of the
 space's teams, leaving a card with a parent or sub-issues as it is. A card
@@ -521,7 +569,13 @@ check, however long the pull requests have been open, and ends once every one
 has merged (exit 0), one is closed without merging (exit 3) or one is in
 conflict (exit 4). A closed one comes first, so it is 3 whatever the others
 are. With `--once` it
-checks once, and exits 2 while one is still open. It changes nothing.
+checks once, and exits 2 while one is still open. It also ends, with 1, when
+it cannot ask GitHub: at once, at a check where `gh` is signed out or GitHub
+refuses its token, saying to run `gh auth login`, with or without `--once`;
+and after 10 checks in a row that could not ask GitHub about a pull request,
+such as with the network or GitHub out of reach, saying why the last one
+failed. A check that asks GitHub about every pull request starts that count
+again, so a short drop in the network does not end it. It changes nothing.
 
 That watch runs in the background of the agent's Claude session, so it goes
 when the agent exits or its tab closes, when Claude Code stops the background
@@ -615,8 +669,8 @@ A git worktree of the repo, such as the one `task start` makes for one of
 entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `tests` (alone), `task ls`, `task log`, `task watch`, `host`
-and `host report`.
+with `--json`), `tests` (alone), `approval` (alone or with `--json`),
+`task ls`, `task log`, `task watch`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder
@@ -630,7 +684,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 ```
@@ -639,16 +693,19 @@ While it is on, `task new`, `task start` and `task build` start the
 recorder, a terminal in herdr-core called `entourage-host`. It takes a
 reading every 10 seconds while an agent is open, and stops once none is.
 Nothing starts it with the machine: after a restart it starts again with the
-next agent. A reading is numbers only: CPU (busy, system, and by core type),
+next agent. A reading is numbers: CPU (busy, system, and by core type),
 memory (pressure, used, swap and compressed), disk (read, written and the
 home folder's disk free), network (bytes in and out, Wi-Fi or wired, the
 share of TCP bytes sent again, and the Wi-Fi's signal and noise), and power
 and heat (on battery, Low Power Mode and the thermal state). It keeps the CPU
 and memory of entourage's agents, with everything running in their
-terminals, apart from the rest of the machine, which is one number each. It
-holds no app's name, command line, file, window title, prompt or reply, and
-no address, host or site reached, or the network's name. It needs no admin
-rights, and is never sent off the machine. Readings are kept for 90 days, in
+terminals, apart from the rest of the machine, which is one number each.
+With it goes each agent's own share of that CPU and memory, the commands it
+started included, named by the card it works on, its phase and the step
+that card is in, as entourage's hand-offs say. Those are the only names the
+readings hold: no app's name, command line, file, window title, prompt or
+reply, and no address, host or site reached, or the network's name. It
+needs no admin rights, and is never sent off the machine. Readings are kept for 90 days, in
 `~/.config/entourage/host/readings.db`, and recording uses well under 1% of
 the CPU.
 
@@ -658,7 +715,10 @@ and disk it says how much of the recorded time it was at its limit: the CPU
 at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used. See
+much of the CPU recording used. Then it lists the 10 steps and the 10
+phases that used the most CPU time in the period, and the 10 of each that
+held the most memory at once, each one card's own, such as LAB-150's build
+step, with how long it ran. See
 [herdr/README.md](herdr/README.md#recording-the-host) for what a reading
 holds.
 

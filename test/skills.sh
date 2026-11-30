@@ -157,6 +157,92 @@ breakdown_says_when_the_write_up_session_is_put_away() {
   done
 }
 
+# A section of sdlc-breakdown: from the heading given, a whole line, to the
+# next second-level heading.
+breakdown_section() {
+  HEAD=$1 awk '$0 == ENVIRON["HEAD"] { on = 1; print; next } on && /^## / { exit } on' \
+    "$REPO/skills/sdlc-breakdown/SKILL.md"
+}
+
+# Whether a section of sdlc-breakdown, given as $2, says each of the rest.
+# $1 names it in the failure.
+section_says() {
+  local name=$1 section=$2 want
+  shift 2
+  [ -n "$section" ] || { fail "sdlc-breakdown has no $name section"; return; }
+  for want in "$@"; do
+    case $section in *"$want"*) ;; *) fail "sdlc-breakdown's $name does not say: $want" ;; esac
+  done
+}
+
+# Breakdown reads the breakdown approval with `entourage approval --json`
+# when it gets to the approval. With it on, which is what nothing set gives,
+# or when the setting cannot be read, it asks the human the approval's
+# question and waits, as it always has.
+breakdown_asks_while_the_approval_is_on() {
+  local section
+  section=$(breakdown_section '### Ask the human to approve')
+  section_says 'Ask the human to approve' "$section" \
+    'First read the breakdown approval, with `entourage approval --json`.' \
+    '`{"file":"…/settings.json","approval":{"breakdown":true}}`' \
+    '**`"breakdown": true`**: ask the human, as below.' \
+    'With nothing set, no setting in the file or no file, it is `true`.' \
+    '**The command fails, or prints anything else**' \
+    'ask the human, as below, and say in the summary that the breakdown approval could not be read, and why' \
+    'question: Approve <card ID> as specified, planned and broken down, and start its build phase now?' \
+    'Wait for their answer.'
+}
+
+# With it off and no doubt to raise, breakdown goes by the setting as it is
+# when it gets to the approval: it doesn't ask, makes the sub-issues of a
+# sliced card, hands off done with next: start, saying the setting approved
+# it, and runs task start as for an approval to start now. The prompt says
+# so, and fills nothing in for the setting, which is read at the approval.
+breakdown_approves_by_the_setting_when_it_is_off() {
+  local prompt=$REPO/prompts/task-new.md placeholders want
+  section_says 'Ask the human to approve' "$(breakdown_section '### Ask the human to approve')" \
+    'Read it when you get to the approval, not before' \
+    "**\`\"breakdown\": false\`, and you have no doubt to raise**: don't ask. The setting approves the card, and its approval is one to start now." \
+    'When the card is sliced, go on to part 2, then hand off.' \
+    'there is no answer to record'
+  section_says 'Part 2' "$(breakdown_section '## Part 2: Create the sub-issues')" \
+    'only when the card has been approved in this session, by the human or by the setting'
+  section_says 'Hand off' "$(breakdown_section '## Hand off')" \
+    'when the card is approved, by the human or by the setting' \
+    'Approved by the setting, with the breakdown approval off, to start now.' \
+    'next: start'
+  section_says 'Start the build phase' "$(breakdown_section '### Start the build phase')" \
+    'An approval by the setting is one to start now.'
+  for want in 'entourage approval --breakdown off' 'approves a card it has no doubt about by itself' \
+      'When the setting approved the card, run it yourself, as for an approval to start now.'; do
+    grep -qF -- "$want" "$prompt" || fail "the task-new prompt does not say: $want"
+  done
+  placeholders=$(grep -o '{[^}]*}' "$prompt" | LC_ALL=C sort -u | tr '\n' ' ')
+  [ "$placeholders" = '{card} {space} ' ] ||
+    fail "the task-new prompt fills in more than the card and the space: $placeholders"
+}
+
+# With it off, breakdown still asks, and waits, when it has a doubt to raise:
+# each doubt the skill says to raise when it asks. The questions define and
+# plan ask are theirs, and the setting is not theirs to read.
+breakdown_still_asks_a_doubt_with_the_approval_off() {
+  local skill=$REPO/skills/sdlc-breakdown/SKILL.md want s
+  section_says 'Ask the human to approve' "$(breakdown_section '### Ask the human to approve')" \
+    '**`"breakdown": false`, and you have a doubt to raise**: ask the human, as below, and put the doubt in the summary.' \
+    'a sub-issue that looks too big to stay one piece' 'more than six slices' \
+    "a card that can't be cut and is large" \
+    'A question define or plan asked earlier in the write-up waited for the human'
+  for want in 'If it looks too big, say so when you ask the human to approve.' \
+      'Propose what you have and say so when you ask the human to approve.' \
+      'if it is large, say so when you ask the human to approve.'; do
+    grep -qF -- "$want" "$skill" || fail "sdlc-breakdown no longer says: $want"
+  done
+  for s in sdlc-define sdlc-plan; do
+    ! grep -qiE 'entourage approval|breakdown approval' "$REPO/skills/$s/SKILL.md" ||
+      fail "$s mentions the breakdown approval, which is breakdown's alone"
+  done
+}
+
 # The build's agent starts from prompts/task-build.md, which drives build,
 # review and the pull request as task-new.md drives the write-up, and ends the
 # run when the pull request has merged.
@@ -746,6 +832,33 @@ pr_knows_a_merge_entourage_recorded() {
     fail "task handoff does not say that the merge is recorded already, as sdlc-pr expects"
 }
 
+# A watch that can no longer ask GitHub ends with 1, so the agent hears of
+# it: it hands off needs-human with what the watch said and what would put it
+# right, such as gh auth login, and starts the watch again once the human
+# says it is. --once's 1 is met the same way. Nothing waits on a watch that
+# "keeps saying" it could not ask, since the agent sleeps while it does.
+pr_asks_when_the_watch_cannot_ask_github() {
+  local skill=$REPO/skills/sdlc-pr/SKILL.md wait ended
+  wait=$(pr_wait_section)
+  case $wait in
+    *'in the background'*'ends with 1'*'cannot ask GitHub'*'When it ends:'*) ;;
+    *) fail "sdlc-pr does not say, where it starts the watch, that it ends with 1 when it cannot ask GitHub" ;;
+  esac
+  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 1/ { on = 1; print; next } on && /^- \*\*/ { exit } on')
+  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 1"; return; }
+  case $ended in *'`needs-human`'*) ;; *) fail "sdlc-pr does not hand off needs-human when the watch ends with 1" ;; esac
+  case $ended in *'gh auth login'*) ;; *) fail "sdlc-pr does not name gh auth login when the watch ends with 1" ;; esac
+  case $ended in *'start the watch again'*) ;; *) fail "sdlc-pr does not start the watch again once the human says it is right" ;; esac
+  case $wait in
+    *'--once'*'With 1,'*'`needs-human`'*) ;;
+    *) fail "sdlc-pr does not hand off needs-human when --once ends with 1" ;;
+  esac
+  grep -qF 'keeps saying it could not ask GitHub' "$skill" &&
+    fail "sdlc-pr still waits on a watch that keeps saying it could not ask GitHub"
+  grep -E '^\| The watch ends with 1' "$skill" | grep -qF 'gh auth login' ||
+    fail "sdlc-pr's 'If something goes wrong' row for a watch that ends with 1 does not name gh auth login"
+}
+
 # The human merges. No agent does, by hand or by auto-merge.
 no_agent_merges_a_pull_request() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md line
@@ -1229,6 +1342,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   pr_makes_a_change_asked_for_in_the_tab
   pr_watches_the_pull_requests pr_records_a_merge_the_watch_sees pr_asks_when_a_pull_request_is_closed
   pr_knows_a_merge_entourage_recorded
+  pr_asks_when_the_watch_cannot_ask_github
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
   pr_finishes_the_task_after_the_merge pr_says_what_finish_would_lose
   pr_brings_a_conflicting_branch_up_to_date pr_asks_only_when_a_conflict_cannot_be_settled
@@ -1245,6 +1359,8 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   task_build_prompt_drives_build_and_review breakdown_hands_on_to_start
   breakdown_tells_the_human_when_the_approval_did_not_move_a_card breakdown_gives_the_type_and_title_without_a_key
   breakdown_says_when_the_write_up_session_is_put_away
+  breakdown_asks_while_the_approval_is_on breakdown_approves_by_the_setting_when_it_is_off
+  breakdown_still_asks_a_doubt_with_the_approval_off
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_entourage_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief"

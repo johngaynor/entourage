@@ -650,9 +650,59 @@ task_start_keeps_its_notes_in_the_log() {
     fail "kept flags for a task start with no notes: $out"
 }
 
+# A slice's start moves the card it was sliced from to In Progress too, after
+# the slice. A second slice, with the parent there already, leaves it alone.
+task_start_moves_a_slices_parent_to_started() {
+  task_demo api
+  linear_answers "$(card_answer ABC-101 X feat ABC-100)" \
+    "$(move_answer ABC-101 Todo '' '' ABC-100 Todo '{"ABC-101":"Todo","ABC-102":"Todo"}')" \
+    "$(moved_answer 'In Progress')" "$(moved_answer 'In Progress')" \
+    "$(card_answer ABC-102 Y feat ABC-100)" \
+    "$(move_answer ABC-102 Todo '' '' ABC-100 'In Progress' '{"ABC-101":"In Progress","ABC-102":"Todo"}')" \
+    "$(moved_answer 'In Progress')"
+  out=$("$E" task start demo ABC-101) || fail "task start exited non-zero: $out"
+  [ "$(curl_count)" = 4 ] || fail "asked Linear $(curl_count) times, not 4: $(curl_calls)"
+  case $(changes_sent | tr '\n' ' ') in
+    *'"id":"id-ABC-101"'*'"stateId":"s-progress"'*'"id":"id-ABC-100"'*'"stateId":"s-progress"'*) ;;
+    *) fail "did not move the slice, then its parent, to In Progress: $(changes_sent)" ;;
+  esac
+  case $out in
+    *"card      ABC-101 moved to In Progress in Linear (it was Todo)"$'\n'"  card      ABC-100 moved to In Progress in Linear (it was Todo)"$'\n'*) ;;
+    *) fail "did not say the slice and its parent moved: $out" ;;
+  esac
+  case $out in *"note      ABC-"*) fail "task start printed a note on a card: $out" ;; esac
+  out=$("$E" task start demo ABC-102) || fail "task start exited non-zero for the second slice: $out"
+  [ "$(curl_count)" = 7 ] || fail "asked Linear $(curl_count) times, not 7: $(curl_calls)"
+  [ "$(changes_sent | grep -c 'id-ABC-100')" = 1 ] || fail "moved the parent again: $(changes_sent)"
+  case $out in *"card      ABC-100 is in In Progress already"$'\n'*) ;; *) fail "did not say the parent is there already: $out" ;; esac
+}
+
+# A parent that cannot be moved is a note like the card's own, kept in the
+# start row's flags, and the task is still made and its tab opened.
+task_start_keeps_a_parent_it_could_not_move_in_the_log() {
+  task_demo api
+  claude_state "{\"projects\":{\"$HOME/Dev/api\":{\"hasTrustDialogAccepted\":true}}}"
+  linear_answers "$(card_answer ABC-101 X feat ABC-100)" \
+    "$(move_answer ABC-101 Todo '' '' ABC-100 Todo '{"ABC-101":"Todo"}')" "$(moved_answer 'In Progress')" "$NO_WRITE"
+  linear_status_at 4 400
+  out=$("$E" task start demo ABC-101) || fail "task start exited non-zero: $out"
+  [ -d "$T/abc-101-x/api" ] || fail "no worktree"
+  [ "$(last_call)" = "$(start_tab abc-101-x "$T/abc-101-x/api" 'entourage task build demo ABC-101')" ] || fail "did not open the tab: $(last_call)"
+  local moved='ABC-100 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required'
+  case $out in
+    *"card      ABC-101 moved to In Progress in Linear (it was Todo)"$'\n'"  note      $moved"$'\n'*) ;;
+    *) fail "did not say the slice moved and its parent was not moved, and why: $out" ;;
+  esac
+  case $out in *"Opened task 'abc-101-x'"*) ;; *) fail "did not say the task was opened: $out" ;; esac
+  out=$("$E" task log demo ABC-101) || fail "task log exited non-zero: $out"
+  [ "$(printf '%s\n' "$out" | sed -n 3p)" = "    flags: $moved" ] ||
+    fail "the log does not show the parent that was not moved under the start's row: $out"
+}
+
 CARD_MOVE_CASES="task_start_moves_the_card_to_started task_start_moves_the_card_in_a_team_of_other_names
   task_start_moves_no_card_back task_start_goes_on_when_the_card_cannot_be_moved
-  task_start_keeps_its_notes_in_the_log"
+  task_start_keeps_its_notes_in_the_log task_start_moves_a_slices_parent_to_started
+  task_start_keeps_a_parent_it_could_not_move_in_the_log"
 
 # --- tasks: a card started with its type and title given --------------------
 
@@ -2886,6 +2936,83 @@ task_watch_tries_again_when_gh_fails() {
   case $WATCH_ERR in *"could not ask GitHub"*"not known"*) ;; *) fail "with --once, did not say gh failed: $WATCH_ERR" ;; esac
 }
 
+# Signed out, or with a token GitHub refuses, gh cannot ask GitHub until it is
+# signed in again, so the watch ends at that check, with 1, saying to run
+# gh auth login: with or without --once, and though another pull request is
+# open. A closed one still comes first.
+task_watch_ends_when_gh_is_signed_out() {
+  watch_demo api web
+  local how once
+  for how in signed_out refused; do
+    for once in '' --once; do
+      gh_reset
+      gh_answers api "$(pr_answer MERGED "$API_PR" 60)"
+      gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)" "$(pr_answer MERGED "$WEB_PR" 60)"
+      "gh_${how}_at" api 1
+      watch $once
+      [ "$WATCH_CODE" = 1 ] ||
+        fail "gh $how${once:+, $once}: exited $WATCH_CODE, not 1: $WATCH_OUT $WATCH_ERR"
+      case $WATCH_ERR in
+        *"needs signing in"*"gh auth login"*) ;;
+        *) fail "gh $how${once:+, $once}: did not say gh needs signing in, with gh auth login: $WATCH_ERR" ;;
+      esac
+      case $WATCH_ERR in *"Trying again"*) fail "gh $how${once:+, $once}: said it would try again: $WATCH_ERR" ;; esac
+      [ "$(gh_count)" = 2 ] || fail "gh $how${once:+, $once}: gh was asked $(gh_count) times, not once in each repo: $(gh_calls)"
+      [ -z "$(sleeps)" ] || fail "gh $how${once:+, $once}: slept '$(sleeps)'"
+    done
+  done
+  # api closed and web signed out: the human is asked about the closed one first.
+  gh_reset
+  gh_answers api "$(pr_answer CLOSED "$API_PR" 60)"
+  gh_signed_out_at web 1
+  watch
+  [ "$WATCH_CODE" = 3 ] || fail "with api closed and web signed out, exited $WATCH_CODE, not 3: $WATCH_OUT $WATCH_ERR"
+}
+
+# When 10 checks in a row cannot ask GitHub about a pull request, it ends
+# after the tenth, with 1, giving the last reason, though the next check
+# would have seen both merged. Its line at the tenth does not say it will try
+# again.
+task_watch_ends_after_ten_failed_checks() {
+  watch_demo api web
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 10; do gh_fails_at api "$n"; done
+  gh_answer_at api 11 "$(pr_answer MERGED "$API_PR" 60)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)"
+  gh_answer_at web 11 "$(pr_answer MERGED "$WEB_PR" 60)"
+  watch
+  [ "$WATCH_CODE" = 1 ] || fail "exited $WATCH_CODE, not 1, after 10 failed checks: $WATCH_OUT $WATCH_ERR"
+  [ "$(gh_count)" = 20 ] || fail "gh was asked $(gh_count) times, not 20 in 10 checks of two repos: $(gh_calls)"
+  [ "$(sleeps)" = "60 60 60 60 60 60 60 60 60" ] || fail "slept '$(sleeps)', not 60 nine times"
+  [ "$(printf '%s\n' "$WATCH_OUT" | grep -c "^open $WEB_PR\$")" = 10 ] ||
+    fail "did not print web as open at each of the 10 checks: $WATCH_OUT"
+  case $WATCH_ERR in
+    *"10 checks in a row"*) ;;
+    *) fail "did not say GitHub could not be asked 10 checks in a row: $WATCH_ERR" ;;
+  esac
+  [ "$(printf '%s\n' "$WATCH_ERR" | tail -n1 | grep -cF 'error connecting to api.github.com')" = 1 ] ||
+    fail "its last line does not give why the last check failed: $WATCH_ERR"
+  [ "$(printf '%s\n' "$WATCH_ERR" | grep -c 'Trying again')" = 9 ] ||
+    fail "did not say it would try again after each of the first 9 alone: $WATCH_ERR"
+}
+
+# Only failed checks in a row count: 9 that fail, one that reaches GitHub,
+# then 9 more, and it is still watching, and sees the merge at the next.
+task_watch_counts_only_failed_checks_in_a_row() {
+  watch_demo api
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 11 12 13 14 15 16 17 18 19; do gh_fails_at api "$n"; done
+  gh_answer_at api 10 "$(pr_answer OPEN "$API_PR" 60)"
+  gh_answer_at api 20 "$(pr_answer MERGED "$API_PR" 60)"
+  watch
+  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0, with no 10 failed checks in a row: $WATCH_OUT $WATCH_ERR"
+  [ "$WATCH_OUT" = "open $API_PR
+merged $API_PR" ] || fail "did not print the two checks that reached GitHub: $WATCH_OUT"
+  [ "$(gh_count)" = 20 ] || fail "gh was asked $(gh_count) times, not 20: $(gh_calls)"
+  [ "$(printf '%s\n' "$WATCH_ERR" | grep -c 'Trying again')" = 18 ] ||
+    fail "did not say it would try again after each of the 18 failed checks: $WATCH_ERR"
+}
+
 # A repo whose branch has no pull request is skipped: the work did not change
 # it. Of a branch's pull requests, the newest is the one that counts.
 task_watch_reads_each_branchs_newest_pull_request() {
@@ -3316,7 +3443,9 @@ MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_checks_ev
 WATCH_CASES="task_watch_checks_every_minute task_watch_once_checks_once
   task_watch_ends_when_every_pull_request_has_merged task_watch_ends_when_a_pull_request_is_closed
   task_watch_ends_on_a_conflict task_watch_puts_a_closed_one_first
-  task_watch_tries_again_when_gh_fails task_watch_reads_each_branchs_newest_pull_request
+  task_watch_tries_again_when_gh_fails task_watch_ends_when_gh_is_signed_out
+  task_watch_ends_after_ten_failed_checks task_watch_counts_only_failed_checks_in_a_row
+  task_watch_reads_each_branchs_newest_pull_request
   task_watch_needs_a_pull_request task_watch_stops_while_it_sleeps"
 
 FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_repos
