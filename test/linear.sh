@@ -905,9 +905,10 @@ section_saved() {
   printf '{"data":{"issueUpdate":{"success":true,"issue":{"description":%s}}}}' "$(printf '%s' "$1" | jq -Rs .)"
 }
 # Linear's answer when card ABC-122 is read whole, for linear read: its type
-# and another label, a parent, a description with a folded section and an
-# open one, two comments, the newer first and the older made by an app, and
-# two sub-issues. $1, a jq filter, changes the card before it is sent.
+# and another label, a parent, a Linear project, a description with a
+# folded section and an open one, two comments, the newer first and the older
+# made by an app, and two sub-issues. $1, a jq filter, changes the card
+# before it is sent.
 READ_DESCRIPTION='Managers keep asking for the order list.
 
 +++ ## Specification
@@ -925,6 +926,7 @@ read_answer() {
      labels: {nodes: [{name: "feat", parent: {name: "Type"}}, {name: "urgent", parent: null}],
               pageInfo: {hasNextPage: false}},
      parent: {identifier: "ABC-100", title: "Orders"},
+     project: {name: "Shop"},
      comments: {nodes: [
        {body: "Approved.", createdAt: "2024-03-02T10:00:00.000Z", user: {name: "Ada Lovelace"}, botActor: null},
        {body: "Opened a pull request.\n\nhttps://github.com/x/y/pull/1", createdAt: "2024-03-01T09:30:00.000Z",
@@ -1459,6 +1461,7 @@ linear_read_prints_the_card_laid_out() {
 Status: In Progress
 Labels: feat, urgent
 Parent: ABC-100  Orders
+Project: Shop
 URL:    https://linear.app/x/issue/ABC-122/export-orders-as-csv
 
 $READ_DESCRIPTION
@@ -1481,10 +1484,11 @@ Sub-issues (2)
 }
 
 # A card with no labels, parent, description, comments or sub-issues still
-# shows each part, so a reader can tell it has none.
+# shows each part, so a reader can tell it has none. A card with no Linear
+# project has no line for one, as with no parent.
 linear_read_says_what_a_card_has_none_of() {
   saved_key; stub_linear
-  linear_answers "$(read_answer '.labels.nodes = [] | .parent = null | .description = null | .comments.nodes = [] | .children.nodes = []')"
+  linear_answers "$(read_answer '.labels.nodes = [] | .parent = null | .project = null | .description = null | .comments.nodes = [] | .children.nodes = []')"
   out=$("$E" linear read ABC-122) || fail "linear read exited non-zero: $out"
   want='ABC-122  Export orders as CSV
 Status: In Progress
@@ -1506,6 +1510,7 @@ Sub-issues (0)'
 linear_read_keeps_control_characters_out_of_the_text() {
   saved_key; stub_linear
   linear_answers "$(read_answer '.title = "Real\nStatus: Done"
+    | .project.name = "Sh\u001b[2Jop"
     | .description = "One \u001b[31mred\u0007 line\r\nTwo\r\n"
     | .comments.nodes = [{body: "Bell\u0007rings\nSecond line", createdAt: "2024-03-01T09:30:00.000Z", user: {name: "Ada\nLovelace"}, botActor: null}]
     | .children.nodes = [{identifier: "ABC-123", title: "Slice\u009bone", state: {name: "To\tdo", type: "unstarted"}}]')"
@@ -1514,6 +1519,7 @@ linear_read_keeps_control_characters_out_of_the_text() {
 Status: In Progress
 Labels: feat, urgent
 Parent: ABC-100  Orders
+Project: Sh [2Jop
 URL:    https://linear.app/x/issue/ABC-122/export-orders-as-csv
 
 One  [31mred  line
@@ -1558,7 +1564,8 @@ linear_read_refuses_a_card_linear_does_not_have() {
 # An answer with no card in a form entourage knows is not one it prints.
 linear_read_refuses_an_answer_it_cannot_read() {
   saved_key; stub_linear
-  for answer in '{"data":{"issues":null}}' "$(read_answer '.comments.nodes = null')" "$(read_answer '.state = null')"; do
+  for answer in '{"data":{"issues":null}}' "$(read_answer '.comments.nodes = null')" "$(read_answer '.state = null')" \
+      "$(read_answer '.project.name = 7')"; do
     rm -f "$TMP/linear/"*.json
     linear_answers "$answer"
     out=$("$E" linear read ABC-122 2>"$TMP/err") && fail "exited zero on the answer: $answer"
@@ -1589,7 +1596,8 @@ linear_read_json_is_one_line_a_program_can_read() {
     id: "ABC-122", title: "Export orders\nas CSV",
     url: "https://linear.app/x/issue/ABC-122/export-orders-as-csv",
     status: {name: "In Progress", type: "started"}, type: "feat", labels: ["feat", "urgent"],
-    parent: {id: "ABC-100", title: "Orders"}, description: $description,
+    parent: {id: "ABC-100", title: "Orders"}, project: {name: "Shop"},
+    description: $description,
     comments: [
       {author: "GitHub", createdAt: "2024-03-01T09:30:00.000Z", body: "Opened a pull request.\n\nhttps://github.com/x/y/pull/1"},
       {author: "Ada Lovelace", createdAt: "2024-03-02T10:00:00.000Z", body: "Approved."}],
@@ -1603,13 +1611,13 @@ linear_read_json_is_one_line_a_program_can_read() {
     fail "the title changed: $(printf '%s' "$out" | jq -r '.title')"
 }
 
-# A card with no parent and no type gives null for each, and no description
-# gives an empty one.
+# A card with no parent, no Linear project and no type gives null for each,
+# and no description gives an empty one.
 linear_read_json_gives_null_for_what_a_card_has_none_of() {
   saved_key; stub_linear
-  linear_answers "$(read_answer '.labels.nodes = [{name: "urgent", parent: null}] | .parent = null | .description = null')"
+  linear_answers "$(read_answer '.labels.nodes = [{name: "urgent", parent: null}] | .parent = null | .project = null | .description = null')"
   out=$("$E" linear read ABC-122 --json) || fail "linear read --json exited non-zero: $out"
-  [ "$(printf '%s' "$out" | jq -c '[.type, .parent, .description, .labels]')" = '[null,null,"",["urgent"]]' ] ||
+  [ "$(printf '%s' "$out" | jq -c '[.type, .parent, .project, .description, .labels, has("project")]')" = '[null,null,null,"",["urgent"],true]' ] ||
     fail "the JSON is: $out"
 }
 
