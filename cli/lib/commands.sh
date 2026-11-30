@@ -26,7 +26,7 @@ cmd_install() {
 
   say "Refreshing Herdr"
   refresh_herdr
-  say "Done. Pick a layout from the Layout dropdown, or press ctrl-shift-l."
+  say "Done. Switch Herdr to the default layout: pick it from the Layout dropdown, or press ctrl-shift-l until it shows, as you must from Herdr's own layout, which has no dropdown."
 }
 
 cmd_update() {

@@ -419,25 +419,21 @@ tests_needs_jq() {
 
 # --- in Herdr ---------------------------------------------------------------
 
-# Both layouts put the Agent settings button at the right end of the tab bar:
-# the tab bar's block becomes a row of the tabs, which take the room and drag
-# the window as before, and the button. The names mod, which draws nothing,
-# comes after it (see test_layouts_place_names in test/install.sh).
+# The default layout puts the Agent settings button at the right end of the
+# tab bar: the tab bar's block becomes a row of the tabs, which take the room
+# and drag the window as before, and the button. The names mod, which draws
+# nothing, comes after it (see default_layout_places_names in test/install.sh).
 layouts_place_agent_settings() {
-  local l f
-  for l in default test; do
-    f=$ROOT/herdr/layouts/$l.json
-    jq -e '
-      def nodes: ., (.children[]? | nodes);
-      [nodes | select(.type == "row" and ([.children[]? | .content.mod] == ["tabs", "agent-settings", "names"]))] as $rows
-      | ($rows | length) == 1
-        and $rows[0].size.px == 42
-        and $rows[0].resizable == false
-        and ($rows[0].children[0] | .id == "tabs" and .size.weight == 1 and .window_drag == true)
-        and ($rows[0].children[1] | .id == "agent-settings" and .type == "block" and (.size.px > 0))
-        and ([nodes | select(.content.mod? == "tabs" or .content.mod? == "agent-settings")] | length) == 2' \
-      "$f" >/dev/null || fail "$l.json does not put agent-settings beside tabs in a 42px row"
-  done
+  jq -e '
+    def nodes: ., (.children[]? | nodes);
+    [nodes | select(.type == "row" and ([.children[]? | .content.mod] == ["tabs", "agent-settings", "names"]))] as $rows
+    | ($rows | length) == 1
+      and $rows[0].size.px == 42
+      and $rows[0].resizable == false
+      and ($rows[0].children[0] | .id == "tabs" and .size.weight == 1 and .window_drag == true)
+      and ($rows[0].children[1] | .id == "agent-settings" and .type == "block" and (.size.px > 0))
+      and ([nodes | select(.content.mod? == "tabs" or .content.mod? == "agent-settings")] | length) == 2' \
+    "$ROOT/herdr/layouts/default.json" >/dev/null || fail "default.json does not put agent-settings beside tabs in a 42px row"
   jq -e '.place == "none" and .title == "Agent settings"' "$ROOT/herdr/mods/agent-settings/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/agent-settings/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/agent-settings/mod.json" 2>&1)"
   [ -f "$ROOT/herdr/mods/agent-settings/main.js" ] || fail "there is no herdr/mods/agent-settings/main.js"
