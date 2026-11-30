@@ -1861,12 +1861,14 @@ build_demo() {
 agent_ran() { [ -e "$TMP/agent-folder" ]; }
 
 # An agent on PATH, named $1, that notes where it ran, how many arguments it
-# was given, each one in agent-arg.<n>, and its last, the first message, in
-# agent-message.
+# was given, each one in agent-arg.<n>, its last, the first message, in
+# agent-message, and the space and card it was named, as
+# ENTOURAGE_SPACE|ENTOURAGE_CARD, in agent-env.
 agent_stub() {
   cat > "$TMP/bin/$1" <<EOF
 #!/usr/bin/env bash
 pwd -P > "$TMP/agent-folder"
+printf '%s|%s' "\${ENTOURAGE_SPACE-unset}" "\${ENTOURAGE_CARD-unset}" > "$TMP/agent-env"
 rm -f "$TMP"/agent-arg.*
 echo "\$#" > "$TMP/agent-argc"
 n=0
@@ -1904,6 +1906,17 @@ task_build_starts_the_agent() {
     (cd "$d" && "$E" task build demo ABC-1) || fail "task build refused $d"
     [ "$(cat "$TMP/agent-folder")" = "$d" ] || fail "the agent started in $(cat "$TMP/agent-folder"), not $d"
   done
+}
+
+# The build agent is named its space and card, so that every command it
+# runs has them: `entourage tests run` records its test runs as the card's.
+# The card is in its usual upper-case form, whatever form it was given in.
+task_build_names_the_card_and_space_to_the_agent() {
+  build_demo
+  (cd "$WT" && "$E" task build demo abc-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(cat "$TMP/agent-env" 2>/dev/null)" = 'demo|ABC-1' ] ||
+    fail "the agent was not named its space and card: $(cat "$TMP/agent-env" 2>/dev/null)"
 }
 
 # The agent works where it starts, so that has to be the card's own task.
@@ -2003,7 +2016,7 @@ BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start
   task_start_notes_a_repo_claude_code_has_not_trusted task_start_says_nothing_of_a_trusted_repo
   task_start_says_nothing_of_trust_for_several_repos
   task_start_follows_breakdown_by_one_name
-  task_start_starts_when_the_store_cannot_be_written task_build_starts_the_agent
+  task_start_starts_when_the_store_cannot_be_written task_build_starts_the_agent task_build_names_the_card_and_space_to_the_agent
   task_build_refuses_outside_the_cards_task task_build_needs_a_harness task_build_needs_the_skills_linked
   task_build_needs_the_build_profile_linked task_build_starts_another_harness_with_no_profile
   task_build_takes_the_harness_from_the_env_file"

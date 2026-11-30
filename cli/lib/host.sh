@@ -25,9 +25,18 @@
 # so that no process counts toward two, and the shares add up to the agents'
 # totals. A share names its terminal's work by the card its labels give, the
 # phase its tab gives, and the step that card is in, from the hand-off store,
-# which the recorder only ever reads. Those three are the only text the
-# readings hold, and only the values entourage gives them: a card ID, a phase
-# and a step of it. `host report` ranks the steps and phases by them.
+# which the recorder only ever reads. `host report` ranks the steps and
+# phases by them.
+#
+# Beside the readings go the test runs: each run of a repo's tests that an
+# agent starts through `entourage tests run` (tests.sh), with its card and
+# repo, when it started, how long it took, the CPU it used and the most
+# memory it held at once. A test run is named by its card and repo alone:
+# nothing of its command line is kept. `host report` ranks them too.
+#
+# A share's card, phase and step, and a test run's card and repo, are the
+# only text the readings hold, and only the values entourage gives them: a
+# card ID, a phase, a step of it, and the name of one of the space's repos.
 #
 # Readings go in a SQLite file of their own, not the hand-off store, so that
 # `host off` can delete every one of them and never a hand-off.
@@ -59,6 +68,16 @@ HOST_PRUNE_EVERY=360
 # otherwise; and the step that card is in, when it is one of that phase's.
 # Each is empty when it is not known, and they are the only columns that are
 # not numbers.
+#
+# And one row a test run (tests.sh): its card and its repo, the folder name
+# the space's repos file gives, the only columns that are not numbers; when
+# it started and ended, in seconds since 1970; how long it took, secs, to
+# 0.01 s; the CPU its command and everything that command waited for used,
+# cpu_secs; the most memory its processes held at once, mem_mb; the CPU that
+# watching it used, watch_secs, which counts as recording's own; the pid of
+# its job while it runs; and cut, 1 when the recorder ended it, as its
+# process had gone with no end written, after kill -9, and 0 otherwise. A
+# value not known is empty, as a cut run's CPU is.
 HOST_TABLE='create table if not exists readings (
   at integer not null, secs integer not null, agents integer not null,
   cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real,
@@ -70,7 +89,12 @@ create index if not exists readings_at on readings (at);
 create table if not exists shares (
   at integer not null, card text, phase text, step text,
   open integer not null, cpu real, mem_mb integer);
-create index if not exists shares_at on shares (at);'
+create index if not exists shares_at on shares (at);
+create table if not exists test_runs (
+  id integer primary key, card text not null, repo text not null,
+  started integer not null, ended integer, secs real, cpu_secs real,
+  mem_mb integer, watch_secs real, pid integer, cut integer not null default 0);
+create index if not exists test_runs_started on test_runs (started);'
 # The steps of each phase, as a share names them.
 HOST_WRITE_UP_STEPS='define plan breakdown'
 HOST_BUILD_STEPS='build review pr'
@@ -316,6 +340,23 @@ host_term() {
   printf '%s,%s,%s,%s\n' "$pid" "$space" "$card" "$phase"
 }
 
+# An awk function for a program that reads ps's lines, each process's pid,
+# ppid and RSS, into there[pid] and kids[ppid], a list of its children's pids
+# each after a space: walk(n, p) finds every process under the n roots p[1]
+# to p[n] that are there, the roots included, from each root down. It puts
+# them in procs[0] onward, and returns how many there are. Each is under one
+# root alone, the first that reaches it, which mine[pid] names.
+HOST_WALK='
+function walk(n, p,   i, h, m, j, k) {
+  q = 0
+  for (i = 1; i <= n; i++) if ((p[i] in there) && !(p[i] in mine)) { mine[p[i]] = p[i]; procs[q++] = p[i] }
+  for (h = 0; h < q; h++) {
+    m = split(kids[procs[h]], k, " ")
+    for (j = 1; j <= m; j++) if (!(k[j] in mine)) { mine[k[j]] = mine[procs[h]]; procs[q++] = k[j] }
+  }
+  return q
+}'
+
 # Count the open agents: the terminals labelled with a space, in every space,
 # whose process has a child in ps's list, $1, of each process's pid, ppid and
 # RSS. While an agent runs, its terminal's shell is its parent; once it has
@@ -348,18 +389,13 @@ host_agents() {
   done
   # It prints the count, then the processes, from each terminal down, and on
   # a second line each process with its terminal's.
-  out=$(printf '%s\n' "$1" | LC_ALL=C awk -v pids="$pids" '
+  out=$(printf '%s\n' "$1" | LC_ALL=C awk -v pids="$pids" "$HOST_WALK"'
     BEGIN { n = split(pids, p, " "); for (i = 1; i <= n; i++) want[p[i]] = 1 }
     !($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/) { next }
     { there[$1] = 1; kids[$2] = kids[$2] " " $1 }
     ($2 in want) && !($2 in seen) { seen[$2] = 1; open++ }
     END {
-      q = 0
-      for (i = 1; i <= n; i++) if ((p[i] in there) && !(p[i] in mine)) { mine[p[i]] = p[i]; procs[q++] = p[i] }
-      for (h = 0; h < q; h++) {
-        m = split(kids[procs[h]], k, " ")
-        for (j = 1; j <= m; j++) if (!(k[j] in mine)) { mine[k[j]] = mine[procs[h]]; procs[q++] = k[j] }
-      }
+      q = walk(n, p)
       printf "%d", open + 0
       for (h = 0; h < q; h++) printf " %s", procs[h]
       print ""
@@ -382,23 +418,40 @@ host_agents() {
 # card's step, on the readings, with the hand-off store attached read-only,
 # so that it is never changed, nor made when there is none. When it cannot be
 # read, every step is empty, and the cards and phases are kept.
+#
+# The same sqlite3 lists the test runs with no end, as "id:pid" in
+# HOST_OPEN_RUNS, first, so that they are listed when the hand-off store
+# cannot be read.
+HOST_OPEN_RUNS=
 host_work() {
-  local info pid space card phase want='' steps='' found step uri
-  HOST_WORK=' '
+  local info pid space card phase want='' sql out line mark id run steps='' found step uri
+  HOST_WORK=' ' HOST_OPEN_RUNS=
   for info in "$@"; do
     IFS=, read -r pid space card phase <<< "$info"
     [ -n "$space" ] && [ -n "$card" ] || continue
     want="$want${want:+, }($(sql_str "$space"), $(sql_str "$card"))"
   done
+  sql="select '@run ' || id || ' ' || pid from test_runs where ended is null and pid is not null;"
   if [ -n "$want" ] && [ -f "$STORE" ]; then
     # In a URI, % starts an escape, ? the options and # the end.
     uri=${STORE//\%/%25}; uri=${uri//\?/%3F}; uri=${uri//\#/%23}
-    steps=$(store "$HOST_DB" "attach $(sql_str "file:$uri?mode=ro") as h;
+    sql="$sql attach $(sql_str "file:$uri?mode=ro") as h;
       with want(space, card) as (values $want)
       select w.space || ',' || w.card || ',' || case when x.status = 'done' then coalesce(x.next, '') else x.step end
-      from want w join h.handoffs x on x.id = (select max(id) from h.handoffs where space = w.space and card = w.card);") ||
-      steps=
+      from want w join h.handoffs x on x.id = (select max(id) from h.handoffs where space = w.space and card = w.card);"
   fi
+  out=$(store "$HOST_DB" "$sql") || true
+  while IFS= read -r line; do
+    case $line in
+      '@run '*)
+        read -r mark id run <<< "$line"
+        case $id in '' | *[!0-9]*) continue ;; esac
+        case $run in '' | *[!0-9]*) continue ;; esac
+        HOST_OPEN_RUNS="$HOST_OPEN_RUNS${HOST_OPEN_RUNS:+ }$id:$run"
+        ;;
+      ?*) steps="$steps$line"$'\n' ;;
+    esac
+  done <<< "$out"
   for info in "$@"; do
     IFS=, read -r pid space card phase <<< "$info"
     step=
@@ -662,11 +715,27 @@ END {
     print r, (r in opened) ? 1 : 0, dec(cpu_agents == "" ? "" : tcpu[r]), int0(mem_agents == "" ? "" : tmem[r])
 }'
 
-# Delete the readings older than HOST_KEEP_DAYS, as of $1, and their shares.
+# Delete the readings older than HOST_KEEP_DAYS, as of $1, their shares, and
+# the test runs that started before then.
 host_prune() {
   case $1 in '' | *[!0-9]*) return 0 ;; esac
   store "$HOST_DB" "delete from readings where at < $1 - $((HOST_KEEP_DAYS * 86400));
-    delete from shares where at < $1 - $((HOST_KEEP_DAYS * 86400));" || true
+    delete from shares where at < $1 - $((HOST_KEEP_DAYS * 86400));
+    delete from test_runs where started < $1 - $((HOST_KEEP_DAYS * 86400));" || true
+}
+
+# The ids of the test runs in $2 onward, each as host_work lists one,
+# "id:pid", whose pid is not in ps's list, $1, joined by commas.
+host_gone() {
+  local ps=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
+  printf '%s\n' "$ps" | LC_ALL=C awk -v runs="$*" '
+    $1 ~ /^[0-9]+$/ { there[$1] = 1 }
+    END {
+      n = split(runs, r, " ")
+      for (i = 1; i <= n; i++) if (split(r[i], f, ":") == 2 && !(f[2] in there)) printf "%s%s", (c++ ? "," : ""), f[1]
+    }'
 }
 
 # The SQL values of the shares the recorder's awk printed, $2, a line each,
@@ -688,7 +757,7 @@ host_shares() {
 # takes a reading every HOST_EVERY seconds while an agent is open, and exits
 # once none is, once the host folder has gone, or when hc kill hangs it up.
 host_record() {
-  local ps at out row shares values types readings=0
+  local ps at out row shares values gone types readings=0
   [ "$#" -eq 0 ] || die "$HOST_USAGE"
   [ -d "$HOST_DIR" ] || return 0
   # hc may start it without the folders macOS keeps sysctl and ioreg in.
@@ -723,8 +792,17 @@ host_record() {
       # shellcheck disable=SC2086
       host_work $HOST_TERMS_NOW
       values=$(host_shares "$at" "$shares")
+      # A test run with no end whose process was not in this sample's ps has
+      # gone without finishing its row, as after kill -9: it ended by now,
+      # was cut short, and its CPU is not known. One that started in the last
+      # seconds may have started after ps was read, so it waits for the next
+      # reading.
+      # shellcheck disable=SC2086
+      gone=$(host_gone "$ps" $HOST_OPEN_RUNS) || gone=
       if store "$HOST_DB" "begin; insert into readings ($HOST_COLUMNS) values ($row);
-          ${values:+insert into shares (at, card, phase, step, open, cpu, mem_mb) values $values;} commit;"; then
+          ${values:+insert into shares (at, card, phase, step, open, cpu, mem_mb) values $values;}
+          ${gone:+update test_runs set ended = $at, secs = $at - started, cut = 1
+            where id in ($gone) and ended is null and started < $at - 2;} commit;"; then
         readings=$((readings + 1))
         [ $((readings % HOST_PRUNE_EVERY)) != 0 ] || host_prune "$at"
       fi
@@ -792,24 +870,32 @@ host_report() {
     say "Recording is on, and takes a reading every $HOST_EVERY seconds while an entourage agent is open."
     return 0
   fi
-  store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period")" ||
-    die "could not read $HOST_DB"
-  # A store the recorder has not opened since shares came has none.
+  # A store the recorder has not opened since the shares, the cores and the
+  # test runs came has none of them.
   row=$(store "$HOST_DB" "select count(*) from pragma_table_info('readings') where name = 'cores';
-    select count(*) from sqlite_master where type = 'table' and name = 'shares';") || row=
-  if [ "$row" = $'1\n1' ]; then
+    select count(*) from sqlite_master where type = 'table' and name in ('shares', 'test_runs');") || row=
+  [ "$row" = $'1\n2' ] && row=1 || row=0
+  store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
+    die "could not read $HOST_DB"
+  if [ "$row" = 1 ]; then
     store "$HOST_DB" "$(host_ranks_sql "$start" "$end")" || die "could not read $HOST_DB"
   else
     say ''
-    say 'No step or phase was recorded in this period.'
+    say 'No step, phase or test run was recorded in this period.'
   fi
 }
 
 # The report's query, for the period from $1 to $2, named $3. A reading
 # covers the secs before its at, so each one counts for the part of that
-# which falls in the period, and in each day.
+# which falls in the period, and in each day. With $4 as 1, the store has
+# test runs and the readings their cores, and what watching the test runs
+# that started in the period used counts as recording's own CPU, as a share
+# of the cores the readings counted over the recorded time.
 host_report_sql() {
-  local s=$1 e=$2 name=$3
+  local s=$1 e=$2 name=$3 watch=0
+  [ "${4:-0}" != 1 ] ||
+    watch="coalesce(100.0 * (select sum(watch_secs) from test_runs where started >= $s and started < $e)
+      / (select nullif(max(cores), 0) from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e), 0)"
   cat <<EOF
 with recursive
   days(day, ds, de) as (
@@ -834,7 +920,7 @@ with recursive
     from parts group by day),
   total(len, rec, cpu, mem, disk, self) as (
     select $e - $s, sum(rec), sum(cpu), sum(mem), sum(disk),
-      case when sum(self_d) > 0 then sum(self_time) / sum(self_d) end
+      case when sum(self_d) > 0 then (sum(self_time) + $watch) / sum(self_d) end
     from byday),
   shown(len, rec, missing, cpu, mem, disk, self) as (
     select len, rec, max(0, len - rec), cpu, mem, disk, self from total),
@@ -866,12 +952,23 @@ EOF
 # counts what its shares say for the part of their reading in the period,
 # as the report counts a reading: its CPU time is its share of all cores
 # times that part times the cores, its memory the most its shares held in one
-# reading, and its time those parts together. With none in the period, it
-# says so in place of the lists.
+# reading, and its time those parts together.
+#
+# Then the ten test runs that started in the period and used the most CPU
+# time, and the ten that held the most memory at once, each named by its
+# card, its repo and when it started, with how long it ran. A run the
+# recorder cut short has no CPU, so it is only ranked by its memory, and says
+# so; one still going says that in place of its time. With no step, phase or
+# test run in the period, it says so in place of the lists.
 host_ranks_sql() {
-  local s=$1 e=$2
+  local s=$1 e=$2 name ran
+  name="'  ' || printf('%-32s', card || ' ' || repo || ' ' || strftime('%Y-%m-%d %H:%M', started, 'unixepoch', 'localtime'))"
+  ran="case when ended is null then ', still going'
+    else ', ran ' || $(sql_took "cast(round(secs) as integer)") || case when cut = 1 then ', cut short' else '' end end"
   cat <<EOF
 with
+  runs(card, repo, started, ended, secs, cpu, mem, cut) as (
+    select card, repo, started, ended, secs, cpu_secs, mem_mb, cut from test_runs where started >= $s and started < $e),
   parts(at, d, cores) as (
     select at, max(0, min(at, $e) - max(at - secs, $s)), cores from readings
     where at > $s and at < $e + $HOST_GAP and at - secs < $e),
@@ -892,15 +989,25 @@ with
     union all
     select case kind when 'step' then 2 else 4 end, row_number() over (partition by kind order by mem desc, card, what),
       '  ' || printf('%-24s', card || ' ' || what || ' ' || kind) || ' memory ' || mem || ' MB, ran ' || $(sql_took ran)
-      from totals where mem is not null),
+      from totals where mem is not null
+    union all
+    select 5, row_number() over (order by cpu desc, started, card, repo),
+      $name || ' CPU time ' || $(sql_took "cast(round(cpu) as integer)") || $ran
+      from runs where cpu is not null
+    union all
+    select 6, row_number() over (order by mem desc, started, card, repo),
+      $name || ' memory ' || mem || ' MB' || $ran
+      from runs where mem is not null),
   heads(n, head) as (values (1, 'Steps that used the most CPU time:'), (2, 'Steps that held the most memory at once:'),
-    (3, 'Phases that used the most CPU time:'), (4, 'Phases that held the most memory at once:')),
+    (3, 'Phases that used the most CPU time:'), (4, 'Phases that held the most memory at once:'),
+    (5, 'Test runs that used the most CPU time:'), (6, 'Test runs that held the most memory at once:')),
+  found(yes) as (select exists (select 1 from totals) or exists (select 1 from runs)),
   lines(n, k, line) as (
     select 0, 0, ''
-    union all select 0, 1, 'No step or phase was recorded in this period.' where not exists (select 1 from totals)
-    union all select n, 0, head from heads where exists (select 1 from totals)
-    union all select n, 1, '  none recorded' from heads h
-      where exists (select 1 from totals) and not exists (select 1 from ranked r where r.n = h.n)
+    union all select 0, 1, 'No step, phase or test run was recorded in this period.' from found where not yes
+    union all select n, 0, head from heads, found where yes
+    union all select n, 1, '  none recorded' from heads h, found
+      where yes and not exists (select 1 from ranked r where r.n = h.n)
     union all select n, k, line from ranked where k <= 10)
 select line from lines order by n, k;
 EOF

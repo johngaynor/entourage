@@ -137,13 +137,16 @@ guard_refuses_task_changes() {
 
 # Setting how the test runs use the processors changes the settings file, so
 # `tests share` and `tests queue` are refused, and so is anything else after
-# it. Only `tests` alone reads.
+# it. Only `tests` alone reads. `tests run` records a test run in the host's
+# readings, so it is refused too.
 tests_is_refused_in_a_worktree() {
   guard_machine
   refused tests share
   refused tests queue
   refused tests queue --json
   refused tests nonsense
+  refused tests run true
+  refused tests run
 }
 
 # Turning the breakdown approval off or on changes the settings file, so

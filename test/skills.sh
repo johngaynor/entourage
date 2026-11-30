@@ -399,6 +399,34 @@ build_runs_the_whole_suite_once_its_change_is_done() {
   esac
 }
 
+# Every test command the build phase runs, whole suite or part, goes through
+# `entourage tests run`, so that the host's history has each test run as
+# the card's: the build step's runs as it builds, its whole run and the check
+# on the default branch, the review step's run, and the pr step's run after a
+# change asked for in the tab and after a conflict merge.
+build_phase_runs_its_tests_through_entourage() {
+  local section want
+  section=$(build_section 2)
+  for want in 'Run every test command through `entourage tests run`, whole suite or part, as in `entourage tests run npm test -- orders`.' \
+      'It runs the command as it is' 'not a line for a shell'; do
+    case $section in *"$want"*) ;; *) fail "sdlc-build's section 2 does not say: $want" ;; esac
+  done
+  section=$(build_section 3)
+  for want in 'Run it through `entourage tests run`, as section 2 says, as in `entourage tests run npm test`.' \
+      'run only the part of the suite that holds the test, or the whole suite where the repo can'"'"'t run less, through `entourage tests run` there too'; do
+    case $section in *"$want"*) ;; *) fail "sdlc-build's section 3 does not say: $want" ;; esac
+  done
+  section=$(awk '/^## / { if (on) exit } /^## 2\. Run the tests/ { on = 1 } on' "$REPO/skills/sdlc-review/SKILL.md")
+  want='Run it through `entourage tests run`, as the build step does, as in `entourage tests run npm test`'
+  case $section in *"$want"*) ;; *) fail "sdlc-review's section 2 does not say: $want" ;; esac
+  section=$(awk '/^## / { if (on) exit } /^## 6\. / { on = 1 } on' "$REPO/skills/sdlc-pr/SKILL.md")
+  want='Run the repo'"'"'s whole test suite, once, through `entourage tests run` as the build step does'
+  case $section in *"$want"*) ;; *) fail "sdlc-pr's section 6 does not say: $want" ;; esac
+  section=$(awk '/^## / { if (on) exit } /^## 8\. / { on = 1 } on' "$REPO/skills/sdlc-pr/SKILL.md")
+  want='Run the repo'"'"'s whole test suite through `entourage tests run`, as section 6 does.'
+  case $section in *"$want"*) ;; *) fail "sdlc-pr's section 8 does not say: $want" ;; esac
+}
+
 # A test that fails at the end, that the change does not explain, is run on
 # the commit the task started from, in a worktree of its own, so the task's
 # work is never put at risk. One that fails there too is not the card's to
@@ -1350,6 +1378,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   build_pushes_nothing build_is_done_only_when_the_tests_pass
   build_stops_on_a_card_with_no_plan build_installs_what_the_tests_need_first
   build_runs_the_whole_suite_once_its_change_is_done build_checks_a_failing_test_on_the_default_branch
+  build_phase_runs_its_tests_through_entourage
   a_test_the_human_let_stand_does_not_stop_the_work
   build_takes_a_later_round_from_the_review
   review_pushes_nothing review_runs_the_suite_unless_this_session_saw_it_pass

@@ -38,8 +38,9 @@ setup() {
   cp -R "$ROOT/.claude/profiles" "$REPO/.claude/profiles"
   # A key exported in the shell that runs the tests must not reach a case.
   unset CLAUDE_CONFIG_DIR ENTOURAGE_HARNESS ENTOURAGE_SETUP ENTOURAGE_SQLITE LINEAR_API_KEY
-  # Nor may a run asking a worktree's copy to act on the real machine.
-  unset ENTOURAGE_LIVE
+  # Nor may a run asking a worktree's copy to act on the real machine, nor
+  # the card and space `task build` names to the agent running the tests.
+  unset ENTOURAGE_LIVE ENTOURAGE_SPACE ENTOURAGE_CARD
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset ENTOURAGE_HOME
@@ -952,3 +953,50 @@ host_row() { host_sql "select $1 from readings order by at desc limit 1;"; }
 host_rows() { host_sql 'select count(*) from readings;'; }
 # The calls that started the recorder.
 recorder_runs() { hc_calls | grep -- '--name entourage-host' || true; }
+
+# --- test runs --------------------------------------------------------------
+
+# A stand-in for macOS's /usr/bin/time, which `entourage tests run` runs the
+# test command under: CI runs on Ubuntu, whose time has no -l. It takes
+# `time -l -o <file> <command> [<arg>...]`, writes its pid to time-pid and
+# its arguments to time-calls.log, runs the command as it is, then writes
+# what macOS's `time -l` writes into <file>, with these figures, and exits
+# as the command did:
+#   stub_time <real secs> <user secs> <sys secs> <peak bytes>
+# While $TMP/time-waits is there, it runs the command only once ps has
+# printed its process, so that the sampler has seen the run.
+stub_time() {
+  { printf '#!/usr/bin/env bash\nT=%q\nREAL=%q USER_S=%q SYS_S=%q PEAK=%q\n' "$TMP" "$1" "$2" "$3" "$4"; cat <<'STUB'; } > "$TMP/bin/time"
+echo "$$" > "$T/time-pid"
+echo "$*" >> "$T/time-calls.log"
+out=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -l) shift ;;
+    -o) out=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+if [ -e "$T/time-waits" ]; then
+  n=0
+  until [ -e "$T/ps-saw-job" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+fi
+code=0
+"$@" || code=$?
+printf '%13s real %12s user %12s sys\n%20s  maximum resident set size\n%20s  average shared memory size\n%20s  peak memory footprint\n' \
+  "$REAL" "$USER_S" "$SYS_S" "$PEAK" 0 "$PEAK" > "$out"
+exit "$code"
+STUB
+  chmod +x "$TMP/bin/time"
+}
+# The calls made to the stand-in time.
+time_calls() { cat "$TMP/time-calls.log" 2>/dev/null; }
+
+# A test run's row, put straight into the readings, started at $3, which
+# took $4 seconds, used $5 seconds of CPU and held $6 MB at most, with $7
+# seconds of recording's own CPU, or none:
+#   host_test_run <card> <repo> <started> <secs> <cpu secs> <mem MB> [<watch secs>]
+host_test_run() {
+  host_sql "insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, watch_secs, pid, cut)
+    values ('$1', '$2', $3, $3 + $4, $4, $5, $6, ${7:-NULL}, 99999, 0);" >/dev/null
+}
