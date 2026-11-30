@@ -160,7 +160,8 @@ EOF
 #                    by moving $TMP/hc-get-<t>.after-send.json, or
 #                    .after-wait.json, over $TMP/hc-get-<t>.json when it is
 #                    there: what hc shows once the agent has exited, or once
-#                    its turn has ended
+#                    its turn has ended. A send fails, as hc refusing it,
+#                    while $TMP/hc-send-fails exists.
 #   label, kill      by doing nothing
 # and fails as hc does for anything else.
 stub_core() {
@@ -209,6 +210,10 @@ case $1 in
       exit 0
     fi ;;
   send | wait)
+    if [ "$1" = send ] && [ -e "$T/hc-send-fails" ]; then
+      echo '{"error":{"kind":"busy","message":"the terminal did not take the text"}}' >&2
+      exit 1
+    fi
     [ ! -f "$T/hc-get-${2:-}.after-$1.json" ] || mv "$T/hc-get-$2.after-$1.json" "$T/hc-get-$2.json"
     exit 0 ;;
   label | kill) exit 0 ;;

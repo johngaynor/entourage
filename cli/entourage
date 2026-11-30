@@ -32,7 +32,9 @@ Usage:
   entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>[,<group>...]] ...]
                                            start the work: a worktree per repo, opened as a tab
                                            where the agent builds the card
-  entourage task build <space> <card>      start the agent that builds the card, in its task's tab
+  entourage task build <space> <card> [--continue <message>]
+                                           start the agent that builds the card, in its task's tab
+                                           (--continue: continue claude's last session there, with the message)
   entourage task close <space> <card>      put away the card's write-up session once its agent's turn
                                            ends: end its Claude session with /exit, then close its tab
                                            (task start runs it once the build tab is open)
@@ -43,8 +45,9 @@ Usage:
                                            until every one has merged, or one is closed or in conflict,
                                            or GitHub cannot be asked (--once: check once)
   entourage task merges [--once]           entourage's own watch: record the merge of each card whose pull
-                                           requests have all merged while no agent watches them, checking
-                                           every minute until no card waits (--once: check once)
+                                           requests have all merged while no agent watches them, and wake
+                                           the agent of one that is closed or in conflict, checking every
+                                           minute until no card waits (--once: check once)
   entourage task handoff <space> <card>    record how a step ended: a handoff block on stdin
   entourage task log <space> [<card>] [--json]
                                            list a card's hand-offs and how long each step took,
@@ -150,7 +153,9 @@ card's task, with the entourage-build profile when it is claude (see below),
 and with the first message in prompts/task-build.md: build the card
 with the sdlc-build skill, review the build with the sdlc-review skill, then
 put it up as a pull request with the sdlc-pr skill.
-Run it again in the tab if the agent stops. The build step makes the change
+Run it again in the tab if the agent stops. With `--continue <message>` it
+continues claude's last session in the task instead, with that message, on
+the same profile, model and effort; another harness refuses it. The build step makes the change
 the card's Plan describes, runs the tests and commits on the task's branch.
 It first installs what the tests need, the way the repo's docs say, and
 starts no app, server or database. The review step runs the tests, unless
@@ -171,7 +176,13 @@ requests wait on you, as do `task new`, `task start`, `task build` and
 `update`. It checks every minute while a card waits, records nothing while the
 card's own watch runs or its agent is busy, and never starts herdr-core. Once
 the merge is recorded, `task handoff` refuses any other block for the card,
-so it is recorded once, whichever sees it first. When one is closed
+so it is recorded once, whichever sees it first. When one is closed, or in
+conflict, while no agent is watching it, entourage's watch wakes the card's
+agent once for it, never while the card's own watch runs: an agent idle in
+the tab is told what was seen and to start its watch again, and one that has
+exited, leaving its shell, is started again with `task build --continue` and
+that message. A busy agent, or a closed tab, is woken at a later pass. The
+agent then goes on as below. When one is closed
 without merging, it asks you whether to stop. When one is in conflict with its
 default branch, it merges the default branch in, never by a rebase, fixes what
 the tests find, has the review check it again and pushes, never forced; it

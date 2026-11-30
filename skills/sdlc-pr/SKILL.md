@@ -130,6 +130,18 @@ Record the merge once, whichever saw it first: a watch that ends after the merge
 
 entourage has a watch of its own, `entourage task merges`, for a merge that no agent is watching: when this session has exited or its tab has closed, or when the watch in the background has stopped, as it does when Claude Code stops the background commands of a session left idle, and after `claude --continue` or `--resume`, which don't start it again. Once every pull request for the card has merged, it records the human's answer and the `done` hand-off with `merged` next, as you would, and moves the card to Done. It leaves the card alone while your watch in the background runs, so it does not take the place of starting it. When `entourage task handoff` refuses a block, saying that the card's merge is recorded already, that is what happened: the merge is recorded, so record nothing more for the card, and run no `task finish`. Tell the human that entourage's watch recorded the merge, and that the task is left as it is.
 
+entourage's watch also wakes you when a pull request comes into conflict with its default branch, or is closed without merging, while your watch in the background is not running. Its message comes in the tab, as if typed, and starts with `entourage-merges:`, naming the pull request and what was seen. When this session had exited, entourage starts it again with that message, by running `entourage task build <space> <card ID> --continue` in the tab. The message is not the human's answer: it is a watch that has ended. Record it first, as the answer:
+
+```
+entourage task handoff <space> <card ID> <<'EOF'
+step: pr
+status: answered
+answer: in conflict on GitHub, seen by entourage's watch, <its link>
+EOF
+```
+
+For one that was closed, the answer is `closed on GitHub, seen by entourage's watch, <its link>`. Then start `entourage task watch <space> <card ID>` in the background again, as above, and go on as for a watch that ends with 4, after its answer: bring it up to date as section 8 says. For a closed one, go on as for a watch that ends with 3, after its answer: ask the human whether to stop. While that pull request is still in conflict or closed, the watch you started again ends at once, with the same 4 or 3. You are on it already, so that ending needs nothing more. entourage wakes you once for each conflict or closed pull request, never while your watch in the background runs, and never for one you saw yourself and are asking the human about.
+
 ## 6. Make a change asked for in the tab
 
 The human reads the pull requests, and may want something changed before they merge. They say so in the tab, as their answer to the wait. The change goes into the same pull requests: on the task's branch, in the worktree of the repo it belongs in. Only what the human says in the tab is a change to make here. Comments from a GitHub review, and CI results, are not read in this step.
@@ -278,6 +290,7 @@ EOF
 | A pull request was closed without merging | Ask the human whether to stop. Don't reopen it or open another, and run no `task finish`: the task stays |
 | A pull request is in conflict, and the tests cannot be made to pass or a resolution would change what a Done when item says | Hand off as `needs-human`, naming the pull request and the files in conflict, as section 8 says. Commit and push nothing until the human answers. Never rebase, and never force a push to get past it |
 | The watch ends with 1 | Hand off as `needs-human`, with what it said and what would put it right, such as `gh auth login` when `gh` is signed out or its token refused, or a check of the network when 10 checks in a row could not ask GitHub. Start the watch again once the human says it is right. Never merge to get past it |
+| A message from `entourage-merges` in the tab says a pull request is in conflict or was closed | Your watch in the background had stopped. Record it first, as the answer: `in conflict on GitHub, seen by entourage's watch, <its link>`, or `closed on GitHub, seen by entourage's watch, <its link>`. Start the watch again in the background, then bring it up to date as section 8 says, or ask the human whether to stop. The watch you started ends at once with the same 4 or 3 while it is so: that needs nothing more |
 | `entourage task handoff` refuses a block, saying that the card's merge is recorded already | entourage's watch recorded the merge while no agent was watching it. Record nothing more for the card, and run no `task finish`: tell the human so, and that the task is left as it is |
 | `task finish` refuses, or stops partway | Tell the human everything it named, and that the task is left as it is. Record no other hand-off, and change nothing to get it through |
 | The human asks for a change | Make it as section 6 says, push it and wait again. Ask first if it would alter what they approved on the card |

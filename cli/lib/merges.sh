@@ -25,6 +25,17 @@
 #   - its agent is busy, working, blocked or with an error, or runs a program
 #     that reports no status, so what it does is not known (card_seen). The
 #     next pass looks again.
+# A pull request closed without merging, or in conflict with its default
+# branch, wakes the card's agent instead, as its own watch would by ending
+# with 3 or 4 (merge_wake_agent). An agent idle in the task's tab is told what
+# was seen and to start its watch again; one that has exited, with the tab's
+# own shell in the foreground, is started again with `task build --continue`
+# and that message. The agent then brings the pull request up to date, or
+# asks the human about the closed one, as sdlc-pr says; this watch records
+# and pushes nothing for it. A busy agent, or a closed tab, is not woken: the
+# next pass looks again. It wakes the agent once for each closed or
+# conflicting pull request, which it notes in the card's .woke file, and
+# never for one the agent has seen itself and is asking the human about.
 # When every pull request has merged and the agent is not running, with its
 # tab closed or its own shell in the foreground, or idle, its turn over with
 # no watch of its own, the watch records the merge as the agent would
@@ -202,15 +213,165 @@ merge_record() {
     say "could not add to the merge what still needs the human, so task log does not show it: $kept"
 }
 
+# What entourage's watch woke a card's agent for, a line each: closed or
+# conflict, then the pull request's URL. A state already there wakes nothing.
+# A line is dropped once its pull request shows another state, so that a new
+# conflict after it was brought up to date wakes the agent again. The file
+# goes once the card's own watch runs again, or the card no longer waits on
+# its merge, as when its agent has recorded what it was woken for: the agent
+# has taken it up by then.
+#   woke_file <space> <card ID, in upper case>
+woke_file() { printf '%s/merges/%s/%s.woke' "$ENT_HOME" "$1" "$2"; }
+
+# Remove a card's .woke file, and its space's folder and the merges folder
+# once they hold nothing.
+#   woke_forget <the card's .woke file>
+woke_forget() {
+  [ -e "$1" ] || return 0
+  rm -f "$1"
+  rmdir "${1%/*}" "${1%/*/*}" 2>/dev/null || true
+}
+
+# Drop each line of a card's .woke file whose pull request the check saw in
+# another state. One that GitHub could not be asked about is kept.
+#   woke_keep <the card's .woke file> <the check's lines>
+woke_keep() {
+  local woke=$1 check=$2 state url s u now kept=''
+  [ -f "$woke" ] || return 0
+  while read -r state url; do
+    [ -n "$url" ] || continue
+    now=''
+    while read -r s u; do [ "$u" != "$url" ] || now=$s; done < "$check"
+    [ -z "$now" ] || [ "$now" = "$state" ] || continue
+    kept="$kept$state $url"$'\n'
+  done < "$woke"
+  if [ -n "$kept" ]; then printf '%s' "$kept" > "$woke"; else woke_forget "$woke"; fi
+}
+
+# Remove the .woke file of each card that no longer waits on its merge.
+#   woke_tidy <the cards that wait, as merges_waiting prints them>
+woke_tidy() {
+  local waiting=$1 f space card sep=$'\x1f'
+  for f in "$ENT_HOME"/merges/*/*.woke; do
+    [ -f "$f" ] || continue
+    card=${f##*/} card=${card%.woke}
+    space=${f%/*} space=${space##*/}
+    case $'\n'$waiting$'\n' in *$'\n'"$space$sep$card"$'\n'*) ;; *) woke_forget "$f" ;; esac
+  done
+}
+
+# Whether the card's agent has seen the pull request so itself: since the
+# card's latest hand-off of another step, it recorded the pr step's answer
+# naming that state and that pull request, as sdlc-pr does when its own
+# watch ends with 3 or 4, or when this watch has woken it. It is bringing it
+# up to date then, or asking the human about it.
+#   agent_saw <space> <card ID, in upper case> <closed|conflict> <the pull request's URL>
+agent_saw() {
+  local s c said answers answer
+  s=$(sql_str "$1") c=$(sql_str "$2")
+  case $3 in closed) said='closed on GitHub' ;; *) said='in conflict on GitHub' ;; esac
+  answers=$(store "$STORE" "select coalesce(answer, '') from handoffs
+    where space = $s and card = $c and step = 'pr' and status = 'answered'
+      and id > coalesce((select max(id) from handoffs where space = $s and card = $c and step <> 'pr'), 0);") ||
+    return 1
+  while IFS= read -r answer; do
+    case $answer in "$said, "*"$4") return 0 ;; esac
+  done <<< "$answers"
+  return 1
+}
+
+# The first terminal of the card's task tab, as card_seen found them, that
+# terminal_doing says is one of the words given.
+#   wake_terminal <the card in lower case> <word>...
+wake_terminal() {
+  local low=$1 sep=$'\x1f' name terms t doing
+  shift
+  while IFS=$sep read -r name terms; do
+    case $name in "$low" | "$low"-*) ;; *) continue ;; esac
+    for t in $terms; do
+      doing=$(terminal_doing "$t")
+      case " $* " in *" $doing "*) printf '%s\n' "$t"; return 0 ;; esac
+    done
+  done <<< "$AGENT_TABS"
+  return 1
+}
+
+# Wake a card's agent for a pull request closed without merging, or in
+# conflict with its default branch, while no watch of its own runs, as that
+# watch would wake it by ending with 3 or 4. A closed one comes first, as it
+# does for `task watch`: while one is closed, the human is asked about it
+# before any conflict. It wakes the agent for the first one it has not woken
+# it for already (.woke) and that the agent has not seen itself (agent_saw),
+# by what card_seen finds in the task's tab:
+#   idle or done  its turn has ended: the message is sent to it, as if typed
+#   none          the agent has exited, and the tab's own shell is in the
+#                 foreground: it is started again there with `task build
+#                 --continue` and the message. The shell is in the task's
+#                 folder, where `task build` runs.
+#   anything else busy, not known, or the tab closed: nothing this pass
+# A wake is noted in the .woke file only once hc has taken it, so that a send
+# hc refuses is made again at the next pass. It records and pushes nothing.
+#   merge_wake_agent <space> <card ID, in upper case> <the check's lines> <the card's .woke file>
+merge_wake_agent() {
+  local space=$1 card=$2 check=$3 woke=$4 want=closed state url target='' low t msg text how
+  [ "$CHECK_CLOSED" -gt 0 ] || want=conflict
+  while read -r state url; do
+    [ "$state" = "$want" ] && [ -n "$url" ] || continue
+    ! grep -qxF "$state $url" "$woke" 2>/dev/null || continue
+    ! agent_saw "$space" "$card" "$state" "$url" || continue
+    target=$url
+    break
+  done < "$check"
+  [ -n "$target" ] && [ "$AGENTS_ON" = 1 ] || return 0
+  low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
+  card_seen "$card" "$low" pr
+  case $AGENT_SEEN in
+    idle | done) t=$(wake_terminal "$low" idle done) || return 0 ;;
+    none) t=$(wake_terminal "$low" none) || return 0 ;;
+    *) return 0 ;;
+  esac
+  if [ "$want" = closed ]; then
+    msg="entourage-merges: $target was closed without merging, and your task watch for $card was not running. Start entourage task watch $space $card in the background again, then ask the human about it as sdlc-pr says."
+  else
+    msg="entourage-merges: $target is in conflict with its default branch, and your task watch for $card was not running. Start entourage task watch $space $card in the background again, then bring it up to date as sdlc-pr says."
+  fi
+  text=$msg how="told in $t"
+  [ "$AGENT_SEEN" != none ] || {
+    text="entourage task build $space $card --continue $(sh_quote "$msg")"
+    how="started again in $t with claude --continue"
+  }
+  if ! hc_cmd send "$t" "$text" >/dev/null 2>&1; then
+    say "$card in '$space': could not wake its agent in $t for $target; trying again at the next pass"
+    return 0
+  fi
+  mkdir -p "${woke%/*}" && printf '%s %s\n' "$want" "$target" >> "$woke" ||
+    say "could not note in $woke that $card's agent was woken for $target"
+  case $want in
+    closed) say "$card in '$space': $target was closed without merging, and no agent is watching it, so its agent is $how" ;;
+    *) say "$card in '$space': $target is in conflict, and no agent is watching it, so its agent is $how" ;;
+  esac
+}
+
 # One card's turn in a pass: record its merge when every pull request has
-# merged and no agent is watching them, or leave it for a later pass.
+# merged and no agent is watching them, wake its agent when one is closed or
+# in conflict, or leave it for a later pass.
 #   merges_check <space> <card> <the space's folder> <the lines of ps> <a folder for gh's errors>
 merges_check() {
-  local space=$1 card=$2 dir=$3 ps=$4 scratch=$5 tdir low state url urls=''
-  own_watch "$space" "$card" "$ps" && return 0
+  local space=$1 card=$2 dir=$3 ps=$4 scratch=$5 tdir low state url urls='' woke
+  woke=$(woke_file "$space" "$card")
+  # Its agent is watching again, so whatever it was woken for is taken up.
+  if own_watch "$space" "$card" "$ps"; then
+    woke_forget "$woke"
+    return 0
+  fi
   tdir=$(task_folder "$dir" "$card" 2>/dev/null) || return 0
   task_worktrees "$dir" "$tdir" "$card" || return 0
   watch_check 0 "$scratch" "${TASK_WTS[@]}" -- "${TASK_BRANCHES[@]}" > "$scratch/check"
+  woke_keep "$woke" "$scratch/check"
+  if [ "$CHECK_CLOSED" -gt 0 ] || [ "$CHECK_CONFLICT" -gt 0 ]; then
+    merge_wake_agent "$space" "$card" "$scratch/check" "$woke"
+    return 0
+  fi
   [ "$CHECK_OPEN" = 0 ] && [ "$CHECK_CLOSED" = 0 ] && [ "$CHECK_CONFLICT" = 0 ] &&
     [ "$CHECK_FAILED" = 0 ] && [ "$CHECK_MERGED" -gt 0 ] || return 0
   # Who is in the task's tab, read once the pull requests have merged.
@@ -246,6 +407,7 @@ task_merges() {
 
   local waiting
   waiting=$(merges_waiting) || die "could not read the hand-offs in $STORE. It may not be entourage's store."
+  woke_tidy "$waiting"
   [ -n "$waiting" ] || return 0
 
   local ps scratch sep=$'\x1f' space card last='' dir=''

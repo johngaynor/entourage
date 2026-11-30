@@ -705,13 +705,28 @@ task_start() {
 # message has the agent build the card, review the build and open its pull
 # request. Run it again in the tab to start a new agent when the first one
 # has stopped.
+#
+# With --continue and a message, it continues claude's last session in this
+# folder instead, with that message: entourage's watch on the merges types
+# it into the tab's shell to wake an agent that has exited (merges.sh). The
+# session comes back with the build profile, model and effort, which a bare
+# `claude --continue` would not give it. Only claude has --continue.
+TASK_BUILD_USAGE='usage: entourage task build <space> <card> [--continue <message>]'
 task_build() {
-  local name=${1:-} card=${2:-} dir here low skill prompt
+  local name=${1:-} card=${2:-} dir here low skill prompt again=''
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
     die "which card? Usage: entourage task build $name <card>, like: entourage task build $name ABC-122"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
-  [ "$#" -le 2 ] || die "usage: entourage task build <space> <card>"
+  case ${3-} in
+    --continue)
+      [ "$#" = 4 ] && [ -n "$4" ] || die "$TASK_BUILD_USAGE"
+      again=$4
+      ;;
+    *) [ "$#" -le 2 ] || die "$TASK_BUILD_USAGE" ;;
+  esac
+  [ -z "$again" ] || [ "${HARNESS##*/}" = claude ] ||
+    die "--continue is Claude Code's: it continues claude's last session in this folder, and the harness here is '$HARNESS'. Nothing was started."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
   # The agent works in the folder it starts in, so that has to be this card's
@@ -729,8 +744,10 @@ task_build() {
       die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: entourage update"
   done
   profile_args "$BUILD_PROFILE" "$BUILD_SETTINGS"
-  [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
-  prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")
+  if [ -z "$again" ]; then
+    [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
+    prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")
+  fi
   # The agent is about to start in this tab, so recording, when it is on,
   # starts too, as it does when the build agent is started again here, and
   # so does entourage's watch on the merges, while a card waits on one.
@@ -739,7 +756,9 @@ task_build() {
   # Every command the agent runs is named its space and card, so that
   # `entourage tests run` records its test runs as this card's (tests.sh).
   export ENTOURAGE_SPACE=$name ENTOURAGE_CARD=$card
-  # The first message goes last, after the profile's flags.
+  # The first message goes last, after the profile's flags, and so does the
+  # message a session continued with, after --continue.
+  [ -z "$again" ] || exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --continue "$again"
   exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
 }
 
@@ -789,6 +808,6 @@ cmd_task() {
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card>, or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task merges [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
+    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card> [--continue <message>], or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task merges [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
   esac
 }
