@@ -59,52 +59,76 @@ refused() {
 
 # --- what a worktree's copy refuses -----------------------------------------
 
-guard_refuses_install() { guard_machine; refused install; }
-guard_refuses_update() { guard_machine; refused update; refused update --no-pull; }
-guard_refuses_space_new() { guard_machine; refused space new other; }
-guard_refuses_space_add() {
+# One case for each branch of is_read in cli/lib/guard.sh, each refusing
+# every command of that branch that changes the machine.
+
+# The top-level commands that change the machine: install and update link
+# Herdr's mods and layouts and the skills.
+guard_refuses_install_and_update() {
   guard_machine
+  refused install
+  refused update
+  refused update --no-pull
+}
+
+# Making a space, adding a repo to one, opening one and setting its teams.
+guard_refuses_space_changes() {
+  guard_machine
+  refused space new other
   plain_repo "$HOME/Dev/web"
   refused space add demo "$HOME/Dev/web"
+  refused space open demo
+  refused space team demo XYZ
 }
-guard_refuses_space_open() { guard_machine; refused space open demo; }
-guard_refuses_setting_a_spaces_teams() { guard_machine; refused space team demo XYZ; }
-guard_refuses_task_new() { guard_machine; refused task new demo ABC-122; }
-guard_refuses_task_start() { guard_machine; refused task start demo ABC-122; }
-guard_refuses_task_build() {
+
+# Setting a profile changes the settings file, and the reviewer's file in
+# Claude Code's agents folder. Only profile ls reads.
+guard_refuses_profile_changes() {
   guard_machine
-  mkdir -p "$P/demo/tasks/abc-122-insert-task-here"
-  cd "$P/demo/tasks/abc-122-insert-task-here" || return
-  refused task build demo ABC-122
+  refused profile set build effort high
+  refused profile set reviewer model sonnet
+  refused profile
+  refused profile nonsense
 }
-guard_refuses_task_handoff() {
+
+# Saving a key, and the card skills' writes to Linear: a card's type, a
+# section on stdin, making a card's slices, as sdlc-breakdown does once the
+# card is approved, and moving a card, as sdlc-pr does once its pull
+# requests are open. Whether archiving is on is read in a worktree; turning
+# it on or off changes the settings file, so it is refused, and so is
+# anything else after it.
+guard_refuses_linear_changes() {
   guard_machine
-  refused task handoff demo ABC-122 <<< "$BLOCK"
-  [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
-}
-guard_refuses_linear_key() { guard_machine; refused linear key <<< "lin_api_Other0123456789"; }
-# The card skills' writes to Linear: a card's type, and a section on stdin.
-guard_refuses_linear_type() { guard_machine; refused linear type ABC-122 feat; }
-guard_refuses_linear_section() {
-  guard_machine
+  refused linear key <<< "lin_api_Other0123456789"
+  refused linear type ABC-122 feat
   refused linear section ABC-122 Plan <<< "**Approach:** Build it."
   refused linear section ABC-122 Plan --replace <<< "**Approach:** Build it."
   refused linear section ABC-122 Review --replace <<< "Round 2, on api 3f2a91c. The tests pass."
-}
-# Making a card's slices, as sdlc-breakdown does once the card is approved.
-guard_refuses_linear_slices() {
-  guard_machine
   refused linear slices ABC-122 <<< "1. Staff can add a note
    A staff member can add a note to an order.
 2. Staff can edit a note
    A staff member can change a note they wrote."
-}
-# Moving a card, as sdlc-pr does once its pull requests are open.
-guard_refuses_linear_move() {
-  guard_machine
   refused linear move ABC-122 review
   refused linear move ABC-122 started
   refused linear move ABC-122 done
+  refused linear archive on
+  refused linear archive off
+  refused linear archive on --json
+  refused linear archive nonsense
+}
+
+# Starting a card, starting its task, recording a hand-off, which leaves the
+# store with the one it started with, and starting the task's agent, from
+# the task's folder, as its tab does.
+guard_refuses_task_changes() {
+  guard_machine
+  refused task new demo ABC-122
+  refused task start demo ABC-122
+  refused task handoff demo ABC-122 <<< "$BLOCK"
+  [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
+  mkdir -p "$P/demo/tasks/abc-122-insert-task-here"
+  cd "$P/demo/tasks/abc-122-insert-task-here" || return
+  refused task build demo ABC-122
 }
 
 # The guard lists what may run, so a command it does not know is refused,
@@ -178,9 +202,11 @@ all_reads() {
 }
 
 # They print what the usual copy prints, and leave the machine exactly as it
-# was, the hand-off store included.
+# was, the hand-off store and the settings file included.
 guard_runs_the_reads_and_changes_nothing() {
   guard_machine
+  # A build effort that is not the default, for `profile ls` to read.
+  "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
   linear_answers "$TEAM_CARDS"
   # A task for ABC-122 whose pull request is open, for `task watch`.
   git -C "$HOME/Dev/api" worktree add -q -b feat/abc-122-insert-task-here "$P/demo/tasks/abc-122-insert-task-here/api"
@@ -200,6 +226,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'ABC-2  Second card'*'build done, then review'*'Built the export.'*) ;; *) fail "the reads did not show the cards and the hand-off: $usual" ;; esac
   case $usual in *'open https://github.com/acme/api/pull/7'$'\n''[exit 2]'*) ;; *) fail "the watch did not show the open pull request: $usual" ;; esac
   case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
+  case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing. Each of those only reads, and no read asks
@@ -256,41 +283,6 @@ guard_opens_the_store_read_only() {
   ! grep -qx rw "$TMP/sqlite3-calls.log" || fail "a worktree's copy opened the store to write: $(cat "$TMP/sqlite3-calls.log")"
 }
 
-# A profile's model and effort are read in a worktree, as the usual copy
-# reads them, and the hand-off store and settings file are left as they were.
-profile_ls_runs_in_a_worktree() {
-  guard_machine
-  "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
-  local usual worktree before
-  usual=$("$E" profile ls 2>&1; "$E" profile ls --json 2>&1)
-  as_worktree
-  before=$(machine_snapshot)
-  worktree=$("$E" profile ls 2>&1; "$E" profile ls --json 2>&1) || fail "a worktree's profile ls exited non-zero: $worktree"
-  [ "$(machine_snapshot)" = "$before" ] || fail "profile ls changed the machine"
-  [ "$worktree" = "$usual" ] || fail "a worktree's copy read otherwise: $(diff <(printf '%s\n' "$usual") <(printf '%s\n' "$worktree"))"
-  case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
-}
-
-# Setting one changes the settings file, and the reviewer's file in Claude
-# Code's agents folder.
-profile_set_is_refused_in_a_worktree() {
-  guard_machine
-  refused profile set build effort high
-  refused profile set reviewer model sonnet
-  refused profile
-  refused profile nonsense
-}
-
-# Whether archiving is on is read in a worktree; turning it on or off changes
-# the settings file, so it is refused, and so is anything else after it.
-linear_archive_is_refused_in_a_worktree() {
-  guard_machine
-  refused linear archive on
-  refused linear archive off
-  refused linear archive on --json
-  refused linear archive nonsense
-}
-
 # Whether the host is recorded, and the report on its readings, are read in a
 # worktree as the usual copy reads them, and the readings are left as they
 # were.
@@ -326,14 +318,6 @@ guard_refuses_host_on() {
 }
 
 # --- asked, a worktree's copy acts on the machine ---------------------------
-
-guard_runs_space_new_when_asked() {
-  guard_machine
-  as_worktree
-  ENTOURAGE_LIVE=1 "$E" space new other >/dev/null 2>"$TMP/err" || fail "space new exited non-zero: $(cat "$TMP/err")"
-  [ -f "$P/other/SPACE.md" ] || fail "made no space"
-  is_trusted "$P/other" || fail "did not trust the space's folder"
-}
 
 guard_runs_task_start_when_asked() {
   guard_machine
@@ -411,7 +395,8 @@ guard_leaves_other_git_files_alone() {
 
 # It names the copy to run for the card's own steps, a test case to try a
 # command that changes the machine, and the command that runs it for real,
-# which does.
+# which does: asked, the worktree's copy makes the space and trusts its
+# folder.
 guard_says_which_copy_to_run() {
   guard_machine
   as_worktree
@@ -426,6 +411,7 @@ guard_says_which_copy_to_run() {
   [ "$live" = "ENTOURAGE_LIVE=1 $REPO/cli/entourage space new other" ] || { fail "the last line is not the command to run: $out"; return; }
   eval "$live" >/dev/null 2>"$TMP/err" || fail "the command it gives exited non-zero: $live: $(cat "$TMP/err")"
   [ -f "$P/other/SPACE.md" ] || fail "the command it gives made no space: $live"
+  is_trusted "$P/other" || fail "the command it gives did not trust the space's folder: $live"
 }
 
 # A word with a space in it is quoted, so the command can be pasted.
@@ -437,17 +423,13 @@ guard_quotes_the_command_it_gives() {
   case $out in *"ENTOURAGE_LIVE=1 $REPO/cli/entourage space add demo '$HOME/My repos/web'") ;; *) fail "did not quote the path: $out" ;; esac
 }
 
-CASES="guard_refuses_install guard_refuses_update guard_refuses_space_new
-guard_refuses_space_add guard_refuses_space_open guard_refuses_setting_a_spaces_teams
-guard_refuses_task_new guard_refuses_task_start guard_refuses_task_build
-guard_refuses_task_handoff guard_refuses_linear_key guard_refuses_linear_type guard_refuses_linear_section
-guard_refuses_linear_move guard_refuses_linear_slices
+CASES="guard_refuses_install_and_update guard_refuses_space_changes
+guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_changes
 guard_refuses_a_command_it_does_not_know
-profile_ls_runs_in_a_worktree profile_set_is_refused_in_a_worktree linear_archive_is_refused_in_a_worktree
 guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made
 guard_runs_the_reads_and_changes_nothing guard_runs_the_space_reads guard_opens_the_store_read_only
-guard_runs_space_new_when_asked guard_runs_task_start_when_asked guard_records_a_handoff_when_asked
+guard_runs_task_start_when_asked guard_records_a_handoff_when_asked
 guard_takes_only_1_as_asking guard_does_not_take_asking_from_the_env_file
 guard_never_stops_the_main_checkout guard_never_stops_an_npm_install guard_leaves_other_git_files_alone
 guard_says_which_copy_to_run guard_quotes_the_command_it_gives"
