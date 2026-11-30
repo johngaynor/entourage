@@ -1,0 +1,493 @@
+# Recording the host: how hard the machine entourage runs on works while its
+# agents are open. Sourced by cli/entourage.
+#
+# Recording is off until the human turns it on with `host on`, and it is on
+# while the host folder is there. `host off` stops the recorder and deletes
+# the folder, every reading with it. While it is on, the recorder is one
+# terminal in herdr-core, named entourage-host, running `entourage host
+# record`. `task new`, `task start` and `task build` wake it (host_wake), so
+# it starts with the first agent. It takes a reading every 10 seconds while
+# an agent is open, and exits once none is. Nothing starts it with the
+# machine: no launchd agent, no login item, and no --keep on its terminal, so
+# after a restart it starts again only with the next agent.
+#
+# A reading is numbers only: CPU, memory and disk from macOS's own tools, run
+# as the human, with no admin rights, and nothing sent off the machine. It
+# holds no app's name, command line, window title, file or prompt. Readings
+# go in a SQLite file of their own, not the hand-off store, so that `host off`
+# can delete every one of them and never a hand-off.
+
+HOST_DIR=$ENT_HOME/host
+HOST_DB=$HOST_DIR/readings.db
+# The recorder's terminal in herdr-core. hc lets one live terminal hold a
+# name, so a second wake fails, and there is never more than one recorder.
+HOST_TERMINAL=entourage-host
+# Seconds between readings, and the longest gap a reading may cover: after a
+# longer one, such as the machine sleeping, the recorder starts again from
+# the new sample, with no reading for the gap.
+HOST_EVERY=10
+HOST_GAP=30
+# Readings older than this many days are deleted, when a run starts and
+# every HOST_PRUNE_EVERY readings.
+HOST_KEEP_DAYS=90
+HOST_PRUNE_EVERY=360
+
+# One row a reading, each covering the secs before its at (seconds since
+# 1970). Every column is a number, so no reading can hold a name.
+HOST_TABLE='create table if not exists readings (
+  at integer not null, secs integer not null, agents integer not null,
+  cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real,
+  mem_pressure integer, mem_used_mb integer, swap_used_mb integer,
+  swap_ins integer, swap_outs integer, compressed_mb integer,
+  disk_read_kb integer, disk_write_kb integer, disk_free_pct real);
+create index if not exists readings_at on readings (at);'
+HOST_COLUMNS='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self,
+  mem_pressure, mem_used_mb, swap_used_mb, swap_ins, swap_outs, compressed_mb,
+  disk_read_kb, disk_write_kb, disk_free_pct'
+
+HOST_USAGE='usage: entourage host [on|off|report [<period>]] (see: entourage help)'
+HOST_PERIODS='a period is <n>d or <n>h back from now, like 7d or 12h; a day, like 2026-11-29; or two days and every day between, like 2026-11-01..2026-11-29'
+
+# --- on and off -------------------------------------------------------------
+
+# Say whether recording is on, and what it has.
+host_show() {
+  local row count first last state
+  if [ ! -d "$HOST_DIR" ]; then
+    say "Recording is off: entourage keeps no readings of this machine. Turn it on with: entourage host on"
+    return 0
+  fi
+  say "Recording is on: a reading of CPU, memory and disk every $HOST_EVERY seconds while an entourage agent is open."
+  if have_sqlite && [ -f "$HOST_DB" ] &&
+      row=$(store "$HOST_DB" "select count(*), coalesce(strftime('%Y-%m-%d %H:%M', min(at), 'unixepoch', 'localtime'), ''),
+          coalesce(strftime('%Y-%m-%d %H:%M', max(at), 'unixepoch', 'localtime'), '') from readings;"); then
+    IFS='|' read -r count first last <<< "$row"
+    if [ "${count:-0}" -gt 0 ] 2>/dev/null; then say "  readings  $count, from $first to $last"
+    else say "  readings  none yet"
+    fi
+  fi
+  state=$(hc_cmd get "$HOST_TERMINAL" --json 2>/dev/null) || state=
+  case $state in
+    *'"state":"live"'* | *'"state": "live"'*) say "  recorder  running, as the terminal $HOST_TERMINAL in herdr-core" ;;
+    *) say "  recorder  not running: it starts with the next agent" ;;
+  esac
+  say "  report    entourage host report [<period>]"
+  say "  off       entourage host off, which deletes every reading"
+}
+
+host_on() {
+  local os
+  [ "$#" -eq 0 ] || die "$HOST_USAGE"
+  os=$(uname -s 2>/dev/null) || os=
+  [ "$os" = Darwin ] ||
+    die "recording reads macOS's own tools, so it works on macOS only, and this machine is ${os:-not one uname can name}. Nothing was turned on."
+  if [ -d "$HOST_DIR" ]; then
+    say "Recording is already on. See it with: entourage host report"
+    host_wake
+    return 0
+  fi
+  have_sqlite ||
+    die "$SQLITE is not installed, and the readings are kept with it. Install it, then run this again."
+  command -v jq >/dev/null 2>&1 ||
+    die "jq is not installed, and the recorder reads herdr-core's terminals with it. Install it, then run this again."
+  have_hc ||
+    die "Herdr's hc is not installed, and the recorder runs in herdr-core. Install Herdr, then run this again:
+  $HERDR_INSTALL"
+  mkdir -p "$HOST_DIR" && chmod 700 "$HOST_DIR" || die "could not make $HOST_DIR, so recording is still off."
+  store "$HOST_DB" "$HOST_TABLE" || {
+    rm -rf "$HOST_DIR"
+    die "could not make $HOST_DB, so recording is still off."
+  }
+  say "Recording is on: a reading of CPU, memory and disk every $HOST_EVERY seconds while an entourage agent is open."
+  say "  readings  $HOST_DB, kept for $HOST_KEEP_DAYS days"
+  say "  report    entourage host report [<period>]"
+  say "  off       entourage host off, which deletes every reading"
+  host_wake
+}
+
+host_off() {
+  local tries=0
+  [ "$#" -eq 0 ] || die "$HOST_USAGE"
+  if [ ! -d "$HOST_DIR" ]; then
+    say "Recording is already off: entourage keeps no readings of this machine."
+    return 0
+  fi
+  # Stop the recorder before its folder goes, so that it writes nothing more.
+  # hc kill hangs it up; --rm removes its terminal once it has exited.
+  if have_hc; then
+    hc_cmd kill "$HOST_TERMINAL" >/dev/null 2>&1 || true
+    while host_recording; do
+      tries=$((tries + 1))
+      [ "$tries" -le 50 ] ||
+        die "the recorder, the terminal $HOST_TERMINAL in herdr-core, did not stop, so recording is still on. Stop it with: hc kill $HOST_TERMINAL, then run this again."
+      sleep 0.2
+    done
+  fi
+  rm -rf "$HOST_DIR" 2>/dev/null || rm -rf "$HOST_DIR" 2>/dev/null || true
+  [ ! -e "$HOST_DIR" ] || die "could not delete $HOST_DIR, so its readings are still there. Delete it, then run this again."
+  say "Recording is off, and every reading is deleted."
+}
+
+# Whether the recorder's terminal is live in herdr-core.
+host_recording() {
+  local state
+  state=$(hc_cmd get "$HOST_TERMINAL" --json 2>/dev/null) || return 1
+  case $state in *'"state":"live"'* | *'"state": "live"'*) return 0 ;; *) return 1 ;; esac
+}
+
+# Start the recorder while recording is on, unless it is running already. An
+# agent never waits on it: it starts in the background, and a wake that
+# fails, as a second one does since the name is taken, is ignored. Its
+# terminal has no herdr.space label, so the Herdr app never shows it; no
+# parent, so it goes on when the tab that woke it closes; and no --keep, so
+# nothing brings it back after a restart.
+host_wake() {
+  [ -d "$HOST_DIR" ] || return 0
+  have_hc || return 0
+  hc_cmd run --bg --no-parent --rm --name "$HOST_TERMINAL" --cwd "$HOST_DIR" \
+    -- "$REPO/cli/entourage" host record </dev/null >/dev/null 2>&1 || true
+}
+
+# --- the recorder -----------------------------------------------------------
+
+# Each core's user, system, idle and nice ticks since the machine started,
+# one core a line, from the Mach call top and Activity Monitor read. JXA
+# binds it, so no compiler or helper is needed.
+HOST_JXA='ObjC.bindFunction("mach_host_self", ["unsigned int", []]);
+ObjC.bindFunction("host_processor_info", ["int", ["unsigned int", "int", "unsigned int *", "int **", "unsigned int *"]]);
+var count = Ref(), info = Ref(), size = Ref(), out = [];
+if ($.host_processor_info($.mach_host_self(), 2, count, info, size) == 0)
+  for (var i = 0; i < count[0]; i++)
+    out.push([0, 1, 2, 3].map(function (s) { return info[0][i * 4 + s] >>> 0; }).join(" "));
+out.join("\n");'
+
+# Each core's type, E or P, in the order of its logical id, from the device
+# tree: "E E E E P P P P" on an M1. Nothing on a Mac whose cores have no type.
+host_core_types() {
+  ioreg -l -p IODeviceTree 2>/dev/null | LC_ALL=C awk '
+    function flush() { if (incpu && id != "" && (type == "E" || type == "P")) t[id] = type; id = ""; type = "" }
+    /\+-o / { flush(); incpu = ($0 ~ /\+-o cpu[0-9]+@/); next }
+    incpu && /"logical-cpu-id" = / { id = $NF; if (id !~ /^[0-9]+$/) id = "" }
+    incpu && /"cluster-type" = / { type = $0; sub(/.*<"/, "", type); sub(/">.*/, "", type) }
+    END { flush(); for (i = 0; i in t; i++) printf "%s%s", (i ? " " : ""), t[i]; print "" }'
+}
+
+# The terminals' processes, by the terminal's address, as "t7=1234 ", for
+# each terminal seen so far in this run. A terminal's process does not
+# change while it lives, so hc is asked once.
+HOST_PIDS=' '
+# How many agents are open: host_agents sets it.
+HOST_AGENTS=0
+
+# Count the open agents: the terminals labelled with a space, in every space,
+# whose process has a child in ps's list, $1. While an agent runs, its
+# terminal's shell is its parent; once it has exited, the tab holds only a
+# login shell, with no child.
+host_agents() {
+  local d t pid pids=' '
+  for d in "$SPACES"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    for t in $(hc_cmd ls --json --label "entourage.space=${d##*/}" 2>/dev/null |
+        jq -r '.terminals[]? | .address // empty' 2>/dev/null); do
+      case $t in *[!A-Za-z0-9_/-]*) continue ;; esac
+      case $HOST_PIDS in
+        *" $t="*) pid=${HOST_PIDS#*" $t="}; pid=${pid%% *} ;;
+        *)
+          pid=$(hc_cmd get "$t" --json 2>/dev/null | jq -r '.pid // empty' 2>/dev/null) || pid=
+          case $pid in '' | *[!0-9]*) continue ;; esac
+          HOST_PIDS="$HOST_PIDS$t=$pid "
+          ;;
+      esac
+      pids="$pids$pid "
+    done
+  done
+  HOST_AGENTS=$(printf '%s\n' "$1" | LC_ALL=C awk -v pids="$pids" '
+    BEGIN { n = split(pids, p, " "); for (i = 1; i <= n; i++) want[p[i]] = 1 }
+    ($2 in want) && !($2 in seen) { seen[$2] = 1; open++ }
+    END { print open + 0 }')
+}
+
+# What one reading is worked out from, each tool's output after a line
+# naming it. A tool that fails leaves its values out of the reading, and
+# never the rest: with pipefail on, the last tool's failure would fail the
+# whole pipeline into awk.
+host_sample() {
+  echo @cpu; osascript -l JavaScript -e "$HOST_JXA" 2>/dev/null
+  echo @vm; vm_stat 2>/dev/null
+  echo @sysctl; sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage 2>/dev/null
+  echo @io; ioreg -r -c IOBlockStorageDriver -k Statistics -d 1 2>/dev/null
+  echo @df; df -k "$HOME" 2>/dev/null
+  return 0
+}
+
+# The reading, worked out by one awk from this sample and the one before.
+# It reads the sample on stdin, the sample before from the file prev, and the
+# recorder's own time from the file self, which bash's `times` wrote: its
+# own CPU, then that of every program it has run and waited for. It writes
+# this sample to the file out, and prints the reading's values for SQL, or
+# nothing when there is no reading: the first sample of a run, or one after
+# a gap of over HOST_GAP seconds. A value it cannot work out is NULL. It
+# keeps numbers alone: whatever else a tool prints is never kept.
+HOST_AWK='
+function isnum(v) { return v ~ /^[0-9]+(\.[0-9]+)?$/ }
+function took(t,   m, s) { m = t; sub(/m.*/, "", m); s = t; sub(/^[0-9]*m/, "", s); sub(/s$/, "", s); return m * 60 + s }
+function mb(v,   u) { u = substr(v, length(v)); v = substr(v, 1, length(v) - 1)
+  if (!isnum(v)) return ""
+  return u == "G" ? v * 1024 : u == "K" ? v / 1024 : u == "M" ? v : "" }
+function int0(v) { return v == "" ? "NULL" : sprintf("%.0f", v) }
+function dec(v) { return v == "" ? "NULL" : sprintf("%.2f", v) }
+function share(a, b) { return b > 0 ? 100 * a / b : "" }
+function grew(k) { return (k in now_) && (k in prev) && now_[k] + 0 >= prev[k] + 0 ? now_[k] - prev[k] : "" }
+BEGIN {
+  cores = pcores = 0
+  while ((getline line < prevfile) > 0) {
+    n = split(line, f, " ")
+    if (f[1] == "core" && n == 5) { pb[f[2]] = f[3]; psy[f[2]] = f[4]; pt[f[2]] = f[5]; pcores++ }
+    else if (n == 2 && isnum(f[2])) prev[f[1]] = f[2]
+  }
+  close(prevfile)
+  got = 0; self = 0
+  while ((getline line < selffile) > 0) {
+    n = split(line, f, " ")
+    for (i = 1; i <= n; i++) if (f[i] ~ /^[0-9]+m[0-9.]+s$/) { self += took(f[i]); got = 1 }
+  }
+  close(selffile)
+  if (got) now_["self"] = self
+  ntypes = split(types, type, " ")
+}
+/^@/ { sect = substr($0, 2); next }
+sect == "cpu" && NF == 4 && isnum($1) && isnum($2) && isnum($3) && isnum($4) {
+  b[cores] = $1 + $2 + $4; sy[cores] = $2; t[cores] = $1 + $2 + $3 + $4; cores++ }
+sect == "vm" && /page size of/ { for (i = 1; i < NF; i++) if ($i == "of" && isnum($(i + 1))) page = $(i + 1) }
+sect == "vm" && /:/ { k = $0; sub(/:.*/, "", k); v = $NF; sub(/\.$/, "", v); if (isnum(v)) vm[k] = v }
+sect == "sysctl" && /^[0-9]+$/ { pressure = $0 }
+sect == "sysctl" && /used = / { v = $0; sub(/.*used = /, "", v); sub(/ .*/, "", v); swap = mb(v) }
+sect == "io" {
+  line = $0
+  while (match(line, /"Bytes \((Read|Write)\)"=[0-9]+/)) {
+    m = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+    v = m; sub(/.*=/, "", v)
+    if (m ~ /Read/) { rd += v; gotrd = 1 } else { wr += v; gotwr = 1 }
+  }
+}
+# The first percentage is the capacity; one after it is of inodes.
+sect == "df" && size == "" { for (i = 4; i <= NF; i++) if ($i ~ /^[0-9]+%$/ && isnum($(i - 3)) && isnum($(i - 1))) { size = $(i - 3); avail = $(i - 1); break } }
+END {
+  if (("Swapins" in vm)) now_["swin"] = vm["Swapins"]
+  if (("Swapouts" in vm)) now_["swout"] = vm["Swapouts"]
+  if (gotrd) now_["rd"] = rd
+  if (gotwr) now_["wr"] = wr
+  print "pid", pid > outfile
+  print "at", at > outfile
+  for (k in now_) print k, sprintf("%.3f", now_[k]) > outfile
+  for (c = 0; c < cores; c++) print "core", c, b[c], sy[c], t[c] > outfile
+  close(outfile)
+
+  if (prev["pid"] != pid || !("at" in prev)) exit
+  secs = at - prev["at"]
+  if (secs <= 0 || secs > gap) exit
+
+  busy = sysp = cpu_p = cpu_e = ""
+  if (cores > 0 && cores == pcores) {
+    ok = 1
+    for (c = 0; c < cores; c++) {
+      db = b[c] - pb[c]; ds = sy[c] - psy[c]; dt = t[c] - pt[c]
+      if (db < 0 || ds < 0 || dt < 0) { ok = 0; break }
+      tb += db; ts += ds; tt += dt
+      if (ntypes == cores && type[c + 1] == "P") { Pb += db; Pt += dt; typed = 1 }
+      if (ntypes == cores && type[c + 1] == "E") { Eb += db; Et += dt; typed = 1 }
+    }
+    if (ok) {
+      busy = share(tb, tt); sysp = share(ts, tt)
+      if (typed) { cpu_p = share(Pb, Pt); cpu_e = share(Eb, Et) }
+    }
+  }
+  selfd = grew("self")
+  cpu_self = (selfd != "" && cores > 0) ? 100 * selfd / (secs * cores) : ""
+
+  used = compressed = ""
+  if (isnum(page) && ("Anonymous pages" in vm) && ("Pages wired down" in vm) && ("Pages occupied by compressor" in vm)) {
+    used = (vm["Anonymous pages"] - vm["Pages purgeable"] + vm["Pages wired down"] + vm["Pages occupied by compressor"]) * page / 1048576
+    compressed = vm["Pages occupied by compressor"] * page / 1048576
+  }
+  rdk = grew("rd"); wrk = grew("wr")
+  free = size > 0 ? 100 * avail / size : ""
+
+  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
+    int0(at), int0(secs), int0(agents), dec(busy), dec(sysp), dec(cpu_p), dec(cpu_e), dec(cpu_self),
+    int0(pressure), int0(used), int0(swap), int0(grew("swin")), int0(grew("swout")), int0(compressed),
+    int0(rdk == "" ? "" : rdk / 1024), int0(wrk == "" ? "" : wrk / 1024), dec(free)
+}'
+
+# Delete the readings older than HOST_KEEP_DAYS, as of $1.
+host_prune() {
+  case $1 in '' | *[!0-9]*) return 0 ;; esac
+  store "$HOST_DB" "delete from readings where at < $1 - $((HOST_KEEP_DAYS * 86400));" || true
+}
+
+# The recorder: `host record`, which host_wake starts in its terminal. It
+# takes a reading every HOST_EVERY seconds while an agent is open, and exits
+# once none is, once the host folder has gone, or when hc kill hangs it up.
+host_record() {
+  local ps at row types readings=0
+  [ "$#" -eq 0 ] || die "$HOST_USAGE"
+  [ -d "$HOST_DIR" ] || return 0
+  # hc may start it without the folders macOS keeps sysctl and ioreg in.
+  PATH=$PATH:/usr/sbin:/sbin
+  trap 'exit 0' HUP TERM
+  have_sqlite && store "$HOST_DB" "$HOST_TABLE" || return 0
+  host_prune "$(date +%s)"
+  types=$(host_core_types) || types=
+  while :; do
+    [ -d "$HOST_DIR" ] || return 0
+    # exec: ps is the recorder's own child, as every tool it runs is.
+    ps=$(exec ps -A -o pid=,ppid=) || return 0
+    host_agents "$ps"
+    [ "$HOST_AGENTS" -gt 0 ] || return 0
+    at=$(date +%s) || return 0
+    case $at in '' | *[!0-9]*) return 0 ;; esac
+    # The shell's own CPU, and that of every program it has run: a builtin,
+    # so it is run here and not in a subshell, which would count only its own.
+    times > "$HOST_DIR/self" 2>/dev/null || return 0
+    row=$(host_sample | LC_ALL=C awk -v pid="$$" -v at="$at" -v agents="$HOST_AGENTS" -v types="$types" \
+      -v gap="$HOST_GAP" -v prevfile="$HOST_DIR/sample" -v selffile="$HOST_DIR/self" \
+      -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || row=
+    mv -f "$HOST_DIR/sample.next" "$HOST_DIR/sample" 2>/dev/null || true
+    if [ -n "$row" ] && store "$HOST_DB" "insert into readings ($HOST_COLUMNS) values ($row);"; then
+      readings=$((readings + 1))
+      [ $((readings % HOST_PRUNE_EVERY)) != 0 ] || host_prune "$at"
+    fi
+    sleep "$HOST_EVERY"
+  done
+}
+
+# --- the report -------------------------------------------------------------
+
+# Set DAY_START and DAY_END to the first second of the local day $1, a date
+# like 2026-11-29, and the first of the day after, or fail when $1 is not a
+# date. SQLite rolls a date like 2026-02-30 over into March, so a date that
+# does not come back as itself is not one.
+DAY_START='' DAY_END=''
+host_day() {
+  local row ok
+  [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+  row=$(store ':memory:' "select date('$1') = '$1', strftime('%s', '$1', 'utc'), strftime('%s', '$1', '+1 day', 'utc');") || return 1
+  IFS='|' read -r ok DAY_START DAY_END <<< "$row"
+  [ "$ok" = 1 ] && [ -n "$DAY_START" ] && [ -n "$DAY_END" ]
+}
+
+# How the CPU, memory and disk were, over a period: how much of the time it
+# was recorded, and how much of that each was at its limit. Time with no
+# reading is shown as missing, never as idle.
+host_report() {
+  local period=${1:-7d} now start end n first last row
+  [ "$#" -le 1 ] || die "$HOST_USAGE"
+  now=$(date +%s)
+  case $period in
+    *d | *h)
+      n=${period%?}
+      case $n in '' | 0* | *[!0-9]*) die "'$period' is not a period: $HOST_PERIODS." ;; esac
+      [ "${#n}" -le 6 ] || die "'$period' is not a period: $HOST_PERIODS."
+      if [ "${period#"$n"}" = d ]; then start=$((now - n * 86400)); else start=$((now - n * 3600)); fi
+      end=$now
+      ;;
+    *..*)
+      first=${period%%..*} last=${period#*..}
+      host_day "$first" || die "'$first' is not a date like 2026-11-29: $HOST_PERIODS."
+      start=$DAY_START
+      host_day "$last" || die "'$last' is not a date like 2026-11-29: $HOST_PERIODS."
+      end=$DAY_END
+      [ "$start" -lt "$end" ] || die "'$period' ends before it starts: give the earlier day first."
+      ;;
+    *)
+      host_day "$period" || die "'$period' is not a period: $HOST_PERIODS."
+      start=$DAY_START end=$DAY_END
+      ;;
+  esac
+  [ "$start" -lt "$now" ] || die "'$period' has not started yet, so it has no readings."
+  [ "$end" -le "$now" ] || end=$now
+  if [ ! -d "$HOST_DIR" ]; then
+    say "Recording is off, so there are no readings of this machine. Turn it on with: entourage host on"
+    return 0
+  fi
+  have_sqlite || die "$SQLITE is not installed, and the readings are kept with it."
+  [ -f "$HOST_DB" ] && row=$(store "$HOST_DB" "select count(*) from readings where at > $start and at < $end + $HOST_GAP and at - secs < $end;") ||
+    row=0
+  if [ "${row:-0}" = 0 ]; then
+    store ':memory:' "select 'No readings of this machine from ' || strftime('%Y-%m-%d %H:%M', $start, 'unixepoch', 'localtime')
+      || ' to ' || strftime('%Y-%m-%d %H:%M', $end, 'unixepoch', 'localtime') || ' ($period): all ' || $(sql_took "($end - $start)")
+      || ' of it is missing.';"
+    say "Recording is on, and takes a reading every $HOST_EVERY seconds while an entourage agent is open."
+    return 0
+  fi
+  store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period")" ||
+    die "could not read $HOST_DB"
+}
+
+# The report's query, for the period from $1 to $2, named $3. A reading
+# covers the secs before its at, so each one counts for the part of that
+# which falls in the period, and in each day.
+host_report_sql() {
+  local s=$1 e=$2 name=$3
+  cat <<EOF
+with recursive
+  days(day, ds, de) as (
+    select date($s, 'unixepoch', 'localtime'),
+      max($s, cast(strftime('%s', date($s, 'unixepoch', 'localtime'), 'utc') as integer)),
+      min($e, cast(strftime('%s', date($s, 'unixepoch', 'localtime'), '+1 day', 'utc') as integer))
+    union all
+    select date(day, '+1 day'),
+      cast(strftime('%s', date(day, '+1 day'), 'utc') as integer),
+      min($e, cast(strftime('%s', date(day, '+2 days'), 'utc') as integer))
+    from days where de < $e),
+  parts(day, len, d, cpu_busy, mem_pressure, disk_free_pct, cpu_self) as (
+    select days.day, days.de - days.ds,
+      max(0, min(at, days.de) - max(at - secs, days.ds)), cpu_busy, mem_pressure, disk_free_pct, cpu_self
+    from days left join readings on at > days.ds and at < days.de + $HOST_GAP and at - secs < days.de),
+  byday(day, len, rec, cpu, mem, disk, self_time, self_d) as (
+    select day, len, cast(coalesce(sum(d), 0) as integer),
+      cast(coalesce(sum(case when cpu_busy >= 90 then d end), 0) as integer),
+      cast(coalesce(sum(case when mem_pressure >= 2 then d end), 0) as integer),
+      cast(coalesce(sum(case when disk_free_pct < 10 then d end), 0) as integer),
+      coalesce(sum(cpu_self * d), 0), coalesce(sum(case when cpu_self is not null then d end), 0)
+    from parts group by day),
+  total(len, rec, cpu, mem, disk, self) as (
+    select $e - $s, sum(rec), sum(cpu), sum(mem), sum(disk),
+      case when sum(self_d) > 0 then sum(self_time) / sum(self_d) end
+    from byday),
+  shown(len, rec, missing, cpu, mem, disk, self) as (
+    select len, rec, max(0, len - rec), cpu, mem, disk, self from total),
+  lines(n, k, line) as (
+    select 1, '', 'The host from ' || strftime('%Y-%m-%d %H:%M', $s, 'unixepoch', 'localtime') || ' to '
+      || strftime('%Y-%m-%d %H:%M', $e, 'unixepoch', 'localtime') || ' ($name)' from shown
+    union all select 2, '', '  recorded   ' || $(sql_took rec) || ' of ' || $(sql_took len) from shown
+    union all select 3, '', '  missing    ' || $(sql_took missing) || ', shown as missing, not idle: no reading was taken then' from shown
+    union all select 4, '', '  CPU        at its limit ' || $(sql_took cpu) || ', ' || printf('%.1f%%', 100.0 * cpu / rec)
+      || ' of the recorded time (at least 90% busy across all cores)' from shown
+    union all select 5, '', '  memory     at its limit ' || $(sql_took mem) || ', ' || printf('%.1f%%', 100.0 * mem / rec)
+      || ' of the recorded time (memory pressure at warning or critical)' from shown
+    union all select 6, '', '  disk       at its limit ' || $(sql_took disk) || ', ' || printf('%.1f%%', 100.0 * disk / rec)
+      || ' of the recorded time (under 10% free on the disk holding the home folder)' from shown
+    union all select 7, '', '  recording  ' || case when self is null then 'its own use of the CPU was not read'
+      else 'used ' || printf('%.2f%%', self) || ' of the CPU, all cores together, on average' end from shown
+    union all select 8, '', '' union all select 9, '', 'By day:'
+    union all select 10, day, '  ' || day || '  recorded ' || $(sql_took rec) || ', missing ' || $(sql_took "max(0, len - rec)")
+        || case when rec > 0 then '; at its limit: CPU ' || printf('%.1f%%', 100.0 * cpu / rec)
+          || ', memory ' || printf('%.1f%%', 100.0 * mem / rec) || ', disk ' || printf('%.1f%%', 100.0 * disk / rec)
+          else '' end
+      from byday)
+select line from lines order by n, k;
+EOF
+}
+
+cmd_host() {
+  case ${1:-} in
+    '') [ "$#" -le 1 ] || die "$HOST_USAGE"; host_show ;;
+    on) shift; host_on "$@" ;;
+    off) shift; host_off "$@" ;;
+    report) shift; host_report "$@" ;;
+    record) shift; host_record "$@" ;;
+    *) die "$HOST_USAGE" ;;
+  esac
+}

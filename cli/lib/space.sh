@@ -143,18 +143,40 @@ space_add() {
   say "Describe what it owns in $dir/$SPACE_DOC"
 }
 
+# Print the id of the open Herdr space that holds a terminal herdr-core labels
+# with the space, or fail when there is none. That is the space the app made
+# of an agent's herdr.space label, for an agent `task new` or `task start`
+# started with the app closed: its folder is where the agent's terminal
+# started, which is not the space's folder for a task's agent. The space's
+# terminals are listed by hc and found in the tabs of `herdr-app ls`, whose
+# output is given. This needs jq.
+#   space_of_terminals <space> <what herdr-app ls printed>
+space_of_terminals() {
+  local name=$1 listed=$2 terms
+  command -v jq >/dev/null 2>&1 && [ -n "$listed" ] || return 1
+  terms=$(hc_cmd ls --json --label "entourage.space=$name" 2>/dev/null |
+    jq -c '[.terminals[]? | .address | strings]' 2>/dev/null) && [ -n "$terms" ] || return 1
+  printf '%s' "$listed" | jq -er --argjson terms "$terms" '
+    first(.spaces[]? | select(any(.tabs[]?.terminals[]?.terminal; . as $t | any($terms[]; . == $t)))
+      | .id | strings)' 2>/dev/null
+}
+
 # Show a space in Herdr, making Herdr's space for it if it is not open.
 show_space() {
-  local name=$1 dir=$2 id
+  local name=$1 dir=$2 listed id
+  listed=$(herdr_app ls 2>/dev/null) || true
   # Find an open Herdr space whose folder is this space's. `herdr-app ls`
   # prints indented JSON; a Herdr space's own "id" and "folder" are indented
   # six columns. Closed ones are listed after "recent" in the same shape, so
   # stop there.
-  id=$(herdr_app ls 2>/dev/null | awk -v want="$dir" '
+  id=$(printf '%s\n' "$listed" | awk -v want="$dir" '
     /^  "recent"/       { exit }
     /^      "id": /     { id = $2; gsub(/[",]/, "", id) }
     /^      "folder": / { f = $0; sub(/^ *"folder": "/, "", f); sub(/",?$/, "", f)
                           if (f == want) { print id; exit } }') || true
+  # Else the one holding the space's agents, which the app took in from
+  # herdr-core, so that the space does not get a second one.
+  [ -n "$id" ] || id=$(space_of_terminals "$name" "$listed") || id=''
   if [ -n "$id" ]; then
     herdr_app do space.select "{\"id\":\"$id\"}" >/dev/null 2>&1 ||
       die "could not show the space for '$name'. Is Herdr open?"
@@ -166,10 +188,14 @@ show_space() {
   fi
 }
 
+# Showing a space needs the app's window. With it closed, nothing is changed:
+# not even the links, which the next open makes again.
 space_open() {
   local name=${1:-} dir
   dir=$(space_dir "$name")
   require_herdr
+  herdr_running ||
+    die "the Herdr app is not open, so there is no window to show space '$name' in. Open Herdr, then run this again."
   sync_links "$dir"
   show_space "$name" "$dir"
 }

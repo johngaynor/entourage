@@ -174,6 +174,11 @@ entourage space open my-space
 `space new` also takes the repos after the name, to do the first three
 lines in one: `entourage space new my-space ~/Dev/api ~/Dev/web`.
 
+`space open` shows the space in the Herdr app, so the app has to be open:
+with it closed, it says so and changes nothing. When the space's agents were
+started with the app closed, it shows the space the app put them in, rather
+than making a second one.
+
 In Herdr, the `+` at the top of the Entourage spaces panel does the same
 without a terminal: choose a repo's folder, name the space in the New space
 dialog, and it opens. The panel is the `entourage-spaces` mod, on the `test`
@@ -235,9 +240,11 @@ entourage task new my-space ABC-122
 The Herdr app does not have to be open. The agent runs in a herdr-core
 terminal either way: with the app open, the app opens its tab, as it always
 has; with the app closed, `task new` starts the terminal in herdr-core itself
-and says how to attach to it, and opening Herdr later shows it as a tab, though
-not yet under the card's name. When herdr-core is not running, `task new`
-starts it. See [herdr/README.md](herdr/README.md#writing-the-card-up).
+and says how to attach to it, and opening Herdr later shows it as a tab named
+after the card, in a space named after the space. Closing or quitting the app
+stops no agent, and opening it again shows them again. When herdr-core is not
+running, `task new` starts it. See
+[herdr/README.md](herdr/README.md#writing-the-card-up).
 
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a
@@ -281,7 +288,8 @@ entourage task start my-space ABC-122
 As with `task new`, the Herdr app does not have to be open. With the app
 open, the app opens the task's tab, as it always has; with it closed, `task
 start` starts the tab's terminal in herdr-core itself, in the folder the tab
-would start in, and says how to attach to it. When herdr-core is not running,
+would start in, and says how to attach to it, and opening Herdr later shows it
+as a tab named after the task. When herdr-core is not running,
 `task start` starts it; when Herdr is not installed, or herdr-core does not
 start, it stops before it makes anything. See
 [herdr/README.md](herdr/README.md#starting-the-work).
@@ -504,11 +512,47 @@ A git worktree of the repo, such as the one `task start` makes for one of
 entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `tests` (alone), `task ls`, `task log` and `task watch`.
+with `--json`), `tests` (alone), `task ls`, `task log`, `task watch`, `host`
+and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder
 it is run from, so an agent in the worktree records its hand-offs with it.
+
+## Recording the host
+
+entourage can record how hard the host, the machine it runs on, works while
+its agents are open, so that whether the machine holds the work back can be
+read afterwards. It is off until you turn it on, and works on macOS only.
+
+```sh
+entourage host on                 # turn recording on
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+entourage host off                # turn it off, and delete every reading
+entourage host                    # whether recording is on, and what it has
+```
+
+While it is on, `task new`, `task start` and `task build` start the
+recorder, a terminal in herdr-core called `entourage-host`. It takes a
+reading every 10 seconds while an agent is open, and stops once none is.
+Nothing starts it with the machine: after a restart it starts again with the
+next agent. A reading is numbers only: CPU (busy, system, and by core type),
+memory (pressure, used, swap and compressed) and disk (read, written and the
+home folder's disk free). It holds no app's name, command line, file, window
+title, prompt or reply, needs no admin rights, and is never sent off the
+machine. Readings are kept for 90 days, in
+`~/.config/entourage/host/readings.db`, and recording uses well under 1% of
+the CPU.
+
+`host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
+such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
+and disk it says how much of the recorded time it was at its limit: the CPU
+at least 90% busy across all cores, memory pressure at warning or critical,
+or under 10% of the home folder's disk free. Time with no reading, such as
+when no agent was open, is shown as missing, never as idle. It also says how
+much of the CPU recording used. See
+[herdr/README.md](herdr/README.md#recording-the-host) for what a reading
+holds.
 
 ## Releasing
 
