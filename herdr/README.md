@@ -639,6 +639,35 @@ entourage task log <space> [<card>]
   runs the entourage the machine has then, and ends once no card waits.
   `entourage task merges --once` checks once. A worktree's copy of entourage
   refuses it, since it records.
+- **entourage's watch wakes an agent for a closed or conflicting pull
+  request.** When a pull request of a card waiting on its merge is closed
+  without merging, or in conflict with its default branch, and the card's own
+  `entourage task watch` is not running, a pass wakes the card's agent, as
+  its own watch would by ending with 3 or 4. A closed one comes first, as it
+  does for `task watch`. What it does depends on what is in the task's tab:
+  an agent that is idle, or whose turn is done, is sent a message with
+  `hc send`, which starts with `entourage-merges:`, names the pull request and
+  what was seen, and tells it to start its watch again; with the agent exited
+  and the tab's own shell in the foreground, the shell is sent
+  `entourage task build <space> <card> --continue '<message>'`, which starts
+  `claude` again on its last session, with its build profile, model and
+  effort. A busy agent, a program that reports no status, and a closed tab
+  get nothing: a later pass looks again. The agent then brings the pull
+  request up to date, or asks you about the closed one, as `sdlc-pr` says;
+  the watch records nothing and pushes nothing for it. It wakes the agent
+  once for each closed or conflicting pull request, noting each wake that hc
+  took, a line each (`conflict <url>` or `closed <url>`), in
+  `~/.config/entourage/merges/<space>/<card>.woke`; a send hc refuses is made
+  again at the next pass. A line is dropped once its pull request shows
+  another state, and the file goes once the card's own watch runs again or
+  the card no longer waits, as once the agent has recorded what it was woken
+  for: so a new conflict, after the pull request was brought up to date,
+  wakes it again. It never wakes the agent while the card's own watch runs,
+  nor for a pull request it saw itself and is asking you about: one it
+  recorded the `pr` step's answer for, `closed on GitHub, …<url>` or
+  `in conflict on GitHub, …<url>`, since the card's latest hand-off of
+  another step. A card that was waiting before this came in is woken the
+  same way, once `entourage update` wakes the watch.
 - **Nothing is recorded after the merge.** Once a card's merge is recorded,
   by its agent or by entourage's watch, `task handoff` refuses any block for
   the card, saying that the merge is recorded already, until `task new`
@@ -879,7 +908,12 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   refuses to run outside the card's own task folder, with no harness on your
   `PATH`, with the skills not linked, or, for `claude`, with the build phase
   profile not linked or a settings file that is not valid settings. If the agent stops, run the same command again in the
-  tab.
+  tab. `task build <space> <card> --continue <message>` continues `claude`'s
+  last session in the task instead, with the message, after the build
+  profile's flags: entourage's watch types it into the tab's shell to wake an
+  agent that has exited, so that it comes back with its profile, model and
+  effort, which a bare `claude --continue` would lose. Another harness
+  refuses `--continue`, starting nothing.
 - **The card moves to In Progress.** Once the tab is open, `task start` moves
   the card in Linear to its team's first started status: picked by its kind
   and its place in the team's order, not by its name, so it is In Progress in

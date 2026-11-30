@@ -471,7 +471,11 @@ profile on the `build` profile's model and effort, and a first message that
 has it build the card with the `sdlc-build` skill, check that work with the
 `sdlc-review` skill, and then put it up as a pull request with the `sdlc-pr`
 skill. If the agent stops, run the same command again in the tab. It runs only
-in the card's own task folder. When a phase profile is not linked, `task new`
+in the card's own task folder. With `--continue <message>` after the card, it
+continues `claude`'s last session in the task instead, with that message, on
+the same profile, model and effort, which a bare `claude --continue` would
+not give it; entourage's watch runs it to wake an agent that has exited (see
+below). Another harness refuses `--continue`. When a phase profile is not linked, `task new`
 and `task build` stop before they start anything, and say to run
 `entourage update`. Another harness, named by `ENTOURAGE_HARNESS`, starts as it
 always has, with no profile, model or effort. When the task has one repo and
@@ -631,6 +635,24 @@ waits, and `--once` checks once. Once a card's merge is recorded, by its
 agent or by this watch, `task handoff` refuses any other block for it, saying
 the merge is recorded already, so it is recorded once, whichever sees it
 first. Then the agent records nothing more and runs no `task finish`.
+
+When a pull request is closed without merging, or comes into conflict with
+its default branch, such as when you merge other pull requests overnight,
+while no agent is watching it, the watch wakes the card's agent instead,
+within a few minutes. An agent idle in the task's tab is told what was seen,
+in a message that starts with `entourage-merges:`, and to start its watch
+again. One that has exited, leaving the tab's shell in the foreground, is
+started again there with
+`entourage task build <space> <card> --continue '<message>'`. The agent
+then brings the pull request up to date, or asks you about the closed one,
+as it does when its own watch sees it; the watch itself records and pushes
+nothing for it. It wakes the agent once for each closed or conflicting pull
+request: a pull request seen again in another state, such as brought up to
+date, can wake it again later. It never wakes it while the card's own watch
+runs, nor for one the agent saw itself and is asking you about. A busy agent,
+or a closed tab, is woken at a later pass, once it is idle or has exited.
+What it woke each card's agent for is kept in
+`~/.config/entourage/merges/<space>/<card>.woke` while the card waits.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test

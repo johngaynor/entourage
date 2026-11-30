@@ -1908,6 +1908,43 @@ task_build_starts_the_agent() {
   done
 }
 
+# With --continue and a message, task build continues claude's last session
+# in the task, with that message: the build profile, the Linear server alone,
+# the build's model and effort, then --continue and the message, as
+# entourage's watch has the tab's shell run it to wake an agent that has
+# exited. A bare `claude --continue` would lose the profile. Another harness
+# refuses it, and so does --continue with no message, or anything else
+# after the card.
+task_build_continues_the_agents_last_session() {
+  build_demo
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(cat "$TMP/agent-folder")" = "$WT" ] || fail "the agent started in $(cat "$TMP/agent-folder")"
+  [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
+  [ "$(agent_arg 1)" = --agent=entourage-build ] || fail "the first argument is '$(agent_arg 1)'"
+  [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
+  [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
+  [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
+  [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
+  [ "$(agent_arg 6)" = --continue ] || fail "the sixth argument is '$(agent_arg 6)', not --continue"
+  [ "$(agent_arg 7)" = msg ] || fail "the last argument is '$(agent_arg 7)', not the message"
+  [ "$(cat "$TMP/agent-env" 2>/dev/null)" = 'demo|ABC-1' ] ||
+    fail "the agent was not named its space and card: $(cat "$TMP/agent-env" 2>/dev/null)"
+  rm -f "$TMP/agent-folder"
+  agent_stub codex
+  (cd "$WT" && ENTOURAGE_HARNESS=codex "$E" task build demo ABC-1 --continue msg) >/dev/null 2>"$TMP/err" &&
+    fail "codex was started with --continue"
+  grep -qF -- '--continue is Claude Code' "$TMP/err" || fail "did not say --continue is Claude Code's: $(cat "$TMP/err")"
+  local args
+  for args in '--continue' "--continue ''" 'msg' '--continue msg more'; do
+    eval "set -- $args"
+    (cd "$WT" && "$E" task build demo ABC-1 "$@") >/dev/null 2>"$TMP/err" && fail "started the agent with: $args"
+    grep -qF 'usage: entourage task build <space> <card> [--continue <message>]' "$TMP/err" ||
+      fail "did not give the usage for: $args: $(cat "$TMP/err")"
+  done
+  agent_ran && fail "the agent started"
+}
+
 # The build agent is named its space and card, so that every command it
 # runs has them: `entourage tests run` records its test runs as the card's.
 # The card is in its usual upper-case form, whatever form it was given in.
@@ -2017,6 +2054,7 @@ BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start
   task_start_says_nothing_of_trust_for_several_repos
   task_start_follows_breakdown_by_one_name
   task_start_starts_when_the_store_cannot_be_written task_build_starts_the_agent task_build_names_the_card_and_space_to_the_agent
+  task_build_continues_the_agents_last_session
   task_build_refuses_outside_the_cards_task task_build_needs_a_harness task_build_needs_the_skills_linked
   task_build_needs_the_build_profile_linked task_build_starts_another_harness_with_no_profile
   task_build_takes_the_harness_from_the_env_file"
@@ -3618,6 +3656,273 @@ task_new_starts_a_new_run_after_the_merge() {
     fail "refused a block of the new run"
 }
 
+# --- tasks: entourage's watch wakes the agent -------------------------------
+
+# What entourage's watch tells ABC-1's agent when its pull request in api is
+# in conflict with its default branch, or was closed without merging.
+WAKE_CONFLICT="entourage-merges: $API_PR is in conflict with its default branch, and your task watch for ABC-1 was not running. Start entourage task watch demo ABC-1 in the background again, then bring it up to date as sdlc-pr says."
+WAKE_CLOSED="entourage-merges: $API_PR was closed without merging, and your task watch for ABC-1 was not running. Start entourage task watch demo ABC-1 in the background again, then ask the human about it as sdlc-pr says."
+
+# GitHub answers that api's pull request is in the state $1: CONFLICTING, or
+# OPEN, CLOSED or MERGED. web's is open.
+api_is() {
+  if [ "$1" = CONFLICTING ]; then
+    gh_answers api "$(pr_answer OPEN "$API_PR" 600 CONFLICTING)"
+  else
+    gh_answers api "$(pr_answer "$1" "$API_PR" 600)"
+  fi
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 600)"
+}
+# ABC-1's agent in its task's tab, in t1, with its status $1 as hc_term takes
+# it, or exited, with the tab's own shell in the foreground, for shell.
+agent_in_tab() {
+  core_terminals abc-1-x:t1
+  case $1 in
+    shell) hc_term t1 none '' shell ;;
+    *) hc_term t1 "$1" ;;
+  esac
+}
+# What was sent to a terminal, as hc logs it, a line each.
+sends() { grep '^send ' "$TMP/hc-calls.log" 2>/dev/null || true; }
+# Where entourage's watch notes what it woke ABC-1's agent for.
+abc1_woke() { printf '%s' "$HOME/.config/entourage/merges/demo/ABC-1.woke"; }
+# Forget what the watch woke the agent for, for a case that starts again.
+forget_wakes() { rm -rf "$HOME/.config/entourage/merges"; }
+# One pass of the watch after merges_reset, with api's pull request in the
+# state $1, as api_is takes it.
+wake_pass() {
+  merges_reset
+  api_is "$1"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with api $1, exited $MERGES_CODE: $MERGES_OUT"
+}
+# Put ABC-1's rows back to the first time it asked the human to merge.
+abc1_back() {
+  store_q "delete from handoffs where card = 'ABC-1' and id > (select min(id) from handoffs
+    where card = 'ABC-1' and step = 'pr' and status = 'needs-human');" >/dev/null
+}
+# Record a block for ABC-1, given a line each.
+abc1_block() { printf '%s\n' "$@" | "$E" task handoff demo ABC-1 >/dev/null || fail "could not record: $*"; }
+
+# A pull request in conflict with its default branch, or closed without
+# merging, while no agent watches it: an agent idle in the task's tab, or
+# whose turn is done, is told what was seen and to start its watch again,
+# with the Herdr app open or closed. Nothing is recorded or pushed. Before
+# this change it sat there until the human looked.
+task_merges_wakes_an_idle_agent() {
+  merges_demo api web
+  local before origin herdr state api want what
+  before=$(abc1_rows)
+  origin=$(git -C "$API" ls-remote origin)
+  herdr_tabs abc-1-x:t1
+  for herdr in stopped running; do
+    herdr_as "$herdr"
+    for state in idle done; do
+      for api in CONFLICTING CLOSED; do
+        what="Herdr $herdr, agent $state, api $api"
+        forget_wakes
+        agent_in_tab "$state"
+        wake_pass "$api"
+        want=$WAKE_CONFLICT
+        [ "$api" = CONFLICTING ] || want=$WAKE_CLOSED
+        [ "$(sends)" = "send t1 $want" ] || fail "$what: did not tell the agent once: $(sends) $MERGES_OUT"
+        nothing_recorded "$what" "$before"
+      done
+    done
+  done
+  [ "$(git -C "$API" ls-remote origin)" = "$origin" ] || fail "changed what origin has: $(git -C "$API" ls-remote origin)"
+  [ -z "$(git -C "$T/abc-1-x/api" status --porcelain)" ] || fail "changed the worktree"
+}
+
+# An agent that has exited, with the tab's own shell in the foreground, is
+# started again there: the shell is given `entourage task build demo ABC-1
+# --continue` and the message, quoted, so that the shell reads it back as
+# one word. Nothing is recorded or pushed.
+task_merges_starts_an_exited_agent_again() {
+  merges_demo api web
+  herdr_as stopped
+  local before origin api want sent got
+  before=$(abc1_rows)
+  origin=$(git -C "$API" ls-remote origin)
+  for api in CONFLICTING CLOSED; do
+    forget_wakes
+    agent_in_tab shell
+    wake_pass "$api"
+    want=$WAKE_CONFLICT
+    [ "$api" = CONFLICTING ] || want=$WAKE_CLOSED
+    sent=$(sends)
+    case $sent in
+      "send t1 entourage task build demo ABC-1 --continue '"*) ;;
+      *) fail "with api $api, did not start the agent again with task build --continue: $sent $MERGES_OUT"; continue ;;
+    esac
+    # What the shell runs, word by word.
+    got=$(entourage() { printf '%s\n' "$@"; }; eval "${sent#send t1 }")
+    [ "$got" = "$(printf '%s\n' task build demo ABC-1 --continue "$want")" ] ||
+      fail "with api $api, the shell would run another command: $got"
+    nothing_recorded "with api $api" "$before"
+  done
+  [ "$(git -C "$API" ls-remote origin)" = "$origin" ] || fail "changed what origin has: $(git -C "$API" ls-remote origin)"
+}
+
+# The agent is woken once for each conflict or closed pull request: a pass
+# that sees it again sends nothing. Once GitHub shows the pull request in
+# another state, a new conflict wakes the agent again, and so does a closed
+# one after a conflict. So does a conflict after its own watch has run, which
+# took the one before up. A card whose agent has recorded what it was woken
+# for no longer waits, so what the watch noted for it goes.
+task_merges_wakes_the_agent_once_for_each() {
+  merges_demo api web
+  herdr_as stopped
+  agent_in_tab idle
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "the first pass did not wake the agent: $(sends) $MERGES_OUT"
+  wake_pass CONFLICTING
+  [ -z "$(sends)" ] || fail "a second pass with the same conflict woke the agent again: $(sends)"
+  wake_pass OPEN
+  [ -z "$(sends)" ] || fail "woke the agent for an open pull request: $(sends)"
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "a new conflict, once it was open, did not wake the agent: $(sends)"
+  wake_pass CLOSED
+  [ "$(sends)" = "send t1 $WAKE_CLOSED" ] || fail "a closed pull request after a conflict did not wake the agent: $(sends)"
+  wake_pass CLOSED
+  [ -z "$(sends)" ] || fail "a second pass with it closed woke the agent again: $(sends)"
+  # Its own watch runs at a pass, then has gone at the next.
+  wake_pass CONFLICTING
+  stub_ps 'bash /x/cli/entourage task watch demo ABC-1'
+  wake_pass CONFLICTING
+  [ -z "$(sends)" ] || fail "woke the agent while its own watch runs: $(sends)"
+  stub_ps 'sleep 60'
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "a conflict after its own watch ran did not wake the agent: $(sends)"
+  [ -e "$(abc1_woke)" ] || fail "noted nothing of the wake"
+  # The agent records what it was woken for: the card no longer waits.
+  merges_reset
+  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, seen by entourage's watch, $API_PR"
+  merges --once
+  [ ! -e "$(abc1_woke)" ] || fail "kept what it woke the agent for once the card no longer waits: $(cat "$(abc1_woke)")"
+  [ ! -e "$HOME/.config/entourage/merges" ] || fail "left the folder: $(ls -R "$HOME/.config/entourage/merges")"
+}
+
+# While the card's own watch runs, in any process, the agent is not woken,
+# and GitHub is not asked about the card.
+task_merges_wakes_no_agent_its_own_watch_watches() {
+  merges_demo api web
+  herdr_as stopped
+  agent_in_tab idle
+  local line api
+  for line in 'bash /x/cli/entourage task watch demo ABC-1' \
+    '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-1'; do
+    for api in CONFLICTING CLOSED; do
+      stub_ps 'sleep 60' "$line"
+      wake_pass "$api"
+      [ -z "$(sends)" ] || fail "with '$line' and api $api, woke the agent: $(sends)"
+      [ "$(gh_count)" = 0 ] || fail "with '$line' and api $api, asked GitHub: $(gh_calls)"
+    done
+  done
+}
+
+# An agent that works, waits on a person or hit an error is not woken, nor is
+# a program in the tab that reports no status, nor a tab that is closed. At
+# the next pass, with the agent idle, it is woken.
+task_merges_wakes_a_busy_agent_once_its_turn_ends() {
+  merges_demo api web
+  herdr_as stopped
+  local state
+  for state in working blocked error none closed; do
+    rm -f "$TMP/hc-ls.json" "$TMP/hc-get-t1.json"
+    [ "$state" = closed ] || agent_in_tab "$state"
+    wake_pass CONFLICTING
+    [ -z "$(sends)" ] || fail "woke the agent with it $state: $(sends)"
+  done
+  agent_in_tab idle
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "did not wake the agent once its turn ended: $(sends) $MERGES_OUT"
+}
+
+# A send that hc refuses is not noted as a wake, so it is sent again at the
+# next pass, and only once taken is the agent left alone.
+task_merges_wakes_again_when_hc_refuses_the_send() {
+  merges_demo api web
+  herdr_as stopped
+  agent_in_tab idle
+  : > "$TMP/hc-send-fails"
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "did not try to wake the agent: $(sends) $MERGES_OUT"
+  case $MERGES_OUT in *'could not wake'*) ;; *) fail "did not say it could not wake the agent: $MERGES_OUT" ;; esac
+  [ ! -e "$(abc1_woke)" ] || fail "noted a wake hc refused: $(cat "$(abc1_woke)")"
+  rm "$TMP/hc-send-fails"
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "did not wake the agent at the next pass: $(sends) $MERGES_OUT"
+  wake_pass CONFLICTING
+  [ -z "$(sends)" ] || fail "woke the agent again once hc took the wake: $(sends)"
+}
+
+# An agent that has seen the pull request so itself, since the card's latest
+# hand-off of another step, is not woken for it: its own watch ended with 3
+# and it is asking the human whether to stop, or ended with 4 and the
+# conflict cannot be settled without the human, or entourage's watch woke it
+# and it recorded that. One it saw before the review step checked its work
+# again is over: a conflict now is a new one. So is an answer that names
+# another pull request.
+task_merges_wakes_no_agent_that_saw_it_itself() {
+  merges_demo api web
+  herdr_as stopped
+  agent_in_tab idle
+  abc1_block 'step: pr' 'status: answered' "answer: closed on GitHub, $API_PR"
+  abc1_block 'step: pr' 'status: needs-human' "question: $API_PR was closed. Stop here?" 'options: stop here | keep it'
+  wake_pass CLOSED
+  [ -z "$(sends)" ] || fail "woke the agent for a closed one it is asking about: $(sends)"
+  # The human answers, and the agent asks again: it still knows.
+  abc1_block 'step: pr' 'status: answered' 'answer: wait'
+  abc1_block 'step: pr' 'status: needs-human' 'question: Tell me once it is reopened.' 'options: reopened | stop here'
+  wake_pass CLOSED
+  [ -z "$(sends)" ] || fail "woke the agent for a closed one it asked about before: $(sends)"
+  abc1_back
+  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, seen by entourage's watch, $API_PR"
+  abc1_block 'step: pr' 'status: needs-human' 'question: The conflict cannot be settled. How?' 'options: ours | theirs'
+  wake_pass CONFLICTING
+  [ -z "$(sends)" ] || fail "woke the agent for a conflict it is asking about: $(sends)"
+  abc1_back
+  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, $API_PR"
+  abc1_block 'step: review' 'status: done' 'next: pr' 'summary: Checked the merge.'
+  abc1_block 'step: pr' 'status: needs-human' "question: Merge $API_PR." 'options: merged | stop here'
+  wake_pass CONFLICTING
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "did not wake the agent for a new conflict: $(sends) $MERGES_OUT"
+  abc1_back
+  forget_wakes
+  abc1_block 'step: pr' 'status: answered' "answer: closed on GitHub, ${API_PR}1"
+  abc1_block 'step: pr' 'status: needs-human' "question: ${API_PR}1 was closed. Stop here?" 'options: stop here | keep it'
+  wake_pass CLOSED
+  [ "$(sends)" = "send t1 $WAKE_CLOSED" ] || fail "an answer for another pull request kept the agent from being woken: $(sends) $MERGES_OUT"
+}
+
+# A card that was waiting on its merge before this change, whose agent sits
+# idle with no watch of its own, with nothing done to it by hand: `entourage
+# update` wakes entourage's watch, and its first pass wakes the agent for the
+# conflict.
+task_merges_wakes_an_agent_from_before_this_change() {
+  merges_demo api web
+  herdr_as stopped
+  agent_in_tab idle
+  api_is CONFLICTING
+  stub_sleep_ends_at 1
+  hc_forget
+  local before out cmd=() arg
+  before=$(abc1_rows)
+  out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero: $out"
+  [ "$(merges_runs)" = "$(merges_run_want)" ] || fail "update did not wake the watch once: $(merges_runs)"
+  # What update started, run as herdr-core would run it.
+  while IFS= read -r arg; do cmd+=("$arg"); done < <(hc_run_argv | jq -r '.[]')
+  out=$("${cmd[@]}" 2>&1) || fail "the watch exited non-zero: $out"
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "the watch did not wake the agent: $(sends) $out"
+  nothing_recorded 'woken by update' "$before"
+}
+
+WAKE_CASES="task_merges_wakes_an_idle_agent task_merges_starts_an_exited_agent_again
+  task_merges_wakes_the_agent_once_for_each task_merges_wakes_no_agent_its_own_watch_watches
+  task_merges_wakes_a_busy_agent_once_its_turn_ends task_merges_wakes_again_when_hc_refuses_the_send
+  task_merges_wakes_no_agent_that_saw_it_itself task_merges_wakes_an_agent_from_before_this_change"
+
 MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_finishes_the_task
   task_merges_leaves_a_task_it_cannot_finish task_merges_checks_every_minute_until_no_card_waits
   task_handoff_wakes_the_merges_watch task_merges_leaves_a_card_its_own_watch_watches
@@ -3643,7 +3948,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $MERGES_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $MERGES_CASES $WAKE_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

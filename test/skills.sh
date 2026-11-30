@@ -879,6 +879,44 @@ pr_knows_a_merge_entourage_recorded() {
     fail "task handoff does not say that the merge is recorded already, as sdlc-pr expects"
 }
 
+# entourage's watch wakes the agent when a pull request comes into conflict
+# or is closed while the agent's own watch is not running: a message in the
+# tab that starts with entourage-merges:, or for a session that had exited,
+# `task build --continue` with it. The agent takes it as a watch that has
+# ended: it records the answer, seen by entourage's watch, starts its watch
+# again in the background, then goes on as for a watch that ends with 4, or
+# with 3 for a closed one. The watch it starts ends at once while the pull
+# request is so, which needs nothing more. So say its wait and its table of
+# what goes wrong, and the message is the one entourage's watch sends.
+pr_takes_a_wake_from_entourages_watch() {
+  local skill=$REPO/skills/sdlc-pr/SKILL.md wait want row
+  wait=$(pr_wait_section)
+  for want in '`entourage-merges:`' 'entourage task build <space> <card ID> --continue' \
+    'not the human'\''s answer' 'status: answered' \
+    "answer: in conflict on GitHub, seen by entourage's watch, <its link>" \
+    "\`closed on GitHub, seen by entourage's watch, <its link>\`" \
+    'start `entourage task watch <space> <card ID>` in the background again' \
+    'as for a watch that ends with 4, after its answer: bring it up to date as section 8 says' \
+    'as for a watch that ends with 3, after its answer: ask the human whether to stop' \
+    'ends at once, with the same 4 or 3' 'needs nothing more' \
+    'never while your watch in the background runs'; do
+    case $wait in *"$want"*) ;; *) fail "sdlc-pr's wait does not say: $want" ;; esac
+  done
+  row=$(grep -E '^\| A message from `entourage-merges` in the tab' "$skill")
+  [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a message from entourage-merges"; return; }
+  for want in "\`in conflict on GitHub, seen by entourage's watch, <its link>\`" \
+    "\`closed on GitHub, seen by entourage's watch, <its link>\`" 'Start the watch again in the background' \
+    'section 8' 'ask the human whether to stop' 'needs nothing more'; do
+    case $row in *"$want"*) ;; *) fail "sdlc-pr's row for a message from entourage-merges does not say: $want" ;; esac
+  done
+  # The message the skill names is the one entourage's watch sends, and the
+  # answers it records are the ones that keep the watch from waking it again.
+  grep -qF 'msg="entourage-merges: $target ' "$REPO/cli/lib/merges.sh" ||
+    fail "entourage's watch does not send a message that starts with entourage-merges:, as sdlc-pr expects"
+  grep -qF "said='in conflict on GitHub'" "$REPO/cli/lib/merges.sh" && grep -qF "said='closed on GitHub'" "$REPO/cli/lib/merges.sh" ||
+    fail "entourage's watch does not know the answers sdlc-pr records for what it was woken for"
+}
+
 # A watch that can no longer ask GitHub ends with 1, so the agent hears of
 # it: it hands off needs-human with what the watch said and what would put it
 # right, such as gh auth login, and starts the watch again once the human
@@ -1389,7 +1427,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   no_agent_merges_a_pull_request pr_checks_it_can_push_before_pushing
   pr_makes_a_change_asked_for_in_the_tab
   pr_watches_the_pull_requests pr_records_a_merge_the_watch_sees pr_asks_when_a_pull_request_is_closed
-  pr_knows_a_merge_entourage_recorded
+  pr_knows_a_merge_entourage_recorded pr_takes_a_wake_from_entourages_watch
   pr_asks_when_the_watch_cannot_ask_github
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
   pr_finishes_the_task_after_the_merge pr_says_what_finish_would_lose
