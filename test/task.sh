@@ -1191,6 +1191,77 @@ task_start_without_herdr() {
 CORE_START_CASES="task_start_starts_in_herdr_core task_start_starts_in_herdr_core_several_repos
   task_start_starts_herdr_core task_start_says_when_herdr_core_will_not_start task_start_without_herdr"
 
+# --- tasks: waking the recorder ---------------------------------------------
+
+# Recording on, as `host on` leaves it: the host folder is there.
+host_recording_on() { mkdir -p "$HOME/.config/entourage/host"; }
+# The call that starts the recorder in herdr-core, in the host folder.
+wake_line() {
+  printf 'run --bg --no-parent --rm --name entourage-host --cwd %s -- %s host record' \
+    "$HOME/.config/entourage/host" "$REPO/cli/entourage"
+}
+
+task_new_starts_no_recorder_while_off() {
+  card_demo
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  app_closed
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ -z "$(recorder_runs)" ] || fail "started the recorder while recording is off: $(recorder_runs)"
+  [ ! -e "$HOME/.config/entourage/host" ] || fail "made the host folder"
+}
+
+task_new_wakes_the_recorder() {
+  card_demo; host_recording_on
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  [ "$(recorder_runs)" = "$(wake_line)" ] || fail "did not wake the recorder once: $(hc_calls)"
+  # With the app closed, after the agent's own terminal has started.
+  : > "$TMP/hc-calls.log"
+  app_closed
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ "$(recorder_runs)" = "$(wake_line)" ] || fail "did not wake the recorder once with the app closed: $(hc_calls)"
+  [ "$(hc_calls | grep '^run ' | tail -n 1)" = "$(wake_line)" ] || fail "woke the recorder before the agent started: $(hc_calls)"
+}
+
+task_start_wakes_the_recorder() {
+  task_demo api; host_recording_on
+  "$E" task start demo ABC-1 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero: $(cat "$TMP/err")"
+  [ "$(recorder_runs)" = "$(wake_line)" ] || fail "did not wake the recorder once: $(hc_calls)"
+}
+
+task_build_wakes_the_recorder() {
+  build_demo; stub_core; host_recording_on
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(recorder_runs)" = "$(wake_line)" ] || fail "did not wake the recorder once: $(hc_calls)"
+}
+
+task_new_goes_on_when_the_recorder_cannot_start() {
+  card_demo; host_recording_on
+  # herdr-core refuses the recorder, as it does while one already runs
+  # under its name.
+  mv "$TMP/bin/hc" "$TMP/bin/hc-core"
+  cat > "$TMP/bin/hc" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" --name entourage-host "*)
+    echo "\$*" >> "$TMP/hc-calls.log"
+    echo 'error: a live terminal is already called entourage-host' >&2
+    exit 1 ;;
+esac
+exec "$TMP/bin/hc-core" "\$@"
+EOF
+  chmod +x "$TMP/bin/hc"
+  local out
+  out=$("$E" task new demo ABC-122 2>&1) || fail "task new exited non-zero: $out"
+  [ -n "$(recorder_runs)" ] || fail "did not try to wake the recorder: $(hc_calls)"
+  case $out in *"Started ABC-122"*) ;; *) fail "did not say the agent started: $out" ;; esac
+  case $out in *entourage-host* | *"already called"*) fail "said something about the recorder: $out" ;; esac
+  start_logged ABC-122 || fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
+}
+
+HOST_WAKE_CASES="task_new_starts_no_recorder_while_off task_new_wakes_the_recorder task_start_wakes_the_recorder
+  task_build_wakes_the_recorder task_new_goes_on_when_the_recorder_cannot_start"
+
 # --- tasks: what must survive, and what must not be left half-made ----------
 
 task_start_refuses_a_repo_with_no_commits() {
@@ -2669,7 +2740,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_refusal_keeps_the_first_task task_start_refusal_keeps_an_existing_branch

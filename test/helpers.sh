@@ -593,3 +593,146 @@ stub_sleep() {
 }
 # The seconds each sleep was given, in order, on one line.
 sleeps() { cat "$TMP/sleep-calls.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
+
+# --- the host ---------------------------------------------------------------
+
+# Stand-ins for the macOS tools `entourage host` reads, for tests of the
+# recorder. They answer from the files of the current sample, n, which is in
+# $TMP/host/n and starts at 1:
+#   uname        `uname -s` prints $TMP/host/uname, or Darwin; anything else
+#                runs the real one
+#   osascript, ps, vm_stat, sysctl, ioreg and df
+#                print $TMP/host/<n>/<tool>, or fail when there is none. ioreg
+#                asked for the device tree (-p IODeviceTree) prints
+#                $TMP/host/ioreg-tree, which is the same in every sample.
+#   date         `date +%s` prints $TMP/host/<n>/date; anything else runs the
+#                real one
+#   sleep        logs its seconds to sleep-calls.log, as stub_sleep does, then
+#                moves on to the next sample, and copies its hc-ls.json for
+#                stub_core, or lists no terminals when it has none. A sample
+#                with a file called gone deletes the host folder first, and
+#                one called hangup hangs the recorder up, as `hc kill` does.
+#   sudo, powermetrics, curl, ssh and nc
+#                log their calls, as stub does, and fail
+stub_host() {
+  local tool
+  mkdir -p "$TMP/host/1"
+  echo 1 > "$TMP/host/n"
+  for tool in osascript ps vm_stat sysctl ioreg df; do
+    { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'STUB'; } > "$TMP/bin/$tool"
+f=$T/host/$(cat "$T/host/n")/${0##*/}
+[ "${0##*/}" != ioreg ] || case " $* " in *" IODeviceTree "*) f=$T/host/ioreg-tree ;; esac
+[ -f "$f" ] || exit 1
+cat "$f"
+STUB
+    chmod +x "$TMP/bin/$tool"
+  done
+  { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'STUB'; } > "$TMP/bin/uname"
+if [ "$*" != -s ]; then
+  for u in /usr/bin/uname /bin/uname; do [ ! -x "$u" ] || exec "$u" "$@"; done
+fi
+cat "$T/host/uname" 2>/dev/null || echo Darwin
+STUB
+  { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'STUB'; } > "$TMP/bin/date"
+f=$T/host/$(cat "$T/host/n")/date
+if [ "$*" = +%s ] && [ -f "$f" ]; then cat "$f"; exit 0; fi
+exec /bin/date "$@"
+STUB
+  { printf '#!/usr/bin/env bash\nT=%q\nH=%q\n' "$TMP" "$HOME"; cat <<'STUB'; } > "$TMP/bin/sleep"
+echo "$*" >> "$T/sleep-calls.log"
+n=$(( $(cat "$T/host/n") + 1 ))
+echo "$n" > "$T/host/n"
+[ ! -e "$T/host/$n/gone" ] || rm -rf "$H/.config/entourage/host"
+if [ -f "$T/host/$n/hc-ls.json" ]; then cp "$T/host/$n/hc-ls.json" "$T/hc-ls.json"
+else echo '{"terminals":[]}' > "$T/hc-ls.json"
+fi
+[ ! -e "$T/host/$n/hangup" ] || kill -HUP "$PPID"
+exit 0
+STUB
+  chmod +x "$TMP/bin/uname" "$TMP/bin/date" "$TMP/bin/sleep"
+  for tool in sudo powermetrics curl ssh nc; do stub "$tool" 1; done
+}
+
+# Write what the tool $2 prints in sample $1: host_tool <n> <tool> <output>.
+host_tool() { mkdir -p "$TMP/host/$1"; printf '%s\n' "$3" > "$TMP/host/$1/$2"; }
+
+# vm_stat's output, with the counts that make a reading, of 16 KB pages:
+#   vm_stat_out <anonymous> <purgeable> <wired> <compressor> <swapins> <swapouts>
+vm_stat_out() {
+  printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               5030.
+Pages wired down:                       %8s.
+Pages purgeable:                        %8s.
+"Translation faults":                 14569437630.
+Anonymous pages:                        %8s.
+Pages occupied by compressor:           %8s.
+Swapins:                                %8s.
+Swapouts:                               %8s.\n' "$3" "$2" "$1" "$4" "$5" "$6"
+}
+# ioreg's Statistics line for one disk, with its bytes read and written.
+ioreg_out() {
+  printf '+-o IOBlockStorageDriver  <class IOBlockStorageDriver>\n    "Statistics" = {"Operations (Write)"=81848662,"Bytes (Read)"=%s,"Errors (Write)"=0,"Bytes (Write)"=%s,"Operations (Read)"=179738519}\n' "$1" "$2"
+}
+# df -k's output for the home folder's disk: its size and what is available,
+# in KB.
+df_out() {
+  printf 'Filesystem   1024-blocks      Used Available Capacity iused      ifree %%iused  Mounted on\n/dev/disk3s1 %s 1 %s 50%% 6917751 4724709840    0%%   /System/Volumes/Data\n' "$1" "$2"
+}
+# The device tree of a Mac with an E core and then a P core.
+IOREG_TREE='+-o cpus  <class IOPlatformDevice, id 0x100000266>
+  +-o cpu0@0  <class IOPlatformDevice, id 0x10000025d>
+  |     "logical-cpu-id" = 0
+  |     "cluster-type" = <"E">
+  +-o cpu1@100  <class IOPlatformDevice, id 0x100000262>
+  |     "cluster-type" = <"P">
+  |     "logical-cpu-id" = 1'
+
+# An agent open in sample $1, in the space demo: herdr-core lists the
+# terminal t1, labelled with the space, whose shell is the process 77, and ps
+# shows the agent, 500, as its child. With closed as $2, the terminal holds
+# its shell alone. Every sample before it is the same unless written again.
+host_agent() {
+  mkdir -p "$TMP/host/$1"
+  printf '%s\n' '{"terminals":[{"address":"t1","agent":"claude","state":"live","labels":{"entourage.space":"demo"}}]}' \
+    > "$TMP/host/$1/hc-ls.json"
+  printf '%s\n' '{"address":"t1","pid":77,"state":"live"}' > "$TMP/hc-get-t1.json"
+  if [ "${2:-}" = closed ]; then host_tool "$1" ps $'    1     0\n   77     1'
+  else host_tool "$1" ps $'    1     0\n   77     1\n  500    77'
+  fi
+  [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+}
+# No agent open in sample $1: herdr-core lists no terminal of a space.
+host_no_agent() {
+  mkdir -p "$TMP/host/$1"
+  echo '{"terminals":[]}' > "$TMP/host/$1/hc-ls.json"
+  host_tool "$1" ps $'    1     0\n   77     1\n  500    77'
+  [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+}
+
+# Sample $1 of a Mac with two cores, at the time $2, with an agent open:
+# every tool answers, and each counter has gone up by the same amount since
+# the sample before, 10 seconds earlier.
+mac_sample() {
+  local n=$1
+  host_tool "$n" date "$2"
+  host_tool "$n" osascript "$((300 * n)) $((100 * n)) $((600 * n)) 0
+$((300 * n)) $((100 * n)) $((600 * n)) 0"
+  host_tool "$n" vm_stat "$(vm_stat_out 100000 4000 50000 10048 $((10 * n)) $((5 * n)))"
+  host_tool "$n" sysctl '1
+total = 2048.00M  used = 512.00M  free = 1536.00M  (encrypted)'
+  host_tool "$n" ioreg "$(ioreg_out $((1048576 * n)) $((2097152 * n)))"
+  host_tool "$n" df "$(df_out 1000000 400000)"
+  host_agent "$n"
+  printf '%s\n' "$IOREG_TREE" > "$TMP/host/ioreg-tree"
+}
+
+# The host folder, and its readings.
+host_dir() { printf '%s' "$HOME/.config/entourage/host"; }
+host_db() { printf '%s' "$HOME/.config/entourage/host/readings.db"; }
+# A query of the readings.
+host_sql() { sqlite3 -init /dev/null -batch "$(host_db)" "$1" 2>&1; }
+# One column of the newest reading, as sqlite3 prints it (NULL as nothing).
+host_row() { host_sql "select $1 from readings order by at desc limit 1;"; }
+host_rows() { host_sql 'select count(*) from readings;'; }
+# The calls that started the recorder.
+recorder_runs() { hc_calls | grep -- '--name entourage-host' || true; }

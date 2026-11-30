@@ -232,6 +232,8 @@ task_new() {
   open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" \
     "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
+  # An agent is open now, so recording, when it is on, starts (host.sh).
+  host_wake
   if [ "$AGENT_IN_APP" = 1 ]; then
     say "Started $card in the space for '$name'"
   else
@@ -645,6 +647,7 @@ task_start() {
   fi
   [ "${#repos[@]}" -gt 1 ] || repo_trust_note "${repos[0]}"
   record_start "$name" "$card" start
+  host_wake
   # The work has started, so the card shows it in Linear. The task is made and
   # open by now, so a card that cannot be moved is a note, never a failure.
   local moved
@@ -685,6 +688,9 @@ task_build() {
   profile_args "$BUILD_PROFILE" "$BUILD_SETTINGS"
   [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
   prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")
+  # The agent is about to start in this tab, so recording, when it is on,
+  # starts too, as it does when the build agent is started again here.
+  host_wake
   # The first message goes last, after the profile's flags.
   exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
 }
