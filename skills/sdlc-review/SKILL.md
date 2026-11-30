@@ -31,9 +31,18 @@ Read the guidance in each worktree with commits: its `CLAUDE.md`, `AGENTS.md`, `
 
 ## 2. Run the tests
 
-Run the repo's whole test suite in each worktree with commits. Run it yourself, though the build step said it passed: the review step is what shows it.
+Run the repo's whole test suite in each worktree with commits, unless this session has already seen it pass on exactly what that worktree holds now. That is so only when all of these hold:
 
-If a test fails, note which one and what it said. Don't fix it, because the review step changes no code. A failing test is work that goes back to the build step.
+- This session ran the build step, or the pr step after a conflict merge, and that step's last whole run passed, but for any test the human let stand.
+- Nothing changed a file in the worktree after that run: that step only committed what the run tested, and every commit since the run is one that step made. A commit hook that refused a commit, so that a file was fixed after the run, means the run no longer counts.
+- The repo runs no commit hook that can change what is committed, such as through `.husky/`, `lint-staged` or `.pre-commit-config.yaml`.
+- `git status` shows no changes.
+
+Then don't run it again, and say so on the Review's round line, as in `The tests pass, in the build step's run.` When the build step ran in another session, when anything changed after that run, or when you can't tell, run it yourself: the review step is what shows it.
+
+When you run it, run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it.
+
+If a test fails, note which one and what it said. Don't fix it, because the review step changes no code. A failing test is work that goes back to the build step, but for a test the human let stand. The build step's done hand-off names such a test in `flags`, and `entourage task log <space> <card ID>` shows the human's answer. Name it on the round line as let stand: it sends nothing back.
 
 If the tests can't run at all, because something they need is missing from the worktree, don't install anything. Ask the human, saying what is missing.
 

@@ -430,13 +430,17 @@ The build step reads the card's Plan, makes the change in the task's
 worktrees, runs the tests and commits on the task's branch. Since setup is
 off, it first installs into each worktree what the tests need, the way that
 repo's own docs say. It installs only: it starts no app, server or database,
-and asks you when the tests need one running. It pushes nothing and opens no
+and asks you when the tests need one running. It runs the whole test suite
+once its change is done, not before, and a test that fails then and that the
+change does not explain, it runs on the commit the task started from, to tell
+one it broke from one that was broken already. It pushes nothing and opens no
 pull request: that comes after the review step. Like each step of the write-up
 phase, it records how it ended, and `task log` shows it: `done` only when the
 tests pass, `needs-human` with a question, or `failed` with the reason. A card
 with no Plan is not built.
 
-Then the review step runs the tests itself, checks each Done when item against
+Then the review step runs the tests itself, unless its own session has just
+seen them pass on exactly what it reviews, checks each Done when item against
 the test the Plan names for it, and writes what it found on the card as a
 Review. It changes no code, pushes nothing and opens no pull request. When
 every item is met, it hands off `done` with `pr` next, and the pull request

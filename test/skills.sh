@@ -268,21 +268,117 @@ build_is_done_only_when_the_tests_pass() {
 }
 
 # A new task's worktree may have nothing installed, so the build installs what
-# the tests need, the way the repo's own docs say, before it first runs them.
-# It installs only, and starts nothing that would outlive the build.
+# the tests need, the way the repo's own docs say, before it first runs them,
+# which is in section 2, for the Plan's first test. It installs only, and
+# starts nothing that would outlive the build.
 build_installs_what_the_tests_need_first() {
   local skill=$REPO/skills/sdlc-build/SKILL.md install first_run
   install=$(grep -niF "install what the tests need the way the repo's docs say" "$skill" | head -n1 | cut -d: -f1)
-  first_run=$(grep -niF 'run the tests once, before you change anything' "$skill" | head -n1 | cut -d: -f1)
+  first_run=$(grep -n '^## 2\. ' "$skill" | head -n1 | cut -d: -f1)
   grep -qF 'Install only: start no app, dev server or database' "$skill" ||
     fail "sdlc-build does not say to install only, starting no app, dev server or database"
   if [ -z "$install" ]; then
     fail "sdlc-build does not say to install what the tests need the way the repo's docs say"
   elif [ -z "$first_run" ]; then
-    fail "sdlc-build does not run the tests once before it changes anything"
+    fail "sdlc-build has no section 2, where it first runs a test"
   elif [ "$install" -ge "$first_run" ]; then
     fail "sdlc-build runs the tests before it installs what they need"
   fi
+}
+
+# sdlc-build section <n>: the section, from its heading to the next one.
+build_section() {
+  awk -v n="$1" '/^## / { if (on) exit } index($0, "## " n ". ") == 1 { on = 1 } on' \
+    "$REPO/skills/sdlc-build/SKILL.md"
+}
+
+# The whole suite first runs once the change is done, not before anything has
+# changed: a run then shows nothing a run at the end does not. The build step
+# runs it once and keeps what it prints, rather than running it again.
+build_runs_the_whole_suite_once_its_change_is_done() {
+  local skill=$REPO/skills/sdlc-build/SKILL.md first third before
+  first=$(build_section 1)
+  third=$(build_section 3)
+  [ -n "$first" ] && [ -n "$third" ] || { fail "sdlc-build has no section 1 or no section 3"; return; }
+  case $first in
+    *"Don't run the whole test suite yet. Section 3 runs it once your change is done"*) ;;
+    *) fail "sdlc-build's section 1 does not leave the whole suite to section 3" ;;
+  esac
+  # Nothing before section 3 says to run the suite, but the line that says not yet.
+  before=$(awk '/^## 3\. / { exit } { print }' "$skill" | grep -iE "run (the )?(repo's )?(whole )?(test suite|tests)" |
+    grep -vF "Don't run the whole test suite yet")
+  [ -z "$before" ] || fail "sdlc-build says to run the tests before section 3: $before"
+  case $third in
+    *"When every Done when item has its change, run the repo's whole test suite"*"It is the build step's first whole run."*) ;;
+    *) fail "sdlc-build's section 3 does not run the whole test suite as its first whole run" ;;
+  esac
+  case $third in
+    *'Run it once, and keep what it prints'*) ;;
+    *) fail "sdlc-build's section 3 does not say to run it once and keep what it prints" ;;
+  esac
+}
+
+# A test that fails at the end, that the change does not explain, is run on
+# the commit the task started from, in a worktree of its own, so the task's
+# work is never put at risk. One that fails there too is not the card's to
+# fix: the human says whether to build on top of it.
+build_checks_a_failing_test_on_the_default_branch() {
+  local skill=$REPO/skills/sdlc-build/SKILL.md third want
+  third=$(build_section 3)
+  for want in 'Make a folder for it with `mktemp -d`, and note the folder it prints.' \
+      'git merge-base HEAD origin/<default branch>' 'git symbolic-ref --short refs/remotes/origin/HEAD' \
+      'A repo with no `origin` uses its own default branch' 'git worktree add --detach <the folder> <that commit>' \
+      'git submodule update --init' 'Copy into it any file the human put in the task' \
+      'Remove it with `git worktree remove <the folder>`, naming the folder `mktemp -d` printed, never the task' \
+      'If it fails there the same way, with the same error, it was broken before this card. Ask the human whether to build on top of it, in a handoff block with `status: needs-human`' \
+      'If it passes there, your change broke it: fix it.' \
+      'If it fails there for another reason' 'giving both errors'; do
+    case $third in
+      *"$want"*) ;;
+      *) fail "sdlc-build's section 3 does not say: $want" ;;
+    esac
+  done
+  case $third in *'git stash'*) fail "sdlc-build's section 3 stashes the task's work" ;; esac
+  case $third in *'git worktree remove --force'* | *'remove -f '*) fail "sdlc-build's section 3 forces the removal" ;; esac
+  # The folder is made, and printed, before the worktree goes in it.
+  case $third in
+    *'mktemp -d'*'git worktree add --detach'*'git worktree remove'*) ;;
+    *) fail "sdlc-build's section 3 does not make the folder, then the worktree, then remove it, in that order" ;;
+  esac
+  grep -qF '| A test that fails at the end fails on the default branch too |' "$skill" ||
+    fail "sdlc-build's table has no row for a test that fails on the default branch too"
+  if grep -qF 'A test fails before you have changed anything' "$skill"; then
+    fail "sdlc-build's table still has a row for a test that fails before anything changed"
+  fi
+}
+
+# Once the human says to build on top of a test that was broken before the
+# card, the steps after can still finish: it is a test the human let stand.
+# The build step commits and hands off naming it, the review step sends
+# nothing back for it, and the pr step opens the pull request with it in the
+# description.
+a_test_the_human_let_stand_does_not_stop_the_work() {
+  local build review pr want
+  build=$(build_section 3)
+  review=$(awk '/^## / { if (on) exit } /^## 2\. Run the tests/ { on = 1 } on' "$REPO/skills/sdlc-review/SKILL.md")
+  pr=$(cat "$REPO/skills/sdlc-pr/SKILL.md")
+  for want in 'When the human says to build on top of it, it is a test the human let stand.' \
+      'the tests pass when every other test passes, in this step and in the review step and the pr step after it' \
+      'Name each test the human let stand in `flags` when you hand off.' \
+      'When they say not to, hand off as `failed`' \
+      'the tests the Review found failing are what you are here to fix, but for any the human let stand'; do
+    case $build in *"$want"*) ;; *) fail "sdlc-build's section 3 does not say: $want" ;; esac
+  done
+  grep -qF '| Tests the human did not let stand still fail after you have tried what you can |' \
+    "$REPO/skills/sdlc-build/SKILL.md" || fail "sdlc-build's table still fails the work for a test the human let stand"
+  for want in 'A failing test is work that goes back to the build step, but for a test the human let stand.' \
+      'entourage task log <space> <card ID>' 'it sends nothing back'; do
+    case $review in *"$want"*) ;; *) fail "sdlc-review's section 2 does not say: $want" ;; esac
+  done
+  for want in 'or it says a test fails that the human did not let stand, the work has not passed' \
+      'nor does a test the human let stand. Each goes in the description'; do
+    case $pr in *"$want"*) ;; *) fail "sdlc-pr does not say: $want" ;; esac
+  done
 }
 
 # A card with no Plan is not built. The skill says so in its first section,
@@ -461,6 +557,31 @@ review_pushes_nothing() {
   grep -qF 'Push nothing and open no pull request' "$skill" ||
     fail "sdlc-review does not say to push nothing and open no pull request"
   grep -qF 'changes no code' "$skill" || fail "sdlc-review does not say it changes no code"
+}
+
+# The review step runs the whole suite unless its own session saw it pass on
+# what the worktree holds now, in the build step's last run or the pr step's
+# after a conflict merge. A run in another session it does not take on trust.
+review_runs_the_suite_unless_this_session_saw_it_pass() {
+  local second want
+  second=$(awk '/^## / { if (on) exit } /^## 2\. Run the tests/ { on = 1 } on' "$REPO/skills/sdlc-review/SKILL.md")
+  [ -n "$second" ] || { fail "sdlc-review has no section 2 that runs the tests"; return; }
+  for want in "Run the repo's whole test suite in each worktree with commits, unless this session has already seen it pass on exactly what that worktree holds now. That is so only when all of these hold:" \
+      "This session ran the build step, or the pr step after a conflict merge, and that step's last whole run passed" \
+      'Nothing changed a file in the worktree after that run' 'every commit since the run is one that step made' \
+      'A commit hook that refused a commit, so that a file was fixed after the run, means the run no longer counts.' \
+      'The repo runs no commit hook that can change what is committed' '`git status` shows no changes.' \
+      "Then don't run it again, and say so on the Review's round line" \
+      "When the build step ran in another session, when anything changed after that run, or when you can't tell, run it yourself: the review step is what shows it." \
+      'When you run it, run it once, and keep what it prints'; do
+    case $second in
+      *"$want"*) ;;
+      *) fail "sdlc-review's section 2 does not say: $want" ;;
+    esac
+  done
+  case $second in
+    *'though the build step said it passed'*) fail "sdlc-review's section 2 still runs the suite whatever its session saw" ;;
+  esac
 }
 
 # A review that finds every Done when item met hands on to the pull request.
@@ -761,6 +882,12 @@ pr_brings_a_conflicting_branch_up_to_date() {
     grep -E '^summary: ' | grep 'files that conflicted' | grep -q 'what the fix changed' ||
     fail "sdlc-pr's done hand-off for a merge does not name the files that conflicted and what the fix changed"
 
+  # The suite runs once on the merge: the review step relies on this run.
+  case $section in
+    *'relies on this run, so the suite runs once on the merge'*) ;;
+    *) fail "sdlc-pr's section that brings a pull request up to date does not say the review step relies on its run" ;;
+  esac
+
   # The review it hands on to checks the merge, and says so.
   grep -qF 'default branch was merged in' "$REPO/skills/sdlc-review/SKILL.md" ||
     fail "sdlc-review does not say on its round line that the default branch was merged in"
@@ -1000,8 +1127,11 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_reads_the_card_through_entourage no_skill_names_the_linear_tools_but_for_the_fallback
   build_pushes_nothing build_is_done_only_when_the_tests_pass
   build_stops_on_a_card_with_no_plan build_installs_what_the_tests_need_first
+  build_runs_the_whole_suite_once_its_change_is_done build_checks_a_failing_test_on_the_default_branch
+  a_test_the_human_let_stand_does_not_stop_the_work
   build_takes_a_later_round_from_the_review
-  review_pushes_nothing review_sends_what_is_not_met_back_to_build
+  review_pushes_nothing review_runs_the_suite_unless_this_session_saw_it_pass
+  review_sends_what_is_not_met_back_to_build
   review_asks_the_human_after_one_send_back review_writes_what_it_found_on_the_card
   pr_opens_nothing_unless_the_review_met_every_item pr_pushes_only_the_worktrees_with_commits
   pr_follows_the_repos_rules_for_pull_requests

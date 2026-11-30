@@ -138,15 +138,16 @@ card's task, with the entourage-build profile when it is claude (see below),
 and with the first message in prompts/task-build.md: build the card
 with the sdlc-build skill, review the build with the sdlc-review skill, then
 put it up as a pull request with the sdlc-pr skill.
-Run it again in the tab if the agent stops. The build makes the change the
-card's Plan describes, runs the tests and commits on the task's branch. It
-first installs what the tests need, the way the repo's docs say, and starts
-no app, server or database. The review runs the tests, checks each Done when
-item against the card's Plan and writes what it found on the card as a
-Review. Neither pushes anything. What is not met goes back to sdlc-build.
+Run it again in the tab if the agent stops. The build step makes the change
+the card's Plan describes, runs the tests and commits on the task's branch.
+It first installs what the tests need, the way the repo's docs say, and
+starts no app, server or database. The review step runs the tests, unless
+it ran in the same session as the build step and saw them pass on exactly
+what it reviews, checks each Done when item against the card's Plan and
+writes what it found on the card as a Review. Neither pushes anything. What is not met goes back to sdlc-build.
 When all is met, sdlc-pr pushes the task's branch and opens a pull request
 into the default branch of each repo the work changed, saying how the review
-showed each Done when item. You merge it. Meanwhile the agent watches the pull
+step showed each Done when item. You merge it. Meanwhile the agent watches the pull
 requests on GitHub with `task watch`, and records the merge once every pull
 request for the card has merged, with no one typing in the tab; telling it in
 the tab that they have merged makes it check at once. When one is closed

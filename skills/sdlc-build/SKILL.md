@@ -32,9 +32,7 @@ Read the guidance in each worktree you will change: its `CLAUDE.md`, `AGENTS.md`
 
 `entourage task start` installs nothing for now, so a new worktree may have none of what its tests need. If it lacks something, install what the tests need the way the repo's docs say. Install only: start no app, dev server or database. Install into the worktree, as its dependencies are: a tool installed on the machine itself, such as with `brew` or a global `npm install`, is for the human, so ask. Read a command before you run it: if the docs' way of making a checkout ready also starts something, run only the part that installs. If the docs don't say how to install what is missing, ask the human rather than guess. If the tests need something you may not start yourself, such as a database or Docker, ask the human, saying what.
 
-Then run the tests once, before you change anything. A test that fails now is not one you broke, and you need to know that before you start. If any fail, ask the human whether to build on top of them.
-
-In a later round, the tests the Review found failing fail now too. They are what you are here to fix, so ask only about a test that fails for some other reason.
+Don't run the whole test suite yet. Section 3 runs it once your change is done, and a test that fails then is checked on the default branch there, which tells one you broke from one that was broken already.
 
 ## 2. Build what the Plan says
 
@@ -56,9 +54,23 @@ The build step changes nothing on the card. The hand-off records how it ended.
 
 ## 3. Run the tests
 
-When every Done when item has its change, run the repo's whole test suite, in every worktree you changed. The build step is done only when the tests pass.
+When every Done when item has its change, run the repo's whole test suite, in every worktree you changed. It is the build step's first whole run. The build step is done only when the tests pass, but for any test the human let stand, as below. Run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it.
 
 If a test fails, find out why and fix it. Change a test only when the Plan changes what that test checks. A test made to pass by weakening it is a failure you have hidden from the human.
+
+When a test fails that your change doesn't explain, find out whether it fails on the default branch too, without touching the task's worktree:
+
+1. Make a folder for it with `mktemp -d`, and note the folder it prints.
+2. Find the default branch's commit that the task's branch holds, with `git merge-base HEAD origin/<default branch>`. `git symbolic-ref --short refs/remotes/origin/HEAD` names the default branch, as `origin/<branch>`. A repo with no `origin` uses its own default branch, such as `main`. The commit is the one the task started from, or, after a conflict merge, the one the merge took in.
+3. Make the throwaway worktree with `git worktree add --detach <the folder> <that commit>`. Where the repo has submodules, run `git submodule update --init` in it. Copy into it any file the human put in the task's worktree for the tests, such as an ignored `.env.test`.
+4. Install there what the tests need, as section 1 says, and run only the part of the suite that holds the test, or the whole suite where the repo can't run less.
+5. Remove it with `git worktree remove <the folder>`, naming the folder `mktemp -d` printed, never the task's worktree. Don't add `--force`: if git refuses, leave the folder, and say so in `flags`.
+
+If it fails there the same way, with the same error, it was broken before this card. Ask the human whether to build on top of it, in a handoff block with `status: needs-human`, and don't fix it as part of this card. If it passes there, your change broke it: fix it. If it fails there for another reason, such as a missing module or setting, the throwaway is not set up as the task's worktree is: set it up and run it again, and if you can't, ask the human, giving both errors.
+
+When the human says to build on top of it, it is a test the human let stand. From then on, the tests pass when every other test passes, in this step and in the review step and the pr step after it. Name each test the human let stand in `flags` when you hand off. When they say not to, hand off as `failed`, with the test in `reason`.
+
+In a later round, the tests the Review found failing are what you are here to fix, but for any the human let stand. Check on the default branch only a test that fails for some other reason.
 
 If the tests can't run at all because something they need is missing, install it as section 1 says, then run them again. If it is something you may not start yourself, ask the human, saying what.
 
@@ -68,7 +80,7 @@ Commit on the task's branch, in each worktree you changed, by the repo's own rul
 
 - Commit only when the tests pass.
 - Leave nothing behind: `git status` shows no changes when you are done.
-- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names and commit again.
+- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, run the whole suite again, since the fix changed what was tested, and commit again.
 - Push nothing and open no pull request.
 
 ## 5. Hand off
@@ -138,9 +150,9 @@ EOF
 | The worktree lacks what the tests need, and the repo's docs don't say how to install it | Ask the human what to install. Don't guess |
 | An install fails | Ask the human, with the command and its error. Don't change the repo's files to make it install |
 | The tests need an app, server, database or Docker running | Ask the human, saying what. Don't start it yourself |
-| A test fails before you have changed anything | Ask the human whether to build on top of it. Don't fix it as part of this card |
+| A test that fails at the end fails on the default branch too | Ask the human whether to build on top of it. Don't fix it as part of this card |
 | A commit hook refuses the commit | Fix what it names and commit again. Never skip the hook |
-| The tests still fail after you have tried what you can | Hand off as `failed`, with the failing tests and what you tried. Leave the work uncommitted in the worktree |
+| Tests the human did not let stand still fail after you have tried what you can | Hand off as `failed`, with the failing tests and what you tried. Leave the work uncommitted in the worktree |
 
 If something fails that isn't on this list, stop and tell the human what happened. Don't work around it.
 
