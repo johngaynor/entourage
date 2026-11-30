@@ -67,13 +67,15 @@ EOF
   E=$REPO/cli/entourage
 }
 
+# A case passes when it fails no check. The runner counts it from the case's
+# count of failures and shows only a case that failed, so a passing case
+# prints nothing of its own here.
 run_case() {
   case_name=$1 case_failed=0
-  # A name in CASES with no function behind it would otherwise print PASS.
+  # A name in CASES with no function behind it would otherwise pass.
   declare -F "$1" >/dev/null || { fail "there is no test case with this name"; return; }
   setup
   "$1"
-  [ "$case_failed" = 0 ] && echo "PASS: $case_name"
   rm -rf "$TMP"
 }
 

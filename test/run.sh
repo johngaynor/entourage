@@ -5,8 +5,14 @@
 #   test/run.sh task       only test/task.sh
 #   npm test -- space      the same, through npm
 #
-# Cases run side by side, each in a process of its own, and are reported in
-# the order they are listed. The test runs going on a machine share its
+# Cases run side by side, each in a process of its own. A case that fails is
+# shown with all it printed, in the order the cases are listed, and a case
+# that passes is only counted. The run ends with how many cases passed, and
+# how many failed when any did, so that one run tells all there is to know:
+#   686 passed
+#   683 passed, 3 failed      and the run exits 1
+#
+# The test runs going on a machine share its
 # processors: together they run one case per processor. A run alone runs one
 # per processor, and while others are going each takes no more than its fair
 # share, the processors divided by the runs that share them, rounded up.
@@ -208,7 +214,12 @@ finish() {
   rm -rf "$OUT"
 }
 trap finish EXIT
-trap 'exit 130' INT
+# Stopped with Ctrl-C, say which case the run was waiting for, and how many
+# cases had passed and failed before it, since nothing else shows how far it got.
+stopped() {
+  [ -z "${waiting:-}" ] || echo "stopped while waiting for $waiting: $passed passed, $failed failed so far"
+}
+trap 'stopped; exit 130' INT
 trap 'exit 143' TERM
 
 # Each area file defines its cases and lists them, in the order to run, in
@@ -284,21 +295,35 @@ fi
 xargs -P "$JOBS" -L 1 "$HERE/run.sh" --worker "$OUT" "$$" "$CPUS" < "$OUT/list" &
 xpid=$!
 
-# Show each case when it is over, in the order listed, and add up the failures.
+# Wait for each case to be over, in the order listed. Count a case that
+# passed, and show one that failed with all it printed. A case passed when
+# its count of failures is 0 and it printed no FAIL line: a check that fails
+# in a subshell or a pipeline prints its line, but its count is lost. A case
+# with no count did not finish.
+passed=0 failed=0 waiting=
 while read -r n area c; do
+  waiting=$c
   until [ -e "$OUT/$n.done" ]; do
     # No workers left, so this case will never be over.
     kill -0 "$xpid" 2>/dev/null || break
     sleep 0.05
   done
-  [ ! -f "$OUT/$n.out" ] || cat "$OUT/$n.out"
-  if [ -f "$OUT/$n.count" ]; then
-    failures=$((failures + $(cat "$OUT/$n.count")))
-  else
-    echo "FAIL: $c: did not finish"
-    failures=$((failures + 1))
+  count=
+  [ ! -f "$OUT/$n.count" ] || count=$(cat "$OUT/$n.count")
+  if [ "$count" = 0 ] && ! grep -q '^FAIL: ' "$OUT/$n.out" 2>/dev/null; then
+    passed=$((passed + 1))
+    continue
   fi
+  [ ! -f "$OUT/$n.out" ] || cat "$OUT/$n.out"
+  case $count in '' | *[!0-9]*) echo "FAIL: $c: did not finish" ;; esac
+  failed=$((failed + 1))
 done < "$OUT/list"
+waiting=
 wait "$xpid" 2>/dev/null
 
-[ "$failures" = 0 ] && echo "all passed" || { echo "$failures failed"; exit 1; }
+if [ "$failed" = 0 ]; then
+  echo "$passed passed"
+else
+  echo "$passed passed, $failed failed"
+  exit 1
+fi

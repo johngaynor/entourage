@@ -9,6 +9,10 @@ machine running from a clone gets whatever `git pull` brings.
 Run the tests with `npm test`, or one area with `npm test -- task` (the areas
 are the files in `test/`: `install`, `space`, `task`, `skills`, `handoff`,
 `linear`, `runner`, `release`, `guard`, `after-merge`, `profile`, `host`).
+A run shows only the cases that fail, each with all it printed, and its last
+line says how many cases passed and how many failed, so one run tells you
+everything: keep its output, in a file if it is long, rather than run it
+again.
 The `handoff` and `host` tests use the real `sqlite3` and `jq`, the
 `install`, `linear`, `task`, `skills` and `profile` tests the real `jq`, the
 `release` tests the real `git` and `jq`, the `guard` tests all three, the
