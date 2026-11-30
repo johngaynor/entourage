@@ -614,6 +614,53 @@ handoff_records_the_merge_with_no_key_saved() {
     fail "did not say why the card was not moved: $(cat "$TMP/err")"
 }
 
+# --- a slice's merge moves its parent ---------------------------------------
+
+# The merge of a slice moves the card it was sliced from to Done too, after
+# the slice, once every one of its other sub-issues is closed: done, canceled
+# or a duplicate.
+handoff_moves_a_slices_parent_to_done_on_the_merge() {
+  demo
+  linear_for_moves "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' \
+      '{"ABC-123":"Done","ABC-122":"In Review","ABC-124":"Canceled","ABC-125":"Duplicate"}')" \
+    "$(moved_answer Done)" "$(moved_answer Done)"
+  merge_recorded
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  case $(changes_sent | tr '\n' ' ') in
+    *'"id":"id-ABC-122"'*'"stateId":"s-done"'*'"id":"id-ABC-100"'*'"stateId":"s-done"'*) ;;
+    *) fail "did not move the slice, then its parent, to Done: $(changes_sent)" ;;
+  esac
+  [ "$(cat "$TMP/err")" = 'ABC-122 moved to Done in Linear (it was In Review)
+ABC-100 moved to Done in Linear (it was In Progress)' ] || fail "did not say both moved: $(cat "$TMP/err")"
+}
+
+# While any other sub-issue is open, the parent stays where it is, and the
+# note counts and names the open ones.
+handoff_leaves_a_parent_with_open_slices_on_the_merge() {
+  demo
+  linear_for_moves "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' \
+      '{"ABC-122":"In Review","ABC-123":"In Progress","ABC-124":"Todo"}')" "$(moved_answer Done)"
+  merge_recorded
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
+  ! changes_sent | grep -qF 'id-ABC-100' || fail "moved the parent of open slices: $(changes_sent)"
+  grep -qxF 'ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)' "$TMP/err" ||
+    fail "did not say which slices are open: $(cat "$TMP/err")"
+}
+
+# A parent that cannot be moved never costs the hand-off either: here Linear
+# goes out of reach once the slice has moved.
+handoff_records_the_merge_when_the_parent_cannot_be_moved() {
+  demo
+  linear_for_moves "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' '{"ABC-122":"In Review"}')" \
+    "$(moved_answer Done)"
+  linear_gone_from 3
+  merge_recorded
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  grep -qxF 'ABC-122 moved to Done in Linear (it was In Review)' "$TMP/err" || fail "did not say the slice moved: $(cat "$TMP/err")"
+  grep -qxF 'ABC-100 was not moved in Linear: could not reach Linear (curl: (6) Could not resolve host: api.linear.app)' "$TMP/err" ||
+    fail "did not say why the parent was not moved: $(cat "$TMP/err")"
+}
+
 # --- closed cards are archived on the merge, when archiving is on -----------
 
 # The settings file, with "archive" set to $1 (true or false).
@@ -1898,6 +1945,8 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_moves_the_card_to_done_on_the_merge handoff_moves_no_closed_card_on_the_merge
   handoff_moves_the_card_only_on_the_merge handoff_records_the_merge_when_linear_refuses_the_move
   handoff_records_the_merge_with_no_key_saved
+  handoff_moves_a_slices_parent_to_done_on_the_merge handoff_leaves_a_parent_with_open_slices_on_the_merge
+  handoff_records_the_merge_when_the_parent_cannot_be_moved
   handoff_archives_nothing_with_archiving_off handoff_archives_the_merged_card
   handoff_archives_the_teams_other_closed_cards handoff_archives_no_card_with_a_parent_or_sub_issues
   handoff_archives_no_merged_card_left_open handoff_archives_nothing_with_no_key_saved

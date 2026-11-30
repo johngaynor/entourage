@@ -1718,8 +1718,136 @@ linear_move_takes_started_and_done() {
     *'"stateId":"s-progress"'*'"stateId":"s-done"'*) ;;
     *) fail "did not send In Progress, then Done: $(changes_sent)" ;;
   esac
-  # Only the approval moves a card's sub-issues, so these never ask for them.
-  ! curl_calls | grep -qF children || fail "asked Linear for the card's sub-issues: $(curl_calls)"
+  # Only the approval moves a card's sub-issues, so these never ask for the
+  # card's own: only for its parent's, which the merge reads.
+  ! curl_calls | grep -v issueUpdate | sed 's/parent {.*//' | grep -qF children ||
+    fail "asked Linear for the card's own sub-issues: $(curl_calls)"
+}
+
+# --- moving a card: a slice's parent ----------------------------------------
+
+# A slice's start moves the card it was sliced from to its team's first
+# started status too, after the slice; a parent there already is left alone.
+linear_move_moves_a_slices_parent_to_started() {
+  saved_key; stub_linear
+  linear_answers "$(move_answer ABC-101 Todo '' '' ABC-100 Todo '{"ABC-101":"Todo","ABC-102":"Todo"}')" \
+    "$(moved_answer 'In Progress')" "$(moved_answer 'In Progress')" \
+    "$(move_answer ABC-102 Todo '' '' ABC-100 'In Progress' '{"ABC-101":"In Progress","ABC-102":"Todo"}')" \
+    "$(moved_answer 'In Progress')"
+  out=$("$E" linear move ABC-101 started) || fail "linear move exited non-zero: $out"
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  case $(changes_sent | tr '\n' ' ') in
+    *'"id":"id-ABC-101"'*'"stateId":"s-progress"'*'"id":"id-ABC-100"'*'"stateId":"s-progress"'*) ;;
+    *) fail "did not move the slice, then its parent, to In Progress: $(changes_sent)" ;;
+  esac
+  [ "$out" = 'ABC-101 moved to In Progress in Linear (it was Todo)
+ABC-100 moved to In Progress in Linear (it was Todo)' ] || fail "did not say both moved: $out"
+  out=$("$E" linear move ABC-102 started) || fail "linear move exited non-zero for the second slice: $out"
+  [ "$(curl_count)" = 5 ] || fail "asked Linear $(curl_count) times, not 5: $(curl_calls)"
+  [ "$(changes_sent | grep -c 'id-ABC-100')" = 1 ] || fail "moved the parent again: $(changes_sent)"
+  [ "$out" = 'ABC-102 moved to In Progress in Linear (it was Todo)
+ABC-100 is in In Progress already' ] || fail "did not say the parent is there already: $out"
+}
+
+# A slice's merge moves its parent to its team's first completed status once
+# every one of its sub-issues is closed: done, canceled or a duplicate. The
+# slice counts as closed once it is in Done, whether it moved now or was
+# there already.
+linear_move_moves_a_parent_to_done_once_its_slices_are_closed() {
+  saved_key; stub_linear
+  local subs='{"ABC-122":"In Review","ABC-123":"Done","ABC-124":"Canceled","ABC-125":"Duplicate"}'
+  linear_answers "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' "$subs")" \
+    "$(moved_answer Done)" "$(moved_answer Done)" \
+    "$(move_answer ABC-122 Done '' '' ABC-200 'In Progress' '{"ABC-122":"Done","ABC-123":"Done"}')" \
+    "$(moved_answer Done)"
+  out=$("$E" linear move ABC-122 done) || fail "linear move exited non-zero: $out"
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  case $(changes_sent | tr '\n' ' ') in
+    *'"id":"id-ABC-122"'*'"stateId":"s-done"'*'"id":"id-ABC-100"'*'"stateId":"s-done"'*) ;;
+    *) fail "did not move the slice, then its parent, to Done: $(changes_sent)" ;;
+  esac
+  [ "$out" = 'ABC-122 moved to Done in Linear (it was In Review)
+ABC-100 moved to Done in Linear (it was In Progress)' ] || fail "did not say both moved: $out"
+  # The slice in Done already: its parent moves all the same.
+  out=$("$E" linear move ABC-122 done) || fail "linear move exited non-zero for a slice in Done: $out"
+  [ "$(changes_sent | sed -n 3p | grep -c 'id-ABC-200')" = 1 ] || fail "did not move the parent of a slice in Done: $(changes_sent)"
+  [ "$out" = 'ABC-122 is in Done already
+ABC-200 moved to Done in Linear (it was In Progress)' ] || fail "did not say the parent moved: $out"
+}
+
+# While any other sub-issue is open, the parent stays where it is, and the
+# command says how many are open and which. That is not a failure.
+linear_move_leaves_a_parent_with_open_slices() {
+  saved_key; stub_linear
+  linear_answers "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' \
+      '{"ABC-122":"In Review","ABC-123":"In Progress","ABC-124":"Todo"}')" "$(moved_answer Done)" \
+    "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' '{"ABC-122":"In Review","ABC-123":"Backlog"}')" \
+    "$(moved_answer Done)"
+  out=$("$E" linear move ABC-122 done 2>&1) || fail "linear move exited non-zero: $out"
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
+  ! changes_sent | grep -qF 'id-ABC-100' || fail "moved the parent of open slices: $(changes_sent)"
+  [ "$out" = 'ABC-122 moved to Done in Linear (it was In Review)
+ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)' ] ||
+    fail "did not say which slices are open: $out"
+  out=$("$E" linear move ABC-122 done 2>&1) || fail "linear move exited non-zero: $out"
+  case $out in
+    *$'\nABC-100 stays in In Progress: 1 of its 2 slices is still open (ABC-123)') ;;
+    *) fail "did not say the one slice that is open: $out" ;;
+  esac
+}
+
+# A parent only moves forward: one further on is not moved back, and one that
+# is done or canceled is not moved at all, whichever move its slice makes.
+linear_move_moves_no_parent_back() {
+  saved_key; stub_linear
+  linear_answers "$(move_answer ABC-101 Todo '' '' ABC-100 'In Review')" "$(moved_answer 'In Progress')" \
+    "$(move_answer ABC-101 Todo '' '' ABC-100 Done)" "$(moved_answer 'In Progress')" \
+    "$(move_answer ABC-101 Todo '' '' ABC-100 Canceled)" "$(moved_answer 'In Progress')" \
+    "$(move_answer ABC-122 'In Review' '' '' ABC-100 Canceled '{"ABC-122":"In Review"}')" "$(moved_answer Done)" \
+    "$(move_answer ABC-122 'In Review' '' '' ABC-100 Done '{"ABC-122":"In Review"}')" "$(moved_answer Done)"
+  out=$("$E" linear move ABC-101 started) || fail "linear move exited non-zero for a parent in review: $out"
+  case $out in
+    *$'\nABC-100 stays in In Review, which is past In Progress: a card only moves forward') ;;
+    *) fail "did not say why the parent in review stays: $out" ;;
+  esac
+  out=$("$E" linear move ABC-101 started) || fail "linear move exited non-zero for a parent that is done: $out"
+  case $out in *$'\nABC-100 stays in Done, which is closed'*) ;; *) fail "did not say why the parent that is done stays: $out" ;; esac
+  out=$("$E" linear move ABC-101 started) || fail "linear move exited non-zero for a canceled parent: $out"
+  case $out in *$'\nABC-100 stays in Canceled, which is closed'*) ;; *) fail "did not say why the canceled parent stays: $out" ;; esac
+  out=$("$E" linear move ABC-122 done) || fail "linear move done exited non-zero for a canceled parent: $out"
+  case $out in *$'\nABC-100 stays in Canceled, which is closed'*) ;; *) fail "did not say why the canceled parent stays: $out" ;; esac
+  out=$("$E" linear move ABC-122 done) || fail "linear move done exited non-zero for a parent that is done: $out"
+  case $out in *$'\nABC-100 is in Done already') ;; *) fail "did not say the parent is done already: $out" ;; esac
+  [ "$(curl_count)" = 10 ] || fail "asked Linear $(curl_count) times, not 10: $(curl_calls)"
+  ! changes_sent | grep -qF 'id-ABC-100' || fail "asked Linear to change the parent: $(changes_sent)"
+}
+
+# The parent moves only once its slice is closed, so a slice Linear refused
+# to move leaves its parent untried, and the command says so.
+linear_move_leaves_the_parent_of_a_slice_it_could_not_move() {
+  saved_key; stub_linear
+  linear_answers "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' '{"ABC-122":"In Review"}')" \
+    "$NO_WRITE" "$(moved_answer Done)"
+  linear_status_at 2 400
+  out=$("$E" linear move ABC-122 done 2>"$TMP/err") && fail "exited zero when the slice was not moved"
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
+  ! changes_sent | grep -qF 'id-ABC-100' || fail "tried to move the parent: $(changes_sent)"
+  [ "$(cat "$TMP/err")" = 'entourage: ABC-122 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required
+entourage: ABC-100 was not moved in Linear: its slice ABC-122 was not moved' ] ||
+    fail "did not say why neither was moved: $(cat "$TMP/err")"
+}
+
+# entourage reads up to 50 of a parent's sub-issues. One with more is not
+# moved, since one it did not read may be open.
+linear_move_leaves_a_parent_with_more_slices_than_it_reads() {
+  saved_key; stub_linear
+  linear_answers "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' '{"ABC-122":"In Review","ABC-123":"Done"}' |
+      jq -c '.data.issues.nodes[0].parent.children.pageInfo.hasNextPage = true')" "$(moved_answer Done)"
+  out=$("$E" linear move ABC-122 done 2>"$TMP/err") && fail "exited zero when the parent was not moved"
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
+  [ "$out" = 'ABC-122 moved to Done in Linear (it was In Review)' ] || fail "did not say the slice moved: $out"
+  [ "$(cat "$TMP/err")" = 'entourage: ABC-100 was not moved in Linear: it has more than 50 sub-issues, more than entourage reads' ] ||
+    fail "did not say why the parent was not moved: $(cat "$TMP/err")"
 }
 
 # approved is the move the approval makes: the card to its team's first
@@ -1810,7 +1938,11 @@ MOVE_CASES="linear_move_moves_a_card_to_review linear_move_moves_a_card_to_revie
   linear_move_moves_an_approved_card_and_its_slices linear_move_moves_an_approved_card_to_ready_for_dev
   linear_move_fails_when_a_slice_cannot_be_moved
   linear_move_never_moves_a_closed_card linear_move_fails_when_linear_is_out_of_reach
-  linear_move_fails_when_linear_refuses_the_change linear_move_refuses_what_is_not_a_move"
+  linear_move_fails_when_linear_refuses_the_change linear_move_refuses_what_is_not_a_move
+  linear_move_moves_a_slices_parent_to_started linear_move_moves_a_parent_to_done_once_its_slices_are_closed
+  linear_move_leaves_a_parent_with_open_slices linear_move_moves_no_parent_back
+  linear_move_leaves_the_parent_of_a_slice_it_could_not_move
+  linear_move_leaves_a_parent_with_more_slices_than_it_reads"
 
 REVIEW_CASES="linear_section_refuses_a_body_with_its_own_heading linear_section_replace_refuses_a_card_without_the_section
   linear_section_refuses_a_second_breakdown linear_section_fails_when_linear_has_the_section_twice

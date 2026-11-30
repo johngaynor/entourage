@@ -422,7 +422,7 @@ entourage task new <space> <card>
   | `entourage linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
   | `entourage linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
   | `entourage linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
-  | `entourage linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
+  | `entourage linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. For a slice, `started` and `done` move the card it was sliced from after it the same way: `started` as `task start` does, and `done` as the merge does, only once the slice is closed and every other sub-issue of that card is closed too, done, canceled or a duplicate. While any is open the parent stays where it is, and the command names the open ones, as `ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)`, and exits zero. A parent with more than 50 sub-issues is not moved, since one it did not read may be open, and neither is the parent of a slice that was not moved. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
 
   The four that write read back what Linear saved before they say they are
   done: one type, the one asked for; the section there once, and the text
@@ -444,7 +444,9 @@ writes the card up. Each card is under its status in Linear, which shows where
 its work is: your approval moves a card and its sub-issues to Todo,
 `task start` moves it to In Progress, opening its pull requests moves it to In
 Review, and recording its merge moves it to Done, which takes it off the list
-(see [Starting the work](#starting-the-work)).
+(see [Starting the work](#starting-the-work)). A sliced card follows its
+slices: to In Progress when the first starts, and to Done once the last
+has merged.
 
 - **It shows what `task ls` lists**: the same statuses in the same order, each
   with its count, and the cards under them. A click on a status closes its
@@ -516,7 +518,10 @@ merged, it records that as your answer, `answered`, so the log shows how long
 the pull requests waited on you, and hands off `done` with `merged` next.
 Recording that hand-off moves the card in Linear to its team's first completed
 status (Done), whatever recorded it: your answer, or a watch on the pull
-requests. A card that is done or canceled already stays as it is. With
+requests. A card that is done or canceled already stays as it is. For a
+slice, it then moves the card it was sliced from to Done too, once every one
+of that card's sub-issues is closed; while any is open, that card stays where
+it is and the note names the open ones. With
 archiving on (see [Archiving merged cards](#archiving-merged-cards)), it then
 archives the card in Linear, and every other done, canceled or duplicate card
 of the space's teams; a card that is not archived is a note naming it and
@@ -805,7 +810,9 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   Linear cannot be reached, or it refuses the move, the task is still made
   and open, and the output says that the card was not moved, and why. The
   note is kept in `task log` too, under the start row (see
-  [Hand-offs](#hand-offs)). Move it by hand then.
+  [Hand-offs](#hand-offs)). Move it by hand then. For a slice, the card it
+  was sliced from moves the same way, after it, on a `card` line of its own,
+  and one that cannot be moved is a note too.
   Once every pull request is open, `sdlc-pr` moves it to In Review, and once
   every one has merged, recording the merge moves it to Done (see
   [Hand-offs](#hand-offs)).
