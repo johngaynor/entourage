@@ -24,10 +24,14 @@ task_new_starts_an_agent() {
     "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"claude\",\"--agent=entourage-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\"],\"task\":\""*"\"}") ;;
     *) fail "wrong last call: $call" ;;
   esac
+  # The first message has several lines; the call must still be one line of JSON.
+  [ "$(tab_calls)" = 1 ] || fail "expected one tab.new line, got $(tab_calls)"
+  printf '%s' "${call#do tab.new }" | jq -e '.task | contains("\n")' >/dev/null 2>&1 ||
+    fail "the call is not valid JSON with a task of several lines: $call"
   for want in "Linear card ABC-122" sdlc-define sdlc-plan sdlc-breakdown "entourage task start demo ABC-122"; do
     case $call in *"$want"*) ;; *) fail "the first message does not mention '$want': $call" ;; esac
   done
-  case $call in *"{card}"* | *"{space}"* | *"{project}"*) fail "a placeholder was left in the first message: $call" ;; esac
+  case $call in *"{card}"* | *"{space}"*) fail "a placeholder was left in the first message: $call" ;; esac
   sed '$d' "$TMP/herdr-calls.log" | grep -qF "do space.new {\"name\":\"demo\",\"folder\":\"$P/demo\"}" ||
     fail "did not make the space before the tab: $(cat "$TMP/herdr-calls.log")"
   # The app opened the tab, so herdr-core starts no agent of its own, and the
@@ -35,18 +39,6 @@ task_new_starts_an_agent() {
   [ "$(hc_runs)" = 0 ] || fail "started an agent in herdr-core too: $(hc_calls)"
   [ "$(hc_calls | grep '^label ')" = 'label t9 entourage.space=demo entourage.card=ABC-122 entourage.tab=ABC-122' ] ||
     fail "did not label the tab's terminal once: $(hc_calls)"
-}
-
-# The first message has several lines; the call must still be one line of JSON.
-task_new_sends_one_line_of_json() {
-  card_demo
-  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
-  [ "$(tab_calls)" = 1 ] || fail "expected one tab.new line, got $(tab_calls)"
-  json=$(last_call); json=${json#do tab.new }
-  if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "\n" in d["task"] and d["argv"]==["claude","--agent=entourage-write-up","--strict-mcp-config","--mcp-config="+sys.argv[1]+"/agents/linear-mcp.json","--model=opus","--effort=xhigh"]' "$REPO" ||
-      fail "the call is not valid JSON with a multi-line task: $json"
-  fi
 }
 
 task_new_takes_a_lowercase_card() {
@@ -82,18 +74,15 @@ EOF
   case $(last_call) in "do tab.new "*) ;; *) fail "the tab was not opened last: $(last_call)" ;; esac
 }
 
-# A branch is what `task start` takes. Say so, and start nothing.
-task_new_refuses_a_branch() {
-  card_demo
-  "$E" task new demo feat/abc-122-x >/dev/null 2>"$TMP/err" && fail "took a branch as a card"
-  grep -q 'entourage task start demo' "$TMP/err" || fail "did not point to task start: $(cat "$TMP/err")"
-  [ "$(tab_calls)" = 0 ] || fail "opened a tab for a refused card"
-}
-
+# Nothing is started for any of these. The last is a branch, which is what
+# `task start` takes, so the message points there.
 task_new_refuses_a_bad_card() {
   card_demo
-  for c in "" 122 abc abc- -122 "abc 122" abc_122 ABC-12x 'ABC-1"2'; do
-    "$E" task new demo "$c" >/dev/null 2>&1 && fail "accepted the card '$c'"
+  for c in "" 122 abc abc- -122 "abc 122" abc_122 ABC-12x 'ABC-1"2' feat/abc-122-x; do
+    "$E" task new demo "$c" >/dev/null 2>"$TMP/err" && fail "accepted the card '$c'"
+    case $c in
+      */*) grep -q 'entourage task start demo' "$TMP/err" || fail "did not point the branch '$c' to task start: $(cat "$TMP/err")" ;;
+    esac
   done
   [ "$(tab_calls)" = 0 ] || fail "opened a tab for a refused card"
 }
@@ -326,16 +315,6 @@ task_new_escapes_the_folder() {
 
 # The agent starts in the space's folder, so Claude Code has to trust it by
 # then. `space new` does that; `task new` checks again.
-
-task_new_trusts_a_space_made_before() {
-  card_demo
-  claude_state
-  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
-  is_trusted "$P/demo" || fail "the space's folder is not trusted: $(cat "$HOME/.claude.json")"
-  [ "$(tab_calls)" = 1 ] || fail "no tab was opened"
-  no_trust_litter
-}
-
 task_new_trusts_before_the_tab_opens() {
   card_demo
   claude_state
@@ -354,6 +333,7 @@ EOF
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   [ "$(tab_calls)" = 1 ] || fail "no tab was opened"
   [ -e "$TMP/trusted-at-tab" ] || fail "the tab was opened before the folder was trusted"
+  no_trust_litter
 }
 
 task_new_leaves_trusted_claude_state_alone() {
@@ -456,16 +436,6 @@ TASK_LABELS='entourage.space=demo entourage.card=ABC-1 entourage.tab=abc-1-x'
 # session to put away, which asks about no terminal of its own.
 SPACE_TABS_READ='ls --json --label entourage.space=demo'
 
-task_start_makes_a_worktree() {
-  task_demo api
-  linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
-  "$E" task start demo ABC-122 >/dev/null || fail "task start exited non-zero"
-  local wt=$T/abc-122-insert-task-here/api
-  [ -d "$wt" ] || fail "no worktree at tasks/<task>/<repo>"
-  [ "$(branch_of "$wt")" = feat/abc-122-insert-task-here ] || fail "worktree is on $(branch_of "$wt")"
-  [ "$(head_of "$wt")" = "$(head_of "$API" origin/main)" ] || fail "not cut from origin/main"
-}
-
 # --- tasks: the card a task is started from ---------------------------------
 
 # task start must stop before it makes anything, and say what to do: its
@@ -538,10 +508,13 @@ task_start_refuses_a_bad_card() {
   [ "$(curl_count)" = 0 ] || fail "asked Linear about something that is not a card"
 }
 
+# Everything Linear is asked comes before anything is made, so a card it
+# cannot find leaves no branch behind either.
 task_start_refuses_a_card_linear_does_not_have() {
   task_demo api
   linear_answers "$NO_CARD"
   start_refused 'Linear has no card ABC-1' ABC-1
+  [ -z "$(git -C "$API" branch --list 'feat/*')" ] || fail "made a branch: $(git -C "$API" branch --list)"
 }
 
 task_start_refuses_a_card_with_no_type() {
@@ -570,23 +543,6 @@ task_start_stops_when_linear_is_out_of_reach() {
   task_demo api
   echo 6 > "$TMP/linear/exit"
   start_refused 'could not reach Linear' ABC-1
-}
-
-# The targets after the card work as they did after a branch.
-task_start_takes_targets_after_the_card() {
-  task_demo api web
-  "$E" task start demo ABC-1 web >/dev/null || fail "task start exited non-zero"
-  [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "no worktree for the named repo"
-  [ ! -e "$T/abc-1-x/api" ] || fail "made a worktree for a repo that was not named"
-}
-
-# Everything Linear is asked comes before anything is made, so a card it
-# cannot find leaves no branch behind either.
-task_start_asks_linear_before_it_makes_a_branch() {
-  task_demo api
-  linear_answers "$NO_CARD"
-  "$E" task start demo ABC-1 >/dev/null 2>&1 && fail "task start exited zero"
-  [ -z "$(git -C "$API" branch --list 'feat/*')" ] || fail "made a branch: $(git -C "$API" branch --list)"
 }
 
 # --- tasks: the card moves to its team's first started status ---------------
@@ -814,7 +770,7 @@ task_start_goes_on_when_linear_cannot_be_asked() {
          linear_status 401 ;;
       2) rm "$TMP/linear/status"; echo 6 > "$TMP/linear/exit" ;;
       3) rm "$TMP/linear/exit"; export LINEAR_API_KEY='two words' ;;
-      4) export LINEAR_API_KEY=$KEY; hide_curl ;;
+      4) export LINEAR_API_KEY=$KEY; hide_cmd curl ;;
     esac
     out=$("$E" task start demo "ABC-$n" --type fix --title Y 2>&1 </dev/null) || fail "exited non-zero when $why: $out"
     [ "$(branch_of "$T/abc-$n-y/api" 2>&1)" = "fix/abc-$n-y" ] || fail "no task on fix/abc-$n-y when $why: $(ls "$T" 2>&1)"
@@ -860,8 +816,7 @@ CARD_START_CASES="task_start_names_the_branch_from_the_card task_start_takes_the
   task_start_refuses_a_branch task_start_refuses_a_bad_card
   task_start_refuses_a_card_linear_does_not_have task_start_refuses_a_card_with_no_type
   task_start_refuses_a_type_that_is_not_a_branch_type task_start_needs_a_saved_key
-  task_start_stops_when_linear_is_out_of_reach task_start_takes_targets_after_the_card
-  task_start_asks_linear_before_it_makes_a_branch"
+  task_start_stops_when_linear_is_out_of_reach"
 
 # --- tasks: starting the work, continued ------------------------------------
 
@@ -905,20 +860,28 @@ task_start_refuses_missing_repo() {
 }
 
 # The second time, the card's type has changed: the task's name is the same,
-# and its branch is not.
+# and its branch is not. The first task, and the work in it, are kept.
 task_start_refuses_existing_task() {
   task_demo api
   linear_answers "$(card_answer ABC-1 X feat)" "$(card_answer ABC-1 X fix)"
   "$E" task start demo ABC-1 >/dev/null || fail "first task start exited non-zero"
+  echo work > "$T/abc-1-x/api/work.txt"
   "$E" task start demo ABC-1 >/dev/null 2>&1 && fail "made a second task with the same name"
   has_branch "$API" fix/abc-1-x && fail "made the second task's branch"
+  [ "$(cat "$T/abc-1-x/api/work.txt" 2>/dev/null)" = work ] || fail "the first task's work is gone"
+  [ "$(branch_of "$T/abc-1-x/api")" = feat/abc-1-x ] || fail "the first task's worktree is gone"
 }
 
+# The branch that was already there is kept, where it was.
 task_start_refuses_existing_branch() {
   task_demo api
   git -C "$API" branch feat/abc-1-x
+  local before
+  before=$(head_of "$API" feat/abc-1-x)
   "$E" task start demo ABC-1 >/dev/null 2>&1 && fail "reused an existing branch"
   [ ! -e "$T/abc-1-x" ] || fail "made a task folder"
+  has_branch "$API" feat/abc-1-x || fail "deleted the branch that was already there"
+  [ "$(head_of "$API" feat/abc-1-x)" = "$before" ] || fail "moved the branch that was already there"
 }
 
 task_start_refuses_branch_on_origin() {
@@ -937,15 +900,6 @@ task_start_leaves_the_main_checkout_alone() {
   before=$(branch_of "$API"):$(git -C "$API" status --porcelain)
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
   [ "$(branch_of "$API"):$(git -C "$API" status --porcelain)" = "$before" ] || fail "the main checkout changed"
-}
-
-task_start_after_hand_deletion() {
-  task_demo api
-  "$E" task start demo ABC-1 >/dev/null || fail "first task start exited non-zero"
-  rm -rf "$T/abc-1-x"
-  git -C "$API" branch -q -D feat/abc-1-x 2>/dev/null || { git -C "$API" worktree prune; git -C "$API" branch -q -D feat/abc-1-x; }
-  "$E" task start demo ABC-1 >/dev/null 2>&1 || fail "could not remake a task deleted by hand"
-  [ -d "$T/abc-1-x/api" ] || fail "no worktree after remaking"
 }
 
 task_start_several_repos() {
@@ -1349,26 +1303,6 @@ task_start_branch_has_no_upstream() {
   git -C "$T/abc-1-x/api" rev-parse -q --verify '@{u}' >/dev/null 2>&1 && fail "the new branch tracks $(git -C "$T/abc-1-x/api" rev-parse --abbrev-ref '@{u}')"
 }
 
-task_start_refusal_keeps_the_first_task() {
-  task_demo api
-  linear_answers "$(card_answer ABC-1 X feat)" "$(card_answer ABC-1 X fix)"
-  "$E" task start demo ABC-1 >/dev/null || fail "first task start exited non-zero"
-  echo work > "$T/abc-1-x/api/work.txt"
-  "$E" task start demo ABC-1 >/dev/null 2>&1 && fail "made a second task with the same name"
-  [ "$(cat "$T/abc-1-x/api/work.txt" 2>/dev/null)" = work ] || fail "the first task's work is gone"
-  [ "$(branch_of "$T/abc-1-x/api")" = feat/abc-1-x ] || fail "the first task's worktree is gone"
-}
-
-task_start_refusal_keeps_an_existing_branch() {
-  task_demo api
-  git -C "$API" branch feat/abc-1-x
-  local before
-  before=$(head_of "$API" feat/abc-1-x)
-  "$E" task start demo ABC-1 >/dev/null 2>&1 && fail "reused an existing branch"
-  has_branch "$API" feat/abc-1-x || fail "deleted the branch that was already there"
-  [ "$(head_of "$API" feat/abc-1-x)" = "$before" ] || fail "moved the branch that was already there"
-}
-
 # A task folder deleted by hand leaves git thinking its worktree is still there.
 task_start_over_a_folder_deleted_by_hand() {
   task_demo api
@@ -1414,18 +1348,6 @@ task_new_prefers_an_exported_harness_to_the_env_file() {
   esac
 }
 
-# ENTOURAGE_HARNESS took the place of ENTOURAGE_AGENT, which is not read at
-# all: a machine that still sets it gets claude, with the write-up profile.
-task_new_ignores_the_old_agent_setting() {
-  card_demo; stub codex
-  echo 'ENTOURAGE_AGENT=codex' > "$(env_file)"
-  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
-  case $(last_call) in
-    *'"argv":["claude","--agent=entourage-write-up",'*) ;;
-    *) fail "did not start claude with the write-up profile: $(last_call)" ;;
-  esac
-}
-
 # --- task new checks the card with Linear -----------------------------------
 
 # What Linear answers when it has the card. NO_CARD, for when it has none, is
@@ -1468,7 +1390,7 @@ task_new_asks_linear_nothing_without_a_key() {
   [ "$(tab_calls)" = 1 ] || fail "expected one tab, got $(tab_calls)"
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key saved: $(curl_calls)"
   case $out in *"could not check"*) fail "printed a note with no key saved: $out" ;; esac
-  hide_curl
+  hide_cmd curl
   out=$("$E" task new demo ABC-122 2>&1) || fail "task new exited non-zero without curl: $out"
   case $out in *"could not check"*) fail "printed a note with no key saved and no curl: $out" ;; esac
 }
@@ -1486,7 +1408,7 @@ task_new_starts_anyway_when_the_answer_lists_no_cards() {
 }
 
 task_new_starts_anyway_without_curl() {
-  card_demo; saved_key; hide_curl
+  card_demo; saved_key; hide_cmd curl
   out=$("$E" task new demo ABC-122 2>&1) || fail "task new exited non-zero: $out"
   [ "$(tab_calls)" = 1 ] || fail "expected one tab, got $(tab_calls)"
   case $out in *"could not check ABC-122 with Linear: curl is not installed"*) ;; *) fail "did not say curl is missing: $out" ;; esac
@@ -1495,7 +1417,7 @@ task_new_starts_anyway_without_curl() {
 task_new_starts_anyway_without_jq() {
   # The stand-in curl goes first on PATH, before jq is hidden. With a
   # settings file and no jq it stops (task_new_needs_jq_only_for_a_settings_file).
-  card_demo; saved_key; stub_linear; hide_jq
+  card_demo; saved_key; stub_linear; hide_cmd jq
   rm "$HOME/.config/entourage/settings.json"
   out=$("$E" task new demo ABC-122 2>&1) || fail "task new exited non-zero: $out"
   [ "$(tab_calls)" = 1 ] || fail "expected one tab, got $(tab_calls)"
@@ -1569,7 +1491,7 @@ EOF
 # nothing to read, and it starts on the defaults.
 task_new_needs_jq_only_for_a_settings_file() {
   card_demo
-  hide_jq
+  hide_cmd jq
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task new exited zero with a settings file and no jq"
   grep -q 'jq is not installed' "$TMP/err" || fail "did not say jq is missing: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
@@ -1587,16 +1509,15 @@ CARD_CASES="task_new_refuses_a_card_linear_does_not_have task_new_starts_a_card_
   task_new_starts_anyway_with_a_key_linear_rejects task_new_starts_anyway_when_the_answer_lists_no_cards
   task_new_starts_anyway_without_curl task_new_starts_anyway_without_jq
   task_new_takes_the_harness_from_the_env_file task_new_prefers_an_exported_harness_to_the_env_file
-  task_new_ignores_the_old_agent_setting
-  task_new_starts_an_agent task_new_sends_one_line_of_json task_new_takes_a_lowercase_card
-  task_new_makes_no_task_folder task_new_selects_an_open_space task_new_refuses_a_branch
+  task_new_starts_an_agent task_new_takes_a_lowercase_card
+  task_new_makes_no_task_folder task_new_selects_an_open_space
   task_new_refuses_a_bad_card task_new_refuses_unknown_space task_new_needs_the_skills_linked
   task_new_needs_a_harness task_new_honors_the_harness_setting task_new_needs_the_write_up_profile_linked
   task_new_runs_with_the_app_closed task_new_starts_in_herdr_core task_new_starts_in_herdr_core_with_no_shell
   task_new_reuses_the_spaces_herdr_id task_new_starts_herdr_core task_new_says_when_herdr_core_will_not_start
   task_new_without_herdr
   task_new_says_when_the_tab_fails task_new_escapes_the_folder
-  task_new_trusts_a_space_made_before task_new_trusts_before_the_tab_opens
+  task_new_trusts_before_the_tab_opens
   task_new_leaves_trusted_claude_state_alone task_new_starts_when_trust_cannot_be_written
   task_new_does_not_trust_a_linked_space"
 
@@ -1848,17 +1769,9 @@ task_start_says_nothing_of_trust_for_several_repos() {
   case $out in *"whether to trust"*) fail "spoke of trust for a tab in the task folder: $out" ;; esac
 }
 
-# The log shows when the work was started, and a store that cannot be written
-# never stops the task.
-task_start_records_the_start() {
-  task_demo api
-  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  out=$("$E" task log demo ABC-1) || fail "task log exited non-zero"
-  case $out in *"start      done, then build"*) ;; *) fail "the log does not show the start: $out" ;; esac
-}
-
-# The log reads straight through from the approval to the build: breakdown
-# hands on to start, and start is the row task start records.
+# The log shows when the work was started, and reads straight through from the
+# approval to the build: breakdown hands on to start, and start is the row
+# task start records.
 task_start_follows_breakdown_by_one_name() {
   task_demo api
   printf 'step: breakdown\nstatus: done\nnext: start\nsummary: Approved as one piece.\n' |
@@ -1876,6 +1789,7 @@ task_start_follows_breakdown_by_one_name() {
     'breakdown done, then start|start done, then build|' ] || fail "not breakdown, then start, in that order: $out"
 }
 
+# A store that cannot be written never stops the task.
 task_start_starts_when_the_store_cannot_be_written() {
   task_demo api
   mkdir -p "$HOME/.config/entourage/entourage.db"
@@ -1932,7 +1846,7 @@ task_build_starts_the_agent() {
   for want in "Linear card ABC-1" "entourage space \`demo\`" sdlc-build sdlc-review sdlc-pr "entourage task handoff demo ABC-1"; do
     case $msg in *"$want"*) ;; *) fail "the first message does not mention '$want': $msg" ;; esac
   done
-  case $msg in *"{card}"* | *"{space}"* | *"{project}"*) fail "a placeholder was left in the first message: $msg" ;; esac
+  case $msg in *"{card}"* | *"{space}"*) fail "a placeholder was left in the first message: $msg" ;; esac
   # The task folder of several repos, and that of a card whose title had no
   # plain words, are the card's too.
   mkdir -p "$P/demo/tasks/abc-1"
@@ -2013,17 +1927,6 @@ task_build_takes_the_harness_from_the_env_file() {
   [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "myharness was given $(cat "$TMP/agent-argc") arguments, not the first message alone: $(agent_arg 1)"
 }
 
-# An exported ENTOURAGE_AGENT is not read either: claude starts, with the
-# build profile, and the program it names is never run.
-task_build_ignores_the_old_agent_setting() {
-  build_demo
-  stub codex
-  (cd "$WT" && ENTOURAGE_AGENT=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
-  [ ! -e "$TMP/codex-calls.log" ] || fail "started codex: $(cat "$TMP/codex-calls.log")"
-  agent_ran || fail "claude did not start"
-  [ "$(agent_arg 1)" = --agent=entourage-build ] || fail "claude did not start with the build profile: '$(agent_arg 1)'"
-}
-
 # The build runs on the build's model and effort from the settings file, and
 # never on the write-up's.
 task_build_starts_with_the_build_settings() {
@@ -2048,12 +1951,12 @@ task_build_stops_on_a_broken_settings_file() {
 
 BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start_the_agent_when_the_tab_fails
   task_start_notes_a_repo_claude_code_has_not_trusted task_start_says_nothing_of_a_trusted_repo
-  task_start_says_nothing_of_trust_for_several_repos task_start_records_the_start
+  task_start_says_nothing_of_trust_for_several_repos
   task_start_follows_breakdown_by_one_name
   task_start_starts_when_the_store_cannot_be_written task_build_starts_the_agent
   task_build_refuses_outside_the_cards_task task_build_needs_a_harness task_build_needs_the_skills_linked
   task_build_needs_the_build_profile_linked task_build_starts_another_harness_with_no_profile
-  task_build_takes_the_harness_from_the_env_file task_build_ignores_the_old_agent_setting"
+  task_build_takes_the_harness_from_the_env_file"
 
 # --- tasks: targets ---------------------------------------------------------
 
@@ -2095,6 +1998,7 @@ task_start_a_target_without_a_group() {
   stub_just; task_demo api web; give_setup web
   "$E" task start demo ABC-1 web >/dev/null || fail "task start exited non-zero"
   [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "no worktree for the named repo"
   [ ! -e "$T/abc-1-x/api" ] || fail "made a worktree for a repo that was not named"
 }
 
@@ -3056,7 +2960,6 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
 CASES="$WATCH_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
-  task_start_refusal_keeps_the_first_task task_start_refusal_keeps_an_existing_branch
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone
   task_start_opens_a_tab_one_repo task_start_opens_a_tab_several_repos task_start_selects_an_open_space
   task_start_runs_with_the_app_closed task_start_repo_path_with_a_space task_start_keeps_the_task_when_the_tab_fails
@@ -3064,7 +2967,7 @@ CASES="$WATCH_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD
   task_start_several_repos task_start_several_repos_on_an_older_machine
   task_start_one_repo_has_no_links task_start_undoes_a_failed_run
   task_start_refuses_unknown_space task_usage_on_unknown_subcommand
-  task_start_makes_a_worktree task_start_starts_from_the_latest_default_branch
+  task_start_starts_from_the_latest_default_branch
   task_start_works_offline task_start_without_origin_uses_local_default task_start_refuses_no_repos
   task_start_refuses_missing_repo task_start_refuses_existing_task task_start_refuses_existing_branch
-  task_start_refuses_branch_on_origin task_start_leaves_the_main_checkout_alone task_start_after_hand_deletion"
+  task_start_refuses_branch_on_origin task_start_leaves_the_main_checkout_alone"

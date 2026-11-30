@@ -118,12 +118,8 @@ EOF
   chmod +x "$TMP/bin/just"
 }
 
-# A stand-in for Herdr's `hc`, for tests that want it installed. It logs each
-# call's arguments on one line and exits with the given code.
-stub_hc() {
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexit %s\n' "$TMP/hc-calls.log" "${1:-0}" > "$TMP/bin/hc"
-  chmod +x "$TMP/bin/hc"
-}
+# Every call made to the stand-in `hc`, one line each: `stub hc` and the
+# stand-ins below all log them here.
 hc_calls() { cat "$TMP/hc-calls.log" 2>/dev/null; }
 
 # A stand-in for `hc` that knows what each terminal is doing, for tests of
@@ -321,12 +317,13 @@ is_trusted() {
   jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "${2:-$HOME/.claude.json}" >/dev/null 2>&1
 }
 
-# A PATH with every command but jq, for a machine that does not have it.
-hide_jq() {
-  mkdir "$TMP/nojq"
-  ln -s /usr/bin/* /bin/* "$TMP/nojq/" 2>/dev/null
-  rm -f "$TMP/nojq/jq"
-  export PATH=$TMP/bin:$TMP/nojq
+# A PATH with every command but $1, for a machine that does not have it, such
+# as jq or curl. A stand-in of that name in $TMP/bin goes too.
+hide_cmd() {
+  mkdir "$TMP/no$1"
+  ln -s /usr/bin/* /bin/* "$TMP/no$1/" 2>/dev/null
+  rm -f "$TMP/no$1/$1" "$TMP/bin/$1"
+  export PATH=$TMP/bin:$TMP/no$1
 }
 
 # A stand-in for jq 1.6, which Debian 12 and Ubuntu 22.04 ship. With -e it
@@ -535,14 +532,6 @@ archives_sent() { curl_calls | grep issueArchive || true; }
 # Every call made to curl, one line each, and how many there were.
 curl_calls() { cat "$TMP/curl-calls.log" 2>/dev/null; }
 curl_count() { curl_calls | grep -c '' || true; }
-
-# A PATH with every command but curl, for a machine that does not have it.
-hide_curl() {
-  mkdir "$TMP/nocurl"
-  ln -s /usr/bin/* /bin/* "$TMP/nocurl/" 2>/dev/null
-  rm -f "$TMP/nocurl/curl" "$TMP/bin/curl"
-  export PATH=$TMP/bin:$TMP/nocurl
-}
 
 # --- GitHub -----------------------------------------------------------------
 

@@ -120,7 +120,7 @@ linear_commands_say_which_tool_is_missing() {
     export PATH=$path
     stub_linear; linear_answers "$VIEWER"
     rm -rf "$TMP/no$tool"
-    case $tool in jq) hide_jq ;; curl) hide_curl ;; esac
+    hide_cmd "$tool"
     # shellcheck disable=SC2086
     out=$(printf '%s\n' "$KEY" | "$E" $cmd 2>&1) && fail "$cmd exited zero without $tool"
     case $out in *"$tool is not installed"*) ;; *) fail "$cmd did not say $tool is missing: $out" ;; esac
@@ -2243,10 +2243,10 @@ status_notes_when_the_key_cannot_be_checked() {
   status_key_not_checked "Linear's answer did not say whose key it is"
   # No jq. Only the key needs it once the settings file is gone.
   rm "$HOME/.config/entourage/settings.json"
-  hide_jq
+  hide_cmd jq
   status_key_not_checked 'jq is not installed'
   # No curl.
-  hide_curl
+  hide_cmd curl
   status_key_not_checked 'curl is not installed'
 }
 

@@ -31,7 +31,7 @@ guard_machine() {
   "$E" task handoff demo ABC-122 <<< "$BLOCK" >/dev/null || fail "could not record a hand-off to start from"
   saved_key
   stub claude
-  stub_hc
+  stub hc
   stub_linear
   linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
   rm -f "$TMP"/*-calls.log "$TMP/curl-stdin.log"
