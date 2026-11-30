@@ -1058,6 +1058,14 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   while its terminal's shell has a child: once the agent ends, its tab holds
   a login shell alone. With none open, it exits without a reading. It also
   exits when the host folder has gone, and when `hc kill` hangs it up.
+- **Entourage's agents apart from the rest.** Every process under a
+  terminal labelled with one of your spaces is entourage's: its shell,
+  whether an agent is running there or its tab holds its shell alone, the
+  agent, and everything the agent runs, such as a test run. A reading keeps
+  their CPU and memory apart from everything else on the host, which is one
+  number each, and the recorder's own CPU apart from both. A process that
+  leaves its terminal, such as one launchd takes over when its parent exits,
+  counts in the rest from then on, as a task's containers do.
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1071,23 +1079,31 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   | `cpu_busy`, `cpu_system` | The share of all cores' time that was busy, and the share spent in the system |
   | `cpu_p`, `cpu_e` | How busy the performance and the efficiency cores were, on a Mac that has both; empty on one that has not |
   | `cpu_self` | The CPU recording itself used, every tool it ran included, as a share of all cores |
+  | `cpu_agents`, `cpu_rest` | The share of all cores' time that entourage's agents used, everything in their terminals included, and the share everything else used; the recorder's own is in neither |
   | `mem_pressure` | macOS's memory pressure: 1 normal, 2 warning, 4 critical |
   | `mem_used_mb`, `compressed_mb` | Memory used, as Activity Monitor's Memory Used counts it, and the memory the compressor holds |
+  | `mem_agents_mb`, `mem_rest_mb` | The memory entourage's agents hold, as the sum of their processes' resident memory, and the rest of the memory used |
   | `swap_used_mb`, `swap_ins`, `swap_outs` | Swap in use, and the pages swapped in and out |
   | `disk_read_kb`, `disk_write_kb` | What every disk read and wrote |
   | `disk_free_pct` | The share of the disk holding your home folder that is free |
 
-  It comes from macOS's own tools, run as you: one `osascript` that asks the
-  kernel for each core's ticks, `ps` for the agents' processes, `vm_stat`,
-  `sysctl`, `ioreg` and `df`, and bash's own count of the CPU the recorder
-  has used. A gap of over 30 seconds, such as the machine sleeping, gives no
-  reading: the next one starts from the new sample.
+  It comes from macOS's own tools, run as you: `ps` for the agents'
+  processes and their memory, one `osascript` that asks the kernel for each
+  core's ticks and for the CPU time of each of the agents' processes, with
+  that of the children it has waited for, so that a test run's short-lived
+  processes count, `vm_stat`, `sysctl`, `ioreg` and `df`, and bash's own
+  count of the CPU the recorder has used. A gap of over 30 seconds, such as
+  the machine sleeping, gives no reading: the next one starts from the new
+  sample.
 - **What a reading never holds**: another app's name, a command line, a
-  file's contents, a window title, a prompt or a reply. Processes are known
-  by number alone, and whatever else a tool prints is never kept. Every
-  column is a number.
+  file's contents, a window title, a prompt or a reply. The agents'
+  processes are known by number alone, and a process outside their terminals
+  counts only in the rest: not even its number is written down, and the
+  recorder never asks for its time. Whatever else a tool prints is never
+  kept. Every column is a number.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`
-  or `powermetrics`. It sends nothing off the machine. Readings older than 90
+  or `powermetrics`: the CPU time it asks for is that of your own processes
+  alone. It sends nothing off the machine. Readings older than 90
   days are deleted, when the recorder starts and every hour of readings. A
   reading takes about a fifth of a second of CPU, so recording uses well under
   1% of the CPU, all cores together, and `host report` says how much it used.

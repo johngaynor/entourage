@@ -229,13 +229,143 @@ recorder_starts_again_after_the_host_slept() {
     fail "a reading covers the gap, or none came after it: $(host_sql 'select * from readings;')"
 }
 
+# --- entourage's agents apart from the rest ---------------------------------
+
+# Two samples of mac_sample's Mac, 10 seconds apart, whose two cores are 40%
+# busy, with 2438.25 MB of memory used, and the agent of t1 open: its shell
+# is 77. ps prints $1 in sample 1 and $2 in sample 2, then no agent is open,
+# so the recorder takes one reading. Each process's CPU time is in seconds,
+# so 1 second of it over the 10 is 5% of the two cores.
+agents_demo() {
+  host_demo; recording_on
+  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  host_tool 1 ps "$1"
+  host_tool 2 ps "$2"
+}
+# The new columns of the reading, as cpu_agents|cpu_rest|mem_agents_mb|mem_rest_mb.
+agents_row() { host_sql 'select cpu_agents, cpu_rest, mem_agents_mb, mem_rest_mb from readings;'; }
+
+# The agent's shell, its harness and a test run under the harness are
+# entourage's. launchd, the terminals' server and Slack are not, so they
+# count only in the rest, and the recorder's own CPU is in neither.
+recorder_keeps_the_agents_apart() {
+  local ps=$'    1     0  20480\n   60     1  30720\n   77    60   4096\n  500    77 409600\n  600   500 110592\n123456     1 921600'
+  agents_demo "$ps" "$ps"
+  agent_times 1 77 1.000 500 10.000 600 1.000
+  # osascript is never asked for Slack's time, so a time for it is not counted.
+  agent_times 2 77 1.000 500 11.500 600 1.500 123456 50.000
+  record
+  [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  [ "$(osascript_pids 1)|$(osascript_pids 2)" = '77 500 600|77 500 600' ] ||
+    fail "osascript was not asked for the agents' processes alone: $(cat "$TMP/osascript-args.log")"
+  # 2 seconds of CPU, and 512 MB of RSS, of 2438.25 MB used.
+  [ "$(host_sql 'select cpu_agents, mem_agents_mb, mem_rest_mb from readings;')" = '10.0|512|1926' ] ||
+    fail "wrong share for the agents: $(agents_row)"
+  # The rest is what was busy less the agents and the recorder, whose own
+  # CPU is the case's own run. Each is rounded to 0.01, and cpu_busy and
+  # cpu_agents are exact.
+  host_sql 'select cpu_self > 0 and abs(cpu_rest - (cpu_busy - cpu_agents - cpu_self)) <= 0.0100001 from readings;' | grep -qx 1 ||
+    fail "cpu_rest is not cpu_busy less cpu_agents and cpu_self: $(host_sql 'select cpu_busy, cpu_agents, cpu_self, cpu_rest from readings;')"
+}
+
+recorder_counts_a_new_process_under_an_agent() {
+  agents_demo $'    1     0  20480\n   77     1   4096\n  500    77 409600' \
+    $'    1     0  20480\n   77     1   4096\n  500    77 409600\n  700   500 102400'
+  agent_times 1 77 1.000 500 10.000
+  agent_times 2 77 1.000 500 10.500 700 1.000
+  record
+  # The harness's 0.5 seconds, and all of the new process's 1 second.
+  [ "$(host_sql 'select cpu_agents, mem_agents_mb from readings;')" = '7.5|504' ] ||
+    fail "did not count all of a new process's time: $(agents_row)"
+}
+
+# A test run, 600, and its child, 601, are both seen in sample 1, and both
+# exit. 601 used 0.5 seconds more, and 600 waited for it; 600 used 0.5 more,
+# and the harness, 500, waited for 600. So the harness's time holds their
+# 4 seconds, 3 of them counted before, and its own 0.5.
+recorder_counts_an_exited_process_once() {
+  agents_demo $'    1     0  20480\n   77     1   4096\n  500    77 409600\n  600   500 10240\n  601   600 10240' \
+    $'    1     0  20480\n   77     1   4096\n  500    77 409600'
+  agent_times 1 77 1.000 500 10.000 600 2.000 601 1.000
+  agent_times 2 77 1.000 500 14.500
+  record
+  [ "$(host_sql 'select cpu_agents from readings;')" = '7.5' ] ||
+    fail "did not count the exited processes' time once: $(agents_row)"
+}
+
+# 610, under the harness, starts 700 and exits, and launchd takes 700 over.
+# 610 used 0.5 seconds more, which the harness waited for and holds, with
+# its own 0.2. 700 is no longer under the agent's terminal, so it counts in
+# the rest from then on.
+recorder_stops_counting_a_process_launchd_takes_over() {
+  agents_demo $'    1     0  20480\n   77     1   4096\n  500    77 409600\n  610   500 10240\n  700   610 102400' \
+    $'    1     0  20480\n   77     1   4096\n  500    77 409600\n  700     1 102400'
+  agent_times 1 77 1.000 500 10.000 610 1.000 700 3.000
+  agent_times 2 77 1.000 500 11.700
+  record
+  [ "$(osascript_pids 2)" = '77 500' ] || fail "osascript was asked for $(osascript_pids 2), not 77 500"
+  [ "$(host_sql 'select cpu_agents, mem_agents_mb from readings;')" = '3.5|404' ] ||
+    fail "counted the process launchd took over: $(agents_row)"
+}
+
+# A second tab, t2, holds only its shell, 88, whose time holds an agent that
+# ran in it before. In sample 2 it starts an agent again, 800.
+recorder_counts_a_tab_that_starts_again_once() {
+  agents_demo $'    1     0  20480\n   77     1   4096\n  500    77 409600\n   88     1   4096' \
+    $'    1     0  20480\n   77     1   4096\n  500    77 409600\n   88     1   4096\n  800    88 102400'
+  local n
+  for n in 1 2; do
+    printf '%s\n' '{"terminals":[{"address":"t1","state":"live","labels":{"entourage.space":"demo"}},{"address":"t2","state":"live","labels":{"entourage.space":"demo"}}]}' \
+      > "$TMP/host/$n/hc-ls.json"
+  done
+  cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+  printf '%s\n' '{"address":"t2","pid":88,"state":"live"}' > "$TMP/hc-get-t2.json"
+  agent_times 1 77 1.000 500 10.000 88 30.000
+  agent_times 2 77 1.000 500 10.500 88 30.000 800 2.000
+  record
+  [ "$(osascript_pids 1)|$(osascript_pids 2)" = '77 88 500|77 88 500 800' ] ||
+    fail "osascript was not asked for both tabs' processes: $(cat "$TMP/osascript-args.log")"
+  # The harness's 0.5 seconds and the new agent's 2, not the shell's 30.
+  [ "$(host_sql 'select agents, cpu_agents from readings;')" = '2|12.5' ] ||
+    fail "did not count the tab that started again once: $(host_sql 'select agents, cpu_agents from readings;')"
+}
+
+# osascript fails in sample 2, so neither that reading nor the next, which
+# has no times to start from, can say what the agents used: each process
+# would otherwise count all the time it has ever used.
+recorder_leaves_the_agents_cpu_out_when_osascript_fails() {
+  local ps=$'    1     0  20480\n   77     1   4096\n  500    77 409600'
+  agents_demo "$ps" "$ps"
+  mac_sample 3 1800000020; host_tool 3 ps "$ps"; host_no_agent 4
+  agent_times 1 77 1.000 500 10.000
+  rm -f "$TMP/host/2/osascript"
+  agent_times 3 77 1.000 500 11.000
+  record
+  [ "$(host_sql "select group_concat(typeof(cpu_agents) || ':' || mem_agents_mb, ' ') from (select * from readings order by at);")" = 'null:404 null:404' ] ||
+    fail "worked out the agents' CPU without the times: $(host_sql 'select at, cpu_agents, mem_agents_mb from readings;')"
+}
+
+recorder_keeps_the_rest_at_zero_or_more() {
+  local ps=$'    1     0  20480\n   77     1   4096\n  500    77 3067904'
+  agents_demo "$ps" "$ps"
+  agent_times 1 77 1.000 500 10.000
+  agent_times 2 77 1.000 500 30.000
+  record
+  # 20 seconds of the two cores' 20, beside 40% busy, and 3000 MB of RSS
+  # beside 2438.25 MB used.
+  [ "$(agents_row)" = '100.0|0.0|3000|0' ] || fail "the rest went below 0: $(agents_row)"
+}
+
 # --- what a reading never holds ---------------------------------------------
 
 readings_hold_only_numbers() {
   host_demo; recording_on
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
-  # Tools that print names, a command line and a secret beside the numbers.
-  host_tool 2 ps $'    1     0 /sbin/launchd\n   77     1 -zsh\n  500    77 claude --token=SECRET-TOKEN\n  900     1 /Applications/Slack.app/Contents/MacOS/Slack'
+  # Tools that print names, a command line and a secret beside the numbers,
+  # as ps does when asked for them, after each process's pid, ppid and RSS.
+  host_tool 2 ps $'    1     0  20480 /sbin/launchd\n   77     1   4096 -zsh\n  500    77 409600 claude --token=SECRET-TOKEN\n123456     1 921600 /Applications/Slack.app/Contents/MacOS/Slack'
+  agent_times 1 77 1.000 500 10.000
+  agent_times 2 77 1.000 500 11.000
   host_tool 2 ioreg "$(ioreg_out 2097152 4194304)
     \"Product Name\" = \"Slack Disk\""
   host_tool 2 df "Filesystem   1024-blocks      Used Available Capacity iused      ifree %iused  Mounted on
@@ -247,10 +377,15 @@ readings_hold_only_numbers() {
   [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
     fail "a column is not a number: $types"
   sqlite3 -init /dev/null "$(host_db)" .dump > "$TMP/dump" 2>&1
-  for word in Slack SECRET-TOKEN claude zsh launchd Volumes; do
+  # Slack's pid, 123456, is outside the agents' terminals, so it is neither
+  # written down nor asked about.
+  for word in Slack SECRET-TOKEN claude zsh launchd Volumes 123456; do
     ! grep -q -- "$word" "$TMP/dump" || fail "a reading holds '$word': $(grep -- "$word" "$TMP/dump")"
     ! grep -rq -- "$word" "$(host_dir)" || fail "the host folder holds '$word': $(grep -rl -- "$word" "$(host_dir)")"
   done
+  ! grep -q 123456 "$TMP/osascript-args.log" || fail "osascript was asked about Slack: $(cat "$TMP/osascript-args.log")"
+  [ "$(host_sql 'select cpu_agents, mem_agents_mb from readings;')" = '5.0|404' ] ||
+    fail "the agents' share is not in the reading: $(host_sql 'select cpu_agents, mem_agents_mb from readings;')"
 }
 
 recorder_runs_no_admin_or_network_command() {
@@ -428,7 +563,9 @@ host_on_leaves_nothing_to_start_with_the_machine
 recorder_reads_every_10_seconds_while_an_agent_is_open recorder_reads_the_host recorder_reads_a_mac_without_core_types
 recorder_keeps_a_reading_when_a_tool_fails recorder_exits_with_no_agent_open recorder_counts_a_tab_with_only_its_shell_as_closed
 recorder_stops_when_the_folder_goes recorder_stops_on_a_hangup recorder_starts_again_after_the_host_slept
-readings_hold_only_numbers recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
+recorder_keeps_the_agents_apart recorder_counts_a_new_process_under_an_agent recorder_counts_an_exited_process_once
+recorder_stops_counting_a_process_launchd_takes_over recorder_counts_a_tab_that_starts_again_once
+recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_at_zero_or_more readings_hold_only_numbers recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
 report_says_what_recording_cost"
