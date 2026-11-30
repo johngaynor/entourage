@@ -33,6 +33,9 @@ Usage:
                                            start the work: a worktree per repo, opened as a tab
                                            where the agent builds the card
   entourage task build <space> <card>      start the agent that builds the card, in its task's tab
+  entourage task close <space> <card>      put away the card's write-up session once its agent's turn
+                                           ends: end its Claude session with /exit, then close its tab
+                                           (task start runs it once the build tab is open)
   entourage task finish <space> <card>     end a task whose work has merged: remove its worktrees,
                                            its branch in each repo and its folder, and close its tab
   entourage task watch <space> <card> [--once]
@@ -173,6 +176,16 @@ requests have been open, and ends once every one has merged (exit 0), one is
 closed without merging (exit 3) or one is in conflict (exit 4), a closed one
 first. With --once it checks once, and exits 2 while one is still open. It
 changes nothing.
+Once `task start` has opened the build tab, it puts the card's write-up
+session away, and for a sub-issue the session of the card it was sliced
+from: it starts `task close` for it in herdr-core, detached, with no tab.
+`task close` waits for the write-up agent's turn to end, ends its Claude
+session with /exit, which archives it in the Claude app's list, then closes
+its tab, or with the Herdr app closed ends its terminal. It never kills a
+live agent: one that has not exited 30 seconds after /exit, or a program in
+the tab that reports no status, leaves the tab open. With start later, the
+session stays open until task start is run, and a task start that stops
+leaves it open. Run in the write-up tab itself, task close refuses.
 `task finish` ends a task once its work has merged: it removes the task's
 worktrees, deletes its branch in each repo, deletes its folder and closes its
 tab, or with the Herdr app closed ends the tab's terminals in herdr-core. It
@@ -427,7 +440,7 @@ TEMPLATE_MARK='<!-- entourage:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests task finish watch agents handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests task finish close watch agents handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'entourage: %s is missing; reinstall entourage\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null

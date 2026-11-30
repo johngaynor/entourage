@@ -160,6 +160,27 @@ breakdown_gives_the_type_and_title_without_a_key() {
   done
 }
 
+# Once task start has opened the build tab, it puts the write-up session
+# away when that session's turn ends, so with start now the agent says
+# everything in the turn that ran it. With start later, and when task start
+# stops, the session stays open.
+breakdown_says_when_the_write_up_session_is_put_away() {
+  local skill=$REPO/skills/sdlc-breakdown/SKILL.md section want
+  section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
+  [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
+  for want in 'it puts this write-up session away' "once this session's turn has ended" '`/exit`' \
+      "archives the session in the Claude app's list" 'once a sub-issue is started' \
+      'This session stays open until that command is run, from any terminal, and that puts it away.' \
+      'Its `write-up` line says this session is put away once this turn ends.' \
+      'say everything in this turn and ask nothing after it' \
+      'This session stays open, since `task start` puts it away only once it has opened the build tab.'; do
+    case $section in
+      *"$want"*) ;;
+      *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;;
+    esac
+  done
+}
+
 # The build's agent starts from prompts/task-build.md, which drives build,
 # review and the pull request as task-new.md drives the write-up, and ends the
 # run when the pull request has merged.
@@ -1001,4 +1022,5 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   a_done_block_is_written_before_the_next_step
   task_new_prompt_follows_the_block task_new_prompt_gives_task_start_the_card
   task_build_prompt_drives_build_and_review breakdown_hands_on_to_start
-  breakdown_tells_the_human_when_the_approval_did_not_move_a_card breakdown_gives_the_type_and_title_without_a_key"
+  breakdown_tells_the_human_when_the_approval_did_not_move_a_card breakdown_gives_the_type_and_title_without_a_key
+  breakdown_says_when_the_write_up_session_is_put_away"

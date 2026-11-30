@@ -385,6 +385,14 @@ entourage task new <space> <card>
   approval's summary. A started task adds a `start` row under the card it
   started, which for a sliced card is the sub-issue, so it is in that
   sub-issue's log.
+- **The write-up session is put away once the build phase starts.** The
+  approval itself closes nothing. Once `task start` has opened the build tab,
+  the write-up agent's session ends when its turn does, and its tab closes
+  (see [Putting the write-up away](#putting-the-write-up-away)). So with
+  `approve and start`, the agent passes on what `task start` said in the turn
+  that ran it, and asks nothing after. With `approve, start later`, the
+  session stays open until you run `task start`, from any terminal. When
+  `task start` stops, it stays open, and the agent says what to run next.
 - **It makes no branch, worktree or task folder.** The card has no type until
   the agent has defined it, and the type is the start of the branch name.
 - **It checks first.** An unknown space, something that is not a card ID,
@@ -825,9 +833,76 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   that already exists, a missing repo, Herdr not installed, or herdr-core not
   running and not starting stops it first, and a worktree that fails partway
   is undone.
+- **The write-up session is put away.** Once the build tab is open, and the
+  start is recorded, `task start` starts `task close` for the card's write-up
+  tab, the one `task new` named after the card, and, for a sub-issue, for the
+  tab of the card it was sliced from, its parent in Linear (see
+  [Putting the write-up away](#putting-the-write-up-away)). It does so only
+  for a tab of that name open in the space, in the app or in herdr-core, and
+  says so in a `write-up` line. A card with no write-up tab open starts as
+  before. When Linear cannot be asked, as with no key saved, `task start`
+  cannot know the parent, so the parent's write-up tab stays open. When
+  `task start` stops before this, whether before it made the task or because
+  no tab could be opened for it, the write-up session stays open.
 - **When the work has merged**, the agent runs `task finish` itself, which
   removes the task and closes its tab, or ends its terminal with the app
   closed (see [Finishing a task](#finishing-a-task)).
+
+### Putting the write-up away
+
+Once a card's build phase has started, its write-up session has nothing left
+to do. One command ends it and closes its tab. `task start` runs it itself, so
+you run it only for a write-up session it left open.
+
+```sh
+entourage task close <space> <card>
+```
+
+- **`task start` runs it detached**, as
+  `hc run --bg --no-parent --rm --name entourage-close-<card> -- entourage task close <space> <card>`,
+  with the card in lower case in the name, as `entourage-close-abc-122`, in
+  the space's folder, once the build tab is open. Its terminal has none of
+  entourage's or Herdr's labels, so the Herdr app shows no tab for it and
+  `host` counts no agent for it, and `--rm` removes it once it has ended. It
+  is not a child of the tab it was started from, so it goes on when that tab
+  closes. When an `entourage-close-<card>` terminal is already waiting, hc
+  refuses the name, and `task start` says one is already waiting. When it
+  cannot be started, a note says so: close the tab yourself then.
+- **It finds the card's write-up tab** as `task log` finds a card's agent
+  (see [Hand-offs](#hand-offs)): the tab named after the card, among the
+  terminals in herdr-core labelled `entourage.space=<space>` and
+  `entourage.tab=<card>`, and among the app's tabs in the space's folder while
+  the app is open. With no such tab open, it says there is nothing to put
+  away. Another space's tab of the same name is not the card's.
+- **It waits for the agent's turn to end.** For each terminal in the tab, it
+  reads what hc says the program is doing. While the agent is working, it
+  waits with `hc wait`. While it is blocked on a person or hit an error, it
+  checks every 5 seconds. It waits however long that takes.
+- **Then it ends the session with `/exit`**, sent with `hc send`, and checks
+  every second, for up to 30 seconds, until the tab's own shell is back in the
+  foreground with no status. The tab's command is the login-shell wrapper that
+  `task new` gives it, so a shell is left there once the agent exits.
+- **Then it closes the tab**, as `task finish` closes a task's: with the app
+  open, the tab named after the card, with `tab.close`; then, with the app open
+  or closed, each terminal still labelled for it in herdr-core, with `hc kill`,
+  which covers a tab the app shows under another name. Opening the app after
+  that shows no tab for it.
+- **The clean exit archives the session in the Claude app.** With Remote
+  Control on, Claude Code archives its session in the Claude app's list as it
+  exits. `hc kill` hangs up and then escalates, which can skip that, so it
+  never ends a live agent: when the agent has not exited 30 seconds after
+  `/exit`, or a terminal in the tab runs a program that reports no status, or
+  that hc cannot answer for, it ends nothing and leaves the tab open, saying
+  so, and exits non-zero. The session's transcript is not touched, so
+  `claude --resume` still opens it.
+- **Only the card's own write-up tab** is put away. The build tab, other
+  cards' write-up tabs and the terminal `task start` was run in stay open.
+- **It refuses to run in the write-up tab itself** (`$HC_TERMINAL_ID` is one
+  of its terminals), where it would wait on its own turn. It changes nothing
+  then.
+- **It needs `jq` and `hc`**, and stops before it changes anything without
+  either, or when neither herdr-core nor the app can list the space's tabs.
+  It changes no file on the machine.
 
 ### Finishing a task
 
@@ -842,8 +917,7 @@ entourage task finish <space> <card>
 - **It removes what `task start` made**: each of the task's worktrees, the
   task's branch in each repo, and the task's folder with its `CLAUDE.md` and
   `AGENTS.md` links. Then it closes the task's tab, the one named after the
-  task in its space. The tab of the card's write-up phase, named
-  after the card, stays open.
+  task in its space.
 - **Run it anywhere, the task's own tab included.** It works from the space's
   folder, so it can remove the worktree it was run in. Closing the tab is the
   last thing it does, so from the task's own tab everything else is done, and

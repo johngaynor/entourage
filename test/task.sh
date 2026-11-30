@@ -452,6 +452,9 @@ tab_line() {
 }
 # The labels on the terminal of ABC-1's task, as `hc label` is given them.
 TASK_LABELS='entourage.space=demo entourage.card=ABC-1 entourage.tab=abc-1-x'
+# How `task start` asks herdr-core for demo's tabs, to find a write-up
+# session to put away, which asks about no terminal of its own.
+SPACE_TABS_READ='ls --json --label entourage.space=demo'
 
 task_start_makes_a_worktree() {
   task_demo api
@@ -1657,7 +1660,8 @@ EOF
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
   [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup && entourage task build demo ABC-1')" ] ||
     fail "the tab does not run setup, then the agent: $(last_call)"
-  [ "$(hc_calls | grep -v '^server ')" = "label t42 $TASK_LABELS" ] || fail "did not label the terminal tab.new named, and only that: $(hc_calls)"
+  [ "$(hc_calls | grep -v '^server ' | grep -vxF "$SPACE_TABS_READ")" = "label t42 $TASK_LABELS" ] ||
+    fail "did not label the terminal tab.new named, and only that: $(hc_calls)"
 }
 
 task_start_runs_setup_several_repos() {
@@ -1752,7 +1756,7 @@ EOF
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero with no terminal"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
   [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
-  [ -z "$(hc_calls | grep -v '^server ')" ] || fail "asked hc about a terminal it was not given: $(hc_calls)"
+  [ -z "$(hc_calls | grep -v '^server ' | grep -vxF "$SPACE_TABS_READ")" ] || fail "asked hc about a terminal it was not given: $(hc_calls)"
   case $out in *"could not label the tab's terminal"*) ;; *) fail "did not say the terminal is not labelled: $out" ;; esac
   case $out in *"setup     api (running in the tab)"*"agent     starting in the tab"*) ;; *) fail "did not say setup and the agent are running: $out" ;; esac
 }
@@ -2521,6 +2525,274 @@ task_finish_with_no_task() {
   [ -d "$T/abc-12-y/api" ] || fail "touched another card's task"
 }
 
+# --- tasks: putting the write-up session away -------------------------------
+
+# What hc says about the terminal $1, labelled as core_terminals labelled it:
+# its agent's status $2 (working, done, idle, blocked or error), shell for
+# its own shell back in the foreground with no status, as once the agent has
+# exited, or program for another program that reports none. With $3,
+# after-wait or after-send, it is what hc says once `hc wait` or `hc send`
+# has been run for the terminal (stub_core).
+close_term() {
+  local t=$1 state=$2 file=$TMP/hc-get-$1.json status=null fgpid=4201 labels
+  [ -z "${3:-}" ] || file=$TMP/hc-get-$1.$3.json
+  case $state in
+    shell) fgpid=4200 ;;
+    program) ;;
+    *) status="{\"app\":\"claude-code\",\"state\":\"$state\"}" ;;
+  esac
+  labels=$(jq -c --arg t "$t" 'first(.terminals[]? | select(.address == $t) | .labels) // {}' "$TMP/hc-ls.json")
+  printf '{"address":"%s","pid":4200,"state":"live","argv":["/bin/zsh","-lic","\\"$@\\"; exec \\"$0\\" -li"],"labels":%s,"foreground":{"pid":%s,"name":"2.1.332"},"status":%s,"status_ms":null}\n' \
+    "$t" "$labels" "$fgpid" "$status" > "$file"
+}
+
+# The herdr-app that setup makes, but each call also goes on a line of
+# hc-calls.log, as app <arguments>, so that what was asked of herdr-core and
+# of the app shows in one order.
+app_in_hc_log() {
+  mv "$TMP/bin/herdr-app" "$TMP/bin/herdr-app-stub"
+  cat > "$TMP/bin/herdr-app" <<EOF
+#!/usr/bin/env bash
+echo "app \$*" >> "$TMP/hc-calls.log"
+exec "$TMP/bin/herdr-app-stub" "\$@"
+EOF
+  chmod +x "$TMP/bin/herdr-app"
+}
+
+# demo's tabs, open in the app and in herdr-core: ABC-122's write-up tab,
+# whose agent is in t1, in the state $1; ABC-2's write-up tab, t2, whose
+# agent's turn has ended; and ABC-122's build tab, abc-122-x, t3, whose agent
+# is working. Another space has a write-up tab of ABC-122 too: tx in the app,
+# ty in herdr-core.
+write_up_tabs() {
+  core_terminals ABC-122:t1 ABC-2:t2 abc-122-x:t3
+  herdr_tabs ABC-122:t1 ABC-2:t2 abc-122-x:t3
+  close_term t1 "$1"; close_term t2 done; close_term t3 working
+}
+
+# The space demo, with the tabs write_up_tabs opens, for `task close`. sleep
+# returns at once.
+close_demo() {
+  "$E" space new demo >/dev/null
+  stub_core; stub_sleep
+  write_up_tabs "$1"
+  app_in_hc_log
+  : > "$TMP/hc-calls.log"; : > "$TMP/herdr-calls.log"
+}
+
+# What `task close` asked of t1 and of the app, in order: each hc get, wait,
+# send and kill of t1, each kill, and each thing the app was asked to do,
+# with a repeated line once.
+close_order() {
+  grep -E '^(get t1 |wait t1|send t1 |kill |app do )' "$TMP/hc-calls.log" 2>/dev/null | uniq
+}
+
+# Fail if anything was asked of a terminal or tab other than ABC-122's
+# write-up: t2, ABC-2's write-up; t3, the build tab; tx and ty, the other
+# space's write-up tab.
+close_left_the_rest() {
+  local t
+  for t in t2 t3 tx ty; do
+    ! grep -Eq "^(wait|send|kill|keys|interrupt) $t( |\$)" "$TMP/hc-calls.log" ||
+      fail "asked something of $t, which is not ABC-122's write-up: $(cat "$TMP/hc-calls.log")"
+  done
+  ! grep '^app do ' "$TMP/hc-calls.log" | grep -vqxF 'app do tab.close {"id":"tb-ABC-122"}' ||
+    fail "asked the app to do more than close ABC-122's write-up tab: $(grep '^app do ' "$TMP/hc-calls.log")"
+}
+
+# The hc run that started `task close` for the card $1, as a JSON list, or
+# nothing.
+close_run() { grep -F "\"entourage-close-$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')\"" "$TMP/hc-runs.jsonl" 2>/dev/null; }
+
+# Fail unless the run $1 started `task close demo <card $2>`, detached, with
+# no labels, so that neither the app nor `host` counts it as an agent.
+close_started() {
+  local run=$1 card=$2 low want
+  low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
+  want=$(jq -cn --arg e "$REPO/cli/entourage" --arg c "$card" '[$e, "task", "close", "demo", $c]')
+  [ "$(jq -c '.[(index("--") + 1):]' <<< "$run")" = "$want" ] || fail "did not start task close demo $card: $run"
+  jq -e --arg n "entourage-close-$low" '.[:index("--")] as $o
+    | ($o | index("--bg")) and ($o | index("--no-parent")) and ($o | index("--rm"))
+      and $o[($o | index("--name")) + 1] == $n and ($o | index("--label") | not) and ($o | index("--keep") | not)' \
+    <<< "$run" >/dev/null || fail "task close for $card was not started detached, named entourage-close-$low and with no labels: $run"
+}
+
+# Once the build tab is open, `task start` starts `task close` for the
+# card's write-up session, after the build tab, and says so, with the app
+# open or closed, run in the write-up tab, as the write-up agent runs it.
+task_start_puts_the_write_up_away() {
+  task_demo api
+  linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
+  write_up_tabs working
+  local run out
+  out=$(HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  run=$(close_run ABC-122)
+  [ -n "$run" ] || { fail "did not start task close for ABC-122: $(cat "$TMP/hc-runs.jsonl" 2>&1)"; return; }
+  close_started "$run" ABC-122
+  [ "$(grep -c '' "$TMP/hc-runs.jsonl")" = 1 ] || fail "started more than task close: $(cat "$TMP/hc-runs.jsonl")"
+  case $out in
+    *"agent     starting in the tab"*"write-up  ABC-122's write-up session is put away once its agent's turn ends"*"Opened task"*) ;;
+    *) fail "did not say the write-up session is put away, after the build tab: $out" ;;
+  esac
+  ! grep -Eq '^(send|wait|kill) ' "$TMP/hc-calls.log" || fail "task start itself asked an agent something: $(hc_calls)"
+  # With the app closed, the build tab is a run of its own, and comes first.
+  rm -rf "$T" "$TMP/hc-runs.jsonl"; git -C "$API" worktree prune; git -C "$API" branch -q -D feat/abc-122-insert-task-here
+  app_closed
+  out=$(HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ "$(grep -c '' "$TMP/hc-runs.jsonl")" = 2 ] || { fail "expected the build tab, then task close: $(cat "$TMP/hc-runs.jsonl")"; return; }
+  [ "$(sed -n 1p "$TMP/hc-runs.jsonl" | jq -r '.[-1]')" = 'entourage task build demo ABC-122' ] ||
+    fail "the build tab was not started first: $(cat "$TMP/hc-runs.jsonl")"
+  close_started "$(sed -n 2p "$TMP/hc-runs.jsonl")" ABC-122
+}
+
+# With start later, the write-up agent is idle when `task start` is run, in
+# any terminal: it starts the same `task close`.
+task_start_later_puts_the_write_up_away() {
+  task_demo api
+  linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
+  write_up_tabs idle
+  local run out
+  out=$(unset HC_TERMINAL_ID; "$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  run=$(close_run ABC-122)
+  [ -n "$run" ] || { fail "did not start task close for ABC-122: $(cat "$TMP/hc-runs.jsonl" 2>&1)"; return; }
+  close_started "$run" ABC-122
+  case $out in *"write-up  ABC-122's write-up session is put away"*) ;; *) fail "did not say so: $out" ;; esac
+}
+
+# A sub-issue's write-up session is its parent's, in the tab named after the
+# parent. A card with no write-up tab open starts as it does today.
+task_start_puts_the_parents_write_up_away() {
+  task_demo api
+  linear_answers "$(card_answer ABC-122 'Insert task here' feat ABC-100)"
+  local out
+  out=$("$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  [ ! -s "$TMP/hc-runs.jsonl" ] || [ -z "$(close_run ABC-100)$(close_run ABC-122)" ] ||
+    fail "started task close with no write-up tab open: $(cat "$TMP/hc-runs.jsonl")"
+  case $out in *write-up*) fail "spoke of a write-up session with none open: $out" ;; esac
+  rm -rf "$T" "$TMP/hc-runs.jsonl"; git -C "$API" worktree prune; git -C "$API" branch -q -D feat/abc-122-insert-task-here
+  core_terminals ABC-100:t1 ABC-2:t2
+  herdr_tabs ABC-100:t1 ABC-2:t2
+  close_term t1 working; close_term t2 done
+  out=$("$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero: $(cat "$TMP/err")"
+  close_started "$(close_run ABC-100)" ABC-100
+  [ -z "$(close_run ABC-122)" ] || fail "started task close for ABC-122, which has no write-up tab"
+  case $out in *"write-up  ABC-100's write-up session is put away once its agent's turn ends"*) ;; *) fail "did not say the parent's is put away: $out" ;; esac
+  # Without a key, Linear names no parent, so it stays open.
+  rm -rf "$T" "$TMP/hc-runs.jsonl"; git -C "$API" worktree prune; git -C "$API" branch -q -D feat/abc-122-insert-task-here
+  unset LINEAR_API_KEY
+  "$E" task start demo ABC-122 --type feat --title 'Insert task here' >/dev/null 2>"$TMP/err" ||
+    fail "task start exited non-zero with no key: $(cat "$TMP/err")"
+  [ -z "$(close_run ABC-100)" ] || fail "started task close for the parent with no key to name it"
+}
+
+# A task start that stops starts no `task close`, and asks no agent anything:
+# before it makes the task, and after it has made it but could not open its
+# tab.
+task_start_that_stops_leaves_the_write_up_open() {
+  task_demo api
+  linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
+  write_up_tabs done
+  git -C "$API" branch -q feat/abc-122-insert-task-here
+  HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task start exited zero with the branch there"
+  [ -z "$(close_run ABC-122)" ] || fail "started task close when it stopped before making the task"
+  git -C "$API" branch -q -D feat/abc-122-insert-task-here
+  cat > "$TMP/bin/herdr-app" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TMP/herdr-calls.log"
+[ "\$1" = status ] && echo '  "layout": "test",'
+[ "\$1" = ls ] && cat "$TMP/herdr-ls.json"
+[ "\$2" = tab.new ] && exit 1
+exit 0
+EOF
+  HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task start exited zero when the tab could not be opened"
+  [ -d "$T/abc-122-insert-task-here/api" ] || fail "did not make the task"
+  [ -z "$(close_run ABC-122)" ] || fail "started task close when the build tab did not open"
+  ! grep -Eq '^(send|wait|kill) ' "$TMP/hc-calls.log" || fail "asked an agent something: $(hc_calls)"
+  ! grep -q 'tab\.close' "$TMP/herdr-calls.log" || fail "closed a tab: $(cat "$TMP/herdr-calls.log")"
+}
+
+# With the app open, `task close` waits while the write-up agent's turn goes
+# on, then ends the session with /exit, waits for its shell to come back,
+# and only then closes the tab named after the card. Then it ends what is
+# still labelled for that tab in herdr-core. Nothing else is touched, and no
+# file on the machine changes.
+task_close_waits_for_the_turn_then_exits() {
+  close_demo working
+  close_term t1 done after-wait
+  close_term t1 shell after-send
+  local before out
+  before=$(machine_snapshot)
+  out=$(unset HC_TERMINAL_ID; "$E" task close demo ABC-122 2>&1) || fail "task close exited non-zero: $out"
+  [ "$(close_order)" = 'get t1 --json
+wait t1
+get t1 --json
+send t1 /exit
+get t1 --json
+app do tab.close {"id":"tb-ABC-122"}
+kill t1' ] || fail "did not wait for the turn, send /exit, wait for the shell, then close the tab: $(close_order)"
+  close_left_the_rest
+  [ "$(machine_snapshot)" = "$before" ] || fail "changed a file on the machine"
+  case $out in *"ABC-122"*"/exit"*"closing ABC-122"*) ;; *) fail "did not say what it did: $out" ;; esac
+}
+
+# With the app closed, the write-up tab is its terminals in herdr-core. An
+# agent whose turn has ended, as with start later, gets /exit at once, with
+# no wait, and its terminal is ended once its shell is back. The app is
+# asked nothing.
+task_close_ends_the_terminals_with_the_app_closed() {
+  close_demo idle
+  close_term t1 shell after-send
+  app_closed
+  local out
+  out=$(unset HC_TERMINAL_ID; "$E" task close demo ABC-122 2>&1) || fail "task close exited non-zero: $out"
+  [ "$(close_order)" = 'get t1 --json
+send t1 /exit
+get t1 --json
+kill t1' ] || fail "did not send /exit at once, then end the terminal once its shell was back: $(close_order)"
+  ! grep -v '^status' "$TMP/herdr-calls.log" | grep -q . || fail "asked the closed app something: $(cat "$TMP/herdr-calls.log")"
+  close_left_the_rest
+  case $out in *"ending t1 in herdr-core"*) ;; *) fail "did not say it ended t1: $out" ;; esac
+}
+
+# While the agent has not exited, nothing is ended: after /exit, it checks
+# every second for 30 seconds, then leaves the tab open and says so. A
+# program in the tab that reports no status is not ended either.
+task_close_ends_nothing_while_the_agent_runs() {
+  close_demo done
+  local out
+  out=$(unset HC_TERMINAL_ID; "$E" task close demo ABC-122 2>&1) && fail "task close exited zero with the agent still running: $out"
+  [ "$(grep -c '^send t1 /exit$' "$TMP/hc-calls.log")" = 1 ] || fail "did not send /exit once: $(hc_calls)"
+  [ "$(sleeps)" = "$(printf '1 %.0s' $(seq 30) | sed 's/ $//')" ] || fail "did not check every second for 30 seconds: $(sleeps)"
+  ! grep -Eq '^(kill |app do )' "$TMP/hc-calls.log" || fail "ended something while the agent ran: $(close_order)"
+  case $out in *"t1"*"30 seconds"*) ;; *) fail "did not say the agent did not exit: $out" ;; esac
+  : > "$TMP/hc-calls.log"
+  close_term t1 program
+  out=$(unset HC_TERMINAL_ID; "$E" task close demo ABC-122 2>&1) && fail "task close exited zero with a program in the tab: $out"
+  ! grep -Eq '^(send |kill |app do )' "$TMP/hc-calls.log" || fail "ended a program that reports no status: $(close_order)"
+}
+
+# Run in the write-up tab itself, it would wait on its own turn: it refuses,
+# and changes nothing. With no write-up tab open, there is nothing to do.
+task_close_refuses_its_own_tab() {
+  close_demo done
+  close_term t1 shell after-send
+  local before out
+  before=$(machine_snapshot)
+  out=$(HC_TERMINAL_ID=t1 "$E" task close demo ABC-122 2>&1) && fail "task close exited zero in the write-up tab: $out"
+  case $out in *"ABC-122"*"write-up tab"*) ;; *) fail "did not say why: $out" ;; esac
+  ! grep -Eq '^(wait|send|kill) |^app do ' "$TMP/hc-calls.log" || fail "did something: $(close_order)"
+  [ "$(machine_snapshot)" = "$before" ] || fail "changed a file on the machine"
+  out=$(unset HC_TERMINAL_ID; "$E" task close demo ABC-9 2>&1) || fail "task close exited non-zero with no write-up tab: $out"
+  case $out in *"ABC-9"*) ;; *) fail "did not say there is no write-up tab of ABC-9: $out" ;; esac
+  out=$("$E" task close demo 2>&1) && fail "task close exited zero with no card"
+  out=$("$E" task close demo abc 2>&1) && fail "task close exited zero for a bad card"
+}
+
+CLOSE_CASES="task_start_puts_the_write_up_away task_start_later_puts_the_write_up_away
+  task_start_puts_the_parents_write_up_away task_start_that_stops_leaves_the_write_up_open
+  task_close_waits_for_the_turn_then_exits task_close_ends_the_terminals_with_the_app_closed
+  task_close_ends_nothing_while_the_agent_runs task_close_refuses_its_own_tab"
+
 # --- tasks: watching the pull requests --------------------------------------
 
 API_PR=https://github.com/acme/api/pull/7
@@ -2781,7 +3053,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $FINISH_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_refusal_keeps_the_first_task task_start_refusal_keeps_an_existing_branch

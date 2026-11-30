@@ -117,13 +117,14 @@ guard_refuses_linear_changes() {
   refused linear archive nonsense
 }
 
-# Starting a card, starting its task, recording a hand-off, which leaves the
-# store with the one it started with, and starting the task's agent, from
-# the task's folder, as its tab does.
+# Starting a card, starting its task, putting its write-up session away,
+# recording a hand-off, which leaves the store with the one it started with,
+# and starting the task's agent, from the task's folder, as its tab does.
 guard_refuses_task_changes() {
   guard_machine
   refused task new demo ABC-122
   refused task start demo ABC-122
+  refused task close demo ABC-122
   refused task handoff demo ABC-122 <<< "$BLOCK"
   [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
   mkdir -p "$P/demo/tasks/abc-122-insert-task-here"

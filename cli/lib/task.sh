@@ -287,10 +287,12 @@ short_name() {
 }
 
 # Name the branch a card's task is on, <type>/<card ID>-<short name>: like
-# feat/abc-122-export-orders-as-csv. It leaves the branch in BRANCH, and in
+# feat/abc-122-export-orders-as-csv. It leaves the branch in BRANCH, in
 # BRANCH_NOTES what `task start` says about where the type and title came
-# from. It runs in the main shell, not in $( ), so that it can leave both,
-# and every stop is before anything is made.
+# from, and in CARD_PARENT the card it was sliced from, as Linear names it,
+# or nothing when it has none or Linear was not asked. It runs in the main
+# shell, not in $( ), so that it can leave them, and every stop is before
+# anything is made.
 #   card_branch <space> <card ID, in upper case> [<type> <title>]
 #
 # Without a type and title, it asks Linear, and stops when Linear cannot be
@@ -299,10 +301,10 @@ short_name() {
 # same checks, with a note for each given one that differs. With no key
 # saved, or a Linear that cannot be asked (a rejected key, no network, no
 # curl or jq), the given ones name it, with a note on why.
-BRANCH='' BRANCH_NOTES=()
+BRANCH='' BRANCH_NOTES=() CARD_PARENT=''
 card_branch() {
-  local name=$1 card=$2 given_type=${3:-} given_title=${4:-} found out rc=0 type title short branch
-  BRANCH='' BRANCH_NOTES=()
+  local name=$1 card=$2 given_type=${3:-} given_title=${4:-} found out rc=0 type title short branch parent
+  BRANCH='' BRANCH_NOTES=() CARD_PARENT=''
   if [ -z "$given_type" ]; then
     [ -n "${LINEAR_API_KEY:-}" ] ||
       die "no Linear key is saved, so entourage cannot read $card's type and title in Linear. Save a key with entourage linear key (make one in $KEY_PLACE), or give the type and title: entourage task start $name $card --type <type> --title '<title>'"
@@ -328,6 +330,9 @@ card_branch() {
     [ -n "$type" ] ||
       die "$card has no type in Linear, so its branch cannot be named. Write the card up first: entourage task new $name $card"
     title=$(printf '%s' "$found" | jq -r '.title')
+    # Only a card ID: it is looked for among the space's tabs.
+    parent=$(printf '%s' "$found" | jq -r '.parent // empty')
+    [[ ! $parent =~ $CARD_RE ]] || CARD_PARENT=$(printf '%s' "$parent" | tr '[:lower:]' '[:upper:]')
     # The notes are said only once the branch is made, so a type of
     # Linear's that no branch can hold stops below before any is said.
     if [ -n "$given_type" ] && [ "$given_type" != "$type" ]; then
@@ -645,6 +650,18 @@ task_start() {
   setup_line "$tdir" "${repos[@]}"
   build="entourage task build $name $card"
   line=${SETUP_LINE:+$SETUP_LINE && }$build
+  # The write-up sessions to put away once the build tab is open (close.sh):
+  # the card's own, and for a sub-issue its parent's, whose tab it was written
+  # up in. Only one with a tab open in the space: a card started with no
+  # write-up session starts as before. They are looked for before the build
+  # tab opens, which is the last thing the app is asked to do.
+  local writeups=() writeup sep=$'\x1f' name_seen rest
+  agents_read "$name" "$dir"
+  for writeup in "$card" ${CARD_PARENT:+"$CARD_PARENT"}; do
+    while IFS=$sep read -r name_seen rest; do
+      [ "$name_seen" != "$writeup" ] || { writeups+=("$writeup"); break; }
+    done <<< "$AGENT_TABS"
+  done
   # The task exists now. If no tab can be opened for it, keep it, and say
   # where it is and how to start its agent.
   open_agent_tab "$name" "$dir" "$folder" "$task" "$card" '' /bin/sh -c "$line" ||
@@ -668,6 +685,9 @@ task_start() {
   # still needs the human, the move's too, joined by "; ".
   for note in ${START_NOTES[@]+"${START_NOTES[@]}"}; do notes=${notes:+$notes; }$note; done
   record_start "$name" "$card" start "$notes"
+  # The build phase has started, so the write-up sessions found above are put
+  # away. This comes last, so that a task start that stops leaves them open.
+  for writeup in ${writeups[@]+"${writeups[@]}"}; do start_close "$name" "$writeup" "$dir"; done
   say "Opened task '$task' on branch $branch"
 }
 
@@ -750,9 +770,10 @@ cmd_task() {
     start) shift; task_start "$@" ;;
     build) shift; task_build "$@" ;;
     finish) shift; task_finish "$@" ;;
+    close) shift; task_close "$@" ;;
     watch) shift; task_watch "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
+    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card>, or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
   esac
 }

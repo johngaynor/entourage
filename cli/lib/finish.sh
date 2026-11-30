@@ -140,53 +140,57 @@ check_worktree() {
   fi
 }
 
-# Close a task's tab: the one named after the task, in its space, while the
-# Herdr app answers; otherwise its terminals in herdr-core (end_task_terminals).
-# It is the last thing `task finish` does, because run in that tab, closing
-# it ends the command. No `confirmed`, so Herdr asks first when it is the
-# space's last tab, since closing that one closes the space.
-#   $1 the space   $2 its folder   $3 the task's name
+# Close a tab of a space: the one of that name, in the space, while the Herdr
+# app answers; otherwise its terminals in herdr-core (end_task_terminals).
+# `task finish` closes a task's tab with it, and `task close` a card's
+# write-up tab (close.sh). It is the last thing `task finish` does, because
+# run in that tab, closing it ends the command. No `confirmed`, so Herdr asks
+# first when it is the space's last tab, since closing that one closes the
+# space.
+#   $1 the space   $2 its folder   $3 the tab's name
 close_task_tab() {
-  local name=$1 dir=$2 task=$3 id
+  local name=$1 dir=$2 tab=$3 id
   if ! herdr_running; then
-    end_task_terminals "$name" "$task"
+    end_task_terminals "$name" "$tab"
     return 0
   fi
   if ! command -v jq >/dev/null 2>&1; then
-    say "  tab       not closed: jq is not installed, so the tab could not be found. Close the tab $task yourself."
+    say "  tab       not closed: jq is not installed, so the tab could not be found. Close the tab $tab yourself."
     return 0
   fi
-  id=$(herdr_app ls 2>/dev/null | jq -r --arg dir "$dir" --arg task "$task" \
-    'first(.spaces[]? | select(.folder == $dir) | .tabs[]? | select(.name == $task) | .id | strings) // empty' \
+  id=$(herdr_app ls 2>/dev/null | jq -r --arg dir "$dir" --arg tab "$tab" \
+    'first(.spaces[]? | select(.folder == $dir) | .tabs[]? | select(.name == $tab) | .id | strings) // empty' \
     2>/dev/null) || id=
   if [ -z "$id" ]; then
-    say "  tab       none to close: no tab named $task is open in the space for '$name'"
+    say "  tab       none to close: no tab named $tab is open in the space for '$name'"
     return 0
   fi
-  say "  tab       closing $task"
+  say "  tab       closing $tab"
   # Not in a subshell: run in this tab, the command ends here.
   herdr_app do tab.close "{\"id\":\"$(json_str "$id")\"}" >/dev/null 2>&1 ||
-    say "  tab       could not close $task. Close it yourself."
+    say "  tab       could not close $tab. Close it yourself."
 }
 
-# End a task's terminals in herdr-core, for when the Herdr app does not
-# answer: each live terminal labelled with the space and with the task as its
-# tab, as `task start` labels the one it starts. The terminal the command runs
-# in, $HC_TERMINAL_ID, is ended last, since ending it ends the command.
-#   $1 the space   $2 the task's name
+# End a tab's terminals in herdr-core, for when the Herdr app does not answer:
+# each live terminal labelled with the space and with the tab's name, as
+# `task new` and `task start` label the ones they start. The terminal the
+# command runs in, $HC_TERMINAL_ID, is ended last, since ending it ends the
+# command. With quiet, it says nothing when none is labelled for the tab, as
+# when the app has just closed the tab.
+#   $1 the space   $2 the tab's name   $3 quiet, or nothing
 end_task_terminals() {
-  local name=$1 task=$2 out t own='' terms=()
+  local name=$1 tab=$2 quiet=${3:-} out t own='' terms=()
   if ! have_hc; then
-    say "  tab       not closed: hc is not installed, so the task's terminals could not be found. Close the tab $task yourself."
+    say "  tab       not closed: hc is not installed, so the tab's terminals could not be found. Close the tab $tab yourself."
     return 0
   fi
   if ! command -v jq >/dev/null 2>&1; then
-    say "  tab       not closed: jq is not installed, so the task's terminals could not be found. Close the tab $task yourself."
+    say "  tab       not closed: jq is not installed, so the tab's terminals could not be found. Close the tab $tab yourself."
     return 0
   fi
-  if ! out=$(hc_cmd ls --json --label "entourage.space=$name" --label "entourage.tab=$task" 2>&1); then
+  if ! out=$(hc_cmd ls --json --label "entourage.space=$name" --label "entourage.tab=$tab" 2>&1); then
     out=$(printf '%s' "$out" | tr -s '\n' ' ')
-    say "  tab       not closed: herdr-core could not list the task's terminals${out:+ (${out% })}. Close the tab $task yourself."
+    say "  tab       not closed: herdr-core could not list the tab's terminals${out:+ (${out% })}. Close the tab $tab yourself."
     return 0
   fi
   while IFS= read -r t; do
@@ -196,7 +200,7 @@ end_task_terminals() {
   done < <(printf '%s' "$out" | jq -r '.terminals[]? | .address // empty' 2>/dev/null)
   [ -z "$own" ] || terms+=("$own")
   if [ "${#terms[@]}" -eq 0 ]; then
-    say "  tab       none to close: no terminal in herdr-core is labelled for $task in '$name'"
+    [ -n "$quiet" ] || say "  tab       none to close: no terminal in herdr-core is labelled for $tab in '$name'"
     return 0
   fi
   for t in "${terms[@]}"; do
