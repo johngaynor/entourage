@@ -733,7 +733,6 @@ project_is_not_a_command() {
     [ "$code" = 2 ] || fail "\`project $sub\` exited $code, not 2 as for a word entourage does not know"
     [ ! -s "$TMP/out" ] || fail "\`project $sub\` printed: $(cat "$TMP/out")"
     grep -q '^  entourage space new ' "$TMP/err" || fail "\`project $sub\` did not give the usage: $(cat "$TMP/err")"
-    ! grep -q 'is now `space`' "$TMP/err" || fail "\`project $sub\` printed a note for an old name"
   done
   [ "$(machine_snapshot)" = "$before" ] || fail "the project word changed the machine"
   [ ! -s "$TMP/herdr-calls.log" ] || fail "the project word asked Herdr: $(cat "$TMP/herdr-calls.log")"

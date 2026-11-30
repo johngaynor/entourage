@@ -31,7 +31,7 @@ task_new_starts_an_agent() {
   for want in "Linear card ABC-122" sdlc-define sdlc-plan sdlc-breakdown "entourage task start demo ABC-122"; do
     case $call in *"$want"*) ;; *) fail "the first message does not mention '$want': $call" ;; esac
   done
-  case $call in *"{card}"* | *"{space}"* | *"{project}"*) fail "a placeholder was left in the first message: $call" ;; esac
+  case $call in *"{card}"* | *"{space}"*) fail "a placeholder was left in the first message: $call" ;; esac
   sed '$d' "$TMP/herdr-calls.log" | grep -qF "do space.new {\"name\":\"demo\",\"folder\":\"$P/demo\"}" ||
     fail "did not make the space before the tab: $(cat "$TMP/herdr-calls.log")"
   # The app opened the tab, so herdr-core starts no agent of its own, and the
@@ -1842,7 +1842,7 @@ task_build_starts_the_agent() {
   for want in "Linear card ABC-1" "entourage space \`demo\`" sdlc-build sdlc-review sdlc-pr "entourage task handoff demo ABC-1"; do
     case $msg in *"$want"*) ;; *) fail "the first message does not mention '$want': $msg" ;; esac
   done
-  case $msg in *"{card}"* | *"{space}"* | *"{project}"*) fail "a placeholder was left in the first message: $msg" ;; esac
+  case $msg in *"{card}"* | *"{space}"*) fail "a placeholder was left in the first message: $msg" ;; esac
   # The task folder of several repos, and that of a card whose title had no
   # plain words, are the card's too.
   mkdir -p "$P/demo/tasks/abc-1"

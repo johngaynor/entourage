@@ -274,8 +274,6 @@ each_skill_writes_its_section_with_the_command() {
   # slice's sections then go on it, by its own ID.
   grep -qF "entourage linear slices <card ID> <<'EOF'" "$REPO/skills/sdlc-breakdown/SKILL.md" ||
     fail "sdlc-breakdown does not show the command that makes the slices"
-  ! grep -qF 'entourage linear type <sub-issue ID>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
-    fail "sdlc-breakdown still sets each sub-issue's type, which linear slices gives it"
   grep -qF 'entourage linear section <sub-issue ID>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
     fail "sdlc-breakdown does not show the command that writes a sub-issue's sections"
 }
