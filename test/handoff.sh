@@ -982,6 +982,25 @@ reason: Could not create the sub-issues.'; do
   [ "$(curl_count)" = 0 ] || fail "asked Linear: $(curl_calls)"
 }
 
+# Recording the approval puts no write-up session away, with the build phase
+# started now or later: `task start` does, once the build tab is open. So it
+# asks neither herdr-core nor the app anything.
+handoff_approval_puts_nothing_away() {
+  demo
+  stub_core
+  : > "$TMP/herdr-calls.log"
+  local block
+  for block in "$APPROVE_BLOCK" 'step: breakdown
+status: done
+next: start
+summary: Approved as one piece; the human starts the build phase later.'; do
+    hand "$block" >/dev/null 2>"$TMP/err" || fail "task handoff refused the approval: $(cat "$TMP/err")"
+  done
+  [ "$(rows)" = 2 ] || fail "expected two rows, got $(rows)"
+  [ ! -s "$TMP/hc-calls.log" ] || fail "asked herdr-core something: $(hc_calls)"
+  [ ! -s "$TMP/herdr-calls.log" ] || fail "asked the app something: $(cat "$TMP/herdr-calls.log")"
+}
+
 # The step after breakdown is called start, as the row `entourage task start`
 # records is. Breakdown hands on to it, but only that command records it.
 handoff_takes_start_only_as_next() {
@@ -1890,7 +1909,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_moves_the_card_and_its_slices_on_approval handoff_moves_no_slice_back_on_approval
   handoff_records_the_approval_when_linear_is_out_of_reach
   handoff_records_the_approval_when_linear_refuses_the_moves handoff_moves_the_card_only_on_approval
-  handoff_keeps_the_cards_not_moved_in_the_log
+  handoff_keeps_the_cards_not_moved_in_the_log handoff_approval_puts_nothing_away
   handoff_takes_start_only_as_next an_old_setup_row_is_kept
   hand_offs_at_once_are_all_recorded log_reads_a_store_it_cannot_write
   log_shows_how_long_each_step_took log_shows_how_long_each_review_took

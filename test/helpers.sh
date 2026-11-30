@@ -152,11 +152,18 @@ EOF
 #                    while $TMP/core-wont-start exists
 #   run              with the new terminal's address, t9. Its arguments go in
 #                    $TMP/hc-run.json as a JSON list, one string each, since
-#                    the first message they end with has several lines.
+#                    the first message they end with has several lines, and
+#                    the same list goes on a line of $TMP/hc-runs.jsonl, which
+#                    keeps every run.
 #   ls --json        with $TMP/hc-ls.json, or no terminals, keeping those whose
 #                    "labels" have every --label given. As the real one does,
 #                    it shows no labels: `get` does.
 #   get <t> --json   with $TMP/hc-get-<t>.json, as stub_hc_status does
+#   send <t> <text>, wait <t>
+#                    by moving $TMP/hc-get-<t>.after-send.json, or
+#                    .after-wait.json, over $TMP/hc-get-<t>.json when it is
+#                    there: what hc shows once the agent has exited, or once
+#                    its turn has ended
 #   label, kill      by doing nothing
 # and fails as hc does for anything else.
 stub_core() {
@@ -184,6 +191,7 @@ case $1 in
     shift
     # Through NULs, not jq's --args, which would take --bg for its own.
     printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]' > "$T/hc-run.json"
+    cat "$T/hc-run.json" >> "$T/hc-runs.jsonl"
     echo '{"address":"t9","state":"live"}'
     exit 0 ;;
   ls)
@@ -203,6 +211,9 @@ case $1 in
       cat "$T/hc-get-$2.json"
       exit 0
     fi ;;
+  send | wait)
+    [ ! -f "$T/hc-get-${2:-}.after-$1.json" ] || mv "$T/hc-get-$2.after-$1.json" "$T/hc-get-$2.json"
+    exit 0 ;;
   label | kill) exit 0 ;;
 esac
 echo '{"error":{"kind":"not_found","message":"no such terminal"}}' >&2
@@ -408,12 +419,15 @@ linear_status_at() { echo "$2" > "$TMP/linear/$1.status"; }
 linear_gone_from() { echo "$1" > "$TMP/linear/exit-from"; }
 
 # Linear's answer when asked for one card: the card $1, titled $2, with $3 as
-# its label in the Type group, or with no labels when $3 is empty. The title
+# its label in the Type group, or with no labels when $3 is empty, and $4 as
+# the card it was sliced from, or no parent when $4 is left out. The title
 # goes into the JSON as it is, so keep quotes and backslashes out of it.
 card_answer() {
-  local labels='[]'
+  local labels='[]' parent=null
   [ -z "${3:-}" ] || labels="[{\"name\":\"$3\",\"parent\":{\"name\":\"Type\"}}]"
-  printf '{"data":{"issues":{"nodes":[{"identifier":"%s","title":"%s","labels":{"nodes":%s}}]}}}' "$1" "$2" "$labels"
+  [ -z "${4:-}" ] || parent="{\"identifier\":\"$4\"}"
+  printf '{"data":{"issues":{"nodes":[{"identifier":"%s","title":"%s","labels":{"nodes":%s},"parent":%s}]}}}' \
+    "$1" "$2" "$labels" "$parent"
 }
 # Linear's answer when it has no such card.
 NO_CARD='{"data":{"issues":{"nodes":[]}}}'

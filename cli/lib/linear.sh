@@ -333,29 +333,33 @@ linear_open_cards() {
 }
 
 # Find a card by its team's key and its number, as Linear keeps them: ABC-122
-# is team ABC, number 122. Its title and labels come with it.
+# is team ABC, number 122. Its title, its labels and the card it was sliced
+# from, its parent, come with it.
 CARD_QUERY='query($team: String!, $number: Float!) {
   issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
-    nodes { identifier title labels { nodes { name parent { name } } } }
+    nodes { identifier title labels { nodes { name parent { name } } } parent { identifier } }
   }
 }'
 # The label group a card's type is in. sdlc-define sets the type there.
 TYPE_GROUP=Type
-# Turn Linear's answer to CARD_QUERY into the card, {id, title, type}, or
-# "none" when Linear has no such card. type is null when the card has no
-# label in the Type group ($group). An answer with no list of cards in it is
-# not Linear saying it has none, so it is an error.
+# Turn Linear's answer to CARD_QUERY into the card, {id, title, type,
+# parent}, or "none" when Linear has no such card. type is null when the card
+# has no label in the Type group ($group), and parent, the parent's ID, when
+# it has no parent. An answer with no list of cards in it is not Linear
+# saying it has none, so it is an error.
 CARD_SHAPE='
   if (.issues.nodes | type) != "array" then error("no list of cards")
   elif (.issues.nodes | length) == 0 then "none"
   else .issues.nodes[0]
     | {id: .identifier, title: (.title // ""),
-       type: ([.labels.nodes[]? | select(.parent.name? == $group) | .name] | first)}
+       type: ([.labels.nodes[]? | select(.parent.name? == $group) | .name] | first),
+       parent: ((.parent.identifier? | strings) // null)}
   end'
 
 # Print one card as one line of JSON, or stop and say why:
-#   {"id":"ABC-122","title":"Export orders as CSV","type":"feat"}
-# type is null when the card has no label in the Type group.
+#   {"id":"ABC-122","title":"Export orders as CSV","type":"feat","parent":"ABC-100"}
+# type is null when the card has no label in the Type group, and parent when
+# it has no parent.
 #   linear_card <card ID, in upper case>
 linear_card() {
   local card=$1 key vars data found
