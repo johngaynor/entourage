@@ -1372,7 +1372,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, what was going then, and what used the most
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1381,7 +1381,7 @@ entourage tests run <command>     # run a test command, and record the test run
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
   the folder, every reading with it, each agent's share and the work it
-  names, and the test runs, included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  names, and the test runs and their shares, included. The hand-offs are kept elsewhere, in `entourage.db`, so
   `host off` never touches one. Each says so when recording is already on
   or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
@@ -1508,18 +1508,54 @@ entourage tests run <command>     # run a test command, and record the test run
     and its figures when the job ends, or on Ctrl-C, `TERM` or a hangup,
     which go on to the command first. A run whose process has gone with no
     end, as after `kill -9`, is ended by the recorder at its next reading, as
-    cut short, with no CPU.
+    cut short, with the CPU the recorder counted of it as its CPU, or none
+    when it counted none.
 
   | Column | What it holds |
   |---|---|
   | `card`, `repo` | The card, as `LAB-150`, and the repo, by its folder's name |
   | `started`, `ended` | When it started and ended, in seconds since 1970; no end while it runs |
   | `secs` | How long it took, to 0.01 s |
-  | `cpu_secs` | The CPU its command, and everything that command waited for, used; empty for a run cut short |
+  | `cpu_secs` | The CPU its command, and everything that command waited for, used; for a run cut short, what the recorder counted of it, and empty when it counted none |
   | `mem_mb` | The most memory its processes held at once |
   | `watch_secs` | The CPU watching it used, which counts as recording's own |
   | `pid` | Its job's process, by which the recorder tells a run that has gone |
   | `cut` | 1 when the recorder ended it, 0 otherwise |
+- **Each test run's share.** With each reading go the shares of the test
+  runs going then, one each. The recorder reads the test runs with no end
+  from `test_runs` before it walks the processes, and a run's share is the
+  CPU and memory of its job and every process under it, worked out as a
+  terminal's share is. A process is under the first run that reaches it,
+  and only a process under a terminal counts, so a run's share is part of
+  its agent's share, never beside it, and a run with no process under a
+  terminal has no share. A process that exited counts once: its time is
+  taken away again from the run only when the process that waited for it
+  is in that run.
+  - **The rest of a run that ended.** A run that ends between two readings
+    used CPU after the first of them, and by the second none of its
+    processes is left to show it. So the reading after its end gives it the
+    rest: the CPU its row says it used,
+    less what the readings counted of it, never below 0, with the most
+    memory it held at once as its memory. It gets the rest once, and a run
+    that starts and ends between two readings gets all its CPU that way. A
+    run that was going at the reading before with nothing counted of it,
+    as one under no terminal, gets no rest.
+  - **What was counted** of each run going is kept in the recorder's
+    sample file until the next reading, as numbers: what the readings gave
+    it, on top of what its processes had used by the first sample that saw
+    them, when that gave no reading, as the first of the recorder's run
+    does. A run that was going before the recorder started does not count
+    that time in the reading after its end. A run the recorder cuts short
+    gets what was counted of it as its CPU.
+
+  Each run's share is a row of the table `run_shares`:
+
+  | Column | What it holds |
+  |---|---|
+  | `at` | The `at` of its reading |
+  | `run` | The `id` of its run in `test_runs` |
+  | `cpu` | The share of all cores' time its processes used, as `cpu_agents` counts it; in the reading after its end, the rest of its CPU |
+  | `mem_mb` | The memory its processes held; in the reading after its end, the most it held at once |
 - **What a reading never holds**: another app's name, a command line, a
   file's contents, a window title, a prompt or a reply, and no address, host
   or site reached, or the network's name: the Wi-Fi is never asked which
@@ -1540,8 +1576,8 @@ entourage tests run <command>     # run a test command, and record the test run
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
   is the traffic already there. Readings older than 90 days are deleted,
-  with their shares and the test runs that started then, when the recorder
-  starts and every hour of readings. A reading takes about a quarter of a
+  with their shares and their test runs' shares, and the test runs that
+  started then, when the recorder starts and every hour of readings. A reading takes about a quarter of a
   second of CPU, and watching a test run about 20 ms of CPU a second while
   it runs, for one `ps` and the sums, so recording uses well under 1% of the
   CPU, all cores together, and `host report` says how much it used,
@@ -1569,6 +1605,26 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
+Then come the longest stretches when the CPU or the memory was at its limit:
+
+- **A stretch** is readings in a row, each starting where the one before
+  ended, each with the CPU or memory at its limit. A reading under the
+  limit, or time with no reading, ends it. Each reading counts for the part
+  of it in the period.
+- **The 5 longest** in the period are listed, longest first, or fewer when
+  there are fewer. Each says when it started, how long it lasted, and
+  whether the CPU, the memory or both were at their limit in it.
+- **Under each, the work going then**: every card, with its step, or its
+  phase when its card was in none of that phase's steps, then every test
+  run, by its card, its repo and when it started. Each has its share of all
+  cores over the stretch, each reading's share counted for that reading's
+  seconds, and the most memory it held in one reading. A share that names
+  no card is left out, and a stretch with no card or test run going says
+  so.
+- **With none**, the report says the host was never at its limit for CPU or
+  memory in the period. Disk is not among the stretches: under 10% free is
+  not caused by a moment's work.
+
 Last come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
@@ -1581,8 +1637,9 @@ Last come the steps, the phases and the test runs that used the most:
 - **The 10 test runs that used the most CPU time**, of those that started in
   the period, and **the 10 that held the most memory at once**, each named by
   its card, its repo and when it started, with how long it ran. A run the
-  recorder cut short has no CPU, so it is ranked by its memory alone, and
-  says so; one still going says that in place of its time.
+  recorder cut short says so, and is ranked by the CPU the recorder counted
+  of it, or by its memory alone when it counted none; one still going says
+  that in place of its time.
 - **With no step, phase or test run in the period**, as when no agent was
   tied to a card, the report says so in place of the lists. With some, a
   list that has none says `none recorded`.
@@ -1598,6 +1655,15 @@ The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
 
 By day:
   ...
+
+Longest stretches with CPU or memory at its limit:
+  2026-11-29 14:02:40 for 12m 30s, CPU at its limit
+    LAB-150 build step                           CPU 61.4%, memory 3412 MB
+    LAB-151 write-up phase                       CPU 4.2%, memory 1204 MB
+    LAB-150 entourage test run 2026-11-29 14:02  CPU 52.8%, memory 1830 MB
+  2026-11-28 10:41:10 for 4m 20s, CPU and memory at their limit
+    LAB-149 review step                          CPU 48.0%, memory 1890 MB
+    LAB-149 entourage test run 2026-11-28 10:41  CPU 41.5%, memory 1795 MB
 
 Steps that used the most CPU time:
   LAB-150 build step       CPU time 1h 12m, ran 2h 40m

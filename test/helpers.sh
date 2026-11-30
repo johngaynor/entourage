@@ -792,6 +792,8 @@ EOF
 #                stub_core, or lists no terminals when it has none. A sample
 #                with a file called gone deletes the host folder first, and
 #                one called hangup hangs the recorder up, as `hc kill` does.
+#                One with a file called sql runs it on the readings, as a
+#                test run that ends between two samples writes its row.
 #   sudo, powermetrics, wdutil, curl, ssh and nc
 #                log their calls, as stub does, and fail
 stub_host() {
@@ -830,6 +832,7 @@ echo "$*" >> "$T/sleep-calls.log"
 n=$(( $(cat "$T/host/n") + 1 ))
 echo "$n" > "$T/host/n"
 [ ! -e "$T/host/$n/gone" ] || rm -rf "$H/.config/entourage/host"
+[ ! -f "$T/host/$n/sql" ] || sqlite3 -init /dev/null -batch "$H/.config/entourage/host/readings.db" < "$T/host/$n/sql" >/dev/null
 if [ -f "$T/host/$n/hc-ls.json" ]; then cp "$T/host/$n/hc-ls.json" "$T/hc-ls.json"
 else echo '{"terminals":[]}' > "$T/hc-ls.json"
 fi

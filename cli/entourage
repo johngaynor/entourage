@@ -81,8 +81,9 @@ Usage:
   entourage host                           say whether how hard this machine works is recorded
   entourage host on                        record it every 10 seconds while an agent is open
   entourage host off                       stop recording, and delete every reading
-  entourage host report [<period>]         how often CPU, memory and disk were at their limit, and the
-                                           steps, phases and test runs that used the most CPU and
+  entourage host report [<period>]         how often CPU, memory and disk were at their limit, the work
+                                           going in the 5 longest stretches when CPU or memory was, and
+                                           the steps, phases and test runs that used the most CPU and
                                            memory: <n>d or <n>h back from now (7d when none is given),
                                            a day YYYY-MM-DD, or <day>..<day>
   entourage help
@@ -263,7 +264,8 @@ it goes each agent's share of the CPU and memory, everything it started
 included, named by the card it works on, its phase and the step that card
 is in. Beside the readings go the test runs that agents start through
 `tests run`, each named by its card and repo, with when it started, how
-long it took, the CPU it used and the most memory it held at once. Those are
+long it took, the CPU it used and the most memory it held at once, and each
+reading holds the share of each test run going then too. Those are
 the only names the readings hold. They hold no app's name, command line,
 file, window title, prompt or reply, no address, host or site reached, and
 not the network's name. It needs no admin rights, and is never sent off
@@ -274,9 +276,12 @@ at their limit: CPU at least 90% busy across all cores, memory pressure at
 warning or critical, and under 10% of the home folder's disk free. Time with
 no reading, such as when no agent was open, is shown as missing, never as
 idle. It also says how much of the CPU recording used, watching the test
-runs included, and lists the 10 steps and the 10 phases, each one card's
-own, that used the most CPU time, and that held the most memory at once,
-then the 10 test runs that did.
+runs included. It names the 5 longest stretches when CPU or memory was at
+its limit, each with when it started, how long it lasted, which was at its
+limit, and every card's step and every test run going then, with its share
+of the CPU and the most memory it held. Last it lists the 10 steps and the
+10 phases, each one card's own, that used the most CPU time, and that held
+the most memory at once, then the 10 test runs that did.
 
 `tests run <command> [<arg>...]` runs a repo's test command, whole suite or
 part, as in `entourage tests run npm test`: its output goes straight
