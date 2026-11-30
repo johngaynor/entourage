@@ -770,6 +770,33 @@ host_no_agent() {
   host_tool "$1" ps $'    1     0  20480\n   77     1   4096\n  500    77 409600'
   [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
 }
+# A terminal open in sample $1, in the space demo, labelled as `task new` and
+# `task start` label an agent's: herdr-core lists the terminal $2, labelled
+# with the space, the card $3 and the tab $4, and `hc get` gives it those
+# labels and its shell, the first of its processes. Each process, as
+# "pid ppid rss", goes on the sample's ps after those already there, and the
+# terminal on its list after those already there, so a sample can hold
+# several. It goes after mac_sample, and after work_sample in test/host.sh,
+# which leaves a sample with no terminal:
+#   host_terminal <n> <terminal> <card> <tab> <pid ppid rss>...
+host_terminal() {
+  local n=$1 t=$2 card=$3 tab=$4 list p pp rss
+  shift 4
+  mkdir -p "$TMP/host/$n"
+  list=$(cat "$TMP/host/$n/hc-ls.json" 2>/dev/null) || list='{"terminals":[]}'
+  printf '%s' "$list" | jq -c --arg t "$t" --arg card "$card" --arg tab "$tab" \
+    '.terminals += [{address: $t, agent: "claude", state: "live",
+      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}]' > "$TMP/host/$n/hc-ls.json"
+  read -r p pp rss <<< "$1"
+  jq -nc --arg t "$t" --argjson pid "$p" --arg card "$card" --arg tab "$tab" \
+    '{address: $t, pid: $pid, state: "live",
+      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}' > "$TMP/hc-get-$t.json"
+  for p in "$@"; do
+    read -r p pp rss <<< "$p"
+    printf '%5s %5s %6s\n' "$p" "$pp" "$rss" >> "$TMP/host/$n/ps"
+  done
+  [ "$n" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+}
 # The CPU time of the agents' processes that osascript prints in sample $1,
 # after the cores' ticks, so it goes after mac_sample or host_tool has
 # written those: agent_times <n> <pid> <secs> [<pid> <secs> …].

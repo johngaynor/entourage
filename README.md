@@ -603,7 +603,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 ```
@@ -612,16 +612,19 @@ While it is on, `task new`, `task start` and `task build` start the
 recorder, a terminal in herdr-core called `entourage-host`. It takes a
 reading every 10 seconds while an agent is open, and stops once none is.
 Nothing starts it with the machine: after a restart it starts again with the
-next agent. A reading is numbers only: CPU (busy, system, and by core type),
+next agent. A reading is numbers: CPU (busy, system, and by core type),
 memory (pressure, used, swap and compressed), disk (read, written and the
 home folder's disk free), network (bytes in and out, Wi-Fi or wired, the
 share of TCP bytes sent again, and the Wi-Fi's signal and noise), and power
 and heat (on battery, Low Power Mode and the thermal state). It keeps the CPU
 and memory of entourage's agents, with everything running in their
-terminals, apart from the rest of the machine, which is one number each. It
-holds no app's name, command line, file, window title, prompt or reply, and
-no address, host or site reached, or the network's name. It needs no admin
-rights, and is never sent off the machine. Readings are kept for 90 days, in
+terminals, apart from the rest of the machine, which is one number each.
+With it goes each agent's own share of that CPU and memory, the commands it
+started included, named by the card it works on, its phase and the step
+that card is in, as entourage's hand-offs say. Those are the only names the
+readings hold: no app's name, command line, file, window title, prompt or
+reply, and no address, host or site reached, or the network's name. It
+needs no admin rights, and is never sent off the machine. Readings are kept for 90 days, in
 `~/.config/entourage/host/readings.db`, and recording uses well under 1% of
 the CPU.
 
@@ -631,7 +634,10 @@ and disk it says how much of the recorded time it was at its limit: the CPU
 at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used. See
+much of the CPU recording used. Then it lists the 10 steps and the 10
+phases that used the most CPU time in the period, and the 10 of each that
+held the most memory at once, each one card's own, such as LAB-150's build
+step, with how long it ran. See
 [herdr/README.md](herdr/README.md#recording-the-host) for what a reading
 holds.
 

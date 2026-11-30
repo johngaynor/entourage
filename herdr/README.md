@@ -1143,16 +1143,17 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
 ```
 
 - **On and off.** `host on` makes `~/.config/entourage/host/`, with the
   readings in `readings.db` there, and recording is on while that folder is
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
-  the folder, every reading with it. The hand-offs are kept elsewhere, in
-  `entourage.db`, so `host off` never touches one. Each says so when
-  recording is already on or off.
+  the folder, every reading with it, each agent's share and the work it
+  names included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  `host off` never touches one. Each says so when recording is already on
+  or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
   running `entourage host record`. `hc attach entourage-host` shows it.
   `host on`, `task new`, `task start` and `task build` start it while
@@ -1174,6 +1175,28 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   number each, and the recorder's own CPU apart from both. A process that
   leaves its terminal, such as one launchd takes over when its parent exits,
   counts in the rest from then on, as a task's containers do.
+- **Each agent's share, and its work.** With each reading go the shares of
+  the terminals labelled with one of your spaces, one each: the CPU and
+  memory of every process under that terminal, the agent and every command
+  it started, such as a test run, included. A process is under the first
+  terminal that reaches it, so none counts toward two, and the shares add up
+  to the reading's `cpu_agents` and `mem_agents_mb`. A tab that holds its
+  shell alone has a share too, marked as not open. Each share names its
+  terminal's work, from what herdr-core and the hand-offs say:
+  - **its card**, the terminal's `entourage.card` label, which `task new`
+    and `task start` give it, when that is a card ID;
+  - **its phase**, the write-up phase when its tab, its `entourage.tab`
+    label, is named after the card, as `task new` names it, and the build
+    phase otherwise, as `task start` names the tab after the task;
+  - **the step that card is in**, from its latest hand-off in its space: the
+    step it names as next when it is done, and its own step otherwise. It is
+    left empty when it is not one of the phase's steps, as for a write-up tab
+    still open once `task start` has started the build phase.
+
+  hc is asked for a terminal's labels once, with its process. The step is
+  read once a reading, with one `sqlite3` that opens `entourage.db`
+  read-only, so the recorder never changes a hand-off, and never makes the
+  store when there is none.
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1200,10 +1223,23 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   | `wifi_rssi`, `wifi_noise` | The Wi-Fi's signal and noise, in dBm; empty when the host is not on Wi-Fi |
   | `on_battery`, `low_power` | 1 when the host runs on its battery, and when Low Power Mode is on, 0 when not |
   | `thermal` | macOS's thermal state: 0 nominal, 1 fair, 2 serious, 3 critical, when the host slows itself down to cool |
+  | `cores` | How many cores the reading counted, so that a share of all cores' time can be made CPU time again |
 
   Offline, every network column is empty, and power and heat are still
   read. A value that cannot be read is empty, and the rest of the reading is
   kept.
+
+  Each share is a row of the table `shares`:
+
+  | Column | What it holds |
+  |---|---|
+  | `at` | The `at` of its reading |
+  | `card` | The card the agent works on, as `LAB-150`; empty when its terminal's label is not a card ID |
+  | `phase` | `write-up` or `build`; empty with no card |
+  | `step` | `define`, `plan` or `breakdown` in the write-up phase, `build`, `review` or `pr` in the build phase; empty when the card is in none of its phase's steps |
+  | `open` | 1 when its agent was open, 0 when its tab held its shell alone |
+  | `cpu` | The share of all cores' time its processes used, as `cpu_agents` counts it |
+  | `mem_mb` | The memory its processes held, as `mem_agents_mb` counts it |
 
   It comes from macOS's own tools, run as you: `ps` for the agents'
   processes and their memory, one `osascript` that asks the kernel for each
@@ -1225,13 +1261,17 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   `nettop` lists every process with its bytes; their names are dropped as
   they are read, and their numbers and bytes are kept in the recorder's
   memory until the next reading, never in a file. Whatever else a tool
-  prints is never kept. Every column is a number.
+  prints is never kept. Every column is a number but a share's card, phase
+  and step, and those hold only the values entourage gives them: a card ID,
+  `write-up` or `build`, and one of that phase's steps. Any other value, such
+  as a label that is not a card ID, is left empty. The space's name and the
+  tab's are never kept.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
   is the traffic already there. Readings older
-  than 90 days are deleted, when the recorder starts and every hour of
-  readings. A reading takes about a quarter of a second of CPU, so recording
+  than 90 days are deleted, with their shares, when the recorder starts and
+  every hour of readings. A reading takes about a quarter of a second of CPU, so recording
   uses well under 1% of the CPU, all cores together, and `host report` says
   how much it used.
 
@@ -1257,6 +1297,18 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
+Last come the steps and the phases that used the most:
+
+- **The 10 steps and the 10 phases that used the most CPU time** in the
+  period, and **the 10 of each that held the most memory at once**. Each is
+  one card's own, such as LAB-150's build step or its write-up phase. A
+  step's CPU time is its shares' CPU, as a share of all cores, over the part
+  of each reading in the period, on that reading's cores, and a phase's is
+  its steps' together. Its memory is the most its shares held in one
+  reading. Beside each is how long it ran: the recorded time it was in.
+- **With no step or phase in the period**, as when no agent was tied to a
+  card, the report says so in place of the lists.
+
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   recorded   9h 41m of 7d 00h
@@ -1265,6 +1317,22 @@ The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   memory     at its limit 0s, 0.0% of the recorded time (memory pressure at warning or critical)
   disk       at its limit 0s, 0.0% of the recorded time (under 10% free on the disk holding the home folder)
   recording  used 0.22% of the CPU, all cores together, on average
+
+By day:
+  ...
+
+Steps that used the most CPU time:
+  LAB-150 build step       CPU time 1h 12m, ran 2h 40m
+  LAB-149 review step      CPU time 22m 05s, ran 51m 10s
+Steps that held the most memory at once:
+  LAB-150 build step       memory 3412 MB, ran 2h 40m
+  LAB-149 review step      memory 1890 MB, ran 51m 10s
+Phases that used the most CPU time:
+  LAB-150 build phase      CPU time 1h 31m, ran 3h 48m
+  LAB-151 write-up phase   CPU time 9m 40s, ran 1h 05m
+Phases that held the most memory at once:
+  LAB-150 build phase      memory 3412 MB, ran 3h 48m
+  LAB-151 write-up phase   memory 1204 MB, ran 1h 05m
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`

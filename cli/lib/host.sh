@@ -19,6 +19,16 @@
 # under a terminal labelled with a space, apart from everything else on the
 # host, which is one number each, and the recorder's own CPU apart from both.
 # A process outside those terminals is never written down, not even its pid.
+#
+# With each reading go the shares of those terminals, one each: the CPU and
+# memory of every process under it, the commands its agent started included,
+# so that no process counts toward two, and the shares add up to the agents'
+# totals. A share names its terminal's work by the card its labels give, the
+# phase its tab gives, and the step that card is in, from the hand-off store,
+# which the recorder only ever reads. Those three are the only text the
+# readings hold, and only the values entourage gives them: a card ID, a phase
+# and a step of it. `host report` ranks the steps and phases by them.
+#
 # Readings go in a SQLite file of their own, not the hand-off store, so that
 # `host off` can delete every one of them and never a hand-off.
 
@@ -39,6 +49,16 @@ HOST_PRUNE_EVERY=360
 
 # One row a reading, each covering the secs before its at (seconds since
 # 1970). Every column is a number, so no reading can hold a name.
+#
+# And one row a terminal labelled with a space, for each reading, by its at:
+# the share of all cores' time its processes used, cpu, and the memory they
+# held, mem_mb, which add up to the reading's cpu_agents and mem_agents_mb;
+# whether its agent was open, as 1 or 0; and its work. That is the card its
+# entourage.card label names, when it is a card ID; its phase, write-up when
+# its tab is named after that card, as `task new` names it, and build
+# otherwise; and the step that card is in, when it is one of that phase's.
+# Each is empty when it is not known, and they are the only columns that are
+# not numbers.
 HOST_TABLE='create table if not exists readings (
   at integer not null, secs integer not null, agents integer not null,
   cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real,
@@ -46,7 +66,14 @@ HOST_TABLE='create table if not exists readings (
   mem_pressure integer, mem_used_mb integer, mem_agents_mb integer, mem_rest_mb integer,
   swap_used_mb integer, swap_ins integer, swap_outs integer, compressed_mb integer,
   disk_read_kb integer, disk_write_kb integer, disk_free_pct real);
-create index if not exists readings_at on readings (at);'
+create index if not exists readings_at on readings (at);
+create table if not exists shares (
+  at integer not null, card text, phase text, step text,
+  open integer not null, cpu real, mem_mb integer);
+create index if not exists shares_at on shares (at);'
+# The steps of each phase, as a share names them.
+HOST_WRITE_UP_STEPS='define plan breakdown'
+HOST_BUILD_STEPS='build review pr'
 # The columns added since, each with its type, one a line. host_table gives
 # them to a store made before them, as to a new one.
 HOST_ADDED='net_in_kb integer
@@ -57,13 +84,16 @@ wifi_rssi integer
 wifi_noise integer
 on_battery integer
 low_power integer
-thermal integer'
+thermal integer
+cores integer'
+# cores is how many cores the reading counted, so that a share of all cores'
+# time can be made CPU time again: share * secs * cores / 100 seconds.
 HOST_COLUMNS='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self,
   cpu_agents, cpu_rest, mem_pressure, mem_used_mb, mem_agents_mb, mem_rest_mb,
   swap_used_mb, swap_ins, swap_outs, compressed_mb,
   disk_read_kb, disk_write_kb, disk_free_pct,
   net_in_kb, net_out_kb, net_wifi, net_resent_pct, wifi_rssi, wifi_noise,
-  on_battery, low_power, thermal'
+  on_battery, low_power, thermal, cores'
 
 # Make the table of readings, and add the HOST_ADDED columns it does not
 # have, all of them in one go.
@@ -245,45 +275,79 @@ host_core_types() {
     END { flush(); for (i = 0; i in t; i++) printf "%s%s", (i ? " " : ""), t[i]; print "" }'
 }
 
-# The terminals' processes, by the terminal's address, as "t7=1234 ", for
-# each terminal seen so far in this run. A terminal's process does not
-# change while it lives, so hc is asked once.
-HOST_PIDS=' '
-# How many agents are open, and the pids of entourage's agents' processes:
-# host_agents sets them.
+# The terminals seen so far in this run, by the terminal's address, as
+# "t7=1234,demo,ABC-1,write-up ": its process, its space, and the card and
+# phase its labels give, either empty when they give none. A terminal's
+# process and labels do not change while it lives, so hc is asked once.
+HOST_TERMS=' '
+# How many agents are open, the pids of entourage's agents' processes, and
+# each of them with the process of the terminal it is under, as
+# "500:77 600:77": host_agents sets them. And each terminal's work, by its
+# process, as " 77=ABC-1,write-up,plan ": host_work sets it.
 HOST_AGENTS=0
 HOST_PROCS=
+HOST_ROOTS=
+HOST_WORK=' '
 # nettop's counts in the sample before, as the recorder's awk printed them,
 # kept here and never in a file.
 HOST_NET=
+
+# What hc says of the terminal $1, of the space $2, as host_agents keeps it:
+# "1234,demo,ABC-1,write-up". The card is its entourage.card label, in its
+# usual upper-case form, when that is a card ID, and empty otherwise. Its
+# phase is write-up when its entourage.tab label is the card, as `task new`
+# names the write-up tab, and build otherwise: `task start` names the tab
+# after the task. With no card, it has no phase. jq turns every character a
+# card ID cannot hold into ?, so that no label can split the line it prints.
+# Fails when hc gives no pid.
+host_term() {
+  local line pid card tab phase='' space=$2
+  line=$(hc_cmd get "$1" --json 2>/dev/null | jq -r '[(.pid // ""), (.labels["entourage.card"] // ""), (.labels["entourage.tab"] // "")]
+      | map(tostring | gsub("[^A-Za-z0-9-]"; "?") | if . == "" then "-" else . end) | join(" ")' 2>/dev/null) || return 1
+  read -r pid card tab <<< "$line"
+  case $pid in '' | *[!0-9]*) return 1 ;; esac
+  if [[ $card =~ $CARD_RE ]]; then
+    read -r card tab <<< "$(printf '%s %s\n' "$card" "$tab" | tr '[:lower:]' '[:upper:]')"
+    if [ "$tab" = "$card" ]; then phase=write-up; else phase=build; fi
+  else
+    card=
+  fi
+  valid_name "$space" || space=
+  printf '%s,%s,%s,%s\n' "$pid" "$space" "$card" "$phase"
+}
 
 # Count the open agents: the terminals labelled with a space, in every space,
 # whose process has a child in ps's list, $1, of each process's pid, ppid and
 # RSS. While an agent runs, its terminal's shell is its parent; once it has
 # exited, the tab holds only a login shell, with no child. Every process
 # under those terminals, their shells included, whether an agent is running
-# in them or not, is entourage's: HOST_PROCS. A ps line that does not start
-# with three numbers is skipped.
+# in them or not, is entourage's: HOST_PROCS. Each is under one terminal
+# alone, the first that reaches it, whose process it is tagged with in
+# HOST_ROOTS. A ps line that does not start with three numbers is skipped.
+# HOST_TERMS_NOW is what host_term gave for each terminal listed.
+HOST_TERMS_NOW=
 host_agents() {
-  local d t pid out pids=' '
+  local d t info out pids=' '
+  HOST_TERMS_NOW=
   for d in "$SPACES"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
     for t in $(hc_cmd ls --json --label "entourage.space=${d##*/}" 2>/dev/null |
         jq -r '.terminals[]? | .address // empty' 2>/dev/null); do
       case $t in *[!A-Za-z0-9_/-]*) continue ;; esac
-      case $HOST_PIDS in
-        *" $t="*) pid=${HOST_PIDS#*" $t="}; pid=${pid%% *} ;;
+      case $HOST_TERMS in
+        *" $t="*) info=${HOST_TERMS#*" $t="}; info=${info%% *} ;;
         *)
-          pid=$(hc_cmd get "$t" --json 2>/dev/null | jq -r '.pid // empty' 2>/dev/null) || pid=
-          case $pid in '' | *[!0-9]*) continue ;; esac
-          HOST_PIDS="$HOST_PIDS$t=$pid "
+          info=$(host_term "$t" "${d##*/}") || continue
+          HOST_TERMS="$HOST_TERMS$t=$info "
           ;;
       esac
-      pids="$pids$pid "
+      pids="$pids${info%%,*} "
+      HOST_TERMS_NOW="$HOST_TERMS_NOW$info "
     done
   done
-  # It prints the count, then the processes, from each terminal down.
+  # It prints the count, then the processes, from each terminal down, and on
+  # a second line each process with its terminal's.
   out=$(printf '%s\n' "$1" | LC_ALL=C awk -v pids="$pids" '
     BEGIN { n = split(pids, p, " "); for (i = 1; i <= n; i++) want[p[i]] = 1 }
     !($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/) { next }
@@ -291,17 +355,64 @@ host_agents() {
     ($2 in want) && !($2 in seen) { seen[$2] = 1; open++ }
     END {
       q = 0
-      for (i = 1; i <= n; i++) if ((p[i] in there) && !(p[i] in mine)) { mine[p[i]] = 1; procs[q++] = p[i] }
+      for (i = 1; i <= n; i++) if ((p[i] in there) && !(p[i] in mine)) { mine[p[i]] = p[i]; procs[q++] = p[i] }
       for (h = 0; h < q; h++) {
         m = split(kids[procs[h]], k, " ")
-        for (j = 1; j <= m; j++) if (!(k[j] in mine)) { mine[k[j]] = 1; procs[q++] = k[j] }
+        for (j = 1; j <= m; j++) if (!(k[j] in mine)) { mine[k[j]] = mine[procs[h]]; procs[q++] = k[j] }
       }
       printf "%d", open + 0
       for (h = 0; h < q; h++) printf " %s", procs[h]
       print ""
+      for (h = 0; h < q; h++) printf "%s%s:%s", (h ? " " : ""), procs[h], mine[procs[h]]
+      print ""
     }') || out=0
+  HOST_ROOTS=
+  case $out in *$'\n'*) HOST_ROOTS=${out#*$'\n'}; out=${out%%$'\n'*} ;; esac
   HOST_AGENTS=${out%% *}
   case $out in *' '*) HOST_PROCS=${out#* } ;; *) HOST_PROCS= ;; esac
+}
+
+# Set HOST_WORK to the work of each terminal host_agents listed, $@ as
+# HOST_TERMS_NOW holds them, by its process: its card and phase, and the step
+# that card is in. That is what its latest hand-off in its space says: the
+# step it names as next when it is done, as a `new` row names define and a
+# `start` row build, and its own step otherwise. A step that is not one
+# of the terminal's phase's is left empty, as for a write-up tab still open
+# once `task start` has started the build phase. One sqlite3 reads every
+# card's step, on the readings, with the hand-off store attached read-only,
+# so that it is never changed, nor made when there is none. When it cannot be
+# read, every step is empty, and the cards and phases are kept.
+host_work() {
+  local info pid space card phase want='' steps='' found step uri
+  HOST_WORK=' '
+  for info in "$@"; do
+    IFS=, read -r pid space card phase <<< "$info"
+    [ -n "$space" ] && [ -n "$card" ] || continue
+    want="$want${want:+, }($(sql_str "$space"), $(sql_str "$card"))"
+  done
+  if [ -n "$want" ] && [ -f "$STORE" ]; then
+    # In a URI, % starts an escape, ? the options and # the end.
+    uri=${STORE//\%/%25}; uri=${uri//\?/%3F}; uri=${uri//\#/%23}
+    steps=$(store "$HOST_DB" "attach $(sql_str "file:$uri?mode=ro") as h;
+      with want(space, card) as (values $want)
+      select w.space || ',' || w.card || ',' || case when x.status = 'done' then coalesce(x.next, '') else x.step end
+      from want w join h.handoffs x on x.id = (select max(id) from h.handoffs where space = w.space and card = w.card);") ||
+      steps=
+  fi
+  for info in "$@"; do
+    IFS=, read -r pid space card phase <<< "$info"
+    step=
+    found=$'\n'$steps$'\n'
+    case $found in
+      *$'\n'"$space,$card,"*) [ -z "$card" ] || { step=${found#*$'\n'"$space,$card,"}; step=${step%%$'\n'*}; } ;;
+    esac
+    case $phase in
+      write-up) in_list "$step" "$HOST_WRITE_UP_STEPS" || step= ;;
+      build) in_list "$step" "$HOST_BUILD_STEPS" || step= ;;
+      *) step= ;;
+    esac
+    HOST_WORK="$HOST_WORK$pid=$card,$phase,$step "
+  done
 }
 
 # What one reading is worked out from, each tool's output after a line
@@ -364,6 +475,15 @@ host_sample() {
 # and, for the CPU, the recorder. None of the four is ever below 0. A process
 # outside procs counts only in the rest, and is never written down.
 #
+# roots tags each of procs with the process of the terminal it is under, as
+# host_agents found it, and each terminal's share is worked out by the same
+# rules from the processes under it: their CPU, with an exited process's time
+# taken away again from the terminal whose process waited for it, which is
+# the one it was under, and their RSS. Each share is rounded, then never
+# below 0, and the agents' CPU and memory are what the shares add up to.
+# After the reading it prints a line for each terminal: its process, 1 when
+# its agent is open and 0 when its shell is alone, its CPU and its memory.
+#
 # Its first line, before the reading, is nettop's counts for HOST_NET:
 # "nettop" and a pid,out,again for each process, or nothing when nettop did
 # not answer. The share sent again is what every process's bytes sent again
@@ -397,6 +517,8 @@ BEGIN {
   close(prevfile)
   n = split(procs, f, " ")
   for (i = 1; i <= n; i++) mine[f[i]] = 1
+  n = split(roots, f, " ")
+  for (i = 1; i <= n; i++) if (split(f[i], g, ":") == 2 && (g[1] in mine)) { rootof[g[1]] = g[2]; isroot[g[2]] = 1 }
   got = 0; self = 0
   while ((getline line < selffile) > 0) {
     n = split(line, f, " ")
@@ -427,7 +549,8 @@ sect == "cpu" && NF == 4 && isnum($1) && isnum($2) && isnum($3) && isnum($4) {
 sect == "time" && NF == 2 && ($1 in mine) && isnum($2) { tnow[$1] = $2 }
 sect == "ps" && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
   there[$1] = 1; gotps = 1
-  if ($1 in mine) { par[$1] = $2; rss += $3 } }
+  if ($2 in isroot) opened[$2] = 1
+  if ($1 in mine) { par[$1] = $2; trss[rootof[$1]] += $3 } }
 sect == "vm" && /page size of/ { for (i = 1; i < NF; i++) if ($i == "of" && isnum($(i + 1))) page = $(i + 1) }
 sect == "vm" && /:/ { k = $0; sub(/:.*/, "", k); v = $NF; sub(/\.$/, "", v); if (isnum(v)) vm[k] = v }
 sect == "sysctl" && /^[0-9]+$/ { pressure = $0 }
@@ -481,15 +604,18 @@ END {
   cpu_self = (selfd != "" && cores > 0) ? 100 * selfd / (secs * cores) : ""
   cpu_agents = cpu_rest = ""
   if (gottime && ("times" in prev) && cores > 0) {
-    spent = 0
-    for (x in tnow) spent += ((x in was) && tnow[x] + 0 >= was[x] + 0) ? tnow[x] - was[x] : tnow[x]
+    for (x in tnow) spent[rootof[x]] += ((x in was) && tnow[x] + 0 >= was[x] + 0) ? tnow[x] - was[x] : tnow[x]
     for (x in was) {
       if (!gone(x)) continue
       a = wasof[x]; hops = 0
       while ((a in was) && gone(a) && hops++ < 100000) a = wasof[a]
-      if (still(a)) spent -= was[x]
+      if (still(a)) spent[rootof[a]] -= was[x]
     }
-    cpu_agents = spent > 0 ? 100 * spent / (secs * cores) : 0
+    cpu_agents = 0
+    for (r in isroot) if (r in there) {
+      tcpu[r] = spent[r] > 0 ? sprintf("%.2f", 100 * spent[r] / (secs * cores)) + 0 : 0
+      cpu_agents += tcpu[r]
+    }
     if (busy != "" && cpu_self != "") { cpu_rest = busy - cpu_agents - cpu_self; if (cpu_rest < 0) cpu_rest = 0 }
   }
 
@@ -498,7 +624,11 @@ END {
     used = (vm["Anonymous pages"] - vm["Pages purgeable"] + vm["Pages wired down"] + vm["Pages occupied by compressor"]) * page / 1048576
     compressed = vm["Pages occupied by compressor"] * page / 1048576
   }
-  mem_agents = gotps ? rss / 1024 : ""
+  mem_agents = ""
+  if (gotps) {
+    mem_agents = 0
+    for (r in isroot) if (r in there) { tmem[r] = sprintf("%.0f", trss[r] / 1024) + 0; mem_agents += tmem[r] }
+  }
   mem_rest = ""
   if (used != "" && mem_agents != "") { mem_rest = used - mem_agents; if (mem_rest < 0) mem_rest = 0 }
   rdk = grew("rd"); wrk = grew("wr")
@@ -521,26 +651,44 @@ END {
     }
   }
 
-  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
+  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
     int0(at), int0(secs), int0(agents), dec(busy), dec(sysp), dec(cpu_p), dec(cpu_e), dec(cpu_self),
     dec(cpu_agents), dec(cpu_rest), int0(pressure), int0(used), int0(mem_agents), int0(mem_rest),
     int0(swap), int0(grew("swin")), int0(grew("swout")), int0(compressed),
     int0(rdk == "" ? "" : rdk / 1024), int0(wrk == "" ? "" : wrk / 1024), dec(free),
     int0(nin == "" ? "" : nin / 1024), int0(nout == "" ? "" : nout / 1024), int0(wifi), dec(resent),
-    int0(rssi), int0(noise), int0(batt), int0(lowpower), int0(thermal)
+    int0(rssi), int0(noise), int0(batt), int0(lowpower), int0(thermal), int0(cores > 0 ? cores : "")
+  for (r in isroot) if (r in there)
+    print r, (r in opened) ? 1 : 0, dec(cpu_agents == "" ? "" : tcpu[r]), int0(mem_agents == "" ? "" : tmem[r])
 }'
 
-# Delete the readings older than HOST_KEEP_DAYS, as of $1.
+# Delete the readings older than HOST_KEEP_DAYS, as of $1, and their shares.
 host_prune() {
   case $1 in '' | *[!0-9]*) return 0 ;; esac
-  store "$HOST_DB" "delete from readings where at < $1 - $((HOST_KEEP_DAYS * 86400));" || true
+  store "$HOST_DB" "delete from readings where at < $1 - $((HOST_KEEP_DAYS * 86400));
+    delete from shares where at < $1 - $((HOST_KEEP_DAYS * 86400));" || true
+}
+
+# The SQL values of the shares the recorder's awk printed, $2, a line each,
+# for the reading at $1: each terminal's process gives its work, from
+# HOST_WORK, and each value but those three is a number the awk printed.
+host_shares() {
+  local at=$1 r open cpu mem work card phase step values=''
+  while read -r r open cpu mem; do
+    case $r in '' | *[!0-9]*) continue ;; esac
+    work=
+    case $HOST_WORK in *" $r="*) work=${HOST_WORK#*" $r="}; work=${work%% *} ;; esac
+    IFS=, read -r card phase step <<< "$work"
+    values="$values${values:+, }($at, $(sql_str "$card"), $(sql_str "$phase"), $(sql_str "$step"), $open, $cpu, $mem)"
+  done <<< "$2"
+  printf '%s' "$values"
 }
 
 # The recorder: `host record`, which host_wake starts in its terminal. It
 # takes a reading every HOST_EVERY seconds while an agent is open, and exits
 # once none is, once the host folder has gone, or when hc kill hangs it up.
 host_record() {
-  local ps at out row types readings=0
+  local ps at out row shares values types readings=0
   [ "$#" -eq 0 ] || die "$HOST_USAGE"
   [ -d "$HOST_DIR" ] || return 0
   # hc may start it without the folders macOS keeps sysctl and ioreg in.
@@ -562,15 +710,24 @@ host_record() {
     # so it is run here and not in a subshell, which would count only its own.
     times > "$HOST_DIR/self" 2>/dev/null || return 0
     out=$(host_sample "$ps" | LC_ALL=C awk -v pid="$$" -v at="$at" -v agents="$HOST_AGENTS" -v types="$types" \
-      -v procs="$HOST_PROCS" -v gap="$HOST_GAP" -v prevfile="$HOST_DIR/sample" -v selffile="$HOST_DIR/self" \
-      -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || out=
+      -v procs="$HOST_PROCS" -v roots="$HOST_ROOTS" -v gap="$HOST_GAP" -v prevfile="$HOST_DIR/sample" \
+      -v selffile="$HOST_DIR/self" -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || out=
     mv -f "$HOST_DIR/sample.next" "$HOST_DIR/sample" 2>/dev/null || true
-    # nettop's counts first, then the reading, if there is one.
+    # nettop's counts first, then the reading, if there is one, then a line
+    # for each terminal's share of it.
     HOST_NET=${out%%$'\n'*}
     case $out in *$'\n'*) row=${out#*$'\n'} ;; *) row= ;; esac
-    if [ -n "$row" ] && store "$HOST_DB" "insert into readings ($HOST_COLUMNS) values ($row);"; then
-      readings=$((readings + 1))
-      [ $((readings % HOST_PRUNE_EVERY)) != 0 ] || host_prune "$at"
+    shares=
+    case $row in *$'\n'*) shares=${row#*$'\n'}; row=${row%%$'\n'*} ;; esac
+    if [ -n "$row" ]; then
+      # shellcheck disable=SC2086
+      host_work $HOST_TERMS_NOW
+      values=$(host_shares "$at" "$shares")
+      if store "$HOST_DB" "begin; insert into readings ($HOST_COLUMNS) values ($row);
+          ${values:+insert into shares (at, card, phase, step, open, cpu, mem_mb) values $values;} commit;"; then
+        readings=$((readings + 1))
+        [ $((readings % HOST_PRUNE_EVERY)) != 0 ] || host_prune "$at"
+      fi
     fi
     sleep "$HOST_EVERY"
   done
@@ -637,6 +794,15 @@ host_report() {
   fi
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period")" ||
     die "could not read $HOST_DB"
+  # A store the recorder has not opened since shares came has none.
+  row=$(store "$HOST_DB" "select count(*) from pragma_table_info('readings') where name = 'cores';
+    select count(*) from sqlite_master where type = 'table' and name = 'shares';") || row=
+  if [ "$row" = $'1\n1' ]; then
+    store "$HOST_DB" "$(host_ranks_sql "$start" "$end")" || die "could not read $HOST_DB"
+  else
+    say ''
+    say 'No step or phase was recorded in this period.'
+  fi
 }
 
 # The report's query, for the period from $1 to $2, named $3. A reading
@@ -691,6 +857,51 @@ with recursive
           || ', memory ' || printf('%.1f%%', 100.0 * mem / rec) || ', disk ' || printf('%.1f%%', 100.0 * disk / rec)
           else '' end
       from byday)
+select line from lines order by n, k;
+EOF
+}
+
+# The steps and the phases that used the most CPU time, and that held the
+# most memory at once, from $1 to $2: ten of each, each one card's own. Each
+# counts what its shares say for the part of their reading in the period,
+# as the report counts a reading: its CPU time is its share of all cores
+# times that part times the cores, its memory the most its shares held in one
+# reading, and its time those parts together. With none in the period, it
+# says so in place of the lists.
+host_ranks_sql() {
+  local s=$1 e=$2
+  cat <<EOF
+with
+  parts(at, d, cores) as (
+    select at, max(0, min(at, $e) - max(at - secs, $s)), cores from readings
+    where at > $s and at < $e + $HOST_GAP and at - secs < $e),
+  owned(kind, card, what, at, d, cpu, mem) as (
+    select 'step', s.card, s.step, p.at, p.d, s.cpu * p.d * p.cores / 100.0, s.mem_mb
+      from parts p join shares s on s.at = p.at where s.card is not null and s.step is not null
+    union all
+    select 'phase', s.card, s.phase, p.at, p.d, s.cpu * p.d * p.cores / 100.0, s.mem_mb
+      from parts p join shares s on s.at = p.at where s.card is not null and s.phase is not null),
+  once(kind, card, what, d, cpu, mem) as (
+    select kind, card, what, max(d), sum(cpu), sum(mem) from owned group by kind, card, what, at),
+  totals(kind, card, what, ran, cpu, mem) as (
+    select kind, card, what, sum(d), cast(round(sum(cpu)) as integer), max(mem) from once group by kind, card, what),
+  ranked(n, k, line) as (
+    select case kind when 'step' then 1 else 3 end, row_number() over (partition by kind order by cpu desc, card, what),
+      '  ' || printf('%-24s', card || ' ' || what || ' ' || kind) || ' CPU time ' || $(sql_took cpu) || ', ran ' || $(sql_took ran)
+      from totals where cpu is not null
+    union all
+    select case kind when 'step' then 2 else 4 end, row_number() over (partition by kind order by mem desc, card, what),
+      '  ' || printf('%-24s', card || ' ' || what || ' ' || kind) || ' memory ' || mem || ' MB, ran ' || $(sql_took ran)
+      from totals where mem is not null),
+  heads(n, head) as (values (1, 'Steps that used the most CPU time:'), (2, 'Steps that held the most memory at once:'),
+    (3, 'Phases that used the most CPU time:'), (4, 'Phases that held the most memory at once:')),
+  lines(n, k, line) as (
+    select 0, 0, ''
+    union all select 0, 1, 'No step or phase was recorded in this period.' where not exists (select 1 from totals)
+    union all select n, 0, head from heads where exists (select 1 from totals)
+    union all select n, 1, '  none recorded' from heads h
+      where exists (select 1 from totals) and not exists (select 1 from ranked r where r.n = h.n)
+    union all select n, k, line from ranked where k <= 10)
 select line from lines order by n, k;
 EOF
 }
