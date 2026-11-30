@@ -19,15 +19,25 @@
 #      is asked about it first
 #   4  one is in conflict with its default branch
 #   2  with --once, while one is still open
-#   1  it cannot watch: no task, no pull request at all, no gh or jq, or with
-#      --once a check that gh could not make
-# A check that gh cannot make is said on stderr, and made again next time.
+#   1  it cannot watch: no task, no pull request at all, no gh or jq, gh
+#      signed out or its token refused by GitHub at any check, 10 checks in
+#      a row that could not ask GitHub, or with --once a check that gh could
+#      not make
+# A check that gh cannot make is said on stderr, and made again next time,
+# unless gh needs signing in or it is the tenth such check in a row. A check
+# counts as failed when GitHub could not be asked about any one pull request,
+# and one that asks about them all starts the count again, so a short drop in
+# the network does not end the watch.
 
 # How long to sleep after a check before the next, in seconds: a minute,
 # however long the pull requests have been open, so that a merge is seen
 # within a minute of it. That is 60 calls to GitHub an hour for each pull
 # request, far under the 5,000 it allows.
 WATCH_PAUSE=60
+
+# How many checks in a row may fail to ask GitHub before the watch ends: 10,
+# which at a check a minute is about 10 minutes of GitHub out of reach.
+WATCH_MAX_FAILS=10
 
 # A branch's pull requests, as `gh pr list --json url,state,mergeable,createdAt`
 # gives them, read as one line: the state, then the URL. The state is
@@ -41,35 +51,56 @@ WATCH_PR='if type != "array" then error("not a list")
     | (if .state == "OPEN" and .mergeable == "CONFLICTING" then "CONFLICTING" else .state end) as $state
     | "\($state) \(.url)" end'
 
-# What one check found: how many pull requests stand each way, and how many
-# worktrees it could not tell for.
+# What one check found: how many pull requests stand each way, how many
+# worktrees it could not tell for, whether gh needs signing in (1) for any of
+# them, and the last it could not tell for and why.
 CHECK_OPEN=0 CHECK_CLOSED=0 CHECK_MERGED=0 CHECK_CONFLICT=0 CHECK_FAILED=0
+CHECK_SIGN_IN=0 CHECK_WHY=''
+
+# How many checks in a row before this one could not ask GitHub.
+WATCH_FAILS=0
 
 # Say on stderr that a check could not be made for a worktree, and count it.
-#   $1 1 for --once   $2 the worktree   $3 why
+#   $1 1 for --once   $2 the worktree   $3 why   $4 1 when gh needs signing in
 check_failed() {
   local then='Trying again at the next check.'
-  [ "$1" != 1 ] || then='So whether it has merged is not known.'
+  if [ "$1" = 1 ]; then
+    then='So whether it has merged is not known.'
+  elif [ "${4:-0}" = 1 ]; then
+    then='gh needs signing in, so the watch ends.'
+  elif [ $((WATCH_FAILS + 1)) -ge "$WATCH_MAX_FAILS" ]; then
+    then="That is $WATCH_MAX_FAILS checks in a row, so the watch ends."
+  fi
   printf 'entourage: could not ask GitHub for the pull request of %s: %s. %s\n' "${2##*/}" "$3" "$then" >&2
   CHECK_FAILED=$((CHECK_FAILED + 1))
+  CHECK_WHY="${2##*/}: $3"
+  [ "${4:-0}" != 1 ] || CHECK_SIGN_IN=1
 }
 
 # Check each worktree's pull request once, and print a line for each.
 #   $1 1 for --once   $2 a folder for gh's errors   then each worktree, then
 #   --, then the branch of each, in the same order
 watch_check() {
-  local once=$1 scratch=$2 wts=() wt branch out line state url why
+  local once=$1 scratch=$2 wts=() wt branch out line state url why code sign_in
   shift 2
   while [ "$1" != -- ]; do wts+=("$1"); shift; done
   shift
   CHECK_OPEN=0 CHECK_CLOSED=0 CHECK_MERGED=0 CHECK_CONFLICT=0 CHECK_FAILED=0
+  CHECK_SIGN_IN=0 CHECK_WHY=''
   for wt in "${wts[@]}"; do
     branch=$1
     shift
     # Run in the worktree, so that gh takes the repo from its origin.
-    if ! out=$(cd "$wt" && gh pr list --head "$branch" --state all --json url,state,mergeable,createdAt 2>"$scratch/err"); then
+    code=0
+    out=$(cd "$wt" && gh pr list --head "$branch" --state all --json url,state,mergeable,createdAt 2>"$scratch/err") ||
+      code=$?
+    if [ "$code" != 0 ]; then
       why=$(sed -n '/[^[:space:]]/{p;q;}' "$scratch/err" 2>/dev/null) || why=
-      check_failed "$once" "$wt" "${why:-gh failed}"
+      # gh needs signing in: it exits 4 when it has no sign-in (gh help
+      # exit-codes), and names HTTP 401 when GitHub refuses its token.
+      sign_in=0
+      if [ "$code" = 4 ] || grep -qF 'HTTP 401' "$scratch/err" 2>/dev/null; then sign_in=1; fi
+      check_failed "$once" "$wt" "${why:-gh failed}" "$sign_in"
       continue
     fi
     if ! line=$(printf '%s' "$out" | jq -r "$WATCH_PR" 2>/dev/null); then
@@ -127,6 +158,7 @@ task_watch() {
   trap "rm -rf $(sh_quote "$scratch"); [ -z \"\$WATCH_SLEEP\" ] || kill \"\$WATCH_SLEEP\" 2>/dev/null" EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  WATCH_FAILS=0
   while :; do
     watch_check "$once" "$scratch" "${wts[@]}" -- "${branches[@]}"
     # A pull request closed without merging settles it, whatever the rest do.
@@ -134,6 +166,10 @@ task_watch() {
     # without --once.
     [ "$CHECK_CLOSED" = 0 ] || exit 3
     [ "$CHECK_CONFLICT" = 0 ] || exit 4
+    # gh signed out, or its token refused, will not clear by itself, so the
+    # watch ends at once, with or without --once, for the human to sign in.
+    [ "$CHECK_SIGN_IN" = 0 ] ||
+      die "gh needs signing in to GitHub: it is signed out, or GitHub refused its token, so whether $card's pull requests have merged cannot be seen. Sign in with: gh auth login, then start the watch again."
     if [ "$CHECK_OPEN" = 0 ] && [ "$CHECK_FAILED" = 0 ]; then
       [ "$CHECK_MERGED" -gt 0 ] ||
         die "GitHub has no pull request for $card's branch, ${branches[0]}, in any repo of its task. Open them first."
@@ -143,6 +179,11 @@ task_watch() {
       [ "$CHECK_OPEN" = 0 ] || exit 2
       exit 1
     fi
+    # Only failed checks in a row count: one that asked GitHub about every
+    # pull request starts the count again.
+    if [ "$CHECK_FAILED" = 0 ]; then WATCH_FAILS=0; else WATCH_FAILS=$((WATCH_FAILS + 1)); fi
+    [ "$WATCH_FAILS" -lt "$WATCH_MAX_FAILS" ] ||
+      die "GitHub could not be asked about $card's pull requests at $WATCH_MAX_FAILS checks in a row, so whether they have merged cannot be seen. The last check failed for $CHECK_WHY. Check that this machine can reach GitHub, then start the watch again."
     # In the background, then waited for: a signal stops a wait at once,
     # where a sleep run in the foreground would hold it for up to a minute.
     sleep "$WATCH_PAUSE" &

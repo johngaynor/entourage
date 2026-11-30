@@ -511,7 +511,10 @@ one on GitHub yourself; you don't have to tell the agent. It watches them
 with `entourage task watch`, run in the background: it asks GitHub every
 minute, however long the pull requests have been open, so the agent sees a
 merge within a minute or so, and the agent is woken only when that is
-settled. Once every one has merged, the agent records the merge
+settled, or when the watch can no longer ask GitHub: then the agent asks
+you, as `needs-human`, with what the watch said and what would put it right,
+such as `gh auth login`, and starts the watch again once you say it is put
+right. Once every one has merged, the agent records the merge
 as your answer, so `task log` shows how long the pull requests waited on
 you, and hands off `done` with `merged` next, which ends the card: `task log`
 shows the card as merged, and recording it moves the card to Done in Linear,
@@ -564,7 +567,13 @@ check, however long the pull requests have been open, and ends once every one
 has merged (exit 0), one is closed without merging (exit 3) or one is in
 conflict (exit 4). A closed one comes first, so it is 3 whatever the others
 are. With `--once` it
-checks once, and exits 2 while one is still open. It changes nothing.
+checks once, and exits 2 while one is still open. It also ends, with 1, when
+it cannot ask GitHub: at once, at a check where `gh` is signed out or GitHub
+refuses its token, saying to run `gh auth login`, with or without `--once`;
+and after 10 checks in a row that could not ask GitHub about a pull request,
+such as with the network or GitHub out of reach, saying why the last one
+failed. A check that asks GitHub about every pull request starts that count
+again, so a short drop in the network does not end it. It changes nothing.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test

@@ -2936,6 +2936,83 @@ task_watch_tries_again_when_gh_fails() {
   case $WATCH_ERR in *"could not ask GitHub"*"not known"*) ;; *) fail "with --once, did not say gh failed: $WATCH_ERR" ;; esac
 }
 
+# Signed out, or with a token GitHub refuses, gh cannot ask GitHub until it is
+# signed in again, so the watch ends at that check, with 1, saying to run
+# gh auth login: with or without --once, and though another pull request is
+# open. A closed one still comes first.
+task_watch_ends_when_gh_is_signed_out() {
+  watch_demo api web
+  local how once
+  for how in signed_out refused; do
+    for once in '' --once; do
+      gh_reset
+      gh_answers api "$(pr_answer MERGED "$API_PR" 60)"
+      gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)" "$(pr_answer MERGED "$WEB_PR" 60)"
+      "gh_${how}_at" api 1
+      watch $once
+      [ "$WATCH_CODE" = 1 ] ||
+        fail "gh $how${once:+, $once}: exited $WATCH_CODE, not 1: $WATCH_OUT $WATCH_ERR"
+      case $WATCH_ERR in
+        *"needs signing in"*"gh auth login"*) ;;
+        *) fail "gh $how${once:+, $once}: did not say gh needs signing in, with gh auth login: $WATCH_ERR" ;;
+      esac
+      case $WATCH_ERR in *"Trying again"*) fail "gh $how${once:+, $once}: said it would try again: $WATCH_ERR" ;; esac
+      [ "$(gh_count)" = 2 ] || fail "gh $how${once:+, $once}: gh was asked $(gh_count) times, not once in each repo: $(gh_calls)"
+      [ -z "$(sleeps)" ] || fail "gh $how${once:+, $once}: slept '$(sleeps)'"
+    done
+  done
+  # api closed and web signed out: the human is asked about the closed one first.
+  gh_reset
+  gh_answers api "$(pr_answer CLOSED "$API_PR" 60)"
+  gh_signed_out_at web 1
+  watch
+  [ "$WATCH_CODE" = 3 ] || fail "with api closed and web signed out, exited $WATCH_CODE, not 3: $WATCH_OUT $WATCH_ERR"
+}
+
+# When 10 checks in a row cannot ask GitHub about a pull request, it ends
+# after the tenth, with 1, giving the last reason, though the next check
+# would have seen both merged. Its line at the tenth does not say it will try
+# again.
+task_watch_ends_after_ten_failed_checks() {
+  watch_demo api web
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 10; do gh_fails_at api "$n"; done
+  gh_answer_at api 11 "$(pr_answer MERGED "$API_PR" 60)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)"
+  gh_answer_at web 11 "$(pr_answer MERGED "$WEB_PR" 60)"
+  watch
+  [ "$WATCH_CODE" = 1 ] || fail "exited $WATCH_CODE, not 1, after 10 failed checks: $WATCH_OUT $WATCH_ERR"
+  [ "$(gh_count)" = 20 ] || fail "gh was asked $(gh_count) times, not 20 in 10 checks of two repos: $(gh_calls)"
+  [ "$(sleeps)" = "60 60 60 60 60 60 60 60 60" ] || fail "slept '$(sleeps)', not 60 nine times"
+  [ "$(printf '%s\n' "$WATCH_OUT" | grep -c "^open $WEB_PR\$")" = 10 ] ||
+    fail "did not print web as open at each of the 10 checks: $WATCH_OUT"
+  case $WATCH_ERR in
+    *"10 checks in a row"*) ;;
+    *) fail "did not say GitHub could not be asked 10 checks in a row: $WATCH_ERR" ;;
+  esac
+  [ "$(printf '%s\n' "$WATCH_ERR" | tail -n1 | grep -cF 'error connecting to api.github.com')" = 1 ] ||
+    fail "its last line does not give why the last check failed: $WATCH_ERR"
+  [ "$(printf '%s\n' "$WATCH_ERR" | grep -c 'Trying again')" = 9 ] ||
+    fail "did not say it would try again after each of the first 9 alone: $WATCH_ERR"
+}
+
+# Only failed checks in a row count: 9 that fail, one that reaches GitHub,
+# then 9 more, and it is still watching, and sees the merge at the next.
+task_watch_counts_only_failed_checks_in_a_row() {
+  watch_demo api
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 11 12 13 14 15 16 17 18 19; do gh_fails_at api "$n"; done
+  gh_answer_at api 10 "$(pr_answer OPEN "$API_PR" 60)"
+  gh_answer_at api 20 "$(pr_answer MERGED "$API_PR" 60)"
+  watch
+  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0, with no 10 failed checks in a row: $WATCH_OUT $WATCH_ERR"
+  [ "$WATCH_OUT" = "open $API_PR
+merged $API_PR" ] || fail "did not print the two checks that reached GitHub: $WATCH_OUT"
+  [ "$(gh_count)" = 20 ] || fail "gh was asked $(gh_count) times, not 20: $(gh_calls)"
+  [ "$(printf '%s\n' "$WATCH_ERR" | grep -c 'Trying again')" = 18 ] ||
+    fail "did not say it would try again after each of the 18 failed checks: $WATCH_ERR"
+}
+
 # A repo whose branch has no pull request is skipped: the work did not change
 # it. Of a branch's pull requests, the newest is the one that counts.
 task_watch_reads_each_branchs_newest_pull_request() {
@@ -2995,7 +3072,9 @@ task_watch_stops_while_it_sleeps() {
 WATCH_CASES="task_watch_checks_every_minute task_watch_once_checks_once
   task_watch_ends_when_every_pull_request_has_merged task_watch_ends_when_a_pull_request_is_closed
   task_watch_ends_on_a_conflict task_watch_puts_a_closed_one_first
-  task_watch_tries_again_when_gh_fails task_watch_reads_each_branchs_newest_pull_request
+  task_watch_tries_again_when_gh_fails task_watch_ends_when_gh_is_signed_out
+  task_watch_ends_after_ten_failed_checks task_watch_counts_only_failed_checks_in_a_row
+  task_watch_reads_each_branchs_newest_pull_request
   task_watch_needs_a_pull_request task_watch_stops_while_it_sleeps"
 
 FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_repos

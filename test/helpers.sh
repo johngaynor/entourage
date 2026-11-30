@@ -551,8 +551,9 @@ curl_count() { curl_calls | grep -c '' || true; }
 # call gets $TMP/gh/<repo>/N.json, or the last answer there is, and a repo
 # with no answers gets []. A task's worktrees are all on one branch, so the
 # folder, not the branch, tells them apart. With $TMP/gh/<repo>/N.exit that
-# call fails with that code, as gh does when it cannot reach GitHub. Each call
-# goes on a line of gh-calls.log: the repo, then the arguments.
+# call fails with that code, as gh does when it cannot reach GitHub, saying
+# what $TMP/gh/<repo>/N.err says, or that it could not connect. Each call goes
+# on a line of gh-calls.log: the repo, then the arguments.
 stub_gh() {
   mkdir -p "$TMP/gh"
   cat > "$TMP/bin/gh" <<EOF
@@ -564,7 +565,7 @@ mkdir -p "\$d"
 n=\$(( \$(cat "\$d/count" 2>/dev/null || echo 0) + 1 ))
 echo "\$n" > "\$d/count"
 if [ -f "\$d/\$n.exit" ]; then
-  echo "error connecting to api.github.com" >&2
+  if [ -f "\$d/\$n.err" ]; then cat "\$d/\$n.err" >&2; else echo "error connecting to api.github.com" >&2; fi
   exit "\$(cat "\$d/\$n.exit")"
 fi
 while [ ! -f "\$d/\$n.json" ] && [ "\$n" -gt 1 ]; do n=\$((n - 1)); done
@@ -583,6 +584,29 @@ gh_answers() {
 
 # The Nth check of the repo $1 fails: gh_fails_at <repo> <N>.
 gh_fails_at() { mkdir -p "$TMP/gh/$1"; echo 1 > "$TMP/gh/$1/$2.exit"; }
+
+# At the Nth check of the repo $1, gh is signed out: it exits 4, its code for
+# a command that needs signing in, saying so as gh does.
+gh_signed_out_at() {
+  mkdir -p "$TMP/gh/$1"
+  echo 4 > "$TMP/gh/$1/$2.exit"
+  printf '%s\n' 'To get started with GitHub CLI, please run:  gh auth login' \
+    'Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.' \
+    > "$TMP/gh/$1/$2.err"
+}
+
+# At the Nth check of the repo $1, GitHub refuses gh's token: gh exits 1,
+# naming HTTP 401, as it does for a token that has expired or been revoked.
+gh_refused_at() {
+  mkdir -p "$TMP/gh/$1"
+  echo 1 > "$TMP/gh/$1/$2.exit"
+  printf '%s\n' 'HTTP 401: Bad credentials (https://api.github.com/graphql)' \
+    'Try authenticating with:  gh auth login' > "$TMP/gh/$1/$2.err"
+}
+
+# What GitHub answers for the repo $1 from its Nth check on, until the next
+# answer given: gh_answer_at <repo> <N> <answer>.
+gh_answer_at() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$3" > "$TMP/gh/$1/$2.json"; }
 
 # Forget every call to gh and to sleep, and every answer given so far, for a
 # second watch in the same case.
