@@ -17,37 +17,42 @@
 # run every test command through it.
 
 # What `entourage tests` takes after it.
-TAKES_TESTS='share or queue, or nothing to say which is set, or run and a test command'
+TAKES_TESTS='share or queue, or nothing to say which is set (--json for programs), or run and a test command'
 TESTS_RUN_USAGE='usage: entourage tests run <command> [<arg>...], like: entourage tests run npm test'
 
-# entourage tests [share|queue]: say how test runs use the processors, or set
-# it. share and queue write "tests" into the settings file as archive_set
-# writes "archive": everything is checked before the file is touched, and the
-# new file is checked before it takes the old one's place, so a refusal or a
-# failure leaves the file as it was. entourage tests run <command> runs a
-# test command (tests_run).
+# entourage tests [share|queue|--json]: say how test runs use the
+# processors, or set it. --json prints it as one line for programs, with the
+# file it is kept in, for a Herdr mod. share and queue write "tests" into the
+# settings file as archive_set writes "archive": everything is checked before
+# the file is touched, and the new file is checked before it takes the old
+# one's place, so a refusal or a failure leaves the file as it was.
+# entourage tests run <command> runs a test command (tests_run).
 cmd_tests() {
   if [ "${1:-}" = run ]; then
     shift
     tests_run "$@"
   fi
   case $# in
-    0) tests_show ;;
+    0) tests_show plain ;;
     1)
       case $1 in
+        --json) tests_show json ;;
         share | queue) tests_set "$1" ;;
         *) die "'$1' is not share or queue. entourage tests takes $TAKES_TESTS." ;;
       esac
       ;;
-    *) die "usage: entourage tests [share|queue]: it takes $TAKES_TESTS" ;;
+    *) die "usage: entourage tests [share|queue|--json]: it takes $TAKES_TESTS" ;;
   esac
 }
 
-# Say which is set.
+# Say which is set: plain, for a person, or json, for programs, as
+# {"file":…,"tests":"share"}.
 tests_show() {
   need_jq
   settings_check
-  if [ "$SET_TESTS" = queue ]; then
+  if [ "$1" = json ]; then
+    printf '{"file":"%s","tests":"%s"}\n' "$(json_str "$SETTINGS")" "$SET_TESTS"
+  elif [ "$SET_TESTS" = queue ]; then
     say "Test runs go one at a time: a run that starts while another is going waits its turn, in the order the runs started, then has every processor."
     say "Have them share the processors with: entourage tests share"
   else

@@ -79,7 +79,7 @@ and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds entourage's panels: the Entourage spaces panel, the Cards
-and Steps panels, the Layout dropdown and the Agents button. Herdr starts on
+and Steps panels, the Layout dropdown and the settings button. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
 
@@ -135,8 +135,10 @@ settings; only `CLAUDE_CODE_EFFORT_LEVEL` beats the effort. A profile or value
 the file leaves out is Opus at `xhigh`. A file that is not valid settings
 stops `task new` and `task build` before an agent starts, saying what in it is
 wrong, and `entourage status` says so too. The file is read with `jq`. In
-Herdr, the Agents button at the right end of the tab bar shows and changes the
-same values; see [herdr/README.md](herdr/README.md#agent-settings).
+Herdr, the settings button, a cog at the right end of the tab bar, shows and
+changes the same values, and below them the three settings that follow here,
+archiving, the tests setting and the breakdown approval, each with a click; see
+[herdr/README.md](herdr/README.md#the-settings-button).
 
 The same file says whether a merged card is archived in Linear, as
 `"archive": true` or `false`. It is off until you turn it on: with no
@@ -170,7 +172,7 @@ otherwise: with no `"tests"` in the file, or no file, and `install` and
 `update` never write one.
 
 ```sh
-entourage tests          # say which is set
+entourage tests          # say which is set (--json for programs)
 entourage tests queue    # have test runs go one at a time
 entourage tests share    # have them share the processors again
 ```
@@ -715,8 +717,8 @@ A git worktree of the repo, such as the one `task start` makes for one of
 entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `tests` (alone), `approval` (alone or with `--json`),
-`task ls`, `task log`, `task watch`, `host` and `host report`.
+with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
+`--json`), `task ls`, `task log`, `task watch`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder

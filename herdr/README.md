@@ -12,9 +12,9 @@ a layout (a whole-window arrangement of mods).
 | `mods/entourage-spaces/` | The Entourage spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
-| `mods/agent-settings/` | The Agents button at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, which a click changes. See [Agent settings](#agent-settings). |
+| `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving and the tests setting, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names entourage gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout with entourage's panels: the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the Agents button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/default.json` | Herdr's own layout with entourage's panels: the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the settings button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -1128,7 +1128,7 @@ entourage profile set <profile> <model|effort> <value>
   is there, even one that is not valid settings.
 - **`profile ls` shows each profile's model and effort**, and what starts on
   it. `--json` prints them as one line for programs, with the models and
-  efforts there are to choose from; the Agents button reads it.
+  efforts there are to choose from; the settings button reads it.
 - **`profile set` changes one value**, and the file then holds it. It takes a
   model that is one of claude's aliases (`fable`, `opus`, `sonnet`, `haiku`)
   or a full model name like `claude-opus-5-5` or `claude-opus-5-5[1m]`, an
@@ -1164,11 +1164,13 @@ entourage profile set <profile> <model|effort> <value>
 - **Another harness**, named by `ENTOURAGE_HARNESS`, starts with no model or
   effort, as before, and the file is not read.
 
-### The Agents button
+### The settings button
 
 On the `default` layout, the tab bar is a row: Herdr's tabs, which take the
-room and drag the window as before, then the Agents button at the right end.
+room and drag the window as before, then the settings button at the right end.
 
+- **The button is a cog.** Hover it to see that it opens entourage's
+  settings; a screen reader says the same.
 - **A click opens a popup** with a row for each of the four profiles: its
   name, its model and its effort. Hover a name to see what starts on it.
 - **A click on a model or an effort lists the choices**: claude's aliases,
@@ -1176,13 +1178,29 @@ room and drag the window as before, then the Agents button at the right end.
   Picking one runs `entourage profile set`, then reads the profiles again, so
   the popup shows what the file now holds and `entourage profile ls` agrees.
   The next `task new` or `task build` starts with it.
+- **Below the profiles, a row for each of three settings**, each with its
+  two values and the one it is set to marked: the breakdown approval, on or
+  off ([The breakdown approval](#the-breakdown-approval)), archiving, on or off
+  ([Archiving merged cards](#archiving-merged-cards)), and test runs, share or
+  queue ([Test runs one at a time](#test-runs-one-at-a-time)). With nothing in
+  the settings file, they show the defaults: the approval on, archiving off
+  and the test runs sharing. Hover a name to see what it does.
+- **A click on the value a setting is not set to sets it**, with
+  `entourage approval --breakdown on|off`, `entourage linear archive on|off`
+  or `entourage tests share|queue`. Then the popup reads the profiles and the
+  settings again, all at once, so it shows what the file now holds, and the
+  command says the same. The rest of the file stays as it was.
 - **What entourage refuses shows in the popup**, in its words, such as a
-  settings file that is not valid settings.
+  settings file that is not valid settings, and the file is left as it was.
+  A message that several reads gave shows once. A setting entourage could not
+  read shows neither value, and cannot be clicked.
 - **It works nothing out itself.** The profiles, their values and the choices
   come from `entourage profile ls --json`, and a change is made with
-  `entourage profile set`, so the button and the command always agree. When
-  `entourage` is not on Herdr's `PATH`, it runs the copy the mod is linked
-  from.
+  `entourage profile set`. The three settings come from
+  `entourage approval --json`, `entourage linear archive --json` and
+  `entourage tests --json`, and are set with those commands. The mod reads no
+  file, so the button and the command always agree. When `entourage` is not
+  on Herdr's `PATH`, it runs the copy the mod is linked from.
 
 ### Archiving merged cards
 
@@ -1237,6 +1255,8 @@ entourage linear archive [on|off|--json]
   every card after it would fail the same way, and the next merge goes on
   with it. A last line says how many other closed cards were archived,
   counting each card of a family.
+- **In Herdr, the settings button shows it and turns it on or off** with a
+  click, through these commands (see [The settings button](#the-settings-button)).
 - **In a worktree**, `./cli/entourage linear archive`, alone or with `--json`,
   reads as the installed copy does; `on` and `off` are refused.
 
@@ -1247,15 +1267,18 @@ machine, `npm test` in a clone of entourage or a worktree of one, use its
 processors, as `"tests": "share"` or `"queue"` beside `"profiles"`.
 
 ```sh
-entourage tests [share|queue]
+entourage tests [share|queue|--json]
 ```
 
 - **They share until you choose otherwise.** With no `"tests"` in the file,
   or no file, the runs share, and `install` and `update` never write one.
   Sharing, runs going at the same time run one case per processor between
   them, through `test-runs` in `~/.config/entourage`.
-- **`tests` says which is set**, and `tests share` and `tests queue` set it,
-  leaving the profiles and `"archive"` as they are. Anything else is refused,
+- **`tests` says which is set.** `--json` prints the same as one line for
+  programs, with the file it is kept in:
+  `{"file":"…/settings.json","tests":"share"}`, so a mod can read it.
+- **`tests share` and `tests queue` set it**, leaving the profiles and
+  `"archive"` as they are. Anything else is refused,
   naming both, and the file is left as it was. With no file yet, either makes
   one that names every profile on the defaults. A `"tests"` that is not
   `"share"` or `"queue"` makes the file not valid settings, which `tests`,
@@ -1276,8 +1299,11 @@ entourage tests [share|queue]
   is already going, or waiting, keeps to what it started with. A run that
   does not find `"queue"` there, with no file, no `jq` or a file that is not
   valid settings, shares.
-- **In a worktree**, `./cli/entourage tests` alone reads as the installed
-  copy does; `share`, `queue` and `run` are refused.
+- **In Herdr, the settings button shows it and switches it** between share
+  and queue with a click, through these commands (see
+  [The settings button](#the-settings-button)).
+- **In a worktree**, `./cli/entourage tests`, alone or with `--json`, reads as
+  the installed copy does; `share`, `queue` and `run` are refused.
 - **`tests run <command>` is something else**: it runs a test command,
   whole suite or part, in any repo, and records the test run in the host's
   readings while recording is on (see [Recording the host](#recording-the-host)).
@@ -1329,6 +1355,8 @@ entourage approval [--json | --breakdown on|off]
   earlier in the write-up wait for you too. When breakdown cannot read the
   setting, such as when the file is not valid settings, it asks you, and
   says why.
+- **In Herdr, the settings button shows it and turns it on or off** with a
+  click, through these commands (see [The settings button](#the-settings-button)).
 - **In a worktree**, `./cli/entourage approval`, alone or with `--json`,
   reads as the installed copy does; `--breakdown on` and `--breakdown off`
   are refused.
@@ -1718,8 +1746,8 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
-  `--json`), `tests` (alone), `task ls`, `task log`, `task watch`, `host` and
-  `host report`. Any other command stops
+  `--json`), `tests` (alone or with `--json`), `task ls`, `task log`,
+  `task watch`, `host` and `host report`. Any other command stops
   before it changes anything, and says to run plain `entourage` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `ENTOURAGE_LIVE=1 ./cli/entourage …`. Plain `entourage` is never

@@ -37,8 +37,9 @@ is_worktree_copy() {
 # `profile ls` reads the settings file; `profile set` changes it,
 # and the review subagents in Claude Code's agents folder. `linear archive`
 # alone, or with --json, reads whether archiving is on; with on or off it
-# changes the settings file. `tests` alone reads how the test runs use the
-# processors; with share or queue it changes the settings file too.
+# changes the settings file. `tests` alone, or with --json, reads how the
+# test runs use the processors; with share or queue it changes the settings
+# file too.
 # `approval` alone, or with --json, reads whether the breakdown approval is
 # on; with --breakdown on or off it changes the settings file. `host`
 # alone says whether the host is recorded, and `host report` reads its
@@ -69,7 +70,13 @@ is_read() {
         *) return 1 ;;
       esac
       ;;
-    tests) [ "$#" -le 1 ] ;;
+    tests)
+      case $# in
+        1) return 0 ;;
+        2) [ "$2" = --json ] ;;
+        *) return 1 ;;
+      esac
+      ;;
     approval)
       case $# in
         1) return 0 ;;

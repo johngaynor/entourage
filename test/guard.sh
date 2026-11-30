@@ -137,13 +137,15 @@ guard_refuses_task_changes() {
 
 # Setting how the test runs use the processors changes the settings file, so
 # `tests share` and `tests queue` are refused, and so is anything else after
-# it. Only `tests` alone reads. `tests run` records a test run in the host's
-# readings, so it is refused too.
+# it. Only `tests` alone, or with --json, reads. `tests run` records a test
+# run in the host's readings, so it is refused too.
 tests_is_refused_in_a_worktree() {
   guard_machine
   refused tests share
   refused tests queue
   refused tests queue --json
+  refused tests --json queue
+  refused tests --json --json
   refused tests nonsense
   refused tests run true
   refused tests run
@@ -211,6 +213,7 @@ profile ls --json
 linear archive
 linear archive --json
 tests
+tests --json
 approval
 approval --json
 task ls demo
@@ -260,7 +263,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'open https://github.com/acme/api/pull/7'$'\n''[exit 2]'*) ;; *) fail "the watch did not show the open pull request: $usual" ;; esac
   case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
-  case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
+  case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
   case $usual in *'$ entourage approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
