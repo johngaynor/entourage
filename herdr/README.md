@@ -1,7 +1,7 @@
 # herdr
 
 Shared setup for the [Herdr](https://herdr.dev) desktop app: mods (panels) and
-layouts (whole-window arrangements of mods).
+a layout (a whole-window arrangement of mods).
 
 ## What's here
 
@@ -14,8 +14,7 @@ layouts (whole-window arrangements of mods).
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/agent-settings/` | The Agents button at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, which a click changes. See [Agent settings](#agent-settings). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names entourage gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout, plus the layout dropdown, and the Agents button beside the tabs: the tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
-| `layouts/test.json` | `default` with the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces, plus the Cards and Steps panels and the CPU mod in the sidebar. |
+| `layouts/default.json` | Herdr's own layout with entourage's panels: the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the Agents button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -27,7 +26,7 @@ profiles in [../agents/](../agents/), into `~/.claude/agents`: the ones
 ## How it works
 
 Herdr reads its whole interface from files in `~/.config/herdr-app`. This repo
-holds the mods and layouts we own, and each machine symlinks them into that
+holds the mods and the layout we own, and each machine symlinks them into that
 folder. The linked files are the tracked files, so a `git pull` is all it
 takes to update a machine.
 
@@ -70,9 +69,10 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
    replaces a real file or someone else's link that is already there, or a
    settings file that is there.
 
-5. Pick a layout from the Layout dropdown at the top of the sidebar, or press
-   `ctrl-shift-l` to cycle. The dropdown only appears on our layouts, so the
-   first switch from Herdr's own layout is `ctrl-shift-l`.
+5. Switch Herdr to the `default` layout, which holds entourage's panels:
+   press `ctrl-shift-l` until it shows. Herdr starts on its own layout, which
+   has no Layout dropdown; on `default` the dropdown is at the top of the
+   sidebar.
 
 ## Keeping a machine up to date
 
@@ -131,7 +131,7 @@ refreshes Herdr so it re-reads everything.
   Herdr's own, a real folder in `~/.config/herdr-app/mods`, which
   `entourage update` leaves as it is.
 - **Something broke the window:** `ctrl-alt-shift-escape` always returns Herdr
-  to its own default layout.
+  to its own `main` layout.
 
 ## Spaces
 
@@ -160,7 +160,7 @@ that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
   space is made: `entourage space new <name> <path>...`. Every one is
   checked first, and a path that is not a repo stops it with nothing made.
 - **Make one in Herdr:** click the `+` at the top of the Entourage spaces
-  panel (on the `test` layout) and choose a repo's folder. The New space
+  panel (on the `default` layout) and choose a repo's folder. The New space
   dialog suggests a name from the folder, lists the repo, and can add more.
   Create makes the space with `entourage space new` and shows it; whatever
   the command refuses (a name in use, a folder that is not a repo) is shown
@@ -291,7 +291,7 @@ entourage task new <space> <card>
     It renames only a space or tab nobody has named, so a name you give
     stays, and asks for each name once while it runs, so one you give
     Herdr's own name again keeps it. It runs while a layout places it, and
-    both of entourage's layouts do, in the tab bar. The Cards panel finds a
+    the `default` layout does, in the tab bar. The Cards panel finds a
     card's tab in the Herdr space whose folder is the space's, as it always
     has.
   - **Closing or quitting the app stops no agent.** herdr-core keeps the
@@ -403,13 +403,13 @@ entourage task new <space> <card>
 
 ### The Cards panel
 
-On the `test` layout, the Cards panel under the Entourage spaces panel shows
-the open cards of the space that is showing, each with a button that writes
-the card up. Each card is under its status in Linear, which shows where its
-work is: your approval moves a card and its sub-issues to Todo, `task start`
-moves it to In Progress, opening its pull requests moves it to In Review, and
-recording its merge moves it to Done, which takes it off the list (see
-[Starting the work](#starting-the-work)).
+On the `default` layout, the Cards panel under the Entourage spaces panel
+shows the open cards of the space that is showing, each with a button that
+writes the card up. Each card is under its status in Linear, which shows where
+its work is: your approval moves a card and its sub-issues to Todo,
+`task start` moves it to In Progress, opening its pull requests moves it to In
+Review, and recording its merge moves it to Done, which takes it off the list
+(see [Starting the work](#starting-the-work)).
 
 - **It shows what `task ls` lists**: the same statuses in the same order, each
   with its count, and the cards under them. A click on a status closes its
@@ -913,8 +913,8 @@ entourage profile set <profile> <model|effort> <value>
 
 ### The Agents button
 
-On both layouts, the tab bar is a row: Herdr's tabs, which take the room and
-drag the window as before, then the Agents button at the right end.
+On the `default` layout, the tab bar is a row: Herdr's tabs, which take the
+room and drag the window as before, then the Agents button at the right end.
 
 - **A click opens a popup** with a row for each of the four profiles: its
   name, its model and its effort. Hover a name to see what starts on it.

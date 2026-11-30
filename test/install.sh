@@ -88,43 +88,98 @@ update_swaps_the_projects_mod_for_entourage_spaces() {
   case $out in *mods/spaces*) fail "update did something with Herdr's spaces mod: $out" ;; esac
 }
 
-# The test layout places the Entourage spaces panel in the sidebar, where the
-# projects mod was, and only a layout places it. default keeps Herdr's own
-# list of spaces, the spaces mod.
-test_layout_places_entourage_spaces() {
+# The default layout holds entourage's panels: the Entourage spaces panel in
+# the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
+# only a layout places it; the Layout dropdown, Cards, Steps and CPU in the
+# sidebar; and the Agents button at the end of the tab bar, with only the
+# names mod, which draws nothing, after it.
+default_layout_places_entourages_panels() {
+  local layout=$ROOT/herdr/layouts/default.json
   jq -e '
     def nodes: ., (.children[]? | nodes);
     [nodes | select(.content.mod? == "entourage-spaces")] as $ours
     | ($ours | length) == 1 and $ours[0].id == "entourage-spaces" and $ours[0].type == "block"
       and ([nodes | select(.content.mod? == "projects" or .content.mod? == "spaces")] | length) == 0
       and ([nodes | select(.id == "sidebar") | .. | objects | select(.content.mod? == "entourage-spaces")] | length) == 1' \
-    "$ROOT/herdr/layouts/test.json" >/dev/null ||
-    fail "test.json does not place entourage-spaces in the sidebar, once and with no projects or spaces mod"
+    "$layout" >/dev/null ||
+    fail "default.json does not place entourage-spaces in the sidebar, once and with no projects or spaces mod"
+  local mod
+  for mod in layout-switch cards steps cpu; do
+    jq -e --arg mod "$mod" '
+      [.. | objects | select(.id? == "sidebar") | .. | objects | select(.content.mod? == $mod)] | length == 1' \
+      "$layout" >/dev/null || fail "default.json does not place the $mod mod in the sidebar, once"
+  done
   jq -e '
-    def nodes: ., (.children[]? | nodes);
-    ([nodes | select(.content.mod? == "spaces")] | length) == 1
-      and ([nodes | select(.content.mod? == "entourage-spaces" or .content.mod? == "projects")] | length) == 0' \
-    "$ROOT/herdr/layouts/default.json" >/dev/null ||
-    fail "default.json does not keep Herdr's own spaces mod alone"
+    [.. | objects | select(.id? == "top")] as $top
+    | ($top | length) == 1 and $top[0].type == "row"
+      and ([$top[0].children[].content.mod?] == ["tabs", "agent-settings", "names"])' \
+    "$layout" >/dev/null ||
+    fail "default.json's tab bar is not Herdr's tabs, the Agents button, then the names mod"
   jq -e '.place == "none" and .title == "Entourage spaces"' "$ROOT/herdr/mods/entourage-spaces/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/entourage-spaces/mod.json is not titled Entourage spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/entourage-spaces/mod.json" 2>&1)"
 }
 
-# Both layouts place the names mod, which runs only while a layout places it:
-# once, as a block in the tab bar's row beside agent-settings, as small as a
-# block can be, since it draws nothing. Only a layout places it.
-test_layouts_place_names() {
-  local l
-  for l in default test; do
-    jq -e '
-      def nodes: ., (.children[]? | nodes);
-      [nodes | select(.content.mod? == "names")] as $ours
-      | ($ours | length) == 1
-        and ($ours[0] | .id == "names" and .type == "block" and (.hidden | not) and .size.px == 1)
-        and ([nodes | select(.type == "row" and ([.children[]? | .content.mod] | index(["agent-settings", "names"])))] | length) == 1' \
-      "$ROOT/herdr/layouts/$l.json" >/dev/null ||
-      fail "$l.json does not place the names mod once, in a 1px block beside agent-settings"
+# entourage has one layout, default. The package ships herdr/ whole, so what
+# the repo holds is what the package holds, and install links it alone.
+the_repo_ships_one_layout() {
+  [ "$(ls -A "$ROOT/herdr/layouts")" = default.json ] ||
+    fail "herdr/layouts holds more than default.json: $(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')"
+  rm -rf "$REPO/herdr/layouts"
+  cp -R "$ROOT/herdr/layouts" "$REPO/herdr/layouts"
+  "$E" install >/dev/null || fail "install exited non-zero"
+  [ "$(ls -A "$APP/layouts")" = default.json ] ||
+    fail "install left more than default.json in Herdr's layouts: $(ls -A "$APP/layouts" | tr '\n' ' ')"
+  is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "default layout not linked"
+}
+
+# install ends by telling the human to switch Herdr to default, and that
+# ctrl-shift-l does it from Herdr's own layout, which has no Layout dropdown,
+# whether Herdr is running or not.
+install_says_to_pick_default() {
+  local out last
+  : >"$TMP/herdr-closed"
+  out=$("$E" install) || fail "install exited non-zero with Herdr closed"
+  case $out in *"Herdr is not running"*) ;; *) fail "install did not see Herdr closed: $out" ;; esac
+  last=$(printf '%s\n' "$out" | tail -n 1)
+  case $last in *"the default layout"*ctrl-shift-l*"Herdr's own layout"*) ;;
+    *) fail "install's last line with Herdr closed does not say to pick default, with ctrl-shift-l from Herdr's own layout: $last" ;; esac
+  rm "$TMP/herdr-closed"
+  out=$("$E" install) || fail "install exited non-zero with Herdr running"
+  case $out in *"refreshed Herdr"*) ;; *) fail "install did not see Herdr running: $out" ;; esac
+  last=$(printf '%s\n' "$out" | tail -n 1)
+  case $last in *"the default layout"*ctrl-shift-l*"Herdr's own layout"*) ;;
+    *) fail "install's last line with Herdr running does not say to pick default, with ctrl-shift-l from Herdr's own layout: $last" ;; esac
+}
+
+# The READMEs describe one layout, and their set-up steps send the human to
+# default. A phrase may wrap onto the next line, so each file is read as one.
+readmes_name_one_layout() {
+  local f
+  : >"$TMP/second-layout"
+  for f in "$ROOT/README.md" "$ROOT/herdr/README.md"; do
+    tr '\n' ' ' <"$f" |
+      grep -o -i -E '.{0,30}(test\.json|`test` +layout|both +(of +entourage.s +)?layouts|our +layouts).{0,30}' |
+      sed "s#^#${f#"$ROOT"/}: #" >>"$TMP/second-layout"
   done
+  [ ! -s "$TMP/second-layout" ] || fail "these passages name a second layout:"$'\n'"$(cat "$TMP/second-layout")"
+  awk '/^## / { on = ($0 == "## Set up a clean machine") } on' "$ROOT/herdr/README.md" | grep -qF '`default`' ||
+    fail "herdr/README.md's Set up a clean machine does not name the default layout"
+  awk '/^## / { on = ($0 == "## Setting up a machine") } on' "$ROOT/README.md" | grep -qF '`default`' ||
+    fail "README.md's Setting up a machine does not name the default layout"
+}
+
+# The default layout places the names mod, which runs only while a layout
+# places it: once, as a block in the tab bar's row beside agent-settings, as
+# small as a block can be, since it draws nothing. Only a layout places it.
+default_layout_places_names() {
+  jq -e '
+    def nodes: ., (.children[]? | nodes);
+    [nodes | select(.content.mod? == "names")] as $ours
+    | ($ours | length) == 1
+      and ($ours[0] | .id == "names" and .type == "block" and (.hidden | not) and .size.px == 1)
+      and ([nodes | select(.type == "row" and ([.children[]? | .content.mod] | index(["agent-settings", "names"])))] | length) == 1' \
+    "$ROOT/herdr/layouts/default.json" >/dev/null ||
+    fail "default.json does not place the names mod once, in a 1px block beside agent-settings"
   jq -e '.place == "none"' "$ROOT/herdr/mods/names/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/names/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/names/mod.json" 2>&1)"
   [ -f "$ROOT/herdr/mods/names/main.js" ] || fail "there is no herdr/mods/names/main.js"
@@ -521,8 +576,9 @@ status_says_the_settings_file_is_not_valid() {
 CASES="install_links_everything install_is_repeatable works_through_the_path_link
   update_links_a_new_mod update_removes_stale_links
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
-  update_swaps_the_projects_mod_for_entourage_spaces test_layout_places_entourage_spaces
-  test_layouts_place_names update_leaves_other_links_alone
+  update_swaps_the_projects_mod_for_entourage_spaces default_layout_places_entourages_panels
+  the_repo_ships_one_layout install_says_to_pick_default readmes_name_one_layout
+  default_layout_places_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
   fails_without_herdr fails_before_herdr_first_run npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
