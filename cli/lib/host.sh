@@ -60,7 +60,8 @@
 # those marks (host_splits): on the host, while its tools run, and waiting
 # on the model. The rest of the time its agent was open is neither, such as
 # waiting on the human. `host report` says where the steps' time went by
-# them.
+# them, and ends with its verdict on the host, which weighs each reading by
+# the agents' time on the host in it: what to upgrade first, if anything.
 #
 # A share's card, phase and step, a split's, and a test run's card and repo,
 # are the only text the readings hold, and only the values entourage gives
@@ -1165,9 +1166,10 @@ host_day() {
 
 # How the CPU, memory and disk were, over a period: how much of the time it
 # was recorded, and how much of that each was at its limit. Time with no
-# reading is shown as missing, never as idle.
+# reading is shown as missing, never as idle. It ends with the verdict on
+# the host: what to upgrade first, if anything (host_verdict_sql).
 host_report() {
-  local period=${1:-7d} now start end n first last row works runs working shared splits
+  local period=${1:-7d} now start end n first last row works runs working shared splits power
   [ "$#" -le 1 ] || die "$HOST_USAGE"
   now=$(date +%s)
   case $period in
@@ -1208,8 +1210,9 @@ host_report() {
     return 0
   fi
   # A store the recorder has not opened since the shares, the cores, the
-  # test runs and their shares, the agents working, and the splits came has
-  # none of them: one digit each, 1 for what it has. The report only reads
+  # test runs and their shares, the agents working, the splits, and the power
+  # state came has none of them: one digit each, 1 for what it has, and for
+  # the power state how many of its 3 columns it has. The report only reads
   # the store, so it never adds them, and leaves out what is missing.
   row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
     || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
@@ -1217,14 +1220,16 @@ host_report() {
     || (select count(*) from sqlite_master where type = 'table' and name = 'run_shares')
     || (select count(*) from pragma_table_info('readings') where name = 'working')
     || (select count(*) from pragma_table_info('shares') where name = 'working')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'splits');") || row=
-  works=0 runs=0 working=0 shared=0 splits=0
-  case $row in ?1?????) works=1 ;; esac
-  case $row in ??11???) runs=1 ;; esac
-  case $row in ????1??) working=1 ;; esac
-  case $row in ?1???1?) shared=1 ;; esac
-  case $row in ?1????1) splits=1 ;; esac
-  case $row in 111????) row=1 ;; *) row=0 ;; esac
+    || (select count(*) from sqlite_master where type = 'table' and name = 'splits')
+    || (select count(*) from pragma_table_info('readings') where name in ('on_battery', 'low_power', 'thermal'));") || row=
+  works=0 runs=0 working=0 shared=0 splits=0 power=0
+  case $row in ?1??????) works=1 ;; esac
+  case $row in ??11????) runs=1 ;; esac
+  case $row in ????1???) working=1 ;; esac
+  case $row in ?1???1??) shared=1 ;; esac
+  case $row in ?1????1?) splits=1 ;; esac
+  case $row in ???????3) power=1 ;; esac
+  case $row in 111?????) row=1 ;; *) row=0 ;; esac
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
     die "could not read $HOST_DB"
   store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working")" ||
@@ -1238,6 +1243,7 @@ host_report() {
     say 'No step, phase or test run was recorded in this period.'
   fi
   store "$HOST_DB" "$(host_split_sql "$start" "$end" "$works" "$splits")" || die "could not read $HOST_DB"
+  store "$HOST_DB" "$(host_verdict_sql "$start" "$end" "$splits" "$power")" || die "could not read $HOST_DB"
 }
 
 # The report's query, for the period from $1 to $2, named $3. A reading
@@ -1543,6 +1549,86 @@ with
         || ' had no split, as ' || $why from unsplit
       where n > 0 and exists (select 1 from sp)
     union all select 0, '  no step was split, as ' || $why where not exists (select 1 from sp))
+select line from lines order by k;
+EOF
+}
+
+# The verdict on the host from $1 to $2, from the splits when $3 is 1, and
+# the power state of the readings when $4 is 1: one line, the report's last.
+# The agents' time on the host is their splits' seconds on the host, an
+# agent's second each, each split counted for the part of its reading in the
+# period, as the report counts a reading. The verdict is the first of these
+# that holds:
+#   - too little data yet, with under HOST_VERDICT_STEPS steps with a split
+#     in the period, each one card's own, or under HOST_VERDICT_SECS of the
+#     agents' time on the host. It says how many and how long, against them.
+#   - of the CPU, memory and disk, the one at its limit, as the report counts
+#     it, for the most of the agents' time on the host, and for at least
+#     HOST_VERDICT_PCT% of it, the CPU before memory before the disk when two
+#     were as long: the power state was the limit, when over half of that
+#     one's time at its limit was on battery, in Low Power Mode or with the
+#     thermal state at serious or critical, and otherwise it is the one to
+#     upgrade first.
+#   - no upgrade is needed.
+# All but the first say how much of the agents' time on the host each was at
+# its limit. A store with no splits has too little data, and one whose
+# readings have no power state counts them as on power, as a reading with
+# none of it does.
+HOST_VERDICT_STEPS=10
+HOST_VERDICT_SECS=3600
+HOST_VERDICT_PCT=10
+host_verdict_sql() {
+  local s=$1 e=$2 splits power took
+  splits='select at, card, step, host_secs from splits'
+  [ "${3:-0}" = 1 ] || splits='select null, null, null, null where 0'
+  power='coalesce(on_battery = 1 or low_power = 1 or thermal >= 2, 0)'
+  [ "${4:-0}" = 1 ] || power=0
+  took=$(sql_took 'cast(round(t.host) as integer)')
+  cat <<EOF
+with
+  parts(at, secs, d, cpu, mem, disk, power) as (
+    select at, secs, max(0, min(at, $e) - max(at - secs, $s)),
+      coalesce(cpu_busy >= 90, 0), coalesce(mem_pressure >= 2, 0), coalesce(disk_free_pct < 10, 0), $power
+    from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e and secs > 0),
+  x(at, card, step, host) as ($splits),
+  sp(card, step, host, cpu, mem, disk, power) as (
+    select x.card, x.step, 1.0 * coalesce(x.host, 0) * p.d / p.secs, p.cpu, p.mem, p.disk, p.power
+    from parts p join x on x.at = p.at),
+  total(steps, host) as (
+    select (select count(*) from (select distinct card, step from sp where card is not null and step is not null)),
+      coalesce(sum(host), 0) from sp),
+  res(o, name, lim, pow) as (
+    select 1, 'the CPU', coalesce(sum(case when cpu then host end), 0), coalesce(sum(case when cpu and power then host end), 0) from sp
+    union all
+    select 2, 'memory', coalesce(sum(case when mem then host end), 0), coalesce(sum(case when mem and power then host end), 0) from sp
+    union all
+    select 3, 'the disk', coalesce(sum(case when disk then host end), 0), coalesce(sum(case when disk and power then host end), 0) from sp),
+  pcts(cpu, mem, disk) as (
+    select max(case when o = 1 then pct end), max(case when o = 2 then pct end), max(case when o = 3 then pct end)
+    from (select o, printf('%.1f%%', 100.0 * lim / nullif(t.host, 0)) pct from res, total t)),
+  named(o, name, lim, pow) as (
+    select o, name, lim, pow from res, total t
+    where lim > 0 and 100.0 * lim >= $HOST_VERDICT_PCT * t.host order by lim desc, o limit 1),
+  lines(k, line) as (
+    select 0, ''
+    union all
+    select 1, 'Verdict: ' || case
+      when t.steps < $HOST_VERDICT_STEPS or t.host < $HOST_VERDICT_SECS then
+        'too little data yet: ' || t.steps || case when t.steps = 1 then ' step had its' else ' steps had their' end
+        || ' time split, with ' || $took || ' of the agents'' time on the host, and a verdict takes at least '
+        || '$HOST_VERDICT_STEPS steps and ' || $(sql_took $HOST_VERDICT_SECS) || '.'
+      when f.o is null then
+        'no upgrade is needed: CPU, memory and disk were each at their limit for under $HOST_VERDICT_PCT% of the agents'' '
+        || $took || ' on the host (CPU ' || p.cpu || ', memory ' || p.mem || ', disk ' || p.disk || ').'
+      else
+        case when 2 * f.pow > f.lim then 'the power state was the limit, not ' || f.name else 'upgrade ' || f.name || ' first' end
+        || ': it was at its limit for ' || printf('%.1f%%', 100.0 * f.lim / t.host) || ' of the agents'' ' || $took || ' on the host'
+        || case when 2 * f.pow > f.lim then ', ' || printf('%.1f%%', 100.0 * f.pow / f.lim)
+          || ' of that on battery, in Low Power Mode or with the thermal state at serious or critical' else '' end
+        || ' (' || case f.o when 1 then 'memory ' || p.mem || ', disk ' || p.disk
+          when 2 then 'CPU ' || p.cpu || ', disk ' || p.disk else 'CPU ' || p.cpu || ', memory ' || p.mem end || ').'
+      end
+    from total t left join named f on 1 left join pcts p on 1)
 select line from lines order by k;
 EOF
 }
