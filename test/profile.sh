@@ -185,7 +185,7 @@ profile_set_rewrites_the_reviewer() {
 
 profile_needs_jq() {
   "$E" install >/dev/null
-  hide_jq
+  hide_cmd jq
   out=$("$E" profile ls 2>&1) && fail "profile ls exited zero without jq: $out"
   case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
   refuses_set 'jq is not installed' build effort high
@@ -299,7 +299,7 @@ EOF
 
 linear_archive_needs_jq() {
   "$E" install >/dev/null
-  hide_jq
+  hide_cmd jq
   out=$("$E" linear archive 2>&1) && fail "linear archive exited zero without jq: $out"
   case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
   refuses_archive 'jq is not installed' on
@@ -413,7 +413,7 @@ EOF
 
 tests_needs_jq() {
   "$E" install >/dev/null
-  hide_jq
+  hide_cmd jq
   out=$("$E" tests 2>&1) && fail "tests exited zero without jq: $out"
   case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
   refuses_tests 'jq is not installed' queue

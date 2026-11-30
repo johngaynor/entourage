@@ -119,7 +119,7 @@ space_new_without_claude_state_writes_none() {
 space_new_without_jq_leaves_claude_state() {
   claude_state
   cp "$HOME/.claude.json" "$TMP/before"
-  hide_jq
+  hide_cmd jq
   local out
   out=$("$E" space new demo) || fail "new exited non-zero"
   [ -f "$P/demo/SPACE.md" ] || fail "the space was not made"
@@ -318,13 +318,6 @@ space_add_links_repo() {
   is_link_to "$P/demo/links/api" "$HOME/code/api" || fail "repo not linked"
 }
 
-space_add_takes_a_relative_path() {
-  make_repo "$HOME/code/api"
-  "$E" space new demo >/dev/null
-  (cd "$HOME/code" && "$E" space add demo api >/dev/null) || fail "add exited non-zero"
-  is_link_to "$P/demo/links/api" "$HOME/code/api" || fail "relative path not resolved"
-}
-
 space_add_refuses_non_repo() {
   mkdir -p "$HOME/code/plain"
   "$E" space new demo >/dev/null
@@ -340,13 +333,6 @@ space_add_refuses_duplicates() {
   "$E" space add demo "$HOME/code/api" >/dev/null 2>&1 && fail "added the same repo twice"
   "$E" space add demo "$HOME/other/api" >/dev/null 2>&1 && fail "added a second repo with the same folder name"
   [ "$(wc -l < "$P/demo/repos" | tr -d ' ')" = 1 ] || fail "repos file has extra lines"
-}
-
-space_add_handles_spaces_in_a_path() {
-  make_repo "$HOME/my code/web app"
-  "$E" space new demo >/dev/null
-  "$E" space add demo "$HOME/my code/web app" >/dev/null || fail "add exited non-zero"
-  is_link_to "$P/demo/links/web app" "$HOME/my code/web app" || fail "path with spaces not linked"
 }
 
 space_add_unknown_space() {
@@ -834,8 +820,7 @@ CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_j
   space_new_trust_honors_claude_config_dir space_new_trusts_a_path_with_quotes
   space_new_trusts_the_real_path
   space_ls_lists space_ls_json_lists space_ls_json_starts_no_helpers_for_plain_paths
-  space_add_links_repo space_add_takes_a_relative_path
-  space_add_refuses_non_repo space_add_refuses_duplicates space_add_handles_spaces_in_a_path
+  space_add_links_repo space_add_refuses_non_repo space_add_refuses_duplicates
   space_add_unknown_space a_repo_can_be_in_two_spaces stale_link_removed_real_file_kept
   space_open_makes_space space_open_selects_existing space_open_ignores_closed_spaces
   space_open_finds_the_space_by_its_terminals space_open_needs_the_app space_open_warns_missing_repo

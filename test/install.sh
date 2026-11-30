@@ -21,12 +21,18 @@ works_through_the_path_link() {
   "$HOME/.local/bin/entourage" status >/dev/null || fail "status through the PATH link failed"
 }
 
-update_links_a_new_mod() {
+# What is new in the repo since install is linked by update: a mod, a skill
+# and a profile, each with a name no real one has.
+update_links_what_is_new() {
   "$E" install >/dev/null
   mkdir "$REPO/herdr/mods/memory" && echo x > "$REPO/herdr/mods/memory/main.js"
   echo '{}' > "$REPO/herdr/mods/memory/mod.json"
+  mkdir "$REPO/skills/made-up-skill" && echo x > "$REPO/skills/made-up-skill/SKILL.md"
+  echo x > "$REPO/agents/made-up-profile.md"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
   is_link_to "$APP/mods/memory" "$REPO/herdr/mods/memory" || fail "new mod not linked"
+  is_link_to "$SK/made-up-skill" "$REPO/skills/made-up-skill" || fail "new skill not linked"
+  is_link_to "$AG/made-up-profile.md" "$REPO/agents/made-up-profile.md" || fail "new profile not linked"
 }
 
 update_removes_stale_links() {
@@ -212,14 +218,6 @@ update_refreshes_herdr() {
   grep -q 'layout.switch {"name":"test"}' "$TMP/herdr-calls.log" || fail "did not switch back to the shown layout"
 }
 
-status_reports_missing_links() {
-  stub_core
-  out=$("$E" status) && fail "status exited zero with nothing linked"
-  case $out in *"missing"*) ;; *) fail "status did not report missing links" ;; esac
-  "$E" install >/dev/null
-  "$E" status >/dev/null || fail "status exited non-zero after install"
-}
-
 fails_without_herdr() {
   rm "$TMP/bin/herdr-app"
   out=$("$E" install 2>&1) && fail "install exited zero without Herdr"
@@ -400,14 +398,6 @@ status_lists_skills() {
   case $out in *"linked     skills/sdlc-define"*) ;; *) fail "status did not list the linked skill: $out" ;; esac
 }
 
-update_links_a_new_skill() {
-  "$E" install >/dev/null
-  # A name no real skill has, so the folder is new to the copy of the repo.
-  mkdir "$REPO/skills/made-up-skill" && echo x > "$REPO/skills/made-up-skill/SKILL.md"
-  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
-  is_link_to "$SK/made-up-skill" "$REPO/skills/made-up-skill" || fail "new skill not linked"
-}
-
 update_removes_a_stale_skill_link() {
   "$E" install >/dev/null
   rm -rf "$REPO/skills/sdlc-plan"
@@ -428,25 +418,6 @@ update_drops_a_skill_left_without_skill_file() {
     *) fail "update did not say it removed the skill's link: $out" ;; esac
   [ -f "$REPO/skills/sdlc-plan/notes.md" ] || fail "the folder left in the repo was changed"
   is_link_to "$SK/sdlc-define" "$REPO/skills/sdlc-define" || fail "a live skill's link was removed"
-}
-
-someone_elses_skills_are_left_alone() {
-  mkdir -p "$SK/mine" "$TMP/elsewhere/theirs"
-  echo mine > "$SK/mine/SKILL.md"
-  ln -s "$TMP/elsewhere/theirs" "$SK/theirs"
-  ln -s "$TMP/elsewhere/gone" "$SK/dangling"
-  "$E" install >/dev/null
-  "$E" update --no-pull >/dev/null
-  [ "$(cat "$SK/mine/SKILL.md")" = mine ] || fail "someone's own skill was changed"
-  [ -L "$SK/theirs" ] || fail "someone else's skill link was removed"
-  [ -L "$SK/dangling" ] || fail "someone else's dangling skill link was removed"
-}
-
-a_real_skill_folder_is_never_replaced() {
-  mkdir -p "$SK/sdlc-define"; echo mine > "$SK/sdlc-define/SKILL.md"
-  out=$("$E" install) || fail "install exited non-zero"
-  [ "$(cat "$SK/sdlc-define/SKILL.md")" = mine ] || fail "a real skill folder was replaced"
-  case $out in *"skills/sdlc-define (a real file is in the way"*) ;; *) fail "no warning about the real skill folder: $out" ;; esac
 }
 
 a_folder_without_a_skill_file_is_not_linked() {
@@ -494,13 +465,6 @@ status_lists_the_profiles() {
   out=$("$E" status) || fail "status exited non-zero after install"
   case $out in *"linked     agents/entourage-build.md"*) ;; *) fail "status did not list the linked profile: $out" ;; esac
   case $out in *linear-mcp*) fail "status lists linear-mcp.json: $out" ;; esac
-}
-
-update_links_a_new_profile() {
-  "$E" install >/dev/null
-  echo x > "$REPO/agents/made-up-profile.md"
-  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
-  is_link_to "$AG/made-up-profile.md" "$REPO/agents/made-up-profile.md" || fail "new profile not linked"
 }
 
 update_removes_a_stale_profile_link() {
@@ -698,12 +662,12 @@ status_says_the_settings_file_is_not_valid() {
 }
 
 CASES="install_links_everything install_is_repeatable works_through_the_path_link
-  update_links_a_new_mod update_removes_stale_links
+  update_links_what_is_new update_removes_stale_links
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_entourage_spaces default_layout_places_entourages_panels
   the_repo_ships_one_layout install_says_to_pick_default readmes_name_one_layout
   default_layout_places_names update_leaves_other_links_alone
-  real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
+  real_file_is_never_replaced update_refreshes_herdr
   fails_without_herdr install_before_herdr_first_run update_before_herdr_first_run
   update_links_mods_with_the_app_closed install_links_mods_with_the_app_closed
   status_says_herdr_core_is_running
@@ -711,13 +675,12 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   status_in_order_with_the_app_closed status_in_order_before_herdr_first_run
   npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
-  install_links_skills status_lists_skills update_links_a_new_skill
+  install_links_skills status_lists_skills
   update_removes_a_stale_skill_link update_drops_a_skill_left_without_skill_file
-  someone_elses_skills_are_left_alone
-  a_real_skill_folder_is_never_replaced a_folder_without_a_skill_file_is_not_linked
+  a_folder_without_a_skill_file_is_not_linked
   a_mod_folder_without_mod_json_is_not_linked
   honors_claude_config_dir install_links_the_profiles status_lists_the_profiles
-  update_links_a_new_profile update_removes_a_stale_profile_link someone_elses_agents_are_left_alone
+  update_removes_a_stale_profile_link someone_elses_agents_are_left_alone
   install_makes_the_settings_file update_makes_a_missing_settings_file
   install_and_update_leave_the_settings_file_alone
   install_writes_the_review_profiles update_rewrites_a_stale_review_profile

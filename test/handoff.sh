@@ -1684,7 +1684,7 @@ log_without_herdr_shows_as_today() {
   rm -f "$TMP/hc-calls.log"
   # No jq.
   herdr_as running
-  hide_jq
+  hide_cmd jq
   out=$("$E" task log demo | untimed); [ "$out" = "$today" ] || fail "with no jq, the list changed: $out"
   out=$("$E" task log demo ABC-122)
   case $out in *'now:'*) fail "with no jq, the card's log says what its agent is doing: $out" ;; esac
