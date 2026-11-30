@@ -7,8 +7,9 @@
 // holds no rules about spaces or Linear. A card's button runs
 // `entourage task new <space> <card>`, which opens the card's tab in the
 // space with the agent running in it. A card whose agent is stuck or has
-// stopped, as `entourage task log <space> --json` says, has a mark, with
-// what that command says in its tooltip.
+// stopped, or whose pull requests have no agent to wake or nothing watching
+// them, as `entourage task log <space> --json` says, has a mark, with what
+// that command says in its tooltip.
 //
 // A click on a status opens or closes its group.
 import { View, div, svg } from "gpui-kit";
@@ -35,25 +36,39 @@ const SPINNER = "mods/workspace-chrome/spinner.svg";
 
 // `herdr-app check` draws the mod once, with no space showing, which would
 // draw one line of text and none of the rows. It is given these to draw
-// instead: an open group, a closed one, an empty one, a card being started
-// and a card whose tab is open, whose agent is waiting on a permission prompt.
+// instead: an open group, a closed one, an empty one, a card being started,
+// a card whose tab is open, whose agent is waiting on a permission prompt,
+// and three whose pull requests wait on the human with their tabs closed:
+// one closed without merging, one in conflict, and one that nothing is
+// watching.
 const SAMPLE = {
   space: "sample",
   statuses: [
+    { name: "Triage", type: "triage", cards: [] },
     { name: "Backlog", type: "backlog", cards: [
       { id: "ABC-1", title: "A card", url: "" },
       { id: "ABC-2", title: "A card being started", url: "" },
     ] },
     { name: "Todo", type: "unstarted", cards: [{ id: "ABC-3", title: "A card in a closed group", url: "" }] },
     { name: "In Progress", type: "started", cards: [{ id: "ABC-4", title: "A card with its tab open", url: "" }] },
-    { name: "In Review", type: "started", cards: [] },
+    { name: "In Review", type: "started", cards: [
+      { id: "ABC-5", title: "A card whose pull request was closed", url: "" },
+      { id: "ABC-6", title: "A card whose pull request is in conflict", url: "" },
+      { id: "ABC-7", title: "A card whose pull requests nothing is watching", url: "" },
+    ] },
   ],
 };
 const SAMPLE_STARTING = "ABC-2";
 const SAMPLE_CLOSED = new Set(["sample/Todo"]);
 const SAMPLE_TABS = new Map([["ABC-4", { space: { id: "s", active: true }, tab: { id: "t", active: true } }]]);
-const SAMPLE_AGENTS = new Map([["ABC-4",
-  { state: "blocked", kind: "permission", tab: "ABC-4", label: "agent waiting on a permission prompt", for: "1m 10s", seconds: 70 }]]);
+const SAMPLE_AGENTS = new Map([
+  ["ABC-4", { state: "blocked", kind: "permission", tab: "ABC-4", label: "agent waiting on a permission prompt", for: "1m 10s", seconds: 70, pulls: [] }],
+  ["ABC-5", { state: "closed", kind: null, tab: null, label: "acme/api#7 closed without merging, no agent running", for: "3h 10m", seconds: 11400,
+    pulls: ["https://github.com/acme/api/pull/7"] }],
+  ["ABC-6", { state: "conflict", kind: null, tab: null, label: "acme/api#8, acme/web#3 in conflict, no agent running", for: "1d 02h", seconds: 93600,
+    pulls: ["https://github.com/acme/api/pull/8", "https://github.com/acme/web/pull/3"] }],
+  ["ABC-7", { state: "unwatched", kind: null, tab: null, label: "nothing watching its pull requests: entourage's watch not running", for: "40m 05s", seconds: 2405, pulls: [] }],
+]);
 
 function find(node, id) {
   if (node?.id === id) return node;

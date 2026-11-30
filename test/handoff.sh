@@ -2278,6 +2278,190 @@ log_stores_none_of_the_agent_state() {
   [ -z "$(q "select name from sqlite_master where name != 'handoffs'")" ] || fail "a table was added to the store"
 }
 
+# --- a card's pull requests while they wait on the human --------------------
+
+API7=https://github.com/acme/api/pull/7
+WEB8=https://github.com/acme/web/pull/8
+
+# ABC-122's pull requests wait on the human: its latest hand-off is the pr
+# step's question. No process runs its own watch, herdr-core is running, and
+# the task's tab is closed. What entourage's watch saw is for each case to
+# write, with merges_alive and merges_file.
+pr_waits() {
+  demo; make_store
+  put 2026-01-01T11:00:00Z start done build
+  put 2026-01-01T11:20:00Z build done review
+  put 2026-01-01T11:25:00Z review done pr
+  put 2026-01-01T11:26:30Z pr needs-human
+  stub_ps 'bash /x/cli/entourage task log demo' 'sleep 60'
+  stub_core
+}
+# The tab of ABC-122's task, abc-122-fix-it, with t1 in it, as hc_term takes
+# it: idle, or shell for its own shell in the foreground. closed closes it.
+pr_tab() {
+  rm -f "$TMP/hc-ls.json" "$TMP/hc-get-t1.json"
+  [ "$1" = closed ] && return 0
+  core_terminals abc-122-fix-it:t1
+  case $1 in
+    shell) hc_term t1 none '' shell ;;
+    *) hc_term t1 "$@" ;;
+  esac
+}
+# Read one value out of $out, and fail unless it is $3. $1 says what the
+# case is.
+pr_is() { [ "$(j "$2")" = "$3" ] || fail "$1: $2 is '$(j "$2")', not '$3'"; }
+
+# Fail unless the log says of ABC-122's agent the label $2, with the state
+# $1: in place of where the card stands in the list, in the list's JSON and
+# the card's, and on the last line of the card's own log, after now:. The
+# card's own state is still that it waits on the human. $3 says what the
+# case is. The card's JSON is left in $out.
+says_of_pr() {
+  local state=$1 label=$2 what=$3 got
+  got=$("$E" task log demo | sed -n 's/^ABC-122  *//p' | sed -E 's/ +for [0-9][0-9dhms ]*$//')
+  [ "$got" = "$label" ] || fail "$what: the list says '$got', not '$label'"
+  got=$("$E" task log demo ABC-122 | tail -n 1 | sed -E 's/, for [0-9][0-9dhms ]*$//')
+  [ "$got" = "    now: $label" ] || fail "$what: the card's log ends with '$got', not now: and '$label'"
+  out=$("$E" task log demo --json) || fail "$what: task log --json exited non-zero"
+  pr_is "$what" "$CARD | .agent.state" "$state"
+  pr_is "$what" "$CARD | .agent.label" "$label"
+  pr_is "$what" "$CARD | .state" 'waiting on the human'
+  out=$("$E" task log demo ABC-122 --json) || fail "$what: task log --json for the card exited non-zero"
+  pr_is "$what" .agent.state "$state"
+  pr_is "$what" .agent.label "$label"
+  pr_is "$what" .agent.kind "$([ "$state" = blocked ] && echo permission || echo null)"
+}
+# Fail unless ABC-122 shows as it does with no agent state: waiting on the
+# human in the list, its agent null in the JSON, and no now: line. $1 says
+# what the case is.
+pr_as_today() {
+  local got
+  got=$("$E" task log demo | grep '^ABC-122 ')
+  printf '%s\n' "$got" | grep -Eq '^ABC-122 +waiting on the human +for ' ||
+    fail "$1: the list does not show the card as waiting on the human: $got"
+  got=$("$E" task log demo ABC-122)
+  case $got in *'now:'*) fail "$1: the card's log says what its agent is doing: $got" ;; esac
+  out=$("$E" task log demo ABC-122 --json) || fail "$1: task log --json exited non-zero"
+  pr_is "$1" .agent null
+}
+
+# A pull request in conflict with its default branch, or closed without
+# merging, while the card has no agent running to wake, since its tab is
+# closed or its own shell is back in the foreground: the log names the pull
+# request and says that no agent is running, and the JSON gives its URL. An
+# agent idle in the tab is the watch's to wake, so it shows as today. Before
+# this change, each showed only that the card waits on the human.
+log_names_a_pull_request_with_no_agent_to_wake() {
+  pr_waits
+  merges_alive 10
+  local tab tb
+  for tab in closed shell; do
+    pr_tab "$tab"
+    tb=null
+    [ "$tab" = closed ] || tb=abc-122-fix-it
+    merges_file demo ABC-122 10 "conflict $API7"
+    says_of_pr conflict 'acme/api#7 in conflict, no agent running' "tab $tab, in conflict"
+    pr_is "tab $tab, in conflict" '.agent.pulls | join(" ")' "$API7"
+    pr_is "tab $tab, in conflict" .agent.tab "$tb"
+    merges_file demo ABC-122 10 "closed $API7 $WEB8"
+    says_of_pr closed 'acme/api#7, acme/web#8 closed without merging, no agent running' "tab $tab, closed"
+    pr_is "tab $tab, closed" '.agent.pulls | join(" ")' "$API7 $WEB8"
+    out=$("$E" task log demo --json)
+    pr_is "tab $tab, closed" "$CARD | .agent.pulls | length" 2
+  done
+  # With the Herdr app closed too.
+  touch "$TMP/herdr-closed"
+  says_of_pr closed 'acme/api#7, acme/web#8 closed without merging, no agent running' 'the app closed'
+  pr_tab idle
+  merges_file demo ABC-122 10 "conflict $API7"
+  pr_as_today 'an idle agent, in conflict'
+}
+
+# While ABC-122's pull requests wait on the human, and neither its own watch
+# nor entourage's can watch them, the log says that nothing is watching
+# them, and why: entourage's watch is not running, gh could not ask GitHub,
+# herdr-core is not running, or hc is not installed. That holds with the
+# task's tab closed, and with the agent idle in it. Before this change, each
+# showed only that the card waits on the human.
+log_says_when_nothing_watches_the_pull_requests() {
+  pr_waits
+  local tab what
+  for tab in closed idle; do
+    rm -rf "$HOME/.config/entourage/merges" "$TMP/core-stopped"
+    pr_tab "$tab"
+    what="tab $tab"
+    says_of_pr unwatched "nothing watching its pull requests: entourage's watch not running" "$what, no watch has run"
+    pr_is "$what" '.agent.pulls | length' 0
+    merges_alive 600
+    merges_file demo ABC-122 600 open
+    says_of_pr unwatched "nothing watching its pull requests: entourage's watch not running" "$what, the watch stopped"
+    merges_alive 10
+    merges_file demo ABC-122 10 'failed api: HTTP 401: Bad credentials (https://api.github.com/graphql)'
+    says_of_pr unwatched 'nothing watching its pull requests: api: HTTP 401: Bad credentials (https://api.github.com/graphql)' \
+      "$what, gh refused"
+    merges_file demo ABC-122 10 "conflict $API7"
+    : > "$TMP/core-stopped"
+    says_of_pr unwatched 'nothing watching its pull requests: herdr-core not running' "$what, herdr-core stopped"
+  done
+  rm -f "$TMP/bin/hc"
+  says_of_pr unwatched "nothing watching its pull requests: Herdr's hc not installed" 'no hc'
+  pr_is 'no hc' .agent.tab null
+}
+
+# While the card's own watch runs, or entourage's watches it and saw no pull
+# request closed or in conflict, the card shows as today, unless its agent
+# is blocked or hit an error. So does a card that waits on the human at
+# another step, and, with no jq, a card nothing watches.
+log_shows_a_watched_pull_request_as_today() {
+  pr_waits
+  merges_alive 10
+  local what
+  for what in open merged none; do
+    merges_file demo ABC-122 10 "$what"
+    pr_as_today "the watch saw $what"
+  done
+  rm -f "$HOME/.config/entourage/merges/demo/ABC-122"
+  pr_as_today 'the watch has not seen the card yet'
+  merges_file demo ABC-122 600 "conflict $API7"
+  pr_as_today 'the watch saw a conflict long ago'
+  # Its own watch runs: nothing else is said, whatever entourage's watch saw.
+  merges_file demo ABC-122 10 "conflict $API7"
+  stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-122'
+  pr_as_today 'its own watch running, in conflict'
+  : > "$TMP/core-stopped"
+  pr_as_today 'its own watch running, herdr-core stopped'
+  rm "$TMP/core-stopped"
+  stub_ps 'sleep 60'
+  # Blocked or hit an error shows first.
+  pr_tab blocked permission
+  says_of_pr blocked 'agent waiting on a permission prompt' 'blocked, in conflict'
+  merges_alive 600
+  says_of_pr blocked 'agent waiting on a permission prompt' 'blocked, no watch'
+  pr_tab error
+  says_of_pr error 'agent hit an error' 'an error, no watch'
+  pr_tab closed
+  # Waiting on the human at another step.
+  put 2026-01-01T11:40:00Z pr answered '' 'a change'
+  put 2026-01-01T11:45:00Z build needs-human
+  pr_as_today 'build waiting on the human, no watch'
+  merges_alive 10
+  pr_as_today 'build waiting on the human, in conflict'
+  # No jq: nothing is said.
+  put 2026-01-01T11:50:00Z build answered '' yes
+  put 2026-01-01T11:55:00Z pr needs-human
+  merges_alive 600
+  local list log json
+  hide_cmd jq
+  list=$("$E" task log demo)
+  log=$("$E" task log demo ABC-122)
+  json=$("$E" task log demo ABC-122 --json)
+  export PATH=$TMP/bin:/usr/bin:/bin
+  printf '%s\n' "$list" | grep -Eq '^ABC-122 +waiting on the human +for ' ||
+    fail "with no jq, the list does not show the card as waiting on the human: $list"
+  case $log in *'now:'*) fail "with no jq, the card's log says what its agent is doing: $log" ;; esac
+  out=$json; pr_is 'no jq' .agent null
+}
+
 CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_records_a_question handoff_records_a_failure handoff_refuses_a_missing_line
   handoff_refuses_what_it_does_not_know handoff_refuses_a_line_that_does_not_belong
@@ -2337,4 +2521,6 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_shows_an_agent_that_is_not_running log_gives_a_starting_agent_time
   log_shows_a_card_with_no_step_under_way_as_today log_without_herdr_shows_as_today
   log_reads_agents_from_herdr_core log_reads_an_unlabelled_tab_while_the_app_is_open
-  log_stores_none_of_the_agent_state"
+  log_stores_none_of_the_agent_state
+  log_names_a_pull_request_with_no_agent_to_wake log_says_when_nothing_watches_the_pull_requests
+  log_shows_a_watched_pull_request_as_today"

@@ -337,7 +337,12 @@ merge_linear() {
 # What Herdr says about each card's agent (agents.sh) is read for each run of
 # the log and never stored: it is joined onto the view, as the table agents,
 # after the view has worked out every step and its time, so no row and no
-# step's time depends on it.
+# step's time depends on it. So is what entourage's watch on the merges last
+# saw of a card whose pull requests wait on the human (merges_seen): files in
+# the merges folder beside the store, merges/.alive, the time its latest pass
+# began, and merges/<space>/<card>, the time and what that pass saw of the
+# card's pull requests. They are never rows in the store, and nothing in the
+# log reads them but the agent.
 
 # SQL for a number of seconds as text: 50s, 1m 44s, 1h 02m, 3d 04h. @ stands
 # for the column that holds the seconds.
@@ -537,8 +542,9 @@ task_log() {
   done <<< "$found"
   [ "$count" -gt 0 ] || say "No hand-offs recorded for $card in '$name'."
   # Last, what the card's agent is doing, when Herdr says it is stuck or has
-  # stopped. An agent is only ever worked out with jq to hand.
-  if [ "$count" -gt 0 ] && [ -n "$AGENT_LAST" ]; then
-    printf '    now: %s\n' "$(printf '%s' "$AGENT_LAST" | jq -r '"\(.label), for \(.for)"')"
+  # stopped, or what can see its pull requests, as the list says it
+  # (agents_table). An agent is only ever worked out with jq to hand.
+  if [ "$count" -gt 0 ] && [ -n "$AGENT_NOW" ]; then
+    printf '    now: %s\n' "$AGENT_NOW"
   fi
 }

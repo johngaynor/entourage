@@ -363,6 +363,21 @@ and as the last line of the card's own log. It is read from herdr-core each
 time and never stored, so it shows with the Herdr app closed too. See
 [herdr/README.md](herdr/README.md#hand-offs).
 
+While a card's pull requests wait on you to merge them and its agent's own
+watch (below) is not running, `task log` also says when what should happen
+for them cannot. When one is closed without merging, or in conflict with
+its default branch, and the card has no agent running to wake, since its
+tab is closed or its shell is back in the foreground, it names the pull
+request and says so: `acme/api#7 in conflict, no agent running`. When
+nothing can watch them, because herdr-core is not running, Herdr's `hc` is
+not installed, entourage's own watch is not running, or `gh` cannot ask
+GitHub, such as when it is signed out, it says
+`nothing watching its pull requests:` and why. That shows in the list, in
+the card's own log and in the Steps and Cards panels, which draw what
+`task log` says. While the card's own watch runs, or entourage's watch is
+watching and no pull request is closed or in conflict, the card shows as
+waiting on you, as before.
+
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
 space, opens a tab for it, and starts the agent there that runs the build
@@ -656,6 +671,10 @@ runs, nor for one the agent saw itself and is asking you about. A busy agent,
 or a closed tab, is woken at a later pass, once it is idle or has exited.
 What it woke each card's agent for is kept in
 `~/.config/entourage/merges/<space>/<card>.woke` while the card waits.
+For `task log`, each pass also leaves when it began, in
+`~/.config/entourage/merges/.alive`, and what it saw of each card's pull
+requests, in `~/.config/entourage/merges/<space>/<card>`. Both go once no
+card waits.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test
