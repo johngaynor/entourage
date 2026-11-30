@@ -58,6 +58,14 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # entourage's own shell would not reach `task new`'s agent.
 # CLAUDE_CODE_OAUTH_TOKEN is a subscription token and is left as it is.
 # Another harness gets no words, and starts as it always has.
+#
+# With billing on api (billing.sh), the agent runs on the Anthropic API key
+# the human saved instead: claude also gets --settings= holding an
+# apiKeyHelper, the command it runs to get the key, which comes before the
+# /login sign-in in Claude Code's order. The key itself is in no argument and
+# in no environment, and env's words still drop the exported variables,
+# which would come before the helper. With no key saved it stops, before an
+# agent is started. The profile's model and effort hold either way.
 #   $1 the profile   $2 its name in the settings file
 PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
@@ -70,6 +78,10 @@ profile_args() {
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
   AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
+  if [ "$SET_BILLING" = api ]; then
+    [ -n "$SAVED_ANTHROPIC_KEY" ] || die "$BILLING_NO_KEY"
+    PROFILE_ARGS+=("--settings={\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\"}")
+  fi
 }
 
 # Stop if Linear has no such card, before an agent is started on it: a

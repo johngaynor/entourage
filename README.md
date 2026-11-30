@@ -110,7 +110,8 @@ servers of your own sessions. Claude Code asks once to sign in to Linear as
 Both start `claude` without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
 even when your shell profile or the terminal you run them from exports them,
 so the agent runs on the Claude subscription you signed in to with `/login`,
-not on the API. See
+not on the API, unless you switch every agent to an Anthropic API key you
+save for entourage, with `entourage billing api` (see below). See
 [herdr/README.md](herdr/README.md#entourages-variables).
 
 Each of the four profiles, the two phase profiles and the two dev profiles,
@@ -141,8 +142,8 @@ the file leaves out is Opus at `xhigh`. A file that is not valid settings
 stops `task new` and `task build` before an agent starts, saying what in it is
 wrong, and `entourage status` says so too. The file is read with `jq`. In
 Herdr, the settings button, a cog at the right end of the tab bar, shows and
-changes the same values, and below them the three settings that follow here,
-archiving, the tests setting and the breakdown approval, each with a click; see
+changes the same values, and below them archiving, the tests setting and the
+breakdown approval, which follow here, each with a click; see
 [herdr/README.md](herdr/README.md#the-settings-button).
 
 The same file says whether a merged card is archived in Linear, as
@@ -219,6 +220,40 @@ is refused, saying what it takes, with the file left as it was. An
 `breakdown`, or whose `breakdown` is not `true` or `false`, makes the file not
 valid settings. When breakdown cannot read the setting, it asks you, and says
 why.
+
+The file also says which account every agent `task new` and `task build`
+start runs on, as `"billing": "subscription"` or `"api"`: your Claude
+subscription, or an Anthropic API key you save for entourage. It is the
+subscription until you choose otherwise: with no `"billing"` in the file, or
+no file, and `install` and `update` never write one. Claude Code sessions you
+start yourself keep their own login either way.
+
+```sh
+entourage billing                  # say which is set, and whether a key is saved (--json for programs)
+entourage billing key              # save an Anthropic API key: it asks for it, or reads it from stdin
+entourage billing api              # run every agent on that key
+entourage billing subscription     # run them on the subscription again
+```
+
+`billing key` saves the key in entourage's env file, as `linear key` saves
+the Linear key: it is never an argument, the file is left readable by you
+alone, and a linked env file, or one in a git repo, is left alone. Only a key
+that starts `sk-ant-` is taken, and it is not checked with Anthropic. On
+`api`, `claude` starts with an `apiKeyHelper` in `--settings=`, a command it
+runs to ask entourage for the key, so the key is in no argument and in no
+agent's environment, and the agent starts without asking whether to use it.
+An `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` you export is still kept from
+it, and is never taken for the saved key. On `api` with no key saved, `task
+new` and `task build` stop before an agent starts, and say how to save one. A
+change reaches the next agent started; one already running keeps the account
+it started on. The profiles' model and effort hold either way, and the
+`entourage-reviewer` and `entourage-verifier` subagents bill as the session
+they run in. `--json` prints it as one line, such as
+`{"file":"…/settings.json","billing":"subscription","key":true}`. `api` and
+`subscription` leave the rest of the file as it is, and anything else is
+refused, with the file left as it was; a `"billing"` that is not
+`"subscription"` or `"api"` makes the file not valid settings. A Claude Code
+whose own `/login` is a Console API key uses that key whatever is set here.
 
 ## Spaces
 
@@ -500,7 +535,10 @@ the same profile, model and effort, which a bare `claude --continue` would
 not give it; entourage's watch runs it to wake an agent that has exited (see
 below). Another harness refuses `--continue`. When a phase profile is not linked, `task new`
 and `task build` stop before they start anything, and say to run
-`entourage update`. Another harness, named by `ENTOURAGE_HARNESS`, starts as it
+`entourage update`. Both start the agent on the account `entourage billing`
+sets, the subscription unless it is `api`; on `api` with no Anthropic key
+saved they stop before they start anything, and say to run
+`entourage billing key`. Another harness, named by `ENTOURAGE_HARNESS`, starts as it
 always has, with no profile, model or effort. When the task has one repo and
 Claude Code has not trusted that repo yet, `task start` says so: Claude Code
 asks once in the tab, and not again for that repo. `task log` shows when the
@@ -742,7 +780,8 @@ entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
 with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
-`--json`), `task ls`, `task log`, `task watch`, `host` and `host report`.
+`--json`), `billing` (alone or with `--json`), `task ls`, `task log`,
+`task watch`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder
