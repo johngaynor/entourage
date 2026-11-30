@@ -307,11 +307,12 @@ linear_archive_needs_jq() {
 
 # The default layout puts the Agent settings button at the right end of the
 # tab bar: the tab bar's block becomes a row of the tabs, which take the room
-# and drag the window as before, and the button.
+# and drag the window as before, and the button. The names mod, which draws
+# nothing, comes after it (see default_layout_places_names in test/install.sh).
 layouts_place_agent_settings() {
   jq -e '
     def nodes: ., (.children[]? | nodes);
-    [nodes | select(.type == "row" and ([.children[]? | .content.mod] == ["tabs", "agent-settings"]))] as $rows
+    [nodes | select(.type == "row" and ([.children[]? | .content.mod] == ["tabs", "agent-settings", "names"]))] as $rows
     | ($rows | length) == 1
       and $rows[0].size.px == 42
       and $rows[0].resizable == false

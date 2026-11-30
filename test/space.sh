@@ -381,6 +381,7 @@ stale_link_removed_real_file_kept() {
 }
 
 space_open_makes_space() {
+  stub_core
   make_repo "$HOME/code/api"
   "$E" space new demo >/dev/null; "$E" space add demo "$HOME/code/api" >/dev/null
   "$E" space open demo >/dev/null || fail "open exited non-zero"
@@ -388,6 +389,7 @@ space_open_makes_space() {
 }
 
 space_open_selects_existing() {
+  stub_core
   "$E" space new demo >/dev/null
   cat > "$TMP/herdr-ls.json" <<EOF
 {
@@ -425,6 +427,7 @@ EOF
 
 # A closed space is still listed under "recent"; it must not be mistaken for an open one.
 space_open_ignores_closed_spaces() {
+  stub_core
   "$E" space new demo >/dev/null
   cat > "$TMP/herdr-ls.json" <<EOF
 {
@@ -449,7 +452,56 @@ EOF
   grep -q 'space.new' "$TMP/herdr-calls.log" || fail "did not make a new space"
 }
 
+# An agent `task start` started with the app closed is in the Herdr space the
+# app made of its herdr.space label, whose folder is the agent's worktree,
+# not the space's. space open finds that space by the terminal herdr-core
+# labels with the space, and shows it rather than making a second one. A
+# space holding another entourage space's terminal is passed over.
+space_open_finds_the_space_by_its_terminals() {
+  stub_core
+  "$E" space new demo >/dev/null
+  jq -n --arg wt "$P/demo/tasks/abc-122-fix-it/api" --arg else "$HOME/somewhere/else" '{
+    spaces: [
+      {id: "spcothers", name: "other", folder: $else, tabs: [{id: "tb1", name: "1", terminals: [{terminal: "t4"}]}]},
+      {id: "spcagents", name: "api", folder: $wt, tabs: [
+        {id: "tb2", name: "1", terminals: [{terminal: "t3"}]},
+        {id: "tb3", name: "2", terminals: [{terminal: "t5"}]}]}],
+    recent: [{name: "demo", folder: $else}]}' > "$TMP/herdr-ls.json"
+  jq -n '{terminals: [
+    {address: "t3", state: "live", labels: {}},
+    {address: "t4", state: "live", labels: {"entourage.space": "other", "entourage.tab": "abc-122-fix-it"}},
+    {address: "t5", state: "live", labels: {"entourage.space": "demo", "entourage.card": "ABC-122", "entourage.tab": "abc-122-fix-it"}}]}' \
+    > "$TMP/hc-ls.json"
+  out=$("$E" space open demo 2>&1) || fail "open exited non-zero: $out"
+  grep -qF 'do space.select {"id":"spcagents"}' "$TMP/herdr-calls.log" ||
+    fail "did not select the space holding the space's terminal: $(cat "$TMP/herdr-calls.log")"
+  grep -q 'space.new' "$TMP/herdr-calls.log" && fail "made a second space"
+  grep -qF 'ls --json --label entourage.space=demo' "$TMP/hc-calls.log" ||
+    fail "did not ask herdr-core for the space's terminals: $(hc_calls)"
+  case $out in *"Showing the space for 'demo'"*) ;; *) fail "did not say it showed the space: $out" ;; esac
+}
+
+# With the app closed there is no window to show a space in, so space open
+# says to open Herdr and changes nothing: no link is made again, and Herdr is
+# asked nothing but whether it is open.
+space_open_needs_the_app() {
+  stub_core
+  make_repo "$HOME/code/api"
+  "$E" space new demo >/dev/null; "$E" space add demo "$HOME/code/api" >/dev/null
+  rm "$P/demo/CLAUDE.md" "$P/demo/AGENTS.md" "$P/demo/links/api"
+  touch "$TMP/herdr-closed"
+  rm -f "$TMP/herdr-calls.log"
+  out=$("$E" space open demo 2>&1); code=$?
+  [ "$code" = 1 ] || fail "open exited $code with the app closed, not 1: $out"
+  case $out in *"Herdr app is not open"*"Open Herdr, then run this again"*) ;; *) fail "did not say to open Herdr: $out" ;; esac
+  ! grep -q '^do ' "$TMP/herdr-calls.log" 2>/dev/null || fail "asked Herdr to do something: $(cat "$TMP/herdr-calls.log")"
+  [ ! -e "$P/demo/CLAUDE.md" ] && [ ! -L "$P/demo/CLAUDE.md" ] || fail "made CLAUDE.md again"
+  [ ! -e "$P/demo/AGENTS.md" ] && [ ! -L "$P/demo/AGENTS.md" ] || fail "made AGENTS.md again"
+  [ ! -L "$P/demo/links/api" ] || fail "made the repo's link again"
+}
+
 space_open_warns_missing_repo() {
+  stub_core
   make_repo "$HOME/code/api"
   "$E" space new demo >/dev/null; "$E" space add demo "$HOME/code/api" >/dev/null
   rm -rf "$HOME/code/api"
@@ -458,6 +510,7 @@ space_open_warns_missing_repo() {
 }
 
 space_open_unknown_space() {
+  stub_core
   "$E" space open nope >/dev/null 2>&1 && fail "open of an unknown space exited zero"
   [ ! -e "$TMP/herdr-calls.log" ] || fail "called Herdr for an unknown space"
 }
@@ -780,7 +833,8 @@ CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_j
   space_add_links_repo space_add_takes_a_relative_path
   space_add_refuses_non_repo space_add_refuses_duplicates space_add_handles_spaces_in_a_path
   space_add_unknown_space a_repo_can_be_in_two_spaces stale_link_removed_real_file_kept
-  space_open_makes_space space_open_selects_existing space_open_ignores_closed_spaces space_open_warns_missing_repo
+  space_open_makes_space space_open_selects_existing space_open_ignores_closed_spaces
+  space_open_finds_the_space_by_its_terminals space_open_needs_the_app space_open_warns_missing_repo
   space_open_unknown_space status_reports_space_problems honors_entourage_home
   space_team_replaces_the_team space_team_without_one_says_how_to_set_it
   space_team_takes_several_teams space_team_prints_every_team space_team_lists_a_team_once

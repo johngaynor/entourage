@@ -91,7 +91,8 @@ update_swaps_the_projects_mod_for_entourage_spaces() {
 # The default layout holds entourage's panels: the Entourage spaces panel in
 # the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
 # only a layout places it; the Layout dropdown, Cards, Steps and CPU in the
-# sidebar; and the Agents button at the end of the tab bar.
+# sidebar; and the Agents button at the end of the tab bar, with only the
+# names mod, which draws nothing, after it.
 default_layout_places_entourages_panels() {
   local layout=$ROOT/herdr/layouts/default.json
   jq -e '
@@ -111,9 +112,9 @@ default_layout_places_entourages_panels() {
   jq -e '
     [.. | objects | select(.id? == "top")] as $top
     | ($top | length) == 1 and $top[0].type == "row"
-      and ([$top[0].children[].content.mod?] == ["tabs", "agent-settings"])' \
+      and ([$top[0].children[].content.mod?] == ["tabs", "agent-settings", "names"])' \
     "$layout" >/dev/null ||
-    fail "default.json's tab bar is not Herdr's tabs then the Agents button"
+    fail "default.json's tab bar is not Herdr's tabs, the Agents button, then the names mod"
   jq -e '.place == "none" and .title == "Entourage spaces"' "$ROOT/herdr/mods/entourage-spaces/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/entourage-spaces/mod.json is not titled Entourage spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/entourage-spaces/mod.json" 2>&1)"
 }
@@ -157,7 +158,7 @@ readmes_name_one_layout() {
   : >"$TMP/second-layout"
   for f in "$ROOT/README.md" "$ROOT/herdr/README.md"; do
     tr '\n' ' ' <"$f" |
-      grep -o -i -E '.{0,30}(test\.json|`test` +layout|both +layouts|our +layouts).{0,30}' |
+      grep -o -i -E '.{0,30}(test\.json|`test` +layout|both +(of +entourage.s +)?layouts|our +layouts).{0,30}' |
       sed "s#^#${f#"$ROOT"/}: #" >>"$TMP/second-layout"
   done
   [ ! -s "$TMP/second-layout" ] || fail "these passages name a second layout:"$'\n'"$(cat "$TMP/second-layout")"
@@ -165,6 +166,23 @@ readmes_name_one_layout() {
     fail "herdr/README.md's Set up a clean machine does not name the default layout"
   awk '/^## / { on = ($0 == "## Setting up a machine") } on' "$ROOT/README.md" | grep -qF '`default`' ||
     fail "README.md's Setting up a machine does not name the default layout"
+}
+
+# The default layout places the names mod, which runs only while a layout
+# places it: once, as a block in the tab bar's row beside agent-settings, as
+# small as a block can be, since it draws nothing. Only a layout places it.
+default_layout_places_names() {
+  jq -e '
+    def nodes: ., (.children[]? | nodes);
+    [nodes | select(.content.mod? == "names")] as $ours
+    | ($ours | length) == 1
+      and ($ours[0] | .id == "names" and .type == "block" and (.hidden | not) and .size.px == 1)
+      and ([nodes | select(.type == "row" and ([.children[]? | .content.mod] | index(["agent-settings", "names"])))] | length) == 1' \
+    "$ROOT/herdr/layouts/default.json" >/dev/null ||
+    fail "default.json does not place the names mod once, in a 1px block beside agent-settings"
+  jq -e '.place == "none"' "$ROOT/herdr/mods/names/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/names/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/names/mod.json" 2>&1)"
+  [ -f "$ROOT/herdr/mods/names/main.js" ] || fail "there is no herdr/mods/names/main.js"
 }
 
 update_leaves_other_links_alone() {
@@ -560,7 +578,7 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_entourage_spaces default_layout_places_entourages_panels
   the_repo_ships_one_layout install_says_to_pick_default readmes_name_one_layout
-  update_leaves_other_links_alone
+  default_layout_places_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr status_reports_missing_links
   fails_without_herdr fails_before_herdr_first_run npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
