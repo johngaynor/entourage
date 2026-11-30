@@ -4567,19 +4567,37 @@ abc1_saw() {
   { read -r at < "$dir/.alive"; } 2>/dev/null || { fail "$2: left no .alive"; return; }
   case $at in '' | *[!0-9]*) fail "$2: .alive's time is '$at'" ;; *) [ $((now - at)) -le 60 ] || fail "$2: .alive's time is $at, not now" ;; esac
 }
+# Fail unless the last pass left in merges/.gh, for status, the time it
+# began, within the last minute, then $1, sign-in or failed, and gh's words,
+# $2. $3 says what the case is.
+gh_left() {
+  local at how words now
+  now=$(date +%s)
+  { read -r at how words < "$HOME/.config/entourage/merges/.gh"; } 2>/dev/null || { fail "$3: left no .gh: $MERGES_OUT"; return; }
+  [ "$how $words" = "$1 $2" ] || fail "$3: .gh says '$how $words', not '$1 $2'"
+  case $at in '' | *[!0-9]*) fail "$3: .gh's time is '$at'" ;; *) [ $((now - at)) -le 60 ] || fail "$3: .gh's time is $at, not now" ;; esac
+}
+# Fail unless the last pass left no merges/.gh. $1 says what the case is.
+no_gh_left() {
+  [ ! -e "$HOME/.config/entourage/merges/.gh" ] || fail "$1: left .gh: $(cat "$HOME/.config/entourage/merges/.gh")"
+}
 
 # Each pass leaves for `task log` the time it began, in merges/.alive, and
 # for each card waiting on its merge, in merges/<space>/<card>, the time and
 # what it saw: the pull requests closed or in conflict, gh's error when
 # GitHub could not be asked about one, open, or none while the card's own
 # watch runs. So with the task's tab closed, `task log` names the pull
-# request in conflict. Once no card waits, both go.
+# request in conflict. A pass whose call to GitHub failed leaves, for
+# status, in merges/.gh, the time, whether gh needs signing in, and gh's
+# words; the next pass whose call worked removes it. Once no card waits, all
+# of them go.
 task_merges_leaves_what_it_saw_for_task_log() {
   merges_demo api web
   herdr_as stopped
   local out
   wake_pass CONFLICTING
   abc1_saw "conflict $API_PR" 'in conflict'
+  no_gh_left 'in conflict'
   out=$("$E" task log demo 2>&1)
   printf '%s\n' "$out" | grep -Eq '^ABC-1 +acme/api#7 in conflict, no agent running +for ' ||
     fail "task log does not name the pull request in conflict: $out"
@@ -4590,20 +4608,28 @@ task_merges_leaves_what_it_saw_for_task_log() {
   gh_answers web "$(pr_answer OPEN "$WEB_PR" 600)"
   merges --once
   abc1_saw 'failed api: error connecting to api.github.com' 'gh failing'
+  gh_left failed 'error connecting to api.github.com' 'gh failing'
   merges_reset
   gh_signed_out_at api 1
   merges --once
   abc1_saw 'failed api: To get started with GitHub CLI, please run:  gh auth login' 'gh signed out'
+  gh_left sign-in 'To get started with GitHub CLI, please run:  gh auth login' 'gh signed out'
   out=$("$E" task log demo ABC-1 2>&1)
   printf '%s\n' "$out" | tail -n 1 |
     grep -Eq '^    now: nothing watching its pull requests: api: To get started with GitHub CLI, please run:  gh auth login, for ' ||
     fail "task log does not say that nothing is watching them: $out"
   wake_pass OPEN
   abc1_saw open 'open'
+  no_gh_left 'the call after gh was signed in again'
+  merges_reset
+  gh_refused_at api 1
+  merges --once
+  gh_left sign-in 'HTTP 401: Bad credentials (https://api.github.com/graphql)' 'token refused'
   stub_ps 'sleep 60' 'bash /x/cli/entourage task watch demo ABC-1'
   wake_pass CONFLICTING
   abc1_saw none 'its own watch running'
   [ "$(gh_count)" = 0 ] || fail "asked GitHub while its own watch runs: $(gh_calls)"
+  no_gh_left 'a pass that asked GitHub nothing'
   # The card no longer waits.
   merges_reset
   abc1_block 'step: pr' 'status: answered' 'answer: stop here'

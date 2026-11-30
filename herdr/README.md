@@ -118,7 +118,27 @@ opened, and links them with the app open or closed once it has.
   written. Before Herdr has been opened, each mod and layout is `waiting`,
   which is in order too, and a line says to open Herdr once, then run
   `entourage update`. A settings file that is not valid settings is a
-  problem it names. Then it checks your Linear key (see
+  problem it names. After the spaces, under
+  `Watch on the merges: entourage-merges, in herdr-core`, it shows
+  entourage's watch on the merges (see [Hand-offs](#hand-offs)), from the
+  files it leaves and the hand-offs, and the launchd agent that brings it
+  back after a restart. It never starts either one: it runs no terminal,
+  starts no herdr-core and loads nothing into launchd. A card waits when its
+  latest hand-off is the `pr` step's question.
+
+  | It says | When | Its exit code |
+  |---|---|---|
+  | `watch`, `running`, how long ago its last pass began, and how many cards wait on their merge | herdr-core runs, and the watch began a pass in the last 3 minutes (`merges/.alive`). | not changed |
+  | `watch`, `not running`, and that no card waits on its merge | No card waits, so nothing needs it. | not changed |
+  | `problem`, that the watch is not running, or has not begun a pass for how long, with how many cards wait, and to run `entourage update` | Cards wait, herdr-core runs, and the watch has not begun a pass in the last 3 minutes. `update` wakes it. | non-zero |
+  | `problem`, as above, saying that herdr-core is not running and to start it with `hc server start`, then run `entourage update` | Cards wait, and herdr-core is not running. An update never starts it. With Herdr not installed, it says to install it instead. | non-zero |
+  | `problem`, that `gh` needs signing in, with `gh`'s words, and to run `gh auth login` | Cards wait, and the watch's last pass, in the last 3 minutes, found `gh` signed out or its token refused (`merges/.gh`). | non-zero |
+  | `note`, that the last pass could not ask GitHub, with `gh`'s words | Cards wait, and the watch's last pass, in the last 3 minutes, could not ask GitHub for another reason, such as the network. It asks again each minute. | not changed |
+  | `launchd`, `written`, and the launchd agent's file | `~/Library/LaunchAgents/com.johngaynor.entourage.merges.plist` is what `install` and `update` would write, given the `PATH` it has: `status` may run with another `PATH` than `update` did. | not changed |
+  | `problem`, that the launchd agent is missing or out of date, and to run `entourage update` | The file is not there, or differs in anything but its `PATH`, such as naming another `entourage`. | non-zero |
+  | `note`, that `launchctl` is not on this machine | The machine has no launchd, so the watch comes back after a restart only when a command wakes it. | not changed |
+
+  Then it checks your Linear key (see
   [Seeing a space's cards](#seeing-a-spaces-cards)), by asking Linear whose
   it is, and says where the key is set and one of these:
 
@@ -785,7 +805,12 @@ entourage task log <space> [<card>]
   as before. `task log` learns what entourage's watch saw from the files
   each pass leaves: `~/.config/entourage/merges/.alive`, the time its
   latest pass began, and `~/.config/entourage/merges/<space>/<card>`, the
-  time and what it saw of the card's pull requests. A watch that has not
+  time and what it saw of the card's pull requests. Beside them, a pass
+  whose call to GitHub failed leaves `~/.config/entourage/merges/.gh`, for
+  `entourage status`: the time, `sign-in` when `gh` needs signing in or else
+  `failed`, and `gh`'s words. The next pass whose call works, or that asks
+  GitHub nothing, removes it, and it goes with the others once no card
+  waits. A watch that has not
   begun a pass in the last 3 minutes is not running, and what it saw longer
   ago than that is not counted. For 15 seconds after `task new` or `task start`
   records its start the agent is still starting, so it is not yet called

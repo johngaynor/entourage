@@ -75,12 +75,17 @@
 # live terminal hold a name, so there is never more than one watch.
 #
 # What it saw is left for `task log`, which says when nothing can see a
-# card's pull requests (merges_seen, read by card_agent in agents.sh). As a
-# pass begins it writes the time to merges/.alive, and after each card's
+# card's pull requests (merges_seen, read by card_agent in agents.sh), and
+# for `entourage status`, which says whether the watch runs (merges_status).
+# As a pass begins it writes the time to merges/.alive, and after each card's
 # turn it writes merges/<space>/<card>: on one line, the time, then what it
-# saw (merges_saw). Both go once no card waits, as the watch ends then. They
-# are files, not rows in the store, and `task log` reads them afresh each
-# time. .alive starts with a dot, so that it is never a space's folder.
+# saw (merges_saw). A pass whose call to GitHub failed as a whole writes
+# merges/.gh: the time, sign-in when gh needs signing in or else failed, then
+# gh's words. A pass whose call worked, or that asked GitHub nothing, removes
+# it. All of them go once no card waits, as the watch ends then. They are
+# files, not rows in the store, and `task log` and `status` read them afresh
+# each time. .alive and .gh start with a dot, so that neither is ever a
+# space's folder.
 
 MERGES_TERMINAL=entourage-merges
 MERGES_USAGE='usage: entourage task merges [--once | --wake]'
@@ -163,12 +168,21 @@ plist_str() {
   esac
 }
 
+# The PATH that a plist merges_plist wrote gives the launchd agent, as it was
+# before plist_str escaped it: the line after <key>PATH</key>, without its
+# tags. Nothing when it has none.
+#   plist_path <plist>
+plist_path() {
+  sed -n '/<key>PATH<\/key>/{n;s/^[[:space:]]*<string>\(.*\)<\/string>$/\1/p;q;}' "$1" 2>/dev/null |
+    sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
+}
+
 # The launchd agent's plist, for its service: gui/<uid>/<label>. It gives
 # the launchd agent the PATH of the run that writes it, since launchd's own
-# has no gh or hc, and ENTOURAGE_HOME when it is set, so that a wake reads the
-# same store; merges_wake hands that PATH to the watch. A tag a line,
-# indented with tabs.
-#   merges_plist <service>
+# has no gh or hc, or the PATH given, and ENTOURAGE_HOME when it is set, so
+# that a wake reads the same store; merges_wake hands that PATH to the watch.
+# A tag a line, indented with tabs.
+#   merges_plist <service> [<PATH>]
 merges_plist() {
   local a
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -180,7 +194,7 @@ merges_plist() {
     printf '\t\t<string>%s</string>\n' "$(plist_str "$a")"
   done
   printf '\t</array>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n'
-  printf '\t\t<key>PATH</key>\n\t\t<string>%s</string>\n' "$(plist_str "$PATH")"
+  printf '\t\t<key>PATH</key>\n\t\t<string>%s</string>\n' "$(plist_str "${2-$PATH}")"
   [ -z "${ENTOURAGE_HOME:-}" ] ||
     printf '\t\t<key>ENTOURAGE_HOME</key>\n\t\t<string>%s</string>\n' "$(plist_str "$ENTOURAGE_HOME")"
   printf '\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n'
@@ -196,8 +210,27 @@ merges_plist() {
 # again. A machine with no launchctl has no launchd, so nothing is written,
 # and the watch comes back only with the next command that wakes it. Nothing
 # here stops install or update: what could not be done is said.
+#
+# With state, for status, it writes, loads and asks launchd nothing, and
+# prints one word: written, when the plist is what install and update would
+# write now; missing; stale, when it is not; or none, with no launchctl. It is
+# compared with the PATH the plist has, not this run's: status may be run
+# with another PATH than update was, and a PATH with no gh or hc in it shows
+# as a watch that does not run.
+#   merges_launchd [state]
 merges_launchd() {
   local uid service text changed=0 loaded=0 tmp why
+  if [ "${1:-}" = state ]; then
+    command -v launchctl >/dev/null 2>&1 || { say none; return 0; }
+    [ -e "$MERGES_PLIST" ] || [ -L "$MERGES_PLIST" ] || { say missing; return 0; }
+    uid=$(id -u) && service=gui/$uid/$MERGES_LABEL
+    if [ "$(cat "$MERGES_PLIST" 2>/dev/null)" = "$(merges_plist "$service" "$(plist_path "$MERGES_PLIST")")" ]; then
+      say written
+    else
+      say stale
+    fi
+    return 0
+  fi
   say "Loading the launchd agent that wakes entourage's watch on the merges after a restart"
   command -v launchctl >/dev/null 2>&1 || {
     say "  skipped  launchctl is not on this machine, so entourage's watch on the merges does not come back after a restart on its own"
@@ -368,7 +401,7 @@ woke_keep() {
 
 # Remove the .woke file, and the file of what the watch saw, of each card
 # that no longer waits on its merge. With none waiting, the watch ends, so
-# .alive goes too, then each folder left with nothing in it.
+# .alive and .gh go too, then each folder left with nothing in it.
 #   merges_tidy <the cards that wait, as merges_waiting prints them>
 merges_tidy() {
   local waiting=$1 f space card sep=$'\x1f'
@@ -382,7 +415,7 @@ merges_tidy() {
     space=${f%/*} space=${space##*/}
     case $'\n'$waiting$'\n' in *$'\n'"$space$sep$card"$'\n'*) ;; *) rm -f "$f" ;; esac
   done
-  [ -n "$waiting" ] || rm -f "$ENT_HOME/merges/.alive"
+  [ -n "$waiting" ] || rm -f "$ENT_HOME/merges/.alive" "$ENT_HOME/merges/.gh"
   rmdir "$ENT_HOME"/merges/*/ "$ENT_HOME/merges" 2>/dev/null || true
 }
 
@@ -411,13 +444,13 @@ merges_saw() {
   fi
 }
 
-# Write a file for `task log` in the merges folder: the line given, written
-# whole, so that `task log` never reads half of it.
+# Write a file for `task log` and `status` in the merges folder: the line
+# given, written whole, so that neither ever reads half of it.
 #   merges_write <the file, under merges/> <line>
 merges_write() {
   local f=$ENT_HOME/merges/$1
   mkdir -p "${f%/*}" && printf '%s\n' "$2" > "$f.new" && mv -f "$f.new" "$f" ||
-    say "could not write $f, so task log may say that nothing is watching the pull requests"
+    say "could not write $f, so task log and status may not say what entourage's watch saw"
 }
 
 # A pull request's URL as its repo and number: acme/api#7. Anything else is
@@ -494,6 +527,90 @@ merges_seen() {
 merges_fresh() {
   case $1 in '' | *[!0-9]*) return 1 ;; esac
   [ $((MERGES_NOW - $1)) -lt "$MERGES_FRESH" ]
+}
+
+# What `entourage status` says of entourage's watch on the merges, under a
+# heading of its own, as status prints its lines: one for the watch, one for
+# what its last pass found of gh when that needs saying, and last one for the
+# launchd agent that brings the watch back after a restart (merges_launchd
+# state). It reads what the watch leaves, as merges_seen does for `task log`,
+# and the store, and starts nothing: no terminal, no herdr-core, no launchd
+# agent and no wake, so that a worktree's copy may run it. Its exit code is
+# the number of problems it printed. The watch is:
+#   running      it began a pass within MERGES_FRESH seconds, and herdr-core
+#                runs: how long ago, and how many cards wait on their merge
+#   not running  with no card waiting on its merge, which is in order
+#   a problem    with cards waiting, and neither: entourage update wakes it,
+#                once herdr-core runs, which an update never starts
+# While cards wait, a last pass within MERGES_FRESH seconds that found gh
+# needing a sign-in is a problem, and one that could not ask GitHub for
+# another reason is a note: it asks again each minute.
+#   merges_status <herdr-core, as status found it: up, down, or none when Herdr is not installed>
+merges_status() {
+  local core=$1 waiting='' line n=0 cards at='' ago how words problems=0
+  say "Watch on the merges: $MERGES_TERMINAL, in herdr-core"
+  if have_sqlite && ! waiting=$(merges_waiting); then
+    printf '  %-10s %s\n' note "the hand-offs in $STORE could not be read, so which cards wait on their merge is not known"
+    waiting=''
+  fi
+  while IFS= read -r line; do [ -z "$line" ] || n=$((n + 1)); done <<< "$waiting"
+  case $n in
+    0) cards='no card waits on its merge' ;;
+    1) cards='1 card waits on its merge' ;;
+    *) cards="$n cards wait on their merge" ;;
+  esac
+  MERGES_NOW=$(date +%s)
+  { read -r at < "$ENT_HOME/merges/.alive"; } 2>/dev/null || at=''
+  if [ "$core" = up ] && merges_fresh "$at"; then
+    ago=$((MERGES_NOW - at))
+    [ "$ago" -ge 0 ] || ago=0
+    took_text "$ago"
+    printf '  %-10s %s\n' watch "running: its last pass began $TOOK ago, and $cards"
+  elif [ "$n" = 0 ]; then
+    printf '  %-10s %s\n' watch "not running; $cards, so nothing needs it"
+  else
+    problems=$((problems + 1))
+    case $core in
+      down) line="the watch is not running, and $cards. It runs in herdr-core, which is not running, and an update never starts it. Start it with: hc server start, then run: entourage update" ;;
+      none) line="the watch is not running, and $cards. It runs in herdr-core, and Herdr is not installed. Install it, then run: entourage update" ;;
+      *)
+        case $at in
+          '' | *[!0-9]*) line="the watch is not running, and $cards. Run: entourage update" ;;
+          *)
+            took_text $((MERGES_NOW - at))
+            line="the watch has not begun a pass for $TOOK, and $cards. Run: entourage update"
+            ;;
+        esac
+        ;;
+    esac
+    printf '  %-10s %s\n' problem "$line"
+  fi
+  if [ "$n" -gt 0 ]; then
+    at='' how='' words=''
+    { read -r at how words < "$ENT_HOME/merges/.gh"; } 2>/dev/null || at=''
+    if merges_fresh "$at"; then
+      words=${words//[[:cntrl:]]/ }
+      if [ "$how" = sign-in ]; then
+        problems=$((problems + 1))
+        printf '  %-10s %s\n' problem "gh needs signing in to GitHub, so the watch cannot see the pull requests of the cards that wait on their merge${words:+ ($words)}. Sign in with: gh auth login"
+      else
+        printf '  %-10s %s\n' note "the watch's last pass could not ask GitHub${words:+ ($words)}, and it asks again each minute"
+      fi
+    fi
+  fi
+  case $(merges_launchd state) in
+    written) printf '  %-10s %s\n' launchd "written: $MERGES_PLIST" ;;
+    none) printf '  %-10s %s\n' note "launchctl is not on this machine, so the watch does not come back after a restart on its own" ;;
+    missing)
+      problems=$((problems + 1))
+      printf '  %-10s %s\n' problem "the launchd agent that brings the watch back after a restart is missing: $MERGES_PLIST. Run: entourage update"
+      ;;
+    *)
+      problems=$((problems + 1))
+      printf '  %-10s %s\n' problem "the launchd agent that brings the watch back after a restart is out of date: $MERGES_PLIST. Run: entourage update"
+      ;;
+  esac
+  return "$problems"
 }
 
 # Whether the card's agent has seen the pull request so itself: since the
@@ -684,7 +801,7 @@ task_merges() {
   [ -n "$waiting" ] || return 0
   merges_write .alive "$(date +%s)"
 
-  local ps scratch sep=$'\x1f' space card last='' dir='' tdir i j spaces=() cards=() dirs=()
+  local ps scratch sep=$'\x1f' space card last='' dir='' tdir i j how spaces=() cards=() dirs=()
   # exec: ps is this shell's own child.
   ps=$(exec ps -A -o args= 2>/dev/null) || ps=''
   scratch=$(mktemp -d) || die "could not make a folder for GitHub's answers."
@@ -711,10 +828,20 @@ task_merges() {
     done
   done <<< "$waiting"
   : > "$scratch/pulls"
+  GITHUB_SIGN_IN=0 GITHUB_CALL_WHY=''
   if [ -s "$scratch/branches" ]; then
     github_pulls "$scratch" < "$scratch/branches" > "$scratch/pulls"
     [ "$GITHUB_SIGN_IN" = 0 ] ||
       say "entourage: gh needs signing in to GitHub: it is signed out, or GitHub refused its token, so no card's pull requests can be seen. Sign in with: gh auth login" >&2
+  fi
+  # What the call found of gh, for status: left while a call fails as a
+  # whole, and gone once one works or none is made.
+  if [ -n "$GITHUB_CALL_WHY" ]; then
+    how=failed
+    [ "$GITHUB_SIGN_IN" = 0 ] || how=sign-in
+    merges_write .gh "$(date +%s) $how $(plain_note "$GITHUB_CALL_WHY")"
+  else
+    rm -f "$ENT_HOME/merges/.gh"
   fi
   last=''
   for ((i = 0; i < ${#cards[@]}; i++)); do

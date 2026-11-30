@@ -99,17 +99,20 @@ cmd_status() {
   say "Herdr: $APP_HOME"
   say "Skills: $SKILLS_HOME"
   say "Agents: $AGENTS_HOME"
-  local src dst s problems=0 herdr_problems=0 settings_problems=0 unread=''
+  local src dst s problems=0 herdr_problems=0 settings_problems=0 unread='' core=none
   # herdr-core runs each agent's terminal, so whether it is running is what
   # matters, not whether the app's window is open. Not running is in order: task new and
   # task start start it. herdr-app and hc both come with Herdr, so either one
-  # missing is Herdr not installed.
+  # missing is Herdr not installed. It is asked once, and what it answered
+  # goes to the watch on the merges below.
   if ! { have_herdr && have_hc; }; then
     printf '  %-10s %s\n' problem "Herdr is not installed. Install it: $HERDR_INSTALL"
     herdr_problems=1
   elif hc_cmd server status --json >/dev/null 2>&1; then
+    core=up
     printf '  %-10s %s\n' herdr-core running
   else
+    core=down
     printf '  %-10s %s\n' herdr-core "not running; entourage starts it when a task needs it"
   fi
   # Before Herdr's first run the mods and layouts wait for its folder, which
@@ -154,6 +157,10 @@ cmd_status() {
   if ! have_sqlite && [ -n "$(ls -d "$SPACES"/*/ 2>/dev/null)" ]; then
     say "  note       $SQLITE is not installed, so hand-offs are not recorded."
   fi
+  # entourage's watch on the merges, and the launchd agent that brings it
+  # back after a restart (merges.sh). It only reads: it starts neither.
+  local merges_problems=0
+  merges_status "$core" || merges_problems=$?
   # The Linear key, asked of Linear itself. A key Linear rejects, one that is
   # no key at all, and one that works but cannot change cards are problems.
   # With none saved the rest of entourage still works, and a key that could
@@ -204,7 +211,8 @@ cmd_status() {
     fi
   fi
   if [ "$problems" -gt 0 ] || [ "$herdr_problems" -gt 0 ] || [ "$space_problems" -gt 0 ] ||
-    [ "$settings_problems" -gt 0 ] || [ "$key_problems" -gt 0 ] || [ "$billing_problems" -gt 0 ]; then
+    [ "$merges_problems" -gt 0 ] || [ "$settings_problems" -gt 0 ] || [ "$key_problems" -gt 0 ] ||
+    [ "$billing_problems" -gt 0 ]; then
     [ "$space_problems" = 0 ] || say "$space_problems space problem(s)."
     return 1
   fi
