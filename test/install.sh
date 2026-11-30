@@ -377,6 +377,21 @@ status_says_herdr_core_is_not_running() {
   [ -e "$TMP/core-stopped" ] && ! grep -q 'server start' "$TMP/hc-calls.log" || fail "status started herdr-core: $(hc_calls)"
 }
 
+# Run from inside a Claude Code session, status hands hc none of the
+# session's variables: any hc command can start herdr-core, which would keep
+# them for every terminal it runs, as task new's would
+# (task_new_leaves_claude_variables_out_of_herdr). status asks the app
+# nothing.
+status_leaves_claude_variables_out_of_herdr() {
+  in_claude_session
+  stub_core
+  "$E" install >/dev/null
+  : > "$TMP/core-stopped"; env_logs_afresh
+  out=$("$E" status) || fail "status exited non-zero from inside a Claude Code session: $out"
+  [ "$(env_calls hc)" = 'server status' ] || fail "status did not ask herdr-core once: $(env_calls hc)"
+  saw_no_session hc status
+}
+
 # With no hc there is no herdr-core either: Herdr is not installed.
 status_says_herdr_is_not_installed() {
   "$E" install >/dev/null
@@ -736,7 +751,8 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   fails_without_herdr install_before_herdr_first_run update_before_herdr_first_run
   update_links_mods_with_the_app_closed install_links_mods_with_the_app_closed
   status_says_herdr_core_is_running
-  status_says_herdr_core_is_not_running status_says_herdr_is_not_installed
+  status_says_herdr_core_is_not_running status_leaves_claude_variables_out_of_herdr
+  status_says_herdr_is_not_installed
   status_in_order_with_the_app_closed status_in_order_before_herdr_first_run
   npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home

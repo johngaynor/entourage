@@ -299,8 +299,9 @@ has; with the app closed, `task new` starts the terminal in herdr-core itself
 and says how to attach to it, and opening Herdr later shows it as a tab named
 after the card, in a space named after the space. Closing or quitting the app
 stops no agent, and opening it again shows them again. When herdr-core is not
-running, `task new` starts it. See
-[herdr/README.md](herdr/README.md#writing-the-card-up).
+running, `task new` starts it, without the variables of a Claude Code session
+it was run from, so that a `claude` in its terminals still saves its
+transcript. See [herdr/README.md](herdr/README.md#writing-the-card-up).
 
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a

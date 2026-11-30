@@ -331,10 +331,13 @@ entourage task new <space> <card>
   and its terminal cannot be labelled, a note says so, and the agent runs as
   it is.
 - **herdr-core is started when it is not running**, with `hc server start`,
-  and `task new` says so and goes on. When Herdr is not installed, which is
-  `herdr-app` or `hc` not found, it stops with Herdr's install line. When
-  herdr-core does not start, it stops with what `hc` said, and says to run
-  `hc server start`. Either way it stops before anything is opened.
+  and `task new` says so and goes on. It starts without the variables of a
+  Claude Code session that `task new` was run from (see
+  [entourage's variables](#entourages-variables)). When Herdr is not
+  installed, which is `herdr-app` or `hc` not found, it stops with Herdr's
+  install line. When herdr-core does not start, it stops with what `hc` said,
+  and says to run `hc server start`. Either way it stops before anything is
+  opened.
 - **`claude` starts with the write-up phase profile**,
   [../agents/entourage-write-up.md](../agents/entourage-write-up.md), linked
   into `~/.claude/agents`, on the `write-up` profile's model and effort:
@@ -1638,6 +1641,21 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - **The Linear key stays with entourage.** The other variables are passed on to
   the programs entourage starts, so they find the same folders it does. The key
   from the file is not: it reaches only `curl`, on its stdin.
+- **A Claude Code session's variables stay out of Herdr.** Run from inside
+  Claude Code, as an agent runs it, entourage has that session's variables,
+  such as `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`. It runs `hc` and
+  `herdr-app` without any variable whose name starts with `CLAUDE`, apart from
+  `CLAUDE_CONFIG_DIR`, which reaches them as it is. Every other variable
+  reaches them unchanged. This is because any `hc` command starts herdr-core
+  when it is not running, and herdr-core keeps the environment it was started
+  with until it is stopped. A `claude` in one of its terminals that sees
+  `CLAUDE_CODE_CHILD_SESSION` says transcript saving is off and saves none, so
+  a later `claude --continue` in that tab has nothing to resume.
+  - An `hc` command that you or an agent run inside Claude Code, not through
+    entourage, can still start herdr-core with them. That is Herdr's to fix.
+  - herdr-core started that way keeps them until it starts again. To give it
+    a clean environment, run `hc server restart --fresh` from a terminal
+    outside Herdr. Its terminals keep running.
 - **Keep the file to yourself.** It holds your Linear key. `linear key` makes
   it readable only by you; if you make it by hand, run
   `chmod 600 ~/.config/entourage/.env`. A file entourage cannot read stops every

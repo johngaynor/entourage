@@ -247,6 +247,36 @@ task_new_starts_herdr_core() {
     fail "did not start herdr-core, then the agent: $(hc_calls)"
 }
 
+# Run from inside a Claude Code session, as an agent runs it, task new hands
+# hc and herdr-app none of the session's variables. herdr-core, which it
+# starts here, would keep them for every terminal it runs, and a claude that
+# sees CLAUDE_CODE_CHILD_SESSION saves no transcript. With herdr-core
+# stopped, with the app open, then closed.
+task_new_leaves_claude_variables_out_of_herdr() {
+  in_claude_session
+  card_demo; : > "$TMP/core-stopped"; env_logs_afresh
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  local calls want
+  calls=$(env_calls hc | tr '\n' ',')
+  for want in 'server status' 'server start' 'label t9'; do
+    case ",$calls" in *",$want,"*) ;; *) fail "hc was not asked for $want with the app open: $calls" ;; esac
+  done
+  calls=$(env_calls herdr | tr '\n' ',')
+  for want in status 'do space.new' 'do tab.new'; do
+    case ",$calls" in *",$want,"*) ;; *) fail "herdr-app was not asked for $want with the app open: $calls" ;; esac
+  done
+  saw_no_session hc "app open"
+  saw_no_session herdr "app open"
+  : > "$TMP/core-stopped"; app_closed; env_logs_afresh
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  calls=$(env_calls hc | tr '\n' ',')
+  for want in 'server status' 'server start' 'run --bg'; do
+    case ",$calls" in *",$want,"*) ;; *) fail "hc was not asked for $want with the app closed: $calls" ;; esac
+  done
+  saw_no_session hc "app closed"
+  saw_no_session herdr "app closed"
+}
+
 # herdr-core does not start: stop before anything is started, and say what hc
 # said and how to start it. Never that Herdr is not running.
 task_new_says_when_herdr_core_will_not_start() {
@@ -1182,6 +1212,38 @@ task_start_starts_herdr_core() {
     fail "did not start herdr-core, then the agent: $(hc_calls)"
 }
 
+# Run from inside a Claude Code session, as a write-up agent runs it, task
+# start hands hc and herdr-app none of the session's variables, as task new
+# does (task_new_leaves_claude_variables_out_of_herdr). With herdr-core
+# stopped, with the app open, then closed.
+task_start_leaves_claude_variables_out_of_herdr() {
+  in_claude_session
+  task_demo api; : > "$TMP/core-stopped"; env_logs_afresh
+  linear_answers "$(card_answer ABC-1 X feat)" "$(card_answer ABC-2 Y feat)"
+  "$E" task start demo ABC-1 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero: $(cat "$TMP/err")"
+  [ -d "$T/abc-1-x/api" ] || fail "made no task with the app open"
+  local calls want
+  calls=$(env_calls hc | tr '\n' ',')
+  for want in 'server status' 'server start' 'label t9'; do
+    case ",$calls" in *",$want,"*) ;; *) fail "hc was not asked for $want with the app open: $calls" ;; esac
+  done
+  calls=$(env_calls herdr | tr '\n' ',')
+  for want in status 'do space.new' 'do tab.new'; do
+    case ",$calls" in *",$want,"*) ;; *) fail "herdr-app was not asked for $want with the app open: $calls" ;; esac
+  done
+  saw_no_session hc "app open"
+  saw_no_session herdr "app open"
+  : > "$TMP/core-stopped"; app_closed; env_logs_afresh
+  "$E" task start demo ABC-2 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ -d "$T/abc-2-y/api" ] || fail "made no task with the app closed"
+  calls=$(env_calls hc | tr '\n' ',')
+  for want in 'server status' 'server start' 'run --bg'; do
+    case ",$calls" in *",$want,"*) ;; *) fail "hc was not asked for $want with the app closed: $calls" ;; esac
+  done
+  saw_no_session hc "app closed"
+  saw_no_session herdr "app closed"
+}
+
 # What a task start for ABC-1 that stopped before it made anything has left:
 # no task folder, no branch, nothing opened in the app or started in
 # herdr-core, and no start in the log. $1 says which run it was.
@@ -1237,7 +1299,8 @@ task_start_without_herdr() {
 }
 
 CORE_START_CASES="task_start_starts_in_herdr_core task_start_starts_in_herdr_core_several_repos
-  task_start_starts_herdr_core task_start_says_when_herdr_core_will_not_start task_start_without_herdr"
+  task_start_starts_herdr_core task_start_leaves_claude_variables_out_of_herdr
+  task_start_says_when_herdr_core_will_not_start task_start_without_herdr"
 
 # --- tasks: waking the recorder ---------------------------------------------
 
@@ -1564,7 +1627,8 @@ CARD_CASES="task_new_refuses_a_card_linear_does_not_have task_new_starts_a_card_
   task_new_refuses_a_bad_card task_new_refuses_unknown_space task_new_needs_the_skills_linked
   task_new_needs_a_harness task_new_honors_the_harness_setting task_new_needs_the_write_up_profile_linked
   task_new_runs_with_the_app_closed task_new_starts_in_herdr_core task_new_starts_in_herdr_core_with_no_shell
-  task_new_reuses_the_spaces_herdr_id task_new_starts_herdr_core task_new_says_when_herdr_core_will_not_start
+  task_new_reuses_the_spaces_herdr_id task_new_starts_herdr_core task_new_leaves_claude_variables_out_of_herdr
+  task_new_says_when_herdr_core_will_not_start
   task_new_without_herdr
   task_new_says_when_the_tab_fails task_new_escapes_the_folder
   task_new_trusts_before_the_tab_opens

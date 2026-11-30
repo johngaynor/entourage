@@ -46,13 +46,15 @@ setup() {
   unset ENTOURAGE_HOME
   P=$HOME/.config/entourage/spaces
   mkdir -p "$APP/mods" "$APP/layouts" "$TMP/bin"
-  # Stub herdr-app: logs calls, reports the "test" layout as shown, and names
-  # the terminal of a tab it is asked to make. While $TMP/herdr-closed exists
-  # it answers as the app does with its window closed: status shows no layout,
-  # and ls and do fail.
+  # Stub herdr-app: logs calls, and the environment each one sees in
+  # herdr-env.log (see in_claude_session), reports the "test" layout as
+  # shown, and names the terminal of a tab it is asked to make. While
+  # $TMP/herdr-closed exists it answers as the app does with its window
+  # closed: status shows no layout, and ls and do fail.
   cat > "$TMP/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$TMP/herdr-calls.log"
+{ printf '@@ %s\n' "\${*:1:2}"; env; } >> "$TMP/herdr-env.log"
 if [ -e "$TMP/herdr-closed" ]; then
   [ "\$1" = status ] && { echo '{"errors": ["the Herdr window is not open"]}'; exit 0; }
   echo 'herdr-app: the Herdr window is not open' >&2
@@ -126,11 +128,13 @@ hc_calls() { cat "$TMP/hc-calls.log" 2>/dev/null; }
 # A stand-in for `hc` that knows what each terminal is doing, for tests of
 # what `task log` says about a card's agent. It logs each call's arguments on
 # one line, answers `hc get <t> --json` with $TMP/hc-get-<t>.json, and fails
-# as hc does for any other terminal, or any other command.
+# as hc does for any other terminal, or any other command. The environment
+# each call sees goes in hc-env.log, as stub_core's does.
 stub_hc_status() {
   cat > "$TMP/bin/hc" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$TMP/hc-calls.log"
+{ printf '@@ %s\n' "\${*:1:2}"; env; } >> "$TMP/hc-env.log"
 if [ "\$1" = get ] && [ "\${3:-}" = --json ] && [ -f "$TMP/hc-get-\$2.json" ]; then
   cat "$TMP/hc-get-\$2.json"
   exit 0
@@ -162,10 +166,12 @@ EOF
 #                    there: what hc shows once the agent has exited, or once
 #                    its turn has ended
 #   label, kill      by doing nothing
-# and fails as hc does for anything else.
+# and fails as hc does for anything else. The environment each call sees goes
+# in hc-env.log (see in_claude_session).
 stub_core() {
   { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'EOF'; } > "$TMP/bin/hc"
 printf '%s\n' "$*" >> "$T/hc-calls.log"
+{ printf '@@ %s\n' "${*:1:2}"; env; } >> "$T/hc-env.log"
 case $1 in
   server)
     case ${2:-} in
@@ -295,18 +301,59 @@ hc_term() {
     "$t" "$labels" "$fgpid" "$status" "$ms" "$([ "$state" = none ] && echo false || echo true)" > "$TMP/hc-get-$t.json"
 }
 
-# A stand-in for herdr-app that logs its calls, says Herdr is running only
-# when $1 is running, and answers `ls` with the tabs herdr_tabs wrote,
-# exiting with $2 (0 when left out).
+# A stand-in for herdr-app that logs its calls, and the environment each one
+# sees in herdr-env.log, says Herdr is running only when $1 is running, and
+# answers `ls` with the tabs herdr_tabs wrote, exiting with $2 (0 when left
+# out).
 herdr_as() {
   cat > "$TMP/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$TMP/herdr-calls.log"
+{ printf '@@ %s\n' "\${*:1:2}"; env; } >> "$TMP/herdr-env.log"
 if [ "\$1" = status ] && [ "$1" = running ]; then echo '  "layout": "test",'; fi
 if [ "\$1" = ls ]; then cat "$TMP/herdr-ls.json"; exit ${2:-0}; fi
 exit 0
 EOF
   chmod +x "$TMP/bin/herdr-app"
+}
+
+# --- run from inside a Claude Code session ----------------------------------
+
+# The variables a Claude Code session gives the commands run in it, such as
+# entourage when an agent runs it, with ANTHROPIC_BASE_URL, which is not
+# Claude Code's own, and a CLAUDE_CONFIG_DIR in the case's folder. Run it
+# before the case's install, which links the skills into CLAUDE_CONFIG_DIR.
+in_claude_session() {
+  export CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CODE_SESSION_ID=0b7e6c1e-session
+  export CLAUDE_PID=4242 CLAUDE_EFFORT=xhigh
+  export ANTHROPIC_BASE_URL=https://gateway.example/anthropic CLAUDE_CONFIG_DIR=$TMP/claude-config
+}
+
+# The stand-ins for hc and herdr-app log the environment each call sees, in
+# $TMP/hc-env.log and $TMP/herdr-env.log: a line `@@ <its first two
+# arguments>`, then its variables, as env prints them. Each is named here by
+# its log, hc or herdr. These are the calls the stand-in $1 logged.
+env_calls() { sed -n 's/^@@ //p' "$TMP/$1-env.log" 2>/dev/null; }
+# The variables whose names start with CLAUDE that the stand-in $1 saw, as
+# NAME=value, once each.
+claude_seen() { grep -h '^CLAUDE[A-Za-z0-9_]*=' "$TMP/$1-env.log" 2>/dev/null | sort -u; }
+# Start the logs of both stand-ins afresh.
+env_logs_afresh() { rm -f "$TMP/hc-env.log" "$TMP/herdr-env.log"; }
+
+# Fail unless every call the stand-in $1 logged saw none of a Claude Code
+# session's variables, but saw CLAUDE_CONFIG_DIR, PATH, HOME and
+# ANTHROPIC_BASE_URL with the values the case has. $2 says which run it was.
+saw_no_session() {
+  local who=$1 calls name want n leaked
+  calls=$(env_calls "$who" | grep -c .) || true
+  [ "$calls" -gt 0 ] || { fail "nothing called the $who stand-in ($2)"; return; }
+  leaked=$(claude_seen "$who" | grep -v '^CLAUDE_CONFIG_DIR=') || true
+  [ -z "$leaked" ] || fail "the $who stand-in saw the session's variables ($2): $(printf '%s' "$leaked" | tr '\n' ' ')"
+  for name in CLAUDE_CONFIG_DIR PATH HOME ANTHROPIC_BASE_URL; do
+    want="$name=${!name}"
+    n=$(grep -cxF "$want" "$TMP/$who-env.log") || true
+    [ "$n" = "$calls" ] || fail "the $who stand-in saw $want in $n of its $calls calls ($2)"
+  done
 }
 
 # --- a worktree's copy ------------------------------------------------------

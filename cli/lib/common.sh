@@ -6,9 +6,29 @@ is_clone() { [ -e "$REPO/.git" ]; }
 say() { printf '%s\n' "$*"; }
 die() { printf 'entourage: %s\n' "$*" >&2; exit 1; }
 
+# Run from inside a Claude Code session, as an agent runs it, entourage has
+# that session's variables, such as CLAUDECODE and CLAUDE_CODE_CHILD_SESSION.
+# Any hc command starts herdr-core when it is not running, and herdr-core
+# keeps the environment of the command that started it for every terminal it
+# runs until it is stopped. A claude that sees CLAUDE_CODE_CHILD_SESSION
+# saves no transcript, so `claude --continue` there has nothing to resume.
+# So hc and herdr-app run without any variable whose name starts with
+# CLAUDE, apart from CLAUDE_CONFIG_DIR, which says where Claude Code's folder
+# is for them as it does for entourage. Call it in a subshell: it unsets them
+# for the rest of the shell it runs in.
+without_claude_session() {
+  local name
+  for name in $(compgen -e); do
+    case $name in
+      CLAUDE_CONFIG_DIR) ;;
+      CLAUDE*) unset "$name" ;;
+    esac
+  done
+}
+
 herdr_app() {
-  if command -v herdr-app >/dev/null 2>&1; then herdr-app "$@"
-  elif [ -x "$BIN_DIR/herdr-app" ]; then "$BIN_DIR/herdr-app" "$@"
+  if command -v herdr-app >/dev/null 2>&1; then (without_claude_session; exec herdr-app "$@")
+  elif [ -x "$BIN_DIR/herdr-app" ]; then (without_claude_session; exec "$BIN_DIR/herdr-app" "$@")
   else return 127
   fi
 }
@@ -17,8 +37,8 @@ have_herdr() { command -v herdr-app >/dev/null 2>&1 || [ -x "$BIN_DIR/herdr-app"
 
 # hc is the command for Herdr's terminals; it is installed beside herdr-app.
 hc_cmd() {
-  if command -v hc >/dev/null 2>&1; then hc "$@"
-  elif [ -x "$BIN_DIR/hc" ]; then "$BIN_DIR/hc" "$@"
+  if command -v hc >/dev/null 2>&1; then (without_claude_session; exec hc "$@")
+  elif [ -x "$BIN_DIR/hc" ]; then (without_claude_session; exec "$BIN_DIR/hc" "$@")
   else return 127
   fi
 }
