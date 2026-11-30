@@ -803,7 +803,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -849,7 +849,9 @@ test command through `entourage tests run`, whole suite or part, as in
 runs the command as it is, with its output, its input and its exit code,
 and while recording is on it records the test run: its card and repo, when
 it started, how long it took, the CPU it used and the most memory it held at
-once, so a run that starts and ends between two readings is there too.
+once, so a run that starts and ends between two readings is there too. It
+keeps a fingerprint of the command, never its text: a number that is the
+same for the same command, from which the command cannot be read back.
 `task build` names the card to its agent, and a test run is recorded only in
 one of the space's repos, or a worktree of one; anywhere else it runs the
 command alone. Each reading also holds the share of each test run going
@@ -859,11 +861,12 @@ of its CPU in the next one.
 
 The card, phase, step and repo are the only names the readings hold: no
 app's name, command line, file, window title, prompt or reply, and no
-address, host or site reached, or the network's name. The marks hold only
-their words and times, never what a tool was called with or gave back. It
-needs no admin rights, and is never sent off the machine. Readings, test
-runs, marks and waits on the model are kept for 90 days, in
-`~/.config/entourage/host`, and recording uses well under 1% of the CPU.
+address, host or site reached, or the network's name. A test run's command
+is there only as its fingerprint. The marks hold only their words and
+times, never what a tool was called with or gave back. It needs no admin
+rights, and is never sent off the machine. Readings, test runs, marks and
+waits on the model are kept for 90 days, in `~/.config/entourage/host`, and
+recording uses well under 1% of the CPU.
 
 `host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
 such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
@@ -878,15 +881,24 @@ limit. It names the fewest working at which that was at least a quarter of
 the time, as the number from which the host was the limit, so you can tell
 how many agents to run at once, or says the host was not the limit at any
 number. Readings from before the agents working were counted are left out
-of these figures, and their time is counted on a line of its own. Then it
-names the 5 longest stretches in the period when the CPU or memory was at
-its limit, longest first: when each started, how long it lasted and which
-of the two was at its limit, then every card going then, with its step, or
-its phase when it was in none, and every test run going then, each with its
-share of all cores over the stretch and the most memory it held. Each card
-also says for how much of the stretch its agent was working. With none,
-it says the host was never at its limit for CPU or memory. Disk is not
-among them: a full disk is not caused by a moment's work. Then it lists the
+of these figures, and their time is counted on a line of its own. Under
+each number from 2 up, it says how much slower test runs were than with one
+agent working, as a percentage, such as `test runs 30% slower than with 1
+working, from 3 runs of 1 command against 3 with 1 working`. It sets only
+runs of the same command in the same repo against each other, and a command
+counts only once it has run at least 3 times with that many working and 3
+times with one; with none that has, it says it cannot tell yet. A test run
+counts at the number of agents working for most of its time. Runs cut
+short, runs from before the fingerprints were kept, and runs while no
+reading counted the agents working are left out. Then it names the 5
+longest stretches in the period when the CPU or memory was at its limit,
+longest first: when each started, how long it lasted and which of the two
+was at its limit, then every card going then, with its step, or its phase
+when it was in none, and every test run going then, each with its share of
+all cores over the stretch and the most memory it held. Each card also says
+for how much of the stretch its agent was working. With none, it says the
+host was never at its limit for CPU or memory. Disk is not among them: a
+full disk is not caused by a moment's work. Then it lists the
 10 steps and the 10 phases that used the most CPU time in the period, and
 the 10 of each that held the most memory at once, each one card's own, such
 as LAB-150's build step, with how long it ran. Then come the 10 test runs

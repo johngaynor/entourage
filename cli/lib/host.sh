@@ -40,8 +40,12 @@
 # Beside the readings go the test runs: each run of a repo's tests that an
 # agent starts through `entourage tests run` (tests.sh), with its card and
 # repo, when it started, how long it took, the CPU it used and the most
-# memory it held at once. A test run is named by its card and repo alone:
-# nothing of its command line is kept. `host report` ranks them too.
+# memory it held at once. A test run is named by its card and repo alone.
+# Its command is kept only as a fingerprint, a number the same for the same
+# command and from which its text cannot be read back, and nothing else of
+# its command line is kept. `host report` ranks the test runs too, and sets
+# runs of the same command in the same repo against each other to say how
+# much slower they were with more agents working.
 #
 # With each reading go the shares of the test runs going then, too, each
 # worked out as a terminal's is, from the processes under the run's job,
@@ -117,10 +121,11 @@ HOST_PRUNE_EVERY=360
 # 0.01 s; the CPU its command and everything that command waited for used,
 # cpu_secs; the most memory its processes held at once, mem_mb; the CPU that
 # watching it used, watch_secs, which counts as recording's own; the pid of
-# its job while it runs; and cut, 1 when the recorder ended it, as its
-# process had gone with no end written, after kill -9, and 0 otherwise. A
-# value not known is empty. A cut run's CPU is what the recorder counted of
-# it, and empty when it counted none.
+# its job while it runs; cut, 1 when the recorder ended it, as its process
+# had gone with no end written, after kill -9, and 0 otherwise; and the
+# fingerprint of its command, cmd, in a column HOST_ADDED gives it. A value
+# not known is empty. A cut run's CPU is what the recorder counted of it,
+# and empty when it counted none.
 #
 # And one row a test run going, for each reading, by its at: run, the id of
 # its row in test_runs; the share of all cores' time its processes used,
@@ -180,12 +185,15 @@ readings.thermal integer
 readings.cores integer
 readings.working integer
 readings.waiting integer
-shares.working integer'
+shares.working integer
+test_runs.cmd integer'
 # cores is how many cores the reading counted, so that a share of all cores'
 # time can be made CPU time again: share * secs * cores / 100 seconds.
 # working and waiting are how many of the agents open were working and how
 # many were waiting (host_agents), and a share's working is 1 when its agent
 # was working and 0 otherwise. A reading or share made before them has none.
+# A test run's cmd is the fingerprint of its command (tests_run), and one
+# made before it has none.
 HOST_COLUMNS='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self,
   cpu_agents, cpu_rest, mem_pressure, mem_used_mb, mem_agents_mb, mem_rest_mb,
   swap_used_mb, swap_ins, swap_outs, compressed_mb,
@@ -199,7 +207,8 @@ host_table() {
   local have name type sql=
   store "$HOST_DB" "$HOST_TABLE" || return 1
   have=$(store "$HOST_DB" "select ' ' || (select group_concat('readings.' || name, ' ') from pragma_table_info('readings'))
-    || ' ' || (select group_concat('shares.' || name, ' ') from pragma_table_info('shares')) || ' ';") || return 1
+    || ' ' || (select group_concat('shares.' || name, ' ') from pragma_table_info('shares'))
+    || ' ' || (select group_concat('test_runs.' || name, ' ') from pragma_table_info('test_runs')) || ' ';") || return 1
   while read -r name type; do
     case $have in *" $name "*) ;; *) sql="${sql}alter table ${name%%.*} add column ${name#*.} $type; " ;; esac
   done <<< "$HOST_ADDED"
@@ -1213,7 +1222,7 @@ host_day() {
 # network may be the cause of slow waits on the model, and the verdict on
 # the host: what to upgrade first, if anything (host_verdict_sql).
 host_report() {
-  local period=${1:-7d} now start end n first last row works runs working shared splits power waits
+  local period=${1:-7d} now start end n first last row works runs working shared splits power slower waits
   [ "$#" -le 1 ] || die "$HOST_USAGE"
   now=$(date +%s)
   case $period in
@@ -1255,10 +1264,10 @@ host_report() {
   fi
   # A store the recorder has not opened since the shares, the cores, the
   # test runs and their shares, the agents working, the splits, the power
-  # state and the waits on the model came has none of them: one digit each,
-  # 1 for what it has, and for the power state how many of its 3 columns it
-  # has. The report only reads the store, so it never adds them, and leaves
-  # out what is missing.
+  # state, the fingerprints of the test runs' commands, and the waits on the
+  # model came has none of them: one digit each, 1 for what it has, and for
+  # the power state how many of its 3 columns it has. The report only reads
+  # the store, so it never adds them, and leaves out what is missing.
   row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
     || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
     || (select count(*) from sqlite_master where type = 'table' and name = 'test_runs')
@@ -1267,19 +1276,21 @@ host_report() {
     || (select count(*) from pragma_table_info('shares') where name = 'working')
     || (select count(*) from sqlite_master where type = 'table' and name = 'splits')
     || (select count(*) from pragma_table_info('readings') where name in ('on_battery', 'low_power', 'thermal'))
+    || (select count(*) from pragma_table_info('test_runs') where name = 'cmd')
     || (select count(*) from sqlite_master where type = 'table' and name = 'model_waits');") || row=
-  works=0 runs=0 working=0 shared=0 splits=0 power=0 waits=0
-  case $row in ?1???????) works=1 ;; esac
-  case $row in ??11?????) runs=1 ;; esac
-  case $row in ????1????) working=1 ;; esac
-  case $row in ?1???1???) shared=1 ;; esac
-  case $row in ?1????1??) splits=1 ;; esac
-  case $row in ???????3?) power=1 ;; esac
-  case $row in ????????1) waits=1 ;; esac
-  case $row in 111??????) row=1 ;; *) row=0 ;; esac
+  works=0 runs=0 working=0 shared=0 splits=0 power=0 slower=0 waits=0
+  case $row in ?1????????) works=1 ;; esac
+  case $row in ??11??????) runs=1 ;; esac
+  case $row in ????1?????) working=1 ;; esac
+  case $row in ?1???1????) shared=1 ;; esac
+  case $row in ?1????1???) splits=1 ;; esac
+  case $row in ???????3??) power=1 ;; esac
+  case $row in ????1???1?) slower=1 ;; esac
+  case $row in ?????????1) waits=1 ;; esac
+  case $row in 111???????) row=1 ;; *) row=0 ;; esac
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
     die "could not read $HOST_DB"
-  store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working")" ||
+  store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working" "$slower")" ||
     die "could not read $HOST_DB"
   store "$HOST_DB" "$(host_peaks_sql "$start" "$end" "$works" "$runs" "$shared")" ||
     die "could not read $HOST_DB"
@@ -1366,9 +1377,29 @@ EOF
 # was at its limit for at least a quarter of the time is named as the number
 # from which the host was the limit; or it says there is no such number, or
 # that no reading counted the agents working.
+#
+# Under each number from 2 up, with $4 as 1, which says the store has the
+# fingerprints of the test runs' commands, comes how much slower test runs
+# were than with one working. A test run that started in the period counts
+# at the number working that covers most of its time, over the readings
+# that counted them, and at the larger number on a tie. A run that was cut
+# short, is still going, has no fingerprint, as one from before they were
+# kept, or overlaps no reading with a count, is left out. A command is a
+# repo and a fingerprint, so only runs of the same command in the same repo
+# are set against each other, and a command counts at a number when it ran
+# at least 3 times with that many working and 3 times with one. Its ratio is
+# its runs' median time with that many working over their median time with
+# one, and the figure is the median of the commands' ratios, so one odd run,
+# such as one that failed early, does not move it. With no such command, it
+# says it cannot tell yet.
 host_working_sql() {
-  local s=$1 e=$2 working=working
+  local s=$1 e=$2 working=working slower=0 runs='select null, null, null, null, null where 0' counted=null
   [ "${3:-0}" = 1 ] || working=null
+  if [ "$working" = working ] && [ "${4:-0}" = 1 ]; then
+    slower=1 counted=g.working
+    runs="select id, repo, cmd, started, secs from test_runs
+      where started >= $s and started < $e and ended is not null and cut = 0 and cmd is not null and secs is not null"
+  fi
   cat <<EOF
 with
   parts(n, d, lim) as (
@@ -1378,24 +1409,56 @@ with
     select n, sum(d), sum(case when lim then d else 0 end) from parts where n is not null group by n),
   uncounted(len) as (select coalesce(sum(d), 0) from parts where n is null),
   fewest(n) as (select min(n) from counts where len > 0 and 4 * lim >= len),
-  lines(part, n, line) as (
-    select 0, 0, ''
-    union all select 0, 1, 'Agents working at once:'
+  runs(id, repo, cmd, started, secs) as ($runs),
+  -- A cross join keeps the runs outside, so that each one looks up only its
+  -- own readings by their at, never every reading for each run.
+  over(id, n, d) as (
+    select r.id, $counted, sum(max(0, min(g.at, r.started + r.secs) - max(g.at - g.secs, r.started)))
+    from runs r cross join readings g
+      on g.at > r.started and g.at < r.started + r.secs + $HOST_GAP and g.at - g.secs < r.started + r.secs
+    where $counted is not null group by r.id, $counted),
+  at_n(id, n) as (
+    select id, n from (select id, n, row_number() over (partition by id order by d desc, n desc) k from over) where k = 1),
+  timed(repo, cmd, n, secs, i, c) as (
+    select r.repo, r.cmd, a.n, r.secs, row_number() over (partition by r.repo, r.cmd, a.n order by r.secs),
+      count(*) over (partition by r.repo, r.cmd, a.n)
+    from runs r join at_n a on a.id = r.id),
+  medians(repo, cmd, n, runs, secs) as (
+    select repo, cmd, n, max(c), avg(secs) from timed where i in ((c + 1) / 2, (c + 2) / 2) group by repo, cmd, n),
+  ratios(n, ratio, runs, base, i, c) as (
+    select m.n, m.secs / b.secs, m.runs, b.runs, row_number() over (partition by m.n order by m.secs / b.secs),
+      count(*) over (partition by m.n)
+    from medians m join medians b on b.repo = m.repo and b.cmd = m.cmd and b.n = 1
+    where m.n >= 2 and m.runs >= 3 and b.runs >= 3 and b.secs > 0),
+  slower(n, ratio) as (select n, avg(ratio) from ratios where i in ((c + 1) / 2, (c + 2) / 2) group by n),
+  rested(n, cmds, runs, base) as (select n, count(*), sum(runs), sum(base) from ratios group by n),
+  lines(part, n, o, line) as (
+    select 0, 0, 0, ''
+    union all select 0, 1, 0, 'Agents working at once:'
     union all
-    select 1, n, '  ' || printf('%-11s', n || ' working') || ' ' || $(sql_took len) || ', CPU or memory at its limit '
+    select 1, n, 0, '  ' || printf('%-11s', n || ' working') || ' ' || $(sql_took len) || ', CPU or memory at its limit '
       || $(sql_took lim) || ', ' || printf('%.1f%%', 100.0 * lim / nullif(len, 0)) || ' of it'
       from counts
     union all
-    select 2, 0, '  not counted ' || $(sql_took len) || ', by readings from before the agents working were counted'
+    select 1, c.n, 1, '              test runs' || case when s.ratio is null
+        then ': cannot tell yet, as no command ran at least 3 times with ' || c.n || ' working and 3 times with 1'
+        else ' ' || case when s.ratio >= 1 then printf('%.0f%% slower', 100.0 * (s.ratio - 1))
+          else printf('%.0f%% faster', 100.0 * (1 - s.ratio)) end
+          || ' than with 1 working, from ' || r.runs || ' runs of ' || r.cmds || case when r.cmds = 1 then ' command' else ' commands' end
+          || ' against ' || r.base || ' with 1 working' end
+      from counts c left join slower s on s.n = c.n left join rested r on r.n = c.n
+      where c.n >= 2 and $slower
+    union all
+    select 2, 0, 0, '  not counted ' || $(sql_took len) || ', by readings from before the agents working were counted'
       from uncounted where len > 0
     union all
-    select 3, 0, case
+    select 3, 0, 0, case
       when not exists (select 1 from counts) then '  No reading in this period counted the agents working.'
       when n is null then '  The host was not the limit at any number of working agents in this period: at each, the CPU or memory was at its limit for under a quarter of the time.'
       else '  The host was the limit from ' || n || ' working ' || case when n = 1 then 'agent' else 'agents' end
         || ': the fewest at which the CPU or memory was at its limit for at least a quarter of the time.' end
       from fewest)
-select line from lines order by part, n;
+select line from lines order by part, n, o;
 EOF
 }
 
