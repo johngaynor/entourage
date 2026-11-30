@@ -523,7 +523,9 @@ a change or check what the reviewer found; see
 [CLAUDE.md](CLAUDE.md#reviewing-a-change). It writes them again at each
 `update`, and at each `profile set` for one of them, and replaces or removes
 only a file it wrote: one of your own of the same name is left alone, and
-`entourage status` lists each as written, stale, missing or skipped. Run the CLI's tests with `npm test`. The cases run
+`entourage status` lists each as written, stale, missing or skipped. Run the CLI's tests with `npm test`. A run shows
+only the cases that fail, each with all it printed, and ends with how many
+cases passed and how many failed, such as `683 passed, 3 failed`. The cases run
 side by side, one per processor. Test runs going at the same time on one
 machine share its processors, through `test-runs` in `~/.config/entourage`, so
 that together they still run one case per processor, or, after

@@ -160,41 +160,51 @@ gone() { ! kill -0 -- "$1" 2>/dev/null; }
 # The folder in the case's HOME where the runs it starts share the processors.
 pool() { echo "$HOME/.config/entourage/test-runs"; }
 
-# With no area named, every area runs, in the runner's own order.
+# With no area named, every area runs, in the runner's own order. When every
+# case passes, the run prints only how many did.
 runner_runs_every_area_by_default() {
   fake_suite
-  local area want=
+  local area n=0 want=
   for area in $AREAS; do
     echo "in_$area() { :; }; CASES=in_$area" > "$R/test/$area.sh"
-    want="${want}PASS: in_$area
-"
+    n=$((n + 1))
   done
   run_suite
   [ "$code" = 0 ] || fail "exited $code: $out"
-  [ "$out" = "${want}all passed" ] || fail "wrong output: $out"
+  [ "$out" = "$n passed" ] || fail "wrong output when all pass: $out"
+  # A case that fails is shown, so failing ones show the order.
+  for area in $AREAS; do
+    echo "in_$area() { fail ran; }; CASES=in_$area" > "$R/test/$area.sh"
+    want="${want}FAIL: in_$area: ran
+"
+  done
+  run_suite
+  [ "$code" = 1 ] || fail "exited $code, not 1: $out"
+  [ "$out" = "${want}0 passed, $n failed" ] || fail "wrong output when all fail: $out"
 }
 
-# The slow case is listed first and finishes last.
+# The slow case is listed first and finishes last. The quick one passes, so
+# it is only counted.
 runner_reports_cases_in_the_order_listed() {
   fake_suite
   cat > "$R/test/install.sh" <<'EOF'
-slow() { sleep 1; }
+slow() { sleep 1; fail "it was slow"; }
 quick() { :; }
 CASES="slow quick"
 EOF
   cat > "$R/test/task.sh" <<'EOF'
-last() { :; }
+last() { fail "it was last"; }
 CASES="last"
 EOF
   export ENTOURAGE_TEST_JOBS=3
   run_suite install task
-  [ "$out" = "PASS: slow
-PASS: quick
-PASS: last
-all passed" ] || fail "wrong output: $out"
+  [ "$out" = "FAIL: slow: it was slow
+FAIL: last: it was last
+1 passed, 2 failed" ] || fail "wrong output: $out"
 }
 
-# What a case prints stays with that case, above its own result.
+# What a failing case prints stays with that case, and is all shown. The run
+# counts cases, not the checks in them that failed.
 runner_counts_failures_and_exits_non_zero() {
   fake_suite
   cat > "$R/test/install.sh" <<'EOF'
@@ -205,23 +215,69 @@ CASES="good bad after"
 EOF
   run_suite install
   [ "$code" = 1 ] || fail "exited $code, not 1: $out"
-  [ "$out" = "PASS: good
-something it printed
+  [ "$out" = "something it printed
 FAIL: bad: first thing
 FAIL: bad: second thing
-PASS: after
-2 failed" ] || fail "wrong output: $out"
+2 passed, 1 failed" ] || fail "wrong output: $out"
+}
+
+# A case that passes is only counted: nothing it prints is shown.
+runner_hides_what_a_passing_case_prints() {
+  fake_suite
+  cat > "$R/test/install.sh" <<'EOF'
+chatty() { echo "something it printed"; echo "and something on stderr" >&2; }
+CASES="chatty"
+EOF
+  run_suite install
+  [ "$code" = 0 ] || fail "exited $code: $out"
+  [ "$out" = "1 passed" ] || fail "wrong output: $out"
+}
+
+# A check that fails in a pipeline or a subshell adds to a count the case
+# never sees. Its FAIL line still makes the case one that failed.
+runner_counts_a_fail_in_a_subshell() {
+  fake_suite
+  cat > "$R/test/install.sh" <<'EOF'
+piped() { printf 'a\nb\n' | while read -r l; do [ "$l" = a ] || fail "line was $l"; done; }
+sub() { ( fail "in a subshell" ); }
+fine() { :; }
+CASES="piped sub fine"
+EOF
+  run_suite install
+  [ "$code" = 1 ] || fail "exited $code, not 1: $out"
+  [ "$out" = "FAIL: piped: line was b
+FAIL: sub: in a subshell
+1 passed, 2 failed" ] || fail "wrong output: $out"
+}
+
+# Stopped with Ctrl-C, a run says which case it was waiting for, and how many
+# had passed and failed before it.
+runner_says_where_it_was_stopped() {
+  fake_suite
+  kit_cases a note:one note:two hold:stuck note:four
+  start_suite "$R" a 1
+  within 100 at_least 1 "$FAKE/held.*" || fail "the case that holds did not start"
+  # Time for the run to count the two cases before it.
+  sleep 1
+  kill -INT -- "-$started" 2>/dev/null
+  : > "$FAKE/release"
+  end_suite "$started" a
+  [ "$code" = 130 ] || fail "exited $code, not 130: $out"
+  case $out in
+    *"stopped while waiting for stuck: 2 passed, 0 failed so far"*) ;;
+    *) fail "did not say where it stopped: $out" ;;
+  esac
 }
 
 runner_runs_only_the_areas_named() {
   fake_suite
-  echo 'a() { :; }; CASES=a' > "$R/test/install.sh"
-  echo 'b() { :; }; CASES=b' > "$R/test/space.sh"
-  echo 'c() { :; }; CASES=c' > "$R/test/task.sh"
+  echo 'a() { fail ran; }; CASES=a' > "$R/test/install.sh"
+  echo 'b() { fail ran; }; CASES=b' > "$R/test/space.sh"
+  echo 'c() { fail ran; }; CASES=c' > "$R/test/task.sh"
   run_suite task install
-  [ "$out" = "PASS: c
-PASS: a
-all passed" ] || fail "wrong output: $out"
+  [ "$out" = "FAIL: c: ran
+FAIL: a: ran
+0 passed, 2 failed" ] || fail "wrong output: $out"
 }
 
 runner_refuses_an_unknown_area() {
@@ -230,7 +286,7 @@ runner_refuses_an_unknown_area() {
   run_suite nope
   [ "$code" = 2 ] || fail "exited $code, not 2: $out"
   case $out in *"no test area called 'nope'"*) ;; *) fail "did not say which area is unknown: $out" ;; esac
-  case $out in *PASS*) fail "ran cases anyway: $out" ;; esac
+  case $out in *passed*) fail "ran cases anyway: $out" ;; esac
 }
 
 # An area that lists no cases, or does not load, would otherwise run nothing
@@ -241,7 +297,7 @@ runner_refuses_an_area_with_no_cases() {
   run_suite install task
   [ "$code" = 1 ] || fail "exited $code, not 1: $out"
   case $out in *"test/task.sh lists no cases"*) ;; *) fail "did not say which area is empty: $out" ;; esac
-  case $out in *"all passed"*) fail "said all passed: $out" ;; esac
+  case $out in *passed*) fail "ran cases and counted them: $out" ;; esac
 }
 
 runner_refuses_an_area_that_does_not_load() {
@@ -250,11 +306,11 @@ runner_refuses_an_area_that_does_not_load() {
   run_suite install
   [ "$code" = 1 ] || fail "exited $code, not 1: $out"
   case $out in *"could not load test/install.sh"*) ;; *) fail "did not say which area did not load: $out" ;; esac
-  case $out in *"all passed"*) fail "said all passed: $out" ;; esac
+  case $out in *passed*) fail "ran cases and counted them: $out" ;; esac
 }
 
 # A case that is killed never reports. That must count as a failure, and the
-# cases after it must still run.
+# cases after it must still run: the two that pass are counted.
 runner_notices_a_case_that_dies() {
   fake_suite
   cat > "$R/test/install.sh" <<'EOF'
@@ -266,7 +322,8 @@ EOF
   run_suite install
   [ "$code" = 1 ] || fail "exited $code, not 1: $out"
   case $out in
-    *"PASS: before"*"FAIL: dies: "*"PASS: after"*"1 failed") ;;
+    *"FAIL: dies: did not finish
+2 passed, 1 failed") ;;
     *) fail "wrong output: $out" ;;
   esac
 }
@@ -300,7 +357,7 @@ runner_runs_one_at_a_time_when_asked() {
   run_suite install
   [ "$code" = 1 ] || fail "exited $code, not 1: $out"
   case $out in
-    *"FAIL: left: ran alone"*"PASS: right"*"1 failed") ;;
+    *"FAIL: left: ran alone"*"1 passed, 1 failed") ;;
     *) fail "the two cases overlapped: $out" ;;
   esac
 }
@@ -326,7 +383,7 @@ runner_runs_alone_when_it_cannot_share() {
   run_suite install
   [ "$code" = 0 ] || fail "exited $code: $out"
   case $out in
-    *"could not write to $(pool)"*"PASS: a"*"all passed") ;;
+    *"could not write to $(pool)"*"1 passed") ;;
     *) fail "did not run, or did not say it cannot share: $out" ;;
   esac
 }
@@ -629,7 +686,9 @@ runner_shares_unless_set_to_queue() {
 }
 
 CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_listed
-  runner_counts_failures_and_exits_non_zero runner_runs_only_the_areas_named
+  runner_counts_failures_and_exits_non_zero runner_hides_what_a_passing_case_prints
+  runner_counts_a_fail_in_a_subshell runner_says_where_it_was_stopped
+  runner_runs_only_the_areas_named
   runner_refuses_an_unknown_area runner_refuses_an_area_with_no_cases
   runner_refuses_an_area_that_does_not_load runner_notices_a_case_that_dies
   runner_keeps_a_case_to_itself runner_runs_cases_side_by_side
