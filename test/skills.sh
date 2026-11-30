@@ -1181,6 +1181,91 @@ no_skill_or_profile_names_a_person() {
   done
 }
 
+# --- the brief --------------------------------------------------------------
+
+# The brief skill is no step, so it is not named sdlc-… and is not in
+# CARD_SKILL_NAMES. The human gets one by saying "brief" or /brief, in any
+# Claude Code session: three parts, in no more than five lines.
+brief_gives_three_parts_in_five_lines() {
+  local brief=$REPO/skills/brief/SKILL.md want description
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  [ "$(profile_field "$brief" name)" = brief ] || fail "skills/brief/SKILL.md is not named brief"
+  description=$(profile_field "$brief" description)
+  case $description in *'"brief"'*'`/brief`'*) ;; *) fail "the brief skill's description does not name \"brief\" and \`/brief\`: $description" ;; esac
+  case $description in *'any Claude Code session'*) ;; *) fail "the brief skill's description does not say it is for any Claude Code session" ;; esac
+  for want in 'no more than five lines' 'the original task' 'what has happened so far' \
+      'what you are working on right now' '**Task:**' '**So far:**' '**Now:**'; do
+    grep -qF -- "$want" "$brief" || fail "the brief skill does not say: $want"
+  done
+}
+
+# In a session entourage started for a card, the brief reads the card, its
+# log and its branch's commits again, since they hold what a long session's
+# memory may not. Anywhere else it starts from the session's first request.
+brief_reads_the_card_in_an_entourage_session() {
+  local brief=$REPO/skills/brief/SKILL.md want
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  for want in 'entourage linear read <card>' 'entourage task log <space> <card>' \
+      'commits on the task'"'"'s branch' 'parent card' 'Linear project' \
+      'In any other session' 'first request'; do
+    grep -qF -- "$want" "$brief" || fail "the brief skill does not say: $want"
+  done
+}
+
+# A brief is no hand-off. It records nothing, so task log and the Steps panel
+# read after it as they did before, and a card waiting on the human still
+# shows it. The skill says so, and shows no hand-off to run.
+brief_records_nothing() {
+  local brief=$REPO/skills/brief/SKILL.md
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  grep -qF 'A brief records nothing' "$brief" || fail "the brief skill does not say a brief records nothing"
+  grep -qF 'Never run `entourage task handoff`' "$brief" ||
+    fail "the brief skill does not say never to run entourage task handoff for it"
+  ! grep -qF -e 'entourage task handoff <' -e "<<'EOF'" -e 'status: answered' "$brief" ||
+    fail "the brief skill shows a hand-off to record"
+}
+
+# "brief" said while the agent waits on a needs-human question is no answer,
+# in either phase: the agent gives the brief, records nothing, and asks the
+# same question again.
+brief_is_never_an_answer() {
+  local brief=$REPO/skills/brief/SKILL.md prompt want
+  for prompt in "$REPO/prompts/task-new.md" "$REPO/prompts/task-build.md"; do
+    for want in 'If I say "brief" or `/brief` while you wait, it is not my answer' \
+        'give the brief' 'record nothing' 'ask the same question again'; do
+      grep -qF -- "$want" "$prompt" || fail "${prompt#"$REPO"/} does not say: $want"
+    done
+  done
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  grep -qF '"brief" is never an answer' "$brief" || fail "the brief skill does not say \"brief\" is never an answer"
+  grep -qF 'ask the same question again' "$brief" || fail "the brief skill does not say to ask the same question again"
+}
+
+# A brief said in the middle of a step does not end it.
+brief_never_stops_a_run() {
+  local brief=$REPO/skills/brief/SKILL.md
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  grep -qF 'A brief never stops a run' "$brief" || fail "the brief skill does not say a brief never stops a run"
+  grep -qF 'carry on with the step' "$brief" || fail "the brief skill does not say to carry on with the step"
+}
+
+# Every needs-human stop opens with a brief, above the block, with the
+# question as what is happening now. It is said once, in the handoff block
+# section all six step skills share, which points to the brief skill for its
+# shape, and the brief skill says the same from its side.
+a_needs_human_stop_opens_with_a_brief() {
+  local brief=$REPO/skills/brief/SKILL.md want
+  for want in 'open your message with a brief' 'the `brief` skill' 'The brief goes above the block' \
+      'the question as what is happening now'; do
+    case $(handoff_section sdlc-define) in
+      *"$want"*) ;;
+      *) fail "the handoff block section does not say: $want" ;;
+    esac
+  done
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  grep -qF 'Every `needs-human` stop' "$brief" || fail "the brief skill does not say every needs-human stop opens with one"
+}
+
 CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_writes_its_section_with_the_command no_skill_writes_a_section_itself
   each_skill_revises_its_section_with_replace each_skill_falls_back_without_a_key
@@ -1215,4 +1300,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   breakdown_tells_the_human_when_the_approval_did_not_move_a_card breakdown_gives_the_type_and_title_without_a_key
   breakdown_says_when_the_write_up_session_is_put_away
   breakdown_asks_while_the_approval_is_on breakdown_approves_by_the_setting_when_it_is_off
-  breakdown_still_asks_a_doubt_with_the_approval_off"
+  breakdown_still_asks_a_doubt_with_the_approval_off
+  brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_entourage_session
+  brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
+  a_needs_human_stop_opens_with_a_brief"

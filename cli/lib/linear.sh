@@ -549,6 +549,7 @@ READ_QUERY='query($team: String!, $number: Float!) {
       state { name type }
       labels(first: '$READ_LABELS') { nodes { name parent { name } } pageInfo { hasNextPage } }
       parent { identifier title }
+      project { name }
       comments(first: '$READ_COMMENTS') { nodes { body createdAt user { name } botActor { name } } pageInfo { hasNextPage } }
       children(first: '$READ_SUBS') { nodes { identifier title state { name type } } pageInfo { hasNextPage } }
     }
@@ -579,6 +580,7 @@ READ_SHAPE='
         type: ([.labels | list | select(.parent.name? == $group) | .name] | first),
         labels: [.labels | list | .name | text],
         parent: (if .parent == null then null else {id: (.parent.identifier | text), title: (.parent.title | text)} end),
+        project: (if .project == null then null else {name: (.project.name | text)} end),
         description: (.description // "" | text),
         comments: ([.comments | list
           | {author: (.botActor.name? // .user.name? // "unknown" | text),
@@ -602,6 +604,7 @@ READ_TEXT=$PLAIN_DEF'
   "Status: \(.status.name | plain)",
   "Labels: \(if .labels == [] then "none" else .labels | map(plain) | join(", ") end)",
   (.parent // empty | "Parent: \(.id | plain)  \(.title | plain)"),
+  (.project // empty | "Project: \(.name | plain)"),
   "URL:    \(.url | plain)",
   "",
   ((.description | lines) as $lines | if $lines == [] then "No description." else $lines[] end),
@@ -617,11 +620,13 @@ READ_TEXT=$PLAIN_DEF'
 # Print a card whole, laid out like the card, or with --json as one line of
 # JSON, for a mod:
 #   {"id":"ABC-122","title":"…","url":"…","status":{"name":"In Progress","type":"started"},
-#    "type":"feat","labels":["feat"],"parent":{"id":"ABC-100","title":"…"},"description":"…",
+#    "type":"feat","labels":["feat"],"parent":{"id":"ABC-100","title":"…"},"project":{"name":"…"},
+#    "description":"…",
 #    "comments":[{"author":"…","createdAt":"…","body":"…"}],
 #    "subIssues":[{"id":"ABC-123","title":"…","status":{"name":"Todo","type":"unstarted"}}]}
-# type is the card's label in the Type group, or null; parent is null for a
-# card with none. When it fails it prints nothing on stdout.
+# type is the card's label in the Type group, or null; parent and project, the
+# card's Linear project, are null for a card with none. When it fails it
+# prints nothing on stdout.
 #   entourage linear read <card> [--json]
 linear_read() {
   local card=${1:-} json=0 key vars data shape more=''
