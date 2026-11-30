@@ -4,9 +4,10 @@
 # settings file. Sourced by cli/entourage.
 
 # The file is $SETTINGS, ~/.config/entourage/settings.json, beside the
-# spaces. It is JSON, not lines of the env file: the Agent settings mod in
-# Herdr reads and changes it through `entourage profile`, and the env file
-# holds the Linear key.
+# spaces. It is JSON, not lines of the env file: the settings button in
+# Herdr, the agent-settings mod, reads and changes it through `entourage
+# profile`, `approval`, `linear archive` and `tests`, and the env file holds
+# the Linear key.
 #   {"profiles": {"write-up": {"model": "opus", "effort": "xhigh"}, ...},
 #    "archive": true, "tests": "queue", "approval": {"breakdown": false}}
 # `install` and `update` make it when it is missing, and never change one
@@ -255,7 +256,7 @@ need_jq() {
 
 # entourage profile ls [--json]: each profile's model and effort, and what
 # starts on it. --json prints them as one line for programs, with the models
-# and efforts there are to choose from; the Agent settings mod reads it.
+# and efforts there are to choose from; the agent-settings mod reads it.
 profile_ls() {
   local json=0 p sep=''
   case ${1:-} in

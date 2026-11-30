@@ -98,7 +98,7 @@ update_swaps_the_projects_mod_for_entourage_spaces() {
 # The default layout holds entourage's panels: the Entourage spaces panel in
 # the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
 # only a layout places it; the Layout dropdown, Cards, Steps and CPU in the
-# sidebar; and the Agents button at the end of the tab bar, with only the
+# sidebar; and the settings button at the end of the tab bar, with only the
 # names mod, which draws nothing, after it.
 default_layout_places_entourages_panels() {
   local layout=$ROOT/herdr/layouts/default.json
@@ -121,7 +121,7 @@ default_layout_places_entourages_panels() {
     | ($top | length) == 1 and $top[0].type == "row"
       and ([$top[0].children[].content.mod?] == ["tabs", "agent-settings", "names"])' \
     "$layout" >/dev/null ||
-    fail "default.json's tab bar is not Herdr's tabs, the Agents button, then the names mod"
+    fail "default.json's tab bar is not Herdr's tabs, the settings button, then the names mod"
   jq -e '.place == "none" and .title == "Entourage spaces"' "$ROOT/herdr/mods/entourage-spaces/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/entourage-spaces/mod.json is not titled Entourage spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/entourage-spaces/mod.json" 2>&1)"
 }

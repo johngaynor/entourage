@@ -1,6 +1,6 @@
 # Tests for each agent profile's model and effort: the settings file and the
-# `entourage profile` command (cli/lib/settings.sh), and the Agent settings
-# button that shows and changes them in Herdr. Sourced by test/run.sh.
+# `entourage profile` command (cli/lib/settings.sh), and the settings button
+# that shows and changes them in Herdr. Sourced by test/run.sh.
 
 settings() { printf '%s' "$HOME/.config/entourage/settings.json"; }
 
@@ -307,7 +307,8 @@ linear_archive_needs_jq() {
 
 # --- how test runs use the processors ---------------------------------------
 
-# Whether `entourage tests` says the test runs $1: share or queue.
+# Whether `entourage tests` and its --json form both say the test runs $1:
+# share or queue, the JSON naming the settings file.
 tests_says() {
   local want out
   case $1 in
@@ -316,6 +317,10 @@ tests_says() {
   esac
   out=$("$E" tests 2>&1) || { fail "tests exited non-zero: $out"; return; }
   case $out in "$want:"*) ;; *) fail "tests did not say '$want': $out" ;; esac
+  out=$("$E" tests --json 2>&1) || { fail "tests --json exited non-zero: $out"; return; }
+  [ "$(printf '%s\n' "$out" | grep -c '')" = 1 ] || fail "tests --json is not one line: $out"
+  printf '%s' "$out" | jq -e --arg f "$(settings)" --arg v "$1" '.file == $f and .tests == $v and length == 2' >/dev/null ||
+    fail "tests --json does not say $1 for $(settings): $out"
 }
 
 # Run `tests` with the arguments given, which it must refuse with a message
@@ -378,24 +383,29 @@ tests_queue_makes_a_missing_file() {
 tests_refuses_anything_else() {
   "$E" install >/dev/null
   local v
-  for v in Share QUEUE one-at-a-time on true '' 'share queue' --share --json; do refuses_tests 'share or queue' "$v"; done
-  refuses_tests 'usage: entourage tests [share|queue]' share queue
-  refuses_tests 'usage: entourage tests [share|queue]' queue --json
+  for v in Share QUEUE one-at-a-time on true '' 'share queue' --share --JSON json; do refuses_tests 'share or queue' "$v"; done
+  refuses_tests 'usage: entourage tests [share|queue|--json]' share queue
+  refuses_tests 'usage: entourage tests [share|queue|--json]' queue --json
+  refuses_tests 'usage: entourage tests [share|queue|--json]' --json queue
+  refuses_tests 'usage: entourage tests [share|queue|--json]' --json --json
   "$E" tests queue >/dev/null
   refuses_tests 'share or queue' yes
   [ "$(jq -c '.tests' "$(settings)")" = '"queue"' ] || fail "a refusal undid the setting: $(cat "$(settings)")"
 }
 
 # A "tests" that is not share or queue makes the file not valid settings:
-# tests and status say so, and nothing mends it on top.
+# tests, tests --json and status say so, and nothing mends it on top.
 tests_says_a_broken_value() {
   stub_core
   "$E" install >/dev/null
-  local body want
+  local body want plain
   while IFS='|' read -r body want; do
     settings_file "$body"
     if out=$("$E" tests 2>&1); then fail "tests exited zero with the file '$body': $out"; continue; fi
     case $out in *"$(settings) is not valid settings: $want"*) ;; *) fail "the file '$body' did not give '$want': $out" ;; esac
+    plain=$out
+    if out=$("$E" tests --json 2>&1); then fail "tests --json exited zero with the file '$body': $out"; fi
+    [ "$out" = "$plain" ] || fail "tests --json did not refuse the file '$body' as tests does: $out"
     if out=$("$E" status 2>&1); then fail "status exited zero with the file '$body'"; fi
     case $out in *"problem    $(settings) is not valid settings: $want"*) ;; *) fail "status did not report '$want': $out" ;; esac
     refuses_tests "$want" queue
@@ -566,8 +576,8 @@ approval_needs_jq() {
 
 # --- in Herdr ---------------------------------------------------------------
 
-# The default layout puts the Agent settings button at the right end of the
-# tab bar: the tab bar's block becomes a row of the tabs, which take the room
+# The default layout puts the settings button at the right end of the tab
+# bar: the tab bar's block becomes a row of the tabs, which take the room
 # and drag the window as before, and the button. The names mod, which draws
 # nothing, comes after it (see default_layout_places_names in test/install.sh).
 layouts_place_agent_settings() {
@@ -581,25 +591,63 @@ layouts_place_agent_settings() {
       and ($rows[0].children[1] | .id == "agent-settings" and .type == "block" and (.size.px > 0))
       and ([nodes | select(.content.mod? == "tabs" or .content.mod? == "agent-settings")] | length) == 2' \
     "$ROOT/herdr/layouts/default.json" >/dev/null || fail "default.json does not put agent-settings beside tabs in a 42px row"
-  jq -e '.place == "none" and .title == "Agent settings"' "$ROOT/herdr/mods/agent-settings/mod.json" >/dev/null 2>&1 ||
+  jq -e '.place == "none" and .title == "Entourage settings"' "$ROOT/herdr/mods/agent-settings/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/agent-settings/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/agent-settings/mod.json" 2>&1)"
   [ -f "$ROOT/herdr/mods/agent-settings/main.js" ] || fail "there is no herdr/mods/agent-settings/main.js"
 }
 
 # The mod holds no rules: it reads what entourage lists, choices included,
-# and changes a value with entourage.
+# and the breakdown approval, archiving and the tests setting, each with its
+# own --json, and changes a value with entourage. It reads no file: the
+# settings file is entourage's to read and write.
 agent_settings_mod_asks_entourage() {
   local f=$ROOT/herdr/mods/agent-settings/main.js want
   [ -f "$f" ] || { fail "there is no herdr/mods/agent-settings/main.js"; return; }
-  for want in '"profile", "ls", "--json"' '"profile", "set"' '.models' '.efforts'; do
+  for want in '"profile", "ls", "--json"' '"profile", "set"' '.models' '.efforts' \
+    '["approval", "--json"]' '["linear", "archive", "--json"]' '["tests", "--json"]' \
+    '["approval", "--breakdown", "on"]' '["approval", "--breakdown", "off"]' \
+    '["linear", "archive", "on"]' '["linear", "archive", "off"]' \
+    '["tests", "share"]' '["tests", "queue"]'; do
     grep -qF -- "$want" "$f" || fail "main.js does not use $want"
   done
   # Its code, without comments or the sample `herdr-app check` draws.
   local code
   code=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$f")
-  for want in '"xhigh"' '"opus"' '"write-up"' 'claude-'; do
+  for want in '"xhigh"' '"opus"' '"write-up"' 'claude-' 'settings.json' 'readTextFile' 'writeTextFile' 'watchFolder'; do
     case $code in *"$want"*) fail "main.js names $want outside its sample: that is entourage's to say" ;; esac
   done
+  # It runs a command only in entourage(): entourage, and readlink to find
+  # the copy it is linked from, and nothing else.
+  local runner rest runs
+  runner=$(printf '%s\n' "$code" | awk '/^  async entourage\(args\) \{/{ on = 1 } on { print } on && /^  }/{ exit }')
+  [ -n "$runner" ] || { fail "main.js has no entourage(args)"; return; }
+  rest=$(printf '%s\n' "$code" | awk '/^  async entourage\(args\) \{/{ on = 1 } !on { print } on && /^  }/{ on = 0 }')
+  case $rest in *'exec('*) fail "main.js runs a command outside entourage(): $(printf '%s\n' "$rest" | grep -F 'exec(')" ;; esac
+  runs=$(printf '%s\n' "$runner" | grep -o 'exec([^,]*' | grep -vx 'exec(tried' | grep -vx 'exec(this\.cmd' | grep -vx 'exec("readlink"')
+  [ -z "$runs" ] || fail "entourage() runs something other than entourage: $runs"
+}
+
+# The button is a cog, not the word "Agents": an SVG of the mod's own, with
+# a tooltip and a label for a screen reader saying it opens entourage's
+# settings. The popup is titled as the mod is.
+agent_settings_button_is_a_cog() {
+  local dir=$ROOT/herdr/mods/agent-settings
+  [ -f "$dir/main.js" ] || { fail "there is no herdr/mods/agent-settings/main.js"; return; }
+  local button
+  button=$(awk '/^  button\(\) \{/{ on = 1 } on { print } on && /^  }/{ exit }' "$dir/main.js")
+  [ -n "$button" ] || { fail "main.js has no button()"; return; }
+  case $button in *'svg("mods/agent-settings/cog.svg")'*) ;; *) fail "button() does not draw mods/agent-settings/cog.svg: $button" ;; esac
+  case $button in *'.tooltip("'*"entourage's settings"*) ;; *) fail "button()'s tooltip does not say it opens entourage's settings: $button" ;; esac
+  case $button in *'.accessibility_label("'*"entourage's settings"*) ;; *) fail "button() has no accessibility_label naming entourage's settings: $button" ;; esac
+  local code
+  code=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$dir/main.js")
+  case $code in *'"Agents"'*) fail "main.js still draws the word \"Agents\"" ;; esac
+  [ -f "$dir/cog.svg" ] || { fail "there is no herdr/mods/agent-settings/cog.svg"; return; }
+  grep -q '<svg ' "$dir/cog.svg" && grep -q 'currentColor' "$dir/cog.svg" ||
+    fail "cog.svg is not an SVG drawn in currentColor: $(cat "$dir/cog.svg")"
+  jq -e '.title == "Entourage settings"' "$dir/mod.json" >/dev/null 2>&1 ||
+    fail "mod.json is not titled Entourage settings: $(cat "$dir/mod.json" 2>&1)"
+  grep -qF '"Entourage settings"' "$dir/main.js" || fail "the popup's header does not read Entourage settings"
 }
 
 CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_efforts
@@ -616,4 +664,4 @@ CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_e
   tests_refuses_anything_else tests_says_a_broken_value tests_needs_jq
   approval_is_on_by_default approval_off_and_on_keep_the_rest approval_off_makes_a_missing_file
   approval_refuses_anything_else approval_says_a_broken_value approval_needs_jq
-  layouts_place_agent_settings agent_settings_mod_asks_entourage"
+  layouts_place_agent_settings agent_settings_mod_asks_entourage agent_settings_button_is_a_cog"
