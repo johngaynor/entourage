@@ -603,11 +603,18 @@ running. So the merge is recorded within a few minutes, with the Herdr app
 open or closed, while herdr-core is running. It leaves the card to its agent
 while that agent's watch runs, or while the agent is busy, and records nothing
 while a pull request is open, closed without merging or in conflict; it pushes
-nothing. It ends once no card waits, and `--once` checks once. Once a card's
-merge is recorded, by its agent or by this watch, `task handoff` refuses any
-other block for it, saying the merge is recorded already, so it is recorded
-once, whichever sees it first. Then the agent records nothing more and runs
-no `task finish`.
+nothing. Once it has recorded the merge, it finishes the task, as the agent
+would with its last command: an agent idle in the task's tab is ended first,
+as `task close` ends one, with `/exit` and up to 30 seconds for its shell to
+come back, never killed, then `task finish` (below) removes the task and
+closes its tab, with the Herdr app open or closed. When `task finish` refuses,
+as for work it would lose, or the agent does not exit, the task is left as it
+is, and `task log` shows why, as `task not finished: …` in the merge's flags;
+run `task finish` yourself once you have dealt with it. It ends once no card
+waits, and `--once` checks once. Once a card's merge is recorded, by its
+agent or by this watch, `task handoff` refuses any other block for it, saying
+the merge is recorded already, so it is recorded once, whichever sees it
+first. Then the agent records nothing more and runs no `task finish`.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test
@@ -634,7 +641,7 @@ branch (pushed or not), or git-ignored files that the repo's `made-by-setup`
 recipe does not say its setup makes again. It names each one, and the agent
 tells you all of it and leaves the task as it is. A pull request closed
 without merging leaves the task too. Run the command yourself for a task the
-agent left, once you have kept what it named. See
+agent or entourage's watch left, once you have kept what it named. See
 [herdr/README.md](herdr/README.md#finishing-a-task).
 
 Each skill also runs on its own in any Claude Code session, as

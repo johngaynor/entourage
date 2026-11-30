@@ -29,7 +29,13 @@
 # tab closed or its own shell in the foreground, or idle, its turn over with
 # no watch of its own, the watch records the merge as the agent would
 # (merge_record): the human's answer, then pr done with merged next, and the
-# card moves to Done in Linear.
+# card moves to Done in Linear. Then it finishes the task, as the agent does
+# with its last command (merge_finish): an idle agent is ended with /exit, as
+# `task close` ends one, never killed, then `task finish` removes the task and
+# closes its tab. A task that `task finish` refuses, as one that would lose
+# work, or whose agent does not exit, is left as it is, with what is in the
+# way on the merged row's flags, so that `task log` shows it. There is no
+# later try: the card no longer waits, so the human finishes that task.
 #
 # A merge is recorded once, whichever sees it first. The watch's two rows go
 # in one transaction, and only while the card's latest row is still pr
@@ -98,14 +104,67 @@ merges_wake() {
     -- /usr/bin/env "${env[@]}" "$REPO/cli/entourage" task merges </dev/null >/dev/null 2>&1 || true
 }
 
+# Finish a card's task once its merge is recorded, as its agent does with its
+# last command. The tab is the one merges_check found with card_seen. An
+# agent idle in it is ended first, as `task close` ends one: /exit, then up to
+# CLOSE_EXIT_WAIT seconds for its shell, and never killed (end_agent, with
+# nowait, so that a turn started since the pass looked is not waited on).
+# Once no agent runs there, task_finish removes the task's worktrees, branch
+# and folder, then closes the tab, or with the app closed ends its terminals
+# in herdr-core. It runs in a subshell, since it changes folder and stops
+# with exit, and with -e, as when it is run as a command; what it says is
+# printed. When the task is left as it is, FINISH_LEFT says what is in the
+# way, and it is empty once the task is finished.
+#   merge_finish <space> <card ID, in upper case>
+FINISH_LEFT=''
+merge_finish() {
+  local space=$1 card=$2 low sep=$'\x1f' name terms all='' t rc=0 out line
+  FINISH_LEFT=''
+  case $AGENT_SEEN in
+    idle | done)
+      # Every terminal of the tabs card_seen looked in.
+      low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
+      while IFS=$sep read -r name terms; do
+        case $name in "$low" | "$low"-*) all="$all $terms" ;; esac
+      done <<< "$AGENT_TABS"
+      # Before any agent is ended: a program in the tab that reports no
+      # status keeps the tab open, so the task is left whole.
+      for t in $all; do
+        [ "$(terminal_doing "$t")" != unknown ] || {
+          FINISH_LEFT="$t, in its tab, runs a program that reports no status, so it is left running"
+          say "  agent     $FINISH_LEFT"
+          return 0
+        }
+      done
+      for t in $all; do
+        end_agent "$t" nowait || { FINISH_LEFT='its agent did not exit'; return 0; }
+      done
+      ;;
+  esac
+  out=$(set -e; task_finish "$space" "$card" 2>&1) || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ "$rc" != 0 ] || return 0
+  # What task_finish named, a line each, joined, without the indents or the
+  # name die puts before its last line.
+  while IFS= read -r line; do
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line#entourage: }
+    [ -z "$line" ] || FINISH_LEFT=${FINISH_LEFT:+$FINISH_LEFT; }$line
+  done <<< "$out"
+  [ -n "$FINISH_LEFT" ] || FINISH_LEFT="task finish stopped (exit $rc) without saying why"
+}
+
 # Record a card's merge as its agent would: the human's answer, then pr done
 # with merged next, naming each pull request. Both go in one transaction,
 # and only while the card's latest row is still pr needs-human. Then the
 # card moves to Done in Linear, and with archiving on what is closed is
-# archived (merge_linear), and what that said is printed. A card that was not
-# moved is added to the merged row's flags too, since no one reads this
-# watch's output, so that `task log` shows it. It fails when it recorded
-# nothing.
+# archived (merge_linear), and what that said is printed. Last, the task is
+# finished, as its agent finishes it (merge_finish). No one reads this
+# watch's output, so what still needs the human goes on the merged row's
+# flags, which `task log` shows under it: a card that was not moved, then
+# what kept the task from being finished, as `task not finished: …`. They are
+# cut to fit HANDOFF_LINE_MAX, the most a line of a block may hold. It fails
+# when it recorded nothing.
 #   merge_record <space> <card ID, in upper case> <each pull request's URL, a space between>
 merge_record() {
   local space=$1 card=$2 urls=$3 at s c summary id notes line kept=''
@@ -132,9 +191,15 @@ merge_record() {
     [[ $line =~ $NOT_MOVED_RE ]] || continue
     kept=${kept:+$kept; }$(plain_note "$line")
   done <<< "$notes"
+  merge_finish "$space" "$card"
+  [ -z "$FINISH_LEFT" ] || {
+    say "$card's task is left as it is, and task log says why"
+    kept=${kept:+$kept; }$(plain_note "task not finished: $FINISH_LEFT")
+  }
+  [ "${#kept}" -le "$HANDOFF_LINE_MAX" ] || kept="${kept:0:$((HANDOFF_LINE_MAX - 3))}..."
   [ -z "$kept" ] ||
     store "$STORE" "update handoffs set flags = coalesce(flags || '; ', '') || $(sql_str "$kept") where id = $id;" ||
-    say "could not add to the merge that $card was not moved in Linear, so task log does not show it"
+    say "could not add to the merge what still needs the human, so task log does not show it: $kept"
 }
 
 # One card's turn in a pass: record its merge when every pull request has

@@ -629,7 +629,11 @@ entourage task log <space> [<card>]
   while the agent is busy or runs a program that reports no status; it
   pushes nothing. Recording the merge moves the card to Done, as the agent's
   does, and a card that could not be moved is added to the merge's flags, so
-  `task log` shows why. It runs itself again after each minute, so each check
+  `task log` shows why. Then it finishes the task, as the agent does with its
+  last command: it ends an idle agent in the tab with `/exit`, as `task close`
+  does, never killing it, then runs `task finish`. A task it cannot finish is
+  left as it is, with `task not finished: …` on the merge's flags (see
+  [Finishing a task](#finishing-a-task)). It runs itself again after each minute, so each check
   runs the entourage the machine has then, and ends once no card waits.
   `entourage task merges --once` checks once. A worktree's copy of entourage
   refuses it, since it records.
@@ -967,11 +971,28 @@ entourage task close <space> <card>
 
 Once a task's pull requests have merged, one command ends it. The build
 phase's agent runs it itself, as its last command once it has recorded the
-merge, so you run it only for a task it left, such as one it refused.
+merge, and entourage's watch runs it once it has recorded a merge no agent
+was watching (see [Hand-offs](#hand-offs)). So you run it only for a task one
+of them left, such as one it refused.
 
 ```sh
 entourage task finish <space> <card>
 ```
+
+- **entourage's watch ends an idle agent first.** When the agent in the
+  task's tab is idle, its turn over, the watch ends it as `task close` ends
+  one (see [Putting the write-up away](#putting-the-write-up-away)): `/exit`,
+  then up to 30 seconds for the tab's own shell to come back. It never kills
+  an agent, and never waits on one that has started a turn since it looked.
+  Once no agent runs in the tab, it runs `task finish` as below, with the
+  Herdr app open or closed. With the tab closed, or the agent already exited,
+  it sends nothing. When the agent does not exit, has started a turn, or a
+  program in the tab reports no status, or when `task finish` refuses, the
+  task is left as it is, and the merged row's flags say what is in the way,
+  as `task not finished: its agent did not exit` or `task not finished:`
+  followed by what `task finish` named, its lines joined by `; `. So
+  `task log <space> <card>` shows it under the row. The watch does not try
+  again: run `task finish` yourself once you have dealt with it.
 
 - **It removes what `task start` made**: each of the task's worktrees, the
   task's branch in each repo, and the task's folder with its `CLAUDE.md` and
