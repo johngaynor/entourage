@@ -389,6 +389,7 @@ tests_refuses_anything_else() {
 # A "tests" that is not share or queue makes the file not valid settings:
 # tests and status say so, and nothing mends it on top.
 tests_says_a_broken_value() {
+  stub_core
   "$E" install >/dev/null
   local body want
   while IFS='|' read -r body want; do

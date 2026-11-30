@@ -709,10 +709,11 @@ space_team_unknown_space() {
 help_lists_space_commands() {
   local out sub
   out=$("$E" help) || fail "help exited non-zero"
+  # No pipe: grep -q stops at its match, and under pipefail the cut pipe fails the case.
   for sub in new add open ls team; do
-    printf '%s\n' "$out" | grep -qE "^  entourage space $sub( |\$)" || fail "help does not list: entourage space $sub"
+    grep -qE "^  entourage space $sub( |\$)" <<<"$out" || fail "help does not list: entourage space $sub"
   done
-  ! printf '%s\n' "$out" | grep -E '^ *entourage project( |$)' >"$TMP/old" ||
+  ! grep -E '^ *entourage project( |$)' <<<"$out" >"$TMP/old" ||
     fail "help lists the old name: $(cat "$TMP/old")"
 }
 
