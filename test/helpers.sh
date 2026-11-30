@@ -770,6 +770,22 @@ EOF
   chmod +x "$TMP/bin/ps"
 }
 
+# What entourage's watch on the merges leaves for `task log`, as `task
+# merges` writes it. merges_file: its pass $3 seconds ago saw, for the card
+# $2 of the space $1, what $4 says: open, merged, closed <urls>,
+# conflict <urls>, failed <gh's error> or none.
+#   merges_file <space> <card> <age> <what>
+merges_file() {
+  mkdir -p "$HOME/.config/entourage/merges/$1"
+  printf '%s %s\n' "$(($(date +%s) - $3))" "$4" > "$HOME/.config/entourage/merges/$1/$2"
+}
+# The watch last began a pass $1 seconds ago.
+#   merges_alive <age>
+merges_alive() {
+  mkdir -p "$HOME/.config/entourage/merges"
+  printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/entourage/merges/.alive"
+}
+
 # --- the host ---------------------------------------------------------------
 
 # Stand-ins for the macOS tools `entourage host` reads, for tests of the

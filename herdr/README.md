@@ -474,7 +474,11 @@ has merged.
   after the card's ID, as `task new` names it.
 - **A card whose agent is stuck or has stopped has a mark**, a `!` before its
   button, with what `task log` says about the agent in its tooltip, such as
-  agent waiting on a permission prompt (see [Hand-offs](#hand-offs)). The
+  agent waiting on a permission prompt (see [Hand-offs](#hand-offs)). So
+  does a card whose pull requests wait on you while one is closed or in
+  conflict with no agent running to wake, or while nothing is watching
+  them, with what `task log` says, such as
+  `acme/api#7 in conflict, no agent running`. The
   panel reads `entourage task log <space> --json` after each read of the
   cards, every 6 seconds, and as soon as Herdr's tabs in the space change,
   so a change shows within 5 seconds while the window is visible. When
@@ -730,25 +734,45 @@ entourage task log <space> [<card>]
   | The agent hit an error, on any card | agent hit an error |
   | A step is under way, and the agent's turn has ended without a hand-off | agent stopped without handing off |
   | A step is under way, and the tab is closed, or its shell is back in the foreground: the agent has exited or never started | agent not running |
+  | The pull requests wait on you, entourage's watch saw one closed without merging, and no agent is running to wake: the tab is closed, or its shell is back in the foreground | `acme/api#7 closed without merging, no agent running`, naming each one closed |
+  | The same, with one in conflict with its default branch | `acme/api#7 in conflict, no agent running`, naming each one in conflict |
+  | The pull requests wait on you, and nothing can watch them: the card's own `task watch` is not running, and neither is entourage's watch, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `entourage's watch not running`, or what `gh` said, such as that it needs signing in |
 
   A step is under way when the latest hand-off is an answer, or `done` with
   a step an agent runs next. A card waiting on you, failed, approved and not
   yet started, or merged has none, so it shows as before unless its agent is
-  blocked or hit an error. For 15 seconds after `task new` or `task start`
+  blocked or hit an error. The exception is a card whose pull requests wait
+  on you, its latest hand-off the `pr` step's question, while its own
+  `entourage task watch` is not running: then it shows what can see them,
+  as the last three rows say. That holds with the agent idle in its tab
+  too, except for a pull request closed or in conflict, which entourage's
+  watch wakes an idle agent for. While its own watch runs, or entourage's
+  watch is watching and no pull request is closed or in conflict, it shows
+  as before. `task log` learns what entourage's watch saw from the files
+  each pass leaves: `~/.config/entourage/merges/.alive`, the time its
+  latest pass began, and `~/.config/entourage/merges/<space>/<card>`, the
+  time and what it saw of the card's pull requests. A watch that has not
+  begun a pass in the last 3 minutes is not running, and what it saw longer
+  ago than that is not counted. For 15 seconds after `task new` or `task start`
   records its start the agent is still starting, so it is not yet called
   stopped or not running. A program in the tab that reports nothing, or a
   terminal hc cannot answer for, says nothing either way. The plain list
   shows it in place of where the card stands, with how long it has been so,
   counted from when the agent's status last changed, or else from the
-  latest hand-off. A card's own log ends with `now:` and the same.
+  latest hand-off, and for the pull requests always from the latest
+  hand-off. A card's own log ends with `now:` and the same.
   `--json` gives each card an `agent`: null, or its `state` (`blocked`,
-  `error`, `stopped` or `not running`), its `kind` (`permission`,
-  `question`, `auth` or null), its `tab` (null when closed), its `label`,
-  `for` and `seconds`. The card's own `state`, `for` and `seconds` keep
-  their meaning. None of it is stored: it is read from Herdr each time, and
-  no row or step's time changes with it. With `hc` or `jq` missing, or with
-  neither herdr-core able to list its terminals nor the app open and able to
-  list its tabs, every card shows as before.
+  `error`, `stopped`, `not running`, `closed`, `conflict` or `unwatched`),
+  its `kind` (`permission`, `question`, `auth` or null), its `tab` (null
+  when closed), its `label`, `for`, `seconds` and `pulls`: the URLs of the
+  pull requests its label names, an empty list for any state but `closed`
+  and `conflict`. The card's own `state`, `for` and `seconds` keep
+  their meaning. None of it is stored: it is read from Herdr and those
+  files each time, and no row or step's time changes with it. With `jq`
+  missing, every card shows as before. With `hc` missing, or with neither
+  herdr-core able to list its terminals nor the app open and able to list
+  its tabs, every card shows as before but one whose pull requests wait on
+  you, for which no agent is running then.
 - **They are kept in `~/.config/entourage/entourage.db`,** a SQLite file
   beside your spaces, on this machine only, each one with its space. It
   needs `sqlite3`, which macOS ships; `ENTOURAGE_SQLITE` picks another
@@ -767,7 +791,9 @@ entourage task log <space> [<card>]
   selecting another tab goes back too. The panel draws what
   `entourage task log <space> [<card>] --json` prints, which names the space
   under the key `space`, and works nothing out itself, so the two always
-  agree. When `task log` says a card's agent is stuck or has stopped, the
+  agree. When `task log` says a card's agent is stuck or has stopped, or
+  that a pull request of the card's is closed or in conflict with no agent
+  running, or that nothing is watching its pull requests, the
   list shows that in place of where the card stands, with how long it has
   been so, and the card's steps end with a line that starts `now` and says
   the same, both in the colour of a wait on you. A card with no agent state

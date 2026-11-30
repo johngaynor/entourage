@@ -3982,6 +3982,66 @@ task_merges_wakes_an_agent_from_before_this_change() {
   nothing_recorded 'woken by update' "$before"
 }
 
+# --- tasks: what entourage's watch leaves for task log ----------------------
+
+# Fail unless the last pass left, in ABC-1's file, the time of the pass and
+# $1, and in .alive the time it began, both within the last minute. $2 says
+# what the case is.
+abc1_saw() {
+  local dir=$HOME/.config/entourage/merges at what now
+  now=$(date +%s)
+  { read -r at what < "$dir/demo/ABC-1"; } 2>/dev/null || { fail "$2: left no file for ABC-1: $MERGES_OUT"; return; }
+  [ "$what" = "$1" ] || fail "$2: the file says '$what', not '$1'"
+  case $at in '' | *[!0-9]*) fail "$2: the file's time is '$at'" ;; *) [ $((now - at)) -le 60 ] || fail "$2: the file's time is $at, not now" ;; esac
+  { read -r at < "$dir/.alive"; } 2>/dev/null || { fail "$2: left no .alive"; return; }
+  case $at in '' | *[!0-9]*) fail "$2: .alive's time is '$at'" ;; *) [ $((now - at)) -le 60 ] || fail "$2: .alive's time is $at, not now" ;; esac
+}
+
+# Each pass leaves for `task log` the time it began, in merges/.alive, and
+# for each card waiting on its merge, in merges/<space>/<card>, the time and
+# what it saw: the pull requests closed or in conflict, gh's error when
+# GitHub could not be asked about one, open, or none while the card's own
+# watch runs. So with the task's tab closed, `task log` names the pull
+# request in conflict. Once no card waits, both go.
+task_merges_leaves_what_it_saw_for_task_log() {
+  merges_demo api web
+  herdr_as stopped
+  local out
+  wake_pass CONFLICTING
+  abc1_saw "conflict $API_PR" 'in conflict'
+  out=$("$E" task log demo 2>&1)
+  printf '%s\n' "$out" | grep -Eq '^ABC-1 +acme/api#7 in conflict, no agent running +for ' ||
+    fail "task log does not name the pull request in conflict: $out"
+  wake_pass CLOSED
+  abc1_saw "closed $API_PR" 'closed'
+  merges_reset
+  gh_fails_at api 1
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 600)"
+  merges --once
+  abc1_saw 'failed api: error connecting to api.github.com' 'gh failing'
+  merges_reset
+  gh_signed_out_at api 1
+  merges --once
+  abc1_saw 'failed api: To get started with GitHub CLI, please run:  gh auth login' 'gh signed out'
+  out=$("$E" task log demo ABC-1 2>&1)
+  printf '%s\n' "$out" | tail -n 1 |
+    grep -Eq '^    now: nothing watching its pull requests: api: To get started with GitHub CLI, please run:  gh auth login, for ' ||
+    fail "task log does not say that nothing is watching them: $out"
+  wake_pass OPEN
+  abc1_saw open 'open'
+  stub_ps 'sleep 60' 'bash /x/cli/entourage task watch demo ABC-1'
+  wake_pass CONFLICTING
+  abc1_saw none 'its own watch running'
+  [ "$(gh_count)" = 0 ] || fail "asked GitHub while its own watch runs: $(gh_calls)"
+  # The card no longer waits.
+  merges_reset
+  abc1_block 'step: pr' 'status: answered' 'answer: stop here'
+  merges --once
+  [ ! -e "$HOME/.config/entourage/merges" ] || fail "left the folder once no card waits: $(ls -AR "$HOME/.config/entourage/merges")"
+}
+
+SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log"
+
 WAKE_CASES="task_merges_wakes_an_idle_agent task_merges_starts_an_exited_agent_again
   task_merges_wakes_the_agent_once_for_each task_merges_wakes_no_agent_its_own_watch_watches
   task_merges_wakes_a_busy_agent_once_its_turn_ends task_merges_wakes_again_when_hc_refuses_the_send
@@ -4012,7 +4072,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $MERGES_CASES $WAKE_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

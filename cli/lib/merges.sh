@@ -63,6 +63,14 @@
 # `entourage update` does, for the cards that were waiting before (merges_wake).
 # A wake never starts herdr-core, and hc lets one live terminal hold a name,
 # so there is never more than one watch.
+#
+# What it saw is left for `task log`, which says when nothing can see a
+# card's pull requests (merges_seen, read by card_agent in agents.sh). As a
+# pass begins it writes the time to merges/.alive, and after each card's
+# turn it writes merges/<space>/<card>: on one line, the time, then what it
+# saw (merges_saw). Both go once no card waits, as the watch ends then. They
+# are files, not rows in the store, and `task log` reads them afresh each
+# time. .alive starts with a dot, so that it is never a space's folder.
 
 MERGES_TERMINAL=entourage-merges
 MERGES_USAGE='usage: entourage task merges [--once]'
@@ -248,16 +256,134 @@ woke_keep() {
   if [ -n "$kept" ]; then printf '%s' "$kept" > "$woke"; else woke_forget "$woke"; fi
 }
 
-# Remove the .woke file of each card that no longer waits on its merge.
-#   woke_tidy <the cards that wait, as merges_waiting prints them>
-woke_tidy() {
+# Remove the .woke file, and the file of what the watch saw, of each card
+# that no longer waits on its merge. With none waiting, the watch ends, so
+# .alive goes too, then each folder left with nothing in it.
+#   merges_tidy <the cards that wait, as merges_waiting prints them>
+merges_tidy() {
   local waiting=$1 f space card sep=$'\x1f'
-  for f in "$ENT_HOME"/merges/*/*.woke; do
+  for f in "$ENT_HOME"/merges/*/*; do
     [ -f "$f" ] || continue
-    card=${f##*/} card=${card%.woke}
+    card=${f##*/}
+    case $card in
+      *.woke) card=${card%.woke} ;;
+      *.*) continue ;;
+    esac
     space=${f%/*} space=${space##*/}
-    case $'\n'$waiting$'\n' in *$'\n'"$space$sep$card"$'\n'*) ;; *) woke_forget "$f" ;; esac
+    case $'\n'$waiting$'\n' in *$'\n'"$space$sep$card"$'\n'*) ;; *) rm -f "$f" ;; esac
   done
+  [ -n "$waiting" ] || rm -f "$ENT_HOME/merges/.alive"
+  rmdir "$ENT_HOME"/merges/*/ "$ENT_HOME/merges" 2>/dev/null || true
+}
+
+# What a check of a card's pull requests saw, as MERGES_SAW, for the card's
+# file: closed and the URL of each closed without merging, as `task watch`
+# puts a closed one first; else conflict and each in conflict; else failed
+# and why GitHub could not be asked about one, as check_failed says it; else
+# open while one is open, merged once all have, or none when the card has
+# none. It is none too for a card the pass did not check.
+#   merges_saw <the check's lines>
+MERGES_SAW=none
+merges_saw() {
+  local state url closed='' conflict=''
+  while read -r state url; do
+    case $state in
+      closed) closed=${closed:+$closed }$url ;;
+      conflict) conflict=${conflict:+$conflict }$url ;;
+    esac
+  done < "$1"
+  if [ -n "$closed" ]; then MERGES_SAW="closed $closed"
+  elif [ -n "$conflict" ]; then MERGES_SAW="conflict $conflict"
+  elif [ "$CHECK_FAILED" -gt 0 ]; then MERGES_SAW="failed $(plain_note "$CHECK_WHY")"
+  elif [ "$CHECK_OPEN" -gt 0 ]; then MERGES_SAW=open
+  elif [ "$CHECK_MERGED" -gt 0 ]; then MERGES_SAW=merged
+  else MERGES_SAW=none
+  fi
+}
+
+# Write a file for `task log` in the merges folder: the line given, written
+# whole, so that `task log` never reads half of it.
+#   merges_write <the file, under merges/> <line>
+merges_write() {
+  local f=$ENT_HOME/merges/$1
+  mkdir -p "${f%/*}" && printf '%s\n' "$2" > "$f.new" && mv -f "$f.new" "$f" ||
+    say "could not write $f, so task log may say that nothing is watching the pull requests"
+}
+
+# A pull request's URL as its repo and number: acme/api#7. Anything else is
+# left as it is.
+#   pull_name <URL>
+PULL_NAME=''
+pull_name() {
+  local re='^https?://[^/]+/([^/]+)/([^/]+)/pull/([0-9]+)'
+  if [[ $1 =~ $re ]]; then
+    PULL_NAME="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}#${BASH_REMATCH[3]}"
+  else
+    PULL_NAME=$1
+  fi
+}
+
+# What `task log` reads once a run: the time now, the lines of ps, and
+# whether herdr-core answers, each read only once some card needs it.
+MERGES_NOW='' MERGES_PS='' MERGES_PS_READ=0 MERGES_CORE=''
+
+# What can see the pull requests of a card whose latest hand-off is pr
+# needs-human, for `task log` (card_agent), from what entourage's watch left
+# (merges_tidy) and what runs. It reads and changes nothing else. MERGES_SEEN
+# is:
+#   ''                 something is watching them, or nothing is known: its
+#                      own watch runs (own_watch), or entourage's watch ran a
+#                      pass within MERGES_FRESH seconds and saw them open,
+#                      merged or none, or has not seen the card in that time
+#   closed, conflict   entourage's watch is running and, within MERGES_FRESH
+#                      seconds, saw one closed without merging or in
+#                      conflict: MERGES_PULLS are their URLs, a space between
+#   unwatched          nothing can watch them: MERGES_WHY says why. Herdr's
+#                      hc is not installed, herdr-core is not running,
+#                      entourage's watch has not begun a pass within
+#                      MERGES_FRESH seconds, or GitHub could not be asked, as
+#                      its last pass saw
+# Whether an agent runs to be woken is card_agent's to say.
+#   merges_seen <space> <card ID, in upper case>
+MERGES_FRESH=$((3 * WATCH_PAUSE))
+MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
+merges_seen() {
+  local space=$1 card=$2 at what rest
+  MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
+  if [ "$MERGES_PS_READ" = 0 ]; then
+    # exec: ps is this shell's own child.
+    MERGES_PS=$(exec ps -A -o args= 2>/dev/null) || MERGES_PS=''
+    MERGES_PS_READ=1
+  fi
+  ! own_watch "$space" "$card" "$MERGES_PS" || return 0
+  MERGES_SEEN=unwatched
+  have_hc || { MERGES_WHY="Herdr's hc not installed"; return 0; }
+  if [ -z "$MERGES_CORE" ]; then
+    if hc_cmd server status --json >/dev/null 2>&1; then MERGES_CORE=up; else MERGES_CORE=down; fi
+  fi
+  [ "$MERGES_CORE" = up ] || { MERGES_WHY='herdr-core not running'; return 0; }
+  [ -n "$MERGES_NOW" ] || MERGES_NOW=$(date +%s)
+  # A file that is not there leaves the time empty, which is not fresh.
+  at=''
+  { read -r at < "$ENT_HOME/merges/.alive"; } 2>/dev/null || true
+  merges_fresh "$at" || { MERGES_WHY="entourage's watch not running"; return 0; }
+  MERGES_SEEN=''
+  at='' what='' rest=''
+  { read -r at what rest < "$ENT_HOME/merges/$space/$card"; } 2>/dev/null || true
+  merges_fresh "$at" || return 0
+  rest=${rest//[[:cntrl:]]/ }
+  case $what in
+    closed | conflict) [ -z "$rest" ] || MERGES_SEEN=$what MERGES_PULLS=$rest ;;
+    failed) MERGES_SEEN=unwatched MERGES_WHY=${rest:-gh failed} ;;
+  esac
+}
+
+# Whether a time in seconds, as the watch writes it, is less than
+# MERGES_FRESH seconds before MERGES_NOW.
+#   merges_fresh <time>
+merges_fresh() {
+  case $1 in '' | *[!0-9]*) return 1 ;; esac
+  [ $((MERGES_NOW - $1)) -lt "$MERGES_FRESH" ]
 }
 
 # Whether the card's agent has seen the pull request so itself: since the
@@ -354,10 +480,12 @@ merge_wake_agent() {
 
 # One card's turn in a pass: record its merge when every pull request has
 # merged and no agent is watching them, wake its agent when one is closed or
-# in conflict, or leave it for a later pass.
+# in conflict, or leave it for a later pass. MERGES_SAW is what it saw, for
+# the card's file.
 #   merges_check <space> <card> <the space's folder> <the lines of ps> <a folder for gh's errors>
 merges_check() {
   local space=$1 card=$2 dir=$3 ps=$4 scratch=$5 tdir low state url urls='' woke
+  MERGES_SAW=none
   woke=$(woke_file "$space" "$card")
   # Its agent is watching again, so whatever it was woken for is taken up.
   if own_watch "$space" "$card" "$ps"; then
@@ -367,6 +495,7 @@ merges_check() {
   tdir=$(task_folder "$dir" "$card" 2>/dev/null) || return 0
   task_worktrees "$dir" "$tdir" "$card" || return 0
   watch_check 0 "$scratch" "${TASK_WTS[@]}" -- "${TASK_BRANCHES[@]}" > "$scratch/check"
+  merges_saw "$scratch/check"
   woke_keep "$woke" "$scratch/check"
   if [ "$CHECK_CLOSED" -gt 0 ] || [ "$CHECK_CONFLICT" -gt 0 ]; then
     merge_wake_agent "$space" "$card" "$scratch/check" "$woke"
@@ -407,8 +536,9 @@ task_merges() {
 
   local waiting
   waiting=$(merges_waiting) || die "could not read the hand-offs in $STORE. It may not be entourage's store."
-  woke_tidy "$waiting"
+  merges_tidy "$waiting"
   [ -n "$waiting" ] || return 0
+  merges_write .alive "$(date +%s)"
 
   local ps scratch sep=$'\x1f' space card last='' dir=''
   # exec: ps is this shell's own child.
@@ -427,6 +557,7 @@ task_merges() {
     fi
     [ -n "$dir" ] || continue
     merges_check "$space" "$card" "$dir" "$ps" "$scratch" || true
+    merges_write "$space/$card" "$(date +%s) $MERGES_SAW"
   done <<< "$waiting"
   rm -rf "$scratch"
   trap - EXIT
