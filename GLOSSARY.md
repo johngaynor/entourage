@@ -73,6 +73,16 @@ Review is never a noun on its own either:
 What the `entourage-reviewer` subagent finds is called by its name: what the
 reviewer found.
 
+## Brief
+
+The short catch-up the `brief` skill gives in a Claude Code session, in no
+more than five lines and three parts: the original task, what has happened so
+far, and what the agent is working on right now. The human gets one by saying
+"brief" or `/brief`, and every `needs-human` stop opens with one, with the
+question as what is happening now. A brief is in the session only. It is
+never a hand-off and never an answer to a question, and it never stops a run.
+The `brief` skill is not a step, so it is the one skill not named `sdlc-…`.
+
 ## Phase profile and dev profile
 
 A profile is a Claude Code agent definition: a file that gives a session its
