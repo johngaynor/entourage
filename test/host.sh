@@ -46,8 +46,10 @@ host_off_stops_the_recorder_and_deletes_every_reading() {
   host_sql "insert into readings (at, secs, agents) values (1800000000, 10, 1);
     insert into shares (at, card, phase, step, open, cpu, mem_mb) values (1800000000, 'ABC-1', 'build', 'build', 1, 5, 100);" >/dev/null
   host_test_run ABC-1 api 1800000000 12 4 300 0.1
-  [ "$(host_sql 'select count(*) from shares; select count(*) from test_runs;' | tr '\n' ' ')" = '1 1 ' ] ||
-    fail "could not store a share and a test run to start from: $(host_sql 'select count(*) from shares; select count(*) from test_runs;')"
+  split_at 1800000010 ABC-1 build build 2 3
+  host_marks ABC-1 build pre 1800000001.000 post 1800000003.000
+  [ "$(host_sql 'select count(*) from shares; select count(*) from test_runs; select count(*) from splits;' | tr '\n' ' ')" = '2 1 1 ' ] ||
+    fail "could not store a share, a test run and a split to start from: $(host_sql 'select count(*) from shares; select count(*) from test_runs; select count(*) from splits;')"
   # The recorder is live until hc kill has stopped it, which takes one wait.
   printf '%s\n' '{"address":"t3","name":"entourage-host","state":"live"}' > "$TMP/hc-get-entourage-host.json"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nrm -f "%s"\n' "$TMP/sleep-calls.log" "$TMP/hc-get-entourage-host.json" > "$TMP/bin/sleep"
@@ -581,6 +583,94 @@ recorder_counts_the_rest_of_a_run_that_ended() {
     fail "changed a run's row: $(test_runs)"
 }
 
+# --- each agent's time on the host and waiting on the model -----------------
+
+# Each split, as at|card|phase|step|host_secs|model_secs, and the rest, the
+# reading's seconds less the two, each to the millisecond, a line each, in
+# order of reading and card, on one line.
+splits_of() {
+  host_sql "select x.at || '|' || x.card || '|' || x.phase || '|' || coalesce(x.step, '-') || '|'
+      || printf('%.3f|%.3f|%.3f', x.host_secs, x.model_secs, r.secs - x.host_secs - x.model_secs)
+    from splits x join readings r on r.at = x.at order by x.at, x.card;" | tr '\n' ' ' | sed 's/ $//'
+}
+# Samples 1 to $1 of mac_sample's Mac, 10 seconds apart from 1800000000,
+# each with ABC-1's write-up agent on its plan step and ABC-2's build agent
+# on its build step, and no agent in the sample after: $1 - 1 readings.
+split_samples() {
+  local n
+  handoff_row ABC-1 define done plan
+  handoff_row ABC-2 start done build
+  for n in $(seq 1 "$1"); do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_terminal "$n" t1 ABC-1 ABC-1 '77 1 4096' '500 77 409600'
+    host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 409600'
+  done
+  host_no_agent $(($1 + 1))
+}
+
+# ABC-2's build agent's marks cover three readings: its tools run, it waits
+# on the model, and it stops for the human, then is given a prompt again.
+# Each reading's split gives, to the millisecond, its seconds on the host
+# and waiting on the model, and with the rest they add up to the reading's.
+# ABC-1's write-up agent has no marks, as one started in another harness,
+# so it has no split.
+recorder_splits_each_agents_time() {
+  host_demo; recording_on
+  split_samples 4
+  host_marks ABC-2 build start 1799999990.000 prompt 1799999991.500 pre 1800000002.251 post 1800000007.125 \
+    pre 1800000009.000 post 1800000012.500 stop 1800000015.000 prompt 1800000021.000 pre 1800000025.000
+  record
+  [ "$(host_rows)" = 3 ] || fail "expected 3 readings, got $(host_rows)"
+  [ "$(splits_of)" = '1800000010|ABC-2|build|build|5.874|4.126|0.000 1800000020|ABC-2|build|build|2.500|2.500|5.000 1800000030|ABC-2|build|build|5.000|4.000|1.000' ] ||
+    fail "did not split each reading of the agent's time: $(splits_of)"
+  [ "$(host_sql "select count(*) from shares where card = 'ABC-2' and open = 1;")" = 3 ] ||
+    fail "the agent was not open in each reading: $(shares_of | tr '\n' ' ')"
+}
+
+# Two tools run side by side, from 1 to 4 and from 2 to 6 seconds into the
+# reading: on the host 5 seconds, not 7. A mark after a tool's end with no
+# tool running, as when a tool's end is marked twice, leaves the count of
+# tools at 0, so the next tool, from 7 to 7.5, is on the host.
+recorder_counts_tools_run_side_by_side_once() {
+  host_demo; recording_on
+  split_samples 2
+  host_marks ABC-2 build prompt 1799999999.000 pre 1800000001.000 pre 1800000002.000 post 1800000004.000 \
+    post 1800000006.000 post 1800000006.500 pre 1800000007.000 post 1800000007.500 stop 1800000008.000
+  record
+  [ "$(splits_of)" = '1800000010|ABC-2|build|build|5.500|2.500|2.000' ] ||
+    fail "did not count the tools run side by side once: $(splits_of)"
+}
+
+# A tool that asks for permission at 2 seconds runs once it is given, and
+# ends at 6: from the ask to its end is the rest, as the human is asked.
+recorder_counts_a_permission_wait_as_the_rest() {
+  host_demo; recording_on
+  split_samples 2
+  host_marks ABC-2 build prompt 1799999999.000 pre 1800000001.000 ask 1800000002.000 post 1800000006.000 \
+    pre 1800000007.000 post 1800000008.000
+  record
+  [ "$(splits_of)" = '1800000010|ABC-2|build|build|2.000|4.000|4.000' ] ||
+    fail "did not count the wait for permission as the rest: $(splits_of)"
+}
+
+# ABC-2's agent was ended in the middle of a tool, with no end marked, and
+# is continued: from its start it is the rest until its prompt, and its
+# tools are counted from none. ABC-3's tab holds its shell alone, so it has
+# no split, though it has marks.
+recorder_starts_a_continued_session_from_the_rest() {
+  host_demo; recording_on
+  split_samples 2
+  handoff_row ABC-3 start done build
+  host_terminal 1 t3 ABC-3 abc-3-fix '99 1 4096'
+  host_terminal 2 t3 ABC-3 abc-3-fix '99 1 4096'
+  host_marks ABC-2 build start 1799999940.000 prompt 1799999941.000 pre 1799999950.000 \
+    start 1799999999.000 prompt 1800000003.000 pre 1800000005.000 post 1800000006.000 stop 1800000008.000
+  host_marks ABC-3 build prompt 1799999999.000 pre 1800000001.000 post 1800000002.000
+  record
+  [ "$(splits_of)" = '1800000010|ABC-2|build|build|1.000|4.000|5.000' ] ||
+    fail "did not start the continued session from the rest: $(splits_of)"
+}
+
 # --- the network, and power and heat ----------------------------------------
 
 # The cores' ticks of mac_sample's sample $1, for an osascript written again.
@@ -719,8 +809,21 @@ history_names_work_only_by_card_phase_step_and_repo() {
    server     : api.example.com 2603:900a:14f0:b6"
   host_tool 2 nettop $',bytes_out,re-tx,\ncurl.555,200000,2000,\nSlack.123456,500000,0,\ntcp4 192.168.77.20:52000<->api.example.com:443,40000,0,'
   printf '%s\n' @wifi 'CoffeeShopWiFi 192.168.77.1 router.home' >> "$TMP/host/2/osascript"
+  # The marks of ABC-2's agent's time, as its hooks write them, each hook
+  # given a prompt, a reply and what a tool was called with, as Claude Code
+  # gives them.
+  local mark marks=$HOME/.config/entourage/host/marks/demo/ABC-2.build
+  mkdir -p "${marks%/*}"
+  for mark in start prompt pre post stop; do
+    printf '%s\n' '{"prompt":"read SECRET-TOKEN","last_assistant_message":"done with suite","tool_input":{"command":"claude --token=SECRET-TOKEN"},"tool_response":"export hunter2"}' |
+      "$REPO/cli/host-mark" "$mark" "$marks" || fail "host-mark $mark exited non-zero"
+  done
   record
   [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  [ "$(host_sql "select card || '|' || phase || '|' || step from splits;")" = 'ABC-2|build|build' ] ||
+    fail "did not split the agent's time: $(host_sql 'select * from splits;')"
+  [ -z "$(grep -Evx '(start|prompt|pre|post|ask|stop) [0-9]+\.[0-9]{3}' "$marks")" ] && [ "$(grep -c '' "$marks")" = 5 ] ||
+    fail "the marks hold more than a mark and its time: $(cat "$marks")"
   # A test run of ABC-2's, whose command line holds a secret, in the task's
   # worktree of api, on its branch.
   run_repo
@@ -728,20 +831,22 @@ history_names_work_only_by_card_phase_step_and_repo() {
   (cd "$WT" && "$E" tests run "$TMP/suite" 0 --token=hunter2 </dev/null >/dev/null) || fail "tests run exited non-zero"
   [ "$(host_sql 'select card, repo from test_runs;')" = 'ABC-2|api' ] || fail "did not record the test run: $(test_runs)"
   local table types word card phase step
-  for table in readings shares test_runs run_shares; do
+  for table in readings shares test_runs run_shares splits; do
     types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('$table') where name not in ('card', 'phase', 'step', 'repo');")
     [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
       fail "a column of $table is not a number: $types"
   done
-  [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('shares') where type not in ('INTEGER', 'REAL');")" = \
-    'card:TEXT phase:TEXT step:TEXT' ] || fail "a column of shares but card, phase and step is not a number: $(host_sql "select * from pragma_table_info('shares');")"
+  for table in shares splits; do
+    [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('$table') where type not in ('INTEGER', 'REAL');")" = \
+      'card:TEXT phase:TEXT step:TEXT' ] || fail "a column of $table but card, phase and step is not a number: $(host_sql "select * from pragma_table_info('$table');")"
+  done
   [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('test_runs') where type not in ('INTEGER', 'REAL');")" = \
     'card:TEXT repo:TEXT' ] || fail "a column of test_runs but card and repo is not a number: $(host_sql "select * from pragma_table_info('test_runs');")"
   while IFS='|' read -r card phase step; do
     [ -z "$card" ] || [[ $card =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || fail "a share's card is not a card ID: $card"
     case $phase in '' | write-up | build) ;; *) fail "a share's phase is not a phase: $phase" ;; esac
     case $step in '' | define | plan | breakdown | build | review | pr) ;; *) fail "a share's step is not a step of a phase: $step" ;; esac
-  done <<< "$(host_sql 'select card, phase, step from shares;')"
+  done <<< "$(host_sql 'select card, phase, step from shares union all select card, phase, step from splits;')"
   # t1's label names no card, so its share names no work.
   [ "$(shares_of | tr '\n' ' ')" = '-|-|-|1|5.0|404 ABC-2|build|build|1|5.0|104 ' ] ||
     fail "wrong share for each agent: $(shares_of | tr '\n' ' ')"
@@ -763,6 +868,38 @@ history_names_work_only_by_card_phase_step_and_repo() {
     fail "the network is not in the reading: $(net_row)"
 }
 
+# Claude Code gives a hook what the tool was called with on its stdin, and
+# host-mark never reads it: it appends the mark and the time, to the
+# millisecond, and nothing else. It prints nothing, since what some hooks
+# print goes into the agent's context, and exits 0 whatever happens, since a
+# hook that exits 2 stops the tool. A mark it does not know is not written,
+# and once the folder has gone, as after `host off`, it writes nothing.
+host_mark_reads_nothing_of_the_tool_call() {
+  local dir=$HOME/.config/entourage/host/marks/demo f out code=0 before after
+  f=$dir/ABC-1.build
+  mkdir -p "$dir"
+  before=$(/bin/date +%s)
+  out=$(printf '%s\n' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hunter2"}}' |
+    "$REPO/cli/host-mark" pre "$f" 2>&1) || code=$?
+  after=$(/bin/date +%s)
+  [ "$code" = 0 ] || fail "exited $code"
+  [ -z "$out" ] || fail "printed something: $out"
+  grep -Eqx 'pre [0-9]+\.[0-9]{3}' "$f" && [ "$(grep -c '' "$f")" = 1 ] ||
+    fail "did not write one mark with its time to the millisecond: $(cat "$f" 2>&1)"
+  awk -v a="$before" -v b="$after" '{ exit !($2 >= a && $2 < b + 1) }' "$f" || fail "the time is not now: $(cat "$f") not in $before..$after"
+  ! grep -q hunter2 "$f" || fail "wrote what the tool was called with: $(cat "$f")"
+  for out in "post $f" "ask $f" "lunch $f" "pre" ""; do
+    # shellcheck disable=SC2086
+    out=$("$REPO/cli/host-mark" $out </dev/null 2>&1) || fail "exited non-zero with: $out"
+    [ -z "$out" ] || fail "printed something: $out"
+  done
+  [ "$(cut -d' ' -f1 "$f" | tr '\n' ' ')" = 'pre post ask ' ] || fail "wrong marks: $(cat "$f")"
+  rm -rf "$HOME/.config/entourage/host"
+  out=$("$REPO/cli/host-mark" stop "$f" </dev/null 2>&1) || fail "exited non-zero once the folder had gone: $out"
+  [ -z "$out" ] || fail "printed something once the folder had gone: $out"
+  [ ! -e "$HOME/.config/entourage/host" ] || fail "wrote once the folder had gone: $(find "$HOME/.config/entourage/host")"
+}
+
 # CoreWLAN can say which network the Wi-Fi has joined, but the recorder
 # never asks it.
 recorder_never_asks_for_the_network_name() {
@@ -773,12 +910,13 @@ recorder_never_asks_for_the_network_name() {
 }
 
 # With an agent tied to its card's step, which the recorder reads from the
-# hand-off store, and a test run going under it: the store is read, and
-# never written to.
+# hand-off store, a test run going under it, and the marks of its time: the
+# store is read, and never written to.
 recorder_runs_no_admin_or_network_command() {
   host_demo; recording_on
   handoff_row ABC-2 start done build
   going_run 1799999995 810
+  host_marks ABC-2 build prompt 1799999999.000 pre 1800000004.000 post 1800000016.000
   local n before tool
   for n in 1 2 3; do
     mac_sample "$n" $((1800000000 + 10 * (n - 1)))
@@ -790,6 +928,8 @@ recorder_runs_no_admin_or_network_command() {
   [ "$(host_rows)" = 2 ] || fail "expected 2 readings, got $(host_rows)"
   [ "$(host_sql "select count(*) from shares where card = 'ABC-2' and step = 'build';")" = 2 ] ||
     fail "did not tie the agent to its step: $(shares_of | tr '\n' ' ')"
+  [ "$(splits_of)" = '1800000010|ABC-2|build|build|6.000|4.000|0.000 1800000020|ABC-2|build|build|6.000|4.000|0.000' ] ||
+    fail "did not split the agent's time: $(splits_of)"
   [ "$(host_sql 'select count(*) from run_shares where run = 1;')" = 2 ] || fail "did not give the test run a share: $(run_shares_of)"
   for tool in sudo powermetrics wdutil curl ssh nc; do
     [ ! -e "$TMP/$tool-calls.log" ] || fail "ran $tool: $(cat "$TMP/$tool-calls.log")"
@@ -806,9 +946,22 @@ recorder_drops_readings_older_than_90_days() {
       ($((now - 91 * 86400)), 'ABC-1', 'build', 'build', 1, 5, 100), ($((now - 89 * 86400)), 'ABC-1', 'build', 'review', 1, 5, 100);" >/dev/null
   host_test_run ABC-1 api $((now - 91 * 86400)) 12 4 300
   host_test_run ABC-1 web $((now - 89 * 86400)) 12 4 300
-  host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($((now - 91 * 86400)), 1, 5, 100), ($((now - 89 * 86400)), 2, 5, 100);" >/dev/null
+  host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($((now - 91 * 86400)), 1, 5, 100), ($((now - 89 * 86400)), 2, 5, 100);
+    insert into splits (at, card, phase, step, host_secs, model_secs) values
+      ($((now - 91 * 86400)), 'ABC-1', 'build', 'build', 2, 3), ($((now - 89 * 86400)), 'ABC-1', 'build', 'review', 2, 3);" >/dev/null
+  # A marks file untouched for 100 days, and one touched 80 days ago. Their
+  # age is by the clock, as the files' times are.
+  host_marks ABC-1 build pre 1.000
+  host_marks ABC-2 build pre 1.000
+  perl -e 'utime $ARGV[0], $ARGV[0], $ARGV[1] or die; utime $ARGV[2], $ARGV[2], $ARGV[3] or die' \
+    $(($(/bin/date +%s) - 100 * 86400)) "$(host_dir)/marks/demo/ABC-1.build" \
+    $(($(/bin/date +%s) - 80 * 86400)) "$(host_dir)/marks/demo/ABC-2.build" || fail "could not age the marks files"
   host_tool 1 date "$now"; host_no_agent 1
   record
+  [ "$(host_sql 'select at || step from splits;')" = "$((now - 89 * 86400))review" ] ||
+    fail "kept the wrong splits: $(host_sql 'select * from splits;')"
+  [ "$(cd "$(host_dir)/marks" && find . -type f | sort | tr '\n' ' ')" = './demo/ABC-2.build ' ] ||
+    fail "kept the wrong marks files: $(cd "$(host_dir)/marks" && find . -type f)"
   [ "$(host_sql 'select at from readings;')" = "$((now - 89 * 86400))" ] ||
     fail "kept the wrong readings: $(host_sql 'select at from readings;')"
   [ "$(host_sql 'select at || step from shares;')" = "$((now - 89 * 86400))review" ] ||
@@ -1196,8 +1349,9 @@ share_at() {
 # minute.
 cpu_line() { printf '  %-24s CPU time %s, ran %s\n' "$1" "$2" "${3:-1m 00s}"; }
 mem_line() { printf '  %-24s memory %s MB, ran %s\n' "$1" "$2" "${3:-1m 00s}"; }
-# The report $1's lines from the heading $2 to the end.
-report_from() { printf '%s\n' "$1" | sed -n "/^$2\$/,\$p"; }
+# The report $1's lines from the heading $2 to the blank line that ends its
+# part, or to the end.
+report_from() { printf '%s\n' "$1" | sed -n "/^$2\$/,/^\$/{/^\$/!p;}"; }
 # A line of the report's lists of test runs: a run, $1, as its card, repo
 # and start, with its CPU time, $2, or the most memory it held at once, in
 # MB, and how long it ran, $3.
@@ -1471,6 +1625,83 @@ report_keeps_a_gap_between_two_stretches() {
     fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
 }
 
+# --- where the steps' time went ---------------------------------------------
+
+# The heading of where the steps' time went.
+SPLIT_HEAD="Where the steps' time went:"
+# Why a step has no split.
+NO_SPLIT="an agent's time is split only when it starts in Claude Code while recording is on"
+# A line of where the steps' time went: a step, or all agents, $1, the
+# seconds it was open, $2, and of them on the host, $3, waiting on the
+# model, $4, and the rest, $5.
+split_line() {
+  printf '  %-24s open %s: on the host %s, waiting on the model %s, the rest %s\n' \
+    "$1" "$(took "$2")" "$(took "$3")" "$(took "$4")" "$(took "$5")"
+}
+
+# 11 steps, of 11 cards, in both phases. Step i was open for i readings of
+# 10 seconds, each split into 3.25 seconds on the host, 4.5 waiting on the
+# model and 2.25 for the rest. ABC-1's one reading starts 6 seconds before
+# the hour, so 4 of its seconds count, and that part of its split. ABC-13's
+# write-up agent is on no step of its phase, and counts in the agents'
+# totals alone. The 10 steps open longest are listed, longest first, each
+# with its three parts, to the second, which add up to the time it was
+# open. ABC-12's review step has no split, and is counted.
+report_splits_where_the_steps_time_went() {
+  report_demo
+  local i j phase step want out h hm
+  split_at $((NOW - 3600 + 4)) ABC-1 write-up plan 3.25 4.5
+  for i in 2 3 4 5 6 7 8 9 10 11; do
+    phase=write-up step=plan
+    [ $((i % 2)) = 1 ] || phase=build step=build
+    for j in $(seq 1 "$i"); do split_at $((NOW - 3600 + 300 * (i - 1) + 10 * j)) "ABC-$i" "$phase" "$step" 3.25 4.5; done
+  done
+  split_at $((NOW - 120)) ABC-13 write-up '' 1 2
+  share_at $((NOW - 60)) ABC-12 build review 5 100
+  out=$(report 1h)
+  # In all, 664 seconds: on the host 213.55, waiting on the model 296.3.
+  want=$(
+    echo "$SPLIT_HEAD"
+    split_line 'all agents' 664 214 296 154
+    for i in 11 10 9 8 7 6 5 4 3 2; do
+      step=plan
+      [ $((i % 2)) = 1 ] || step=build
+      h=$(((325 * i + 50) / 100)) hm=$(((775 * i + 50) / 100))
+      split_line "ABC-$i $step step" $((10 * i)) "$h" $((hm - h)) $((10 * i - hm))
+    done
+    echo "  1 step had no split, as $NO_SPLIT")
+  [ "$(report_from "$out" "$SPLIT_HEAD")" = "$want" ] ||
+    fail "wrong split of the steps' time: $(diff <(printf '%s\n' "$want") <(report_from "$out" "$SPLIT_HEAD"))"
+  # It comes after the lists.
+  case $out in *'Test runs that held the most memory at once:'*"$SPLIT_HEAD"*) ;;
+    *) fail "the split is not after the lists: $out" ;; esac
+}
+
+# Steps with no split, as of agents started in another harness, a split
+# outside the period, and a reading with no share: no step was split in the
+# period. A store made before the splits has none, and says the same.
+report_says_when_no_step_was_split() {
+  report_demo
+  reading $((NOW - 100)) 10 50 1 50
+  share_at $((NOW - 90)) ABC-1 build build 20 500
+  share_at $((NOW - 80)) ABC-2 write-up plan 20 500
+  split_at $((NOW - 7200)) ABC-1 build build 2 3
+  local out want
+  want=$(echo "$SPLIT_HEAD"; echo "  no step was split, as $NO_SPLIT")
+  out=$(report 1h)
+  [ "$(report_from "$out" "$SPLIT_HEAD")" = "$want" ] ||
+    fail "did not say no step was split: $(report_from "$out" "$SPLIT_HEAD")"
+  case $out in *'all agents'*) fail "gave the agents' totals: $out" ;; esac
+  out=$(report 3h)
+  has_line "$out" "$(split_line 'ABC-1 build step' 10 2 3 5)"
+  has_line "$out" "  1 step had no split, as $NO_SPLIT"
+  host_sql 'drop table splits;' >/dev/null
+  out=$(report 3h)
+  [ "$(report_from "$out" "$SPLIT_HEAD")" = "$want" ] ||
+    fail "did not say no step was split with a store made before the splits: $(report_from "$out" "$SPLIT_HEAD")"
+  has_line "$out" "$(cpu_line 'ABC-1 build step' 10s 20s)"
+}
+
 CASES="host_on_makes_the_store_and_wakes_the_recorder host_off_stops_the_recorder_and_deletes_every_reading
 host_on_when_on host_off_when_off host_on_refuses_another_os host_says_whether_recording_is_on
 host_on_leaves_nothing_to_start_with_the_machine
@@ -1483,9 +1714,12 @@ recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_
 recorder_ties_each_agent_to_its_card_phase_and_step recorder_counts_what_an_agent_ran_as_its_own
 recorder_leaves_out_a_step_outside_the_agents_phase recorder_leaves_out_a_label_that_is_not_a_card
 recorder_names_the_test_runs_going recorder_counts_the_rest_of_a_run_that_ended
+recorder_splits_each_agents_time recorder_counts_tools_run_side_by_side_once recorder_counts_a_permission_wait_as_the_rest
+recorder_starts_a_continued_session_from_the_rest
 recorder_reads_the_network_and_power recorder_reads_a_wired_host recorder_reads_an_offline_host
 recorder_reads_the_host_on_battery_in_low_power_mode_and_hot recorder_adds_the_new_columns_to_an_older_store
-history_names_work_only_by_card_phase_step_and_repo recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
+history_names_work_only_by_card_phase_step_and_repo host_mark_reads_nothing_of_the_tool_call
+recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
 tests_run_records_a_test_run tests_run_records_a_run_between_two_readings tests_run_keeps_the_most_memory_it_saw
 tests_run_finishes_its_row_when_stopped tests_run_runs_the_command_alone_while_recording_is_off tests_run_records_nothing_outside_a_task
 recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command
@@ -1493,4 +1727,5 @@ report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period rep
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
 report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs
 report_names_the_longest_stretches_at_the_limit report_names_fewer_stretches_when_there_are_fewer
-report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches"
+report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches
+report_splits_where_the_steps_time_went report_says_when_no_step_was_split"

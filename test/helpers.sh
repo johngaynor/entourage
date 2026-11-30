@@ -19,6 +19,7 @@ setup() {
   APP=$HOME/.config/herdr-app
   mkdir -p "$REPO/.git" "$REPO/cli" "$REPO/herdr/mods/cpu" "$REPO/herdr/mods/layout-switch" "$REPO/herdr/layouts"
   cp "$ROOT/cli/entourage" "$REPO/cli/entourage"
+  cp "$ROOT/cli/host-mark" "$REPO/cli/host-mark"
   cp -R "$ROOT/cli/lib" "$REPO/cli/lib"
   # Every real mod has a mod.json, and a folder without one is not linked.
   echo x > "$REPO/herdr/mods/cpu/main.js"
@@ -1008,6 +1009,28 @@ host_row() { host_sql "select $1 from readings order by at desc limit 1;"; }
 host_rows() { host_sql 'select count(*) from readings;'; }
 # The calls that started the recorder.
 recorder_runs() { hc_calls | grep -- '--name entourage-host' || true; }
+
+# The marks of an agent's time, as Claude Code's hooks write them with
+# cli/host-mark, for the card $1 of the space demo in the phase $2: each mark
+# and its time after them, in seconds since 1970, a line each, after those
+# already there.
+#   host_marks <card> <phase> <mark> <time> [<mark> <time>...]
+host_marks() {
+  local f=$HOME/.config/entourage/host/marks/demo/$1.$2
+  shift 2
+  mkdir -p "${f%/*}"
+  while [ "$#" -ge 2 ]; do printf '%s %s\n' "$1" "$2" >> "$f"; shift 2; done
+}
+# A reading at $1 covering the $7 seconds before it, or 10, on a Mac of 4
+# cores, with one agent open, whose share is the card $2, the phase $3 and
+# the step $4, or none, at 5% of the cores and 100 MB, and whose split is $5
+# seconds on the host and $6 waiting on the model.
+#   split_at <at> <card> <phase> <step> <host secs> <model secs> [<secs>]
+split_at() {
+  host_sql "insert into readings (at, secs, agents, cores) values ($1, ${7:-10}, 1, 4);
+    insert into shares (at, card, phase, step, open, cpu, mem_mb) values ($1, '$2', '$3', nullif('$4', ''), 1, 5, 100);
+    insert into splits (at, card, phase, step, host_secs, model_secs) values ($1, '$2', '$3', nullif('$4', ''), $5, $6);" >/dev/null
+}
 
 # --- test runs --------------------------------------------------------------
 
