@@ -74,6 +74,10 @@ GITHUB_READ='input
 # Whether gh needs signing in, as the last github_pulls found: 1 when a call
 # failed because gh is signed out, or GitHub refused its token.
 GITHUB_SIGN_IN=0
+# gh's words when a call of the last github_pulls failed as a whole, the
+# first such call's, or empty when none did. A repo that GitHub answered with
+# an error is not a call that failed.
+GITHUB_CALL_WHY=''
 
 # Ask GitHub for the newest pull request of each branch given, in one call,
 # or in calls of GITHUB_BATCH when more are given. Each line on stdin is a
@@ -83,15 +87,16 @@ GITHUB_SIGN_IN=0
 #   <key> none                       the branch has no pull request
 #   <key> failed <the worktree's folder>: <why>
 # A call that fails as a whole, such as with GitHub out of reach, fails
-# every line it asked about, with gh's words. GITHUB_SIGN_IN is 1 then when
-# gh needs signing in: it exits 4 when it has no sign-in (gh help
-# exit-codes), and names HTTP 401 when GitHub refuses its token. A repo that
-# GitHub answers with an error fails only its own lines, with GitHub's
-# words, and a worktree whose origin is not on GitHub is not asked about.
+# every line it asked about, with gh's words, which GITHUB_CALL_WHY keeps.
+# GITHUB_SIGN_IN is 1 then when gh needs signing in: it exits 4 when it has
+# no sign-in (gh help exit-codes), and names HTTP 401 when GitHub refuses its
+# token. A repo that GitHub answers with an error fails only its own lines,
+# with GitHub's words, and a worktree whose origin is not on GitHub is not
+# asked about.
 #   github_pulls <a folder for gh's answers>
 github_pulls() {
   local scratch=$1 sep=$'\x1f' key wt branch keys=() wts=() lines=() asks=() i n
-  GITHUB_SIGN_IN=0
+  GITHUB_SIGN_IN=0 GITHUB_CALL_WHY=''
   while IFS=$sep read -r key wt branch; do
     [ -n "$key" ] || continue
     i=${#keys[@]}
@@ -117,7 +122,8 @@ github_pulls() {
 # query, p0, p1 and so on, with its owner, name and branch passed as
 # variables, so that nothing in them is read as GraphQL. It sets
 # github_pulls's line for each, in its lines, reading its wts for the
-# worktree's folder.
+# worktree's folder, and GITHUB_SIGN_IN and GITHUB_CALL_WHY when the call
+# fails as a whole.
 #   github_ask <a folder for gh's answers> <ask>...
 github_ask() {
   local scratch=$1 sep=$'\x1f' ask i owner name branch n=0 at=() args=() vars='' body='' code=0 why answer line
@@ -151,5 +157,6 @@ github_ask() {
   why=$(sed -n '/[^[:space:]]/{p;q;}' "$scratch/err" 2>/dev/null) || why=''
   [ "$code" != 0 ] || why='its answer could not be read'
   if [ "$code" = 4 ] || grep -qF 'HTTP 401' "$scratch/err" 2>/dev/null; then GITHUB_SIGN_IN=1; fi
+  [ -n "$GITHUB_CALL_WHY" ] || GITHUB_CALL_WHY=${why:-gh failed}
   for i in "${at[@]}"; do lines[i]="failed ${wts[i]##*/}: ${why:-gh failed}"; done
 }

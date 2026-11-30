@@ -112,6 +112,22 @@ exit non-zero. The app being closed is in order, and so is Herdr never
 opened: the mods and layouts are then listed as `waiting`. See
 [herdr/README.md](herdr/README.md#keeping-a-machine-up-to-date).
 
+Under `Watch on the merges:`, `status` also shows entourage's watch on the
+merges (see [Tasks](#tasks)), from what it leaves, and never starts it. The
+first line says it is running, with how long ago its last pass began and how
+many cards wait on their merge, or that it is not running and no card waits.
+Either one is in order. While cards wait, it is a problem, which makes
+`status` exit non-zero, when the watch has not begun a pass in the last 3
+minutes: run `entourage update`, which wakes it. With herdr-core not running,
+the line says to start it first, with `hc server start`, since an update
+never starts it. A last pass that found `gh` signed out, or its token
+refused, is a problem too, naming `gh auth login`; one that could not reach
+GitHub for another reason is a note, since the watch asks again each minute.
+The last line is the launchd agent: `written`, or a problem when it is
+missing or not what `update` would write, which `entourage update` fixes. It
+is compared with the `PATH` the agent has, not the one `status` runs with.
+On a machine with no `launchctl`, it is a note.
+
 A phase profile is a Claude Code agent definition: the tools a session has.
 When the harness is `claude`, `task new` starts the agent with
 `entourage-write-up`, for the write-up phase, and `task build` with
@@ -754,8 +770,11 @@ What it woke each card's agent for is kept in
 `~/.config/entourage/merges/<space>/<card>.woke` while the card waits.
 For `task log`, each pass also leaves when it began, in
 `~/.config/entourage/merges/.alive`, and what it saw of each card's pull
-requests, in `~/.config/entourage/merges/<space>/<card>`. Both go once no
-card waits.
+requests, in `~/.config/entourage/merges/<space>/<card>`. For
+`entourage status`, a pass whose call to GitHub failed leaves when, whether
+`gh` needs signing in, and `gh`'s words, in
+`~/.config/entourage/merges/.gh`, which the next pass whose call works, or
+that asks GitHub nothing, removes. All of them go once no card waits.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test

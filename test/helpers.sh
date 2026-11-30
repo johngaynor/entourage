@@ -944,6 +944,14 @@ merges_alive() {
   mkdir -p "$HOME/.config/entourage/merges"
   printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/entourage/merges/.alive"
 }
+# The watch's pass $1 seconds ago could not ask GitHub: $2 is sign-in when gh
+# needs signing in, else failed, and $3 is gh's words, as a pass leaves them
+# in merges/.gh for `status`.
+#   merges_gh <age> <sign-in|failed> <gh's words>
+merges_gh() {
+  mkdir -p "$HOME/.config/entourage/merges"
+  printf '%s %s %s\n' "$(($(date +%s) - $1))" "$2" "$3" > "$HOME/.config/entourage/merges/.gh"
+}
 
 # --- the host ---------------------------------------------------------------
 

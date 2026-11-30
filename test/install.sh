@@ -597,6 +597,162 @@ status_in_order_before_herdr_first_run() {
   [ ! -e "$APP" ] || fail "status made Herdr's folder"
 }
 
+# --- status: entourage's watch on the merges --------------------------------
+
+# A machine set up, with herdr-core running and the space demo, and the cards
+# given waiting on their merge, recorded with nothing woken. What status asks
+# of hc and launchctl is logged afresh from here.
+watch_machine() {
+  local card
+  stub_core
+  "$E" install >/dev/null || fail "install exited non-zero"
+  "$E" space new demo >/dev/null
+  # A space whose doc is still the template is a problem of its own.
+  echo "# demo" > "$P/demo/SPACE.md"
+  for card in "$@"; do record_unwoken "$card" "$PR_WAITS"; done
+  : > "$TMP/hc-calls.log"
+  : > "$TMP/launchctl-calls.log"
+}
+# status's line for the watch, the first after its heading, and for the
+# launchd agent, the last before the next heading.
+watch_line() { printf '%s\n' "$1" | sed -n '/^Watch on the merges: /{n;p;}'; }
+launchd_line() { printf '%s\n' "$1" | sed -n '/^Watch on the merges: /,/^[^ ]/{/^  /p;}' | tail -n 1; }
+# Fail unless status started nothing: no terminal in herdr-core, nor
+# herdr-core itself, nor the launchd agent. $1 says what the case is.
+status_started_nothing() {
+  ! hc_calls | grep -Eq '^(run|server start)( |$)' || fail "$1: status started something in herdr-core: $(hc_calls)"
+  ! launchctl_calls | grep -q '^bootstrap' || fail "$1: status loaded the launchd agent: $(launchctl_calls)"
+}
+
+# status shows entourage's watch on the merges, under a heading of its own,
+# and never starts it: running, with when its last pass began and how many
+# cards wait on their merge, or not running with no card waiting. Either one
+# is in order.
+status_shows_the_merges_watch() {
+  watch_machine
+  out=$("$E" status 2>&1) || fail "status exited non-zero with no card waiting: $out"
+  case $out in *"Watch on the merges: entourage-merges, in herdr-core"*) ;; *) fail "status has no heading for the watch: $out" ;; esac
+  [ "$(watch_line "$out")" = '  watch      not running; no card waits on its merge, so nothing needs it' ] ||
+    fail "did not say the watch is not running and that nothing needs it: $out"
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order with no card waiting: $out" ;; esac
+  status_started_nothing 'no card waiting'
+
+  record_unwoken ABC-1 "$PR_WAITS"
+  record_unwoken ABC-2 "$PR_WAITS"
+  merges_alive 30
+  : > "$TMP/hc-calls.log"
+  out=$("$E" status 2>&1) || fail "status exited non-zero with the watch running: $out"
+  watch_line "$out" | grep -Eqx '  watch      running: its last pass began 3[0-2]s ago, and 2 cards wait on their merge' ||
+    fail "did not say the watch is running, when its last pass began and that 2 cards wait: $out"
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order with the watch running: $out" ;; esac
+  status_started_nothing 'the watch running'
+
+  record_unwoken ABC-2 'step: pr
+status: answered
+answer: stop here'
+  out=$("$E" status 2>&1) || fail "status exited non-zero with one card waiting: $out"
+  watch_line "$out" | grep -Eqx '  watch      running: its last pass began 3[0-2]s ago, and 1 card waits on its merge' ||
+    fail "did not say that 1 card waits: $out"
+}
+
+# While cards wait on their merge, the watch not running is a problem, and
+# status exits non-zero naming entourage update, which wakes it: with no pass
+# begun, or the last one begun more than 3 minutes ago. One begun 2 minutes
+# ago is in order. With herdr-core stopped, the line says to start it first,
+# since an update never starts it. A last pass that found gh signed out is a
+# problem naming gh auth login; one that could not reach GitHub is a note,
+# since the watch asks again each minute.
+status_says_when_the_merges_watch_is_a_problem() {
+  watch_machine ABC-1 ABC-2
+  out=$("$E" status 2>&1) && fail "status exited zero with no watch and 2 cards waiting: $out"
+  [ "$(watch_line "$out")" = '  problem    the watch is not running, and 2 cards wait on their merge. Run: entourage update' ] ||
+    fail "did not say the watch is not running, naming entourage update: $out"
+  case $out in *"Everything is in order."*) fail "status said everything is in order with no watch: $out" ;; esac
+  status_started_nothing 'no pass begun'
+
+  merges_alive 240
+  out=$("$E" status 2>&1) && fail "status exited zero with the last pass begun 4 minutes ago: $out"
+  watch_line "$out" | grep -Eqx '  problem    the watch has not begun a pass for 4m 0[0-2]s, and 2 cards wait on their merge. Run: entourage update' ||
+    fail "did not say the watch has not begun a pass for 4 minutes, naming entourage update: $out"
+
+  merges_alive 120
+  out=$("$E" status 2>&1) || fail "status exited non-zero with the last pass begun 2 minutes ago: $out"
+  watch_line "$out" | grep -Eqx '  watch      running: its last pass began 2m 0[0-2]s ago, and 2 cards wait on their merge' ||
+    fail "did not say the watch is running with its last pass 2 minutes ago: $out"
+
+  : > "$TMP/core-stopped"
+  : > "$TMP/hc-calls.log"
+  out=$("$E" status 2>&1) && fail "status exited zero with herdr-core stopped and 2 cards waiting: $out"
+  [ "$(watch_line "$out")" = '  problem    the watch is not running, and 2 cards wait on their merge. It runs in herdr-core, which is not running, and an update never starts it. Start it with: hc server start, then run: entourage update' ] ||
+    fail "did not say to start herdr-core, then run entourage update: $out"
+  status_started_nothing 'herdr-core stopped'
+  rm "$TMP/core-stopped"
+
+  merges_alive 30
+  merges_gh 30 sign-in 'To get started with GitHub CLI, please run:  gh auth login'
+  out=$("$E" status 2>&1) && fail "status exited zero with gh signed out: $out"
+  printf '%s\n' "$out" | grep -qxF '  problem    gh needs signing in to GitHub, so the watch cannot see the pull requests of the cards that wait on their merge (To get started with GitHub CLI, please run:  gh auth login). Sign in with: gh auth login' ||
+    fail "did not say gh needs signing in, naming gh auth login: $out"
+  watch_line "$out" | grep -q '^  watch      running: ' || fail "did not say the watch is running with gh signed out: $out"
+
+  merges_gh 30 failed 'error connecting to api.github.com'
+  out=$("$E" status 2>&1) || fail "status exited non-zero with GitHub out of reach: $out"
+  printf '%s\n' "$out" | grep -qxF "  note       the watch's last pass could not ask GitHub (error connecting to api.github.com), and it asks again each minute" ||
+    fail "did not note that the last pass could not ask GitHub: $out"
+
+  # What a pass more than 3 minutes ago found is not counted.
+  merges_gh 240 sign-in 'To get started with GitHub CLI, please run:  gh auth login'
+  out=$("$E" status 2>&1) || fail "status counted gh signed out from a pass 4 minutes ago: $out"
+  case $out in *"gh needs signing in"*) fail "status said gh needs signing in from a pass 4 minutes ago: $out" ;; esac
+
+  # Nor is anything once no card waits.
+  merges_gh 30 sign-in 'To get started with GitHub CLI, please run:  gh auth login'
+  record_unwoken ABC-1 'step: pr
+status: answered
+answer: stop here'
+  record_unwoken ABC-2 'step: pr
+status: answered
+answer: stop here'
+  out=$("$E" status 2>&1) || fail "status exited non-zero with no card waiting: $out"
+  case $out in *"gh needs signing in"*) fail "status said gh needs signing in with no card waiting: $out" ;; esac
+}
+
+# status shows the launchd agent that brings the watch back after a restart:
+# written, when its plist is what update would write, with the PATH the
+# plist has, whatever PATH status runs with. Missing, or changed in any other
+# way, it is a problem naming entourage update. With no launchctl, the
+# machine has no launchd, which a note says. status never loads it.
+status_says_a_missing_launchd_agent_is_a_problem() {
+  local plist
+  plist=$(launchd_plist)
+  watch_machine
+  out=$("$E" status 2>&1) || fail "status exited non-zero with the launchd agent written: $out"
+  [ "$(launchd_line "$out")" = "  launchd    written: $plist" ] || fail "did not say the launchd agent is written: $out"
+  out=$(PATH=$TMP/elsewhere:$PATH "$E" status 2>&1) || fail "status exited non-zero with another PATH: $out"
+  [ "$(launchd_line "$out")" = "  launchd    written: $plist" ] || fail "did not say the launchd agent is written, with another PATH: $out"
+
+  sed 's/<integer>60</<integer>300</' "$plist" > "$TMP/plist" && mv "$TMP/plist" "$plist"
+  out=$("$E" status 2>&1) && fail "status exited zero with the launchd agent changed: $out"
+  [ "$(launchd_line "$out")" = "  problem    the launchd agent that brings the watch back after a restart is out of date: $plist. Run: entourage update" ] ||
+    fail "did not say the launchd agent is out of date, naming entourage update: $out"
+
+  rm "$plist"
+  out=$("$E" status 2>&1) && fail "status exited zero with the launchd agent missing: $out"
+  [ "$(launchd_line "$out")" = "  problem    the launchd agent that brings the watch back after a restart is missing: $plist. Run: entourage update" ] ||
+    fail "did not say the launchd agent is missing, naming entourage update: $out"
+  status_started_nothing 'the launchd agent missing'
+  [ ! -e "$plist" ] || fail "status wrote the launchd agent"
+
+  "$E" update --no-pull >/dev/null 2>&1 || fail "update exited non-zero"
+  out=$("$E" status 2>&1) || fail "status exited non-zero once update wrote the launchd agent again: $out"
+  [ "$(launchd_line "$out")" = "  launchd    written: $plist" ] || fail "did not say the launchd agent is written after update: $out"
+
+  hide_cmd launchctl
+  out=$("$E" status 2>&1) || fail "status exited non-zero with no launchctl: $out"
+  [ "$(launchd_line "$out")" = "  note       launchctl is not on this machine, so the watch does not come back after a restart on its own" ] ||
+    fail "did not note that there is no launchctl: $out"
+}
+
 # An npm install has no .git: it must not link itself onto PATH (npm did that).
 npm_install_skips_path_link() {
   rmdir "$REPO/.git"
@@ -994,6 +1150,8 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   status_says_herdr_core_is_not_running status_leaves_claude_variables_out_of_herdr
   status_says_herdr_is_not_installed
   status_in_order_with_the_app_closed status_in_order_before_herdr_first_run
+  status_shows_the_merges_watch status_says_when_the_merges_watch_is_a_problem
+  status_says_a_missing_launchd_agent_is_a_problem
   npm_install_skips_path_link
   npm_install_updates_through_npm npm_update_failure_changes_nothing honors_herdr_app_home
   install_links_skills status_lists_skills
