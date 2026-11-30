@@ -55,7 +55,7 @@ With no card, both list the space's cards and where each stands.
 worked out. Until then the build step itself installs into each worktree what
 the tests need, and [`just`](https://just.systems) matters only once setup is
 on; see [what a repo provides](herdr/README.md#what-a-repo-provides). On
-Linux, the CPU mod in the `test` layout shows an error where its reading
+Linux, the CPU mod in the `default` layout shows an error where its reading
 would be, since it reads macOS's `/usr/bin/top`.
 
 ## Setting up a machine
@@ -69,7 +69,11 @@ entourage install
 `entourage update` keeps it current. That covers the Herdr setup, the skills,
 and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
-walkthrough.
+walkthrough. `install` ends by telling you to switch Herdr to the `default`
+layout, which holds entourage's panels: the Entourage spaces panel, the Cards
+and Steps panels, the Layout dropdown and the Agents button. Herdr starts on
+its own layout, which has no Layout dropdown, so the first switch is
+`ctrl-shift-l`, pressed until `default` shows.
 
 A phase profile is a Claude Code agent definition: the tools a session has.
 When the harness is `claude`, `task new` starts the agent with
@@ -150,8 +154,8 @@ lines in one: `entourage space new my-space ~/Dev/api ~/Dev/web`.
 
 In Herdr, the `+` at the top of the Entourage spaces panel does the same
 without a terminal: choose a repo's folder, name the space in the New space
-dialog, and it opens. The panel is the `entourage-spaces` mod, on the `test`
-layout; Herdr's own list of spaces is its `spaces` mod.
+dialog, and it opens. The panel is the `entourage-spaces` mod, on the
+`default` layout; Herdr's own list of spaces is its `spaces` mod.
 
 Your spaces live in `~/.config/entourage/spaces`, outside this repo, so
 they are never published and survive updates.

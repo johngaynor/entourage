@@ -36,10 +36,21 @@
           "type": "column",
           "children": [
             {
-              "id": "spaces",
+              "id": "entourage-spaces",
               "type": "block",
               "content": {
-                "mod": "spaces"
+                "mod": "entourage-spaces"
+              },
+              "size": {
+                "weight": 1
+              },
+              "min": 90
+            },
+            {
+              "id": "cards",
+              "type": "block",
+              "content": {
+                "mod": "cards"
               },
               "size": {
                 "weight": 1
@@ -56,8 +67,29 @@
                 "weight": 1
               },
               "min": 90
+            },
+            {
+              "id": "steps",
+              "type": "block",
+              "content": {
+                "mod": "steps"
+              },
+              "size": {
+                "weight": 1
+              },
+              "min": 90
             }
           ]
+        },
+        {
+          "id": "cpu",
+          "type": "block",
+          "size": {
+            "px": 64
+          },
+          "content": {
+            "mod": "cpu"
+          }
         },
         {
           "id": "sidebar-footer",
