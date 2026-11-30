@@ -9,7 +9,8 @@ as step, phase and harness, are in [GLOSSARY.md](GLOSSARY.md).
 ## Status
 
 entourage takes a Linear card from its title to a merged pull request today.
-Six skills do the work, one for each step an agent runs:
+Six skills do the work, one for each step an agent runs, and a seventh,
+`brief`, catches you up on a session:
 
 | Skill | What it does |
 |---|---|
@@ -19,6 +20,7 @@ Six skills do the work, one for each step an agent runs:
 | `sdlc-build` | The build step: builds an approved card in its task, making the change the Plan describes, running the tests and committing, pushing nothing |
 | `sdlc-review` | The review step: checks the build step's work against the card's Done when, writes what it found on the card as its Review, and sends what is not met back to the build step |
 | `sdlc-pr` | The pr step: pushes a reviewed card's branch, opens its pull requests, moves the card to In Review, watches GitHub while you merge them and records the merge once it sees it. It never merges |
+| `brief` | Not a step: a catch-up on the session, in no more than five lines and three parts: the original task, what has happened so far, and what the agent is working on right now. In a session entourage started for a card, it reads the card, with its parent card and Linear project, `task log` and the branch's commits. Say "brief" or `/brief` in any Claude Code session for one. It records nothing, is never an answer to a question, and never stops a run |
 
 They live in [skills/](skills/). `entourage install` links them into
 `~/.claude/skills`, so any Claude Code session on the machine can run one by
@@ -32,6 +34,10 @@ the step that comes next. The agent records each block with
 `entourage task log` shows them for a card, with how long each step took, and
 the Steps panel in Herdr shows the same for the card whose tab is selected.
 With no card, both list the space's cards and where each stands.
+A `needs-human` stop opens with a brief, above its block, with the question
+as what is happening now, and "brief" or `/brief` gets one at any time. A
+brief is in the session only: it is never recorded, so the log and the Steps
+panel read after it as they did before.
 
 **What a machine needs.** entourage runs on macOS or Linux. It needs:
 

@@ -764,7 +764,9 @@ the_panels_run_space() {
 # A group of repos is a space wherever entourage speaks of one: in its help,
 # its two READMEs, the skills, the prompts, the phase profiles and the
 # template. Project is left for a Linear project. There is no `entourage
-# project` command to name, no projects mod and no --json key called project.
+# project` command to name, no projects mod and no --json key called project
+# but the one `linear read --json` gives a card's Linear project in,
+# "project": {"name"}, which is let through as it is written there.
 # Each line that says project is read without the Linear project and the old
 # names below, and a line that still says it is named. The glossary is not
 # read for the word, since its entry for space says what project means.
@@ -790,6 +792,7 @@ words_say_space() {
       -e 's/PROJECT\.md//g' \
       -e 's#[^[:space:]`"(]*/projects##g' \
       -e 's#projects/##g' \
+      -e 's/"project": \{"name"\}//g' \
       -e 's/Linear projects?//g' \
       "$f" | grep -n -i project | cut -d: -f1 | while IFS= read -r n; do
         printf '%s:%s: %s\n' "$name" "$n" "$(sed -n "${n}p" "$f")"
