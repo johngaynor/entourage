@@ -6,7 +6,9 @@
 # background while the pull requests wait on the human, so that the agent
 # learns of the merge without being told in the tab. While it sleeps it costs
 # the agent nothing; only its end wakes the agent. It changes nothing, so a
-# worktree's copy of entourage runs it too (guard.sh).
+# worktree's copy of entourage runs it too (guard.sh). entourage's own watch
+# on the merges (merges.sh) checks a card's pull requests the same way, with
+# task_worktrees and watch_check, for a merge no agent is watching.
 #
 # Each check asks GitHub, in each worktree of the task, for the pull request of
 # that worktree's branch, and prints one line for each: merged, open, closed or
@@ -93,8 +95,31 @@ watch_check() {
 # stopped stops it too.
 WATCH_SLEEP=''
 
+# The worktrees of a card's task, as `task finish` finds them, each on its
+# branch, as TASK_WTS and TASK_BRANCHES, in the same order. It fails with the
+# reason in TASK_WHY, rather than exiting, so that entourage's watch on the
+# merges (merges.sh) passes over a task it cannot watch and goes on.
+#   task_worktrees <the space's folder> <the task's folder> <card>
+TASK_WTS=() TASK_BRANCHES=() TASK_WHY=''
+task_worktrees() {
+  local dir=$1 tdir=$2 card=$3 f branch
+  TASK_WTS=() TASK_BRANCHES=() TASK_WHY=''
+  for f in "$tdir"/*; do
+    [ -f "$f/.git" ] && [ ! -L "$f" ] || continue
+    if ! branch=$(git -C "$f" symbolic-ref -q --short HEAD 2>/dev/null); then
+      TASK_WHY="the worktree ${f#"$dir"/} is not on a branch, so it has no pull request to watch."
+      return 1
+    fi
+    TASK_WTS+=("$f") TASK_BRANCHES+=("$branch")
+  done
+  [ "${#TASK_WTS[@]}" -gt 0 ] || {
+    TASK_WHY="$card's task, ${tdir#"$dir"/}, has no worktrees, so it has no pull request to watch."
+    return 1
+  }
+}
+
 task_watch() {
-  local name=${1:-} card=${2:-} once=0 dir tdir f branch wts=() branches=()
+  local name=${1:-} card=${2:-} once=0 dir tdir wts=() branches=()
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
     die "which card? Usage: entourage task watch $name <card> [--once], like: entourage task watch $name ABC-122"
@@ -112,15 +137,8 @@ task_watch() {
     die "jq is not installed, so GitHub's answers cannot be read. Install it, then run this again."
   tdir=$(task_folder "$dir" "$card") || exit 1
 
-  # The task's worktrees, as `task finish` finds them, each on its branch.
-  for f in "$tdir"/*; do
-    [ -f "$f/.git" ] && [ ! -L "$f" ] || continue
-    branch=$(git -C "$f" symbolic-ref -q --short HEAD 2>/dev/null) ||
-      die "the worktree ${f#"$dir"/} is not on a branch, so it has no pull request to watch."
-    wts+=("$f") branches+=("$branch")
-  done
-  [ "${#wts[@]}" -gt 0 ] ||
-    die "$card's task, ${tdir#"$dir"/}, has no worktrees, so it has no pull request to watch."
+  task_worktrees "$dir" "$tdir" "$card" || die "$TASK_WHY"
+  wts=("${TASK_WTS[@]}") branches=("${TASK_BRANCHES[@]}")
 
   local scratch
   scratch=$(mktemp -d) || die "could not make a folder for GitHub's answers."

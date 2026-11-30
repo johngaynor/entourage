@@ -77,15 +77,26 @@ store_ready() {
 }
 
 # Record one hand-off, timed now in UTC, and print the new row's id, read in
-# the same call so that it is this row's and not another task's:
-#   store_handoff <space> <card> <step> <status> <next> <summary> <flags> <question> <options> <answer> <reason>
+# the same call so that it is this row's and not another task's. With
+# --unless-merged, as `task handoff` records a block, nothing is recorded
+# when the card's latest row is its merge, done with merged next, and it
+# prints merged in place of an id. The check is in the insert itself, so
+# nothing can record between them. `task new` and `task start` record their
+# rows without it: `task new` starts a new run of the card.
+#   store_handoff [--unless-merged] <space> <card> <step> <status> <next> <summary> <flags> <question> <options> <answer> <reason>
 store_handoff() {
-  local at values='' v
+  local at values='' v guard=1
+  if [ "$1" = --unless-merged ]; then
+    shift
+    guard="coalesce((select status = 'done' and next = 'merged' from handoffs
+      where space = $(sql_str "$1") and card = $(sql_str "$2") order by id desc limit 1), 0) = 0"
+  fi
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   for v in "$at" "$@"; do values="$values${values:+, }$(sql_str "$v")"; done
   store "$STORE" "insert into handoffs
     (at, space, card, step, status, next, summary, flags, question, options, answer, reason)
-    values ($values); select last_insert_rowid();"
+    select $values where $guard;
+    select case when changes() = 1 then last_insert_rowid() else 'merged' end;"
 }
 
 # A note made one plain line for the store. The log reads a row a line at a
@@ -210,8 +221,14 @@ task_handoff() {
   have_sqlite ||
     die "$SQLITE is not installed, so the hand-off was not recorded. Write the block in your message instead."
   local id
-  { store_ready && id=$(store_handoff "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason"); } ||
+  { store_ready && id=$(store_handoff --unless-merged "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason"); } ||
     die "the hand-off was not recorded: could not write to $STORE. Write the block in your message instead."
+  # Once every pull request for the card has merged and that is recorded, by
+  # its agent or by entourage's watch on the merges (merges.sh), the card's
+  # run is over: a second record of the merge, or anything after it, would
+  # make the log say it twice.
+  [ "$id" != merged ] ||
+    die "$card's merge is recorded already, so this hand-off was not recorded. Every pull request for $card has merged, and task log shows $card as merged, so there is nothing more to record for it."
   for key in $HANDOFF_KEYS; do
     [ -z "${!key}" ] || printf '%s: %s\n' "$key" "${!key}"
   done
@@ -226,10 +243,8 @@ task_handoff() {
   #     that said so has gone.
   #   - Every pull request for the card has merged, so its work is finished.
   #     Whatever records the merge, a human's answer or a watch on the pull
-  #     requests, moves the card to its team's first completed status. Then,
-  #     with archiving on, the card is archived, and so is every other closed
-  #     card of the space's teams (archive.sh); with it off, Linear is
-  #     asked nothing more. A card that is not archived is a note too.
+  #     requests, moves the card to Done and archives what is closed
+  #     (merge_linear).
   if [ "$status" = done ] && [ "$step" = breakdown ] && [ "$next" = start ]; then
     local moves kept=''
     moves=$(linear_move_note "$card" approved) || true
@@ -244,9 +259,24 @@ task_handoff() {
       store "$STORE" "update handoffs set flags = coalesce(flags || '; ', '') || $(sql_str "$kept") where id = $id;" ||
       printf 'could not add to the hand-off which cards were not moved, so task log does not show them\n' >&2
   elif [ "$status" = done ] && [ "$next" = merged ]; then
-    linear_move_note "$card" completed >&2 || true
-    linear_archive_note "$name" "$card" >&2 || true
+    merge_linear "$name" "$card" >&2
   fi
+  # The pull requests wait on the human now, so entourage's watch on the
+  # merges runs, to record their merge if no agent is watching them by then.
+  [ "$step $status" != 'pr needs-human' ] || merges_wake
+}
+
+# Once every pull request for a card has merged and that is recorded, by its
+# agent's hand-off or by entourage's watch on the merges, its work is
+# finished: move the card to its team's first completed status. Then, with
+# archiving on, archive the card, and every other closed card of the space's
+# teams (archive.sh); with it off, Linear is asked nothing more. It says one
+# line for each thing done or not done. A card that cannot be moved or
+# archived is a note, never a failure, since the merge is recorded by now.
+#   merge_linear <space> <card ID, in upper case>
+merge_linear() {
+  linear_move_note "$2" completed || true
+  linear_archive_note "$1" "$2" || true
 }
 
 # --- the log ----------------------------------------------------------------

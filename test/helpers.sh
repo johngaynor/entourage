@@ -273,6 +273,41 @@ core_terminals() {
     > "$TMP/hc-get-ty.json"
 }
 
+# What hc says about the terminal $1: its status $2 (blocked, error, working,
+# done or idle, or none for one that has reported none), the kind $3 a
+# blocked one gives (permission, question or auth, or nothing), and $4 what
+# is in its foreground: agent, a program other than its shell (the default),
+# or shell, its own shell, as when the agent has exited or never started. A
+# status changed 125 seconds ago. Its labels are the ones core_terminals
+# gave it, or none.
+hc_term() {
+  local t=$1 state=$2 kind=${3:-} fg=${4:-agent} status=null ms=null fgpid=4201 labels='{}'
+  [ "$fg" = agent ] || fgpid=4200
+  if [ "$state" != none ]; then
+    status=$(jq -cn --arg s "$state" --arg k "$kind" \
+      '{app: "claude-code", state: $s} + (if $k == "" then {} else {kind: $k} end)')
+    ms=$(( ($(date +%s) - 125) * 1000 ))
+  fi
+  [ ! -f "$TMP/hc-ls.json" ] ||
+    labels=$(jq -c --arg t "$t" 'first(.terminals[]? | select(.address == $t) | .labels) // {}' "$TMP/hc-ls.json")
+  printf '{"address":"%s","pid":4200,"state":"live","argv":["/bin/zsh","-l"],"labels":%s,"foreground":{"pid":%s,"name":"2.1.332"},"status":%s,"status_ms":%s,"reported":%s}\n' \
+    "$t" "$labels" "$fgpid" "$status" "$ms" "$([ "$state" = none ] && echo false || echo true)" > "$TMP/hc-get-$t.json"
+}
+
+# A stand-in for herdr-app that logs its calls, says Herdr is running only
+# when $1 is running, and answers `ls` with the tabs herdr_tabs wrote,
+# exiting with $2 (0 when left out).
+herdr_as() {
+  cat > "$TMP/bin/herdr-app" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TMP/herdr-calls.log"
+if [ "\$1" = status ] && [ "$1" = running ]; then echo '  "layout": "test",'; fi
+if [ "\$1" = ls ]; then cat "$TMP/herdr-ls.json"; exit ${2:-0}; fi
+exit 0
+EOF
+  chmod +x "$TMP/bin/herdr-app"
+}
+
 # --- a worktree's copy ------------------------------------------------------
 
 # Make the case's copy of entourage a worktree's: its .git folder becomes a
@@ -407,6 +442,10 @@ linear_answers() {
   local n=0 answer
   for answer in "$@"; do n=$((n + 1)); printf '%s\n' "$answer" > "$TMP/linear/$n.json"; done
 }
+
+# A Linear that answers with what is given, one answer for each call, and a
+# key to ask it with.
+linear_for_moves() { export LINEAR_API_KEY=$KEY; stub_linear; linear_answers "$@"; }
 
 # The HTTP status of every answer from now on.
 linear_status() { echo "$1" > "$TMP/linear/status"; }
@@ -598,6 +637,31 @@ stub_sleep() {
 }
 # The seconds each sleep was given, in order, on one line.
 sleeps() { cat "$TMP/sleep-calls.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
+
+# A stand-in for `sleep` that logs the seconds it was given, as stub_sleep's
+# does, and fails at its call number $1, as a sleep that is stopped does, so
+# that whatever sleeps between checks ends there.
+stub_sleep_ends_at() {
+  cat > "$TMP/bin/sleep" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TMP/sleep-calls.log"
+[ "\$(grep -c '' "$TMP/sleep-calls.log")" -lt $1 ]
+EOF
+  chmod +x "$TMP/bin/sleep"
+}
+
+# A stand-in for `ps` that answers `ps -A -o args=`, the command line of
+# every process, with the lines given, one argument each, and runs the real
+# one for anything else.
+stub_ps() {
+  printf '%s\n' "$@" > "$TMP/ps-lines"
+  cat > "$TMP/bin/ps" <<EOF
+#!/usr/bin/env bash
+if [ "\$*" = '-A -o args=' ]; then cat "$TMP/ps-lines"; exit 0; fi
+PATH=/usr/bin:/bin exec ps "\$@"
+EOF
+  chmod +x "$TMP/bin/ps"
+}
 
 # --- the host ---------------------------------------------------------------
 

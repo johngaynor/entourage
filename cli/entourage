@@ -42,6 +42,9 @@ Usage:
                                            watch the card's pull requests on GitHub, checking every minute,
                                            until every one has merged, or one is closed or in conflict
                                            (--once: check once)
+  entourage task merges [--once]           entourage's own watch: record the merge of each card whose pull
+                                           requests have all merged while no agent watches them, checking
+                                           every minute until no card waits (--once: check once)
   entourage task handoff <space> <card>    record how a step ended: a handoff block on stdin
   entourage task log <space> [<card>] [--json]
                                            list a card's hand-offs and how long each step took,
@@ -150,7 +153,16 @@ into the default branch of each repo the work changed, saying how the review
 step showed each Done when item. You merge it. Meanwhile the agent watches the pull
 requests on GitHub with `task watch`, and records the merge once every pull
 request for the card has merged, with no one typing in the tab; telling it in
-the tab that they have merged makes it check at once. When one is closed
+the tab that they have merged makes it check at once. When no agent is
+watching them, because the agent has exited, its tab is closed or its own
+watch has stopped, entourage's watch records the merge instead, within a few
+minutes, with the Herdr app open or closed: `task merges`, in a herdr-core
+terminal called entourage-merges, which `task handoff` wakes once the pull
+requests wait on you, as do `task new`, `task start`, `task build` and
+`update`. It checks every minute while a card waits, records nothing while the
+card's own watch runs or its agent is busy, and never starts herdr-core. Once
+the merge is recorded, `task handoff` refuses any other block for the card,
+so it is recorded once, whichever sees it first. When one is closed
 without merging, it asks you whether to stop. When one is in conflict with its
 default branch, it merges the default branch in, never by a rebase, fixes what
 the tests find, has the review check it again and pushes, never forced; it
@@ -445,7 +457,7 @@ TEMPLATE_MARK='<!-- entourage:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests task finish close watch agents handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests task finish close watch agents merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'entourage: %s is missing; reinstall entourage\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null

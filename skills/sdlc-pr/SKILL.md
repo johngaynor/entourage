@@ -128,6 +128,8 @@ When the human answers in the tab, record the answer first, as the handoff block
 
 Record the merge once, whichever saw it first: a watch that ends after the merge is recorded needs nothing more. Whatever happens, the human merges. Never run `gh pr merge` yourself, never turn on auto-merge, and never close a pull request.
 
+entourage has a watch of its own, `entourage task merges`, for a merge that no agent is watching: when this session has exited or its tab has closed, or when the watch in the background has stopped, as it does when Claude Code stops the background commands of a session left idle, and after `claude --continue` or `--resume`, which don't start it again. Once every pull request for the card has merged, it records the human's answer and the `done` hand-off with `merged` next, as you would, and moves the card to Done. It leaves the card alone while your watch in the background runs, so it does not take the place of starting it. When `entourage task handoff` refuses a block, saying that the card's merge is recorded already, that is what happened: the merge is recorded, so record nothing more for the card, and run no `task finish`. Tell the human that entourage's watch recorded the merge, and that the task is left as it is.
+
 ## 6. Make a change asked for in the tab
 
 The human reads the pull requests, and may want something changed before they merge. They say so in the tab, as their answer to the wait. The change goes into the same pull requests: on the task's branch, in the worktree of the repo it belongs in. Only what the human says in the tab is a change to make here. Comments from a GitHub review, and CI results, are not read in this step.
@@ -276,6 +278,7 @@ EOF
 | A pull request was closed without merging | Ask the human whether to stop. Don't reopen it or open another, and run no `task finish`: the task stays |
 | A pull request is in conflict, and the tests cannot be made to pass or a resolution would change what a Done when item says | Hand off as `needs-human`, naming the pull request and the files in conflict, as section 8 says. Commit and push nothing until the human answers. Never rebase, and never force a push to get past it |
 | The watch ends with 1, or keeps saying it could not ask GitHub | Hand off as `needs-human`, with what it said and what would put it right, such as `gh auth login`. Start the watch again once the human says it is right. Never merge to get past it |
+| `entourage task handoff` refuses a block, saying that the card's merge is recorded already | entourage's watch recorded the merge while no agent was watching it. Record nothing more for the card, and run no `task finish`: tell the human so, and that the task is left as it is |
 | `task finish` refuses, or stops partway | Tell the human everything it named, and that the task is left as it is. Record no other hand-off, and change nothing to get it through |
 | The human asks for a change | Make it as section 6 says, push it and wait again. Ask first if it would alter what they approved on the card |
 | The tests fail after a change asked for, and can't be made to pass | Hand off as `failed`, with the failing tests. Commit and push nothing, and leave the pull requests open |

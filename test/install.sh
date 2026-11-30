@@ -219,6 +219,70 @@ update_refreshes_herdr() {
   grep -q 'layout.switch {"name":"test"}' "$TMP/herdr-calls.log" || fail "did not switch back to the shown layout"
 }
 
+# --- update wakes entourage's watch on the merges ---------------------------
+
+# The block an agent records once its pull requests are open.
+PR_WAITS='step: pr
+status: needs-human
+question: Merge https://github.com/acme/api/pull/7.
+options: merged | stop here'
+# Record a block for a card of demo, with no hc on PATH, so that nothing is
+# woken: as on a machine where the card waited before entourage's watch was
+# there.
+record_unwoken() {
+  local hc=$TMP/bin/hc
+  [ ! -e "$hc" ] || mv "$hc" "$hc.away"
+  printf '%s\n' "$2" | "$E" task handoff demo "$1" >/dev/null || fail "could not record $1's block"
+  [ ! -e "$hc.away" ] || mv "$hc.away" "$hc"
+}
+# The calls to hc that started a terminal.
+hc_starts() { hc_calls | grep '^run ' || true; }
+
+# A card that waited on its merge before entourage's watch was there, with
+# nothing ever woken for it: update wakes the watch, in herdr-core, with no
+# labels and no --keep, running `entourage task merges` with update's PATH.
+update_wakes_the_merges_watch() {
+  "$E" install >/dev/null
+  "$E" space new demo >/dev/null
+  record_unwoken ABC-1 "$PR_WAITS"
+  stub_core
+  out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero: $out"
+  [ "$(hc_starts | grep -c '')" = 1 ] || fail "did not start one terminal: $(hc_calls)"
+  [ "$(hc_run_opts)" = "$(jq -cn --arg home "$HOME/.config/entourage" \
+    '["--bg", "--no-parent", "--rm", "--name", "entourage-merges", "--cwd", $home]')" ] ||
+    fail "did not start the watch as it should: $(hc_run_opts)"
+  [ "$(hc_run_argv)" = "$(jq -cn --arg path "PATH=$PATH" --arg e "$REPO/cli/entourage" '["/usr/bin/env", $path, $e, "task", "merges"]')" ] ||
+    fail "the watch does not run task merges: $(hc_run_argv)"
+  case $out in *entourage-merges*) fail "update said something of the watch: $out" ;; esac
+}
+
+# update never starts herdr-core to wake the watch, and wakes nothing while no
+# card waits on its merge: none has hand-offs, or the latest is no question
+# from the pr step.
+update_wakes_nothing_while_no_card_waits() {
+  "$E" install >/dev/null
+  "$E" space new demo >/dev/null
+  stub_core
+  "$E" update --no-pull >/dev/null 2>&1 || fail "update exited non-zero with no store"
+  [ -z "$(hc_starts)" ] || fail "started a terminal with no store: $(hc_calls)"
+  record_unwoken ABC-1 "$PR_WAITS"
+  record_unwoken ABC-1 'step: pr
+status: answered
+answer: merged on GitHub, seen by the watch'
+  record_unwoken ABC-2 'step: build
+status: needs-human
+question: Build on top of it?
+options: yes | no'
+  "$E" update --no-pull >/dev/null 2>&1 || fail "update exited non-zero"
+  [ -z "$(hc_starts)" ] || fail "started a terminal with no card waiting on its merge: $(hc_calls)"
+  record_unwoken ABC-3 "$PR_WAITS"
+  : > "$TMP/core-stopped"
+  : > "$TMP/hc-calls.log"
+  "$E" update --no-pull >/dev/null 2>&1 || fail "update exited non-zero with herdr-core stopped"
+  [ -z "$(hc_starts)" ] || fail "started a terminal with herdr-core stopped: $(hc_calls)"
+  ! hc_calls | grep -q '^server start' || fail "started herdr-core: $(hc_calls)"
+}
+
 fails_without_herdr() {
   rm "$TMP/bin/herdr-app"
   out=$("$E" install 2>&1) && fail "install exited zero without Herdr"
@@ -687,4 +751,5 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   install_writes_the_review_profiles update_rewrites_a_stale_review_profile
   a_persons_reviewer_file_is_left_alone npm_install_writes_no_review_profiles
   status_lists_the_review_profiles update_removes_a_review_profile_whose_source_is_gone
-  status_says_the_settings_file_is_not_valid"
+  status_says_the_settings_file_is_not_valid
+  update_wakes_the_merges_watch update_wakes_nothing_while_no_card_waits"

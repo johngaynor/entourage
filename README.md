@@ -473,7 +473,9 @@ one on GitHub yourself; you don't have to tell the agent. It watches them
 with `entourage task watch`, run in the background: it asks GitHub every
 minute, however long the pull requests have been open, so the agent sees a
 merge within a minute or so, and the agent is woken only when that is
-settled. Once every one has merged, the agent records the merge
+settled. When no agent is watching them, because the agent has exited, its
+tab is closed or that watch has stopped, entourage's own watch sees the merge
+instead (see below). Once every one has merged, the agent records the merge
 as your answer, so `task log` shows how long the pull requests waited on
 you, and hands off `done` with `merged` next, which ends the card: `task log`
 shows the card as merged, and recording it moves the card to Done in Linear,
@@ -520,6 +522,38 @@ has merged (exit 0), one is closed without merging (exit 3) or one is in
 conflict (exit 4). A closed one comes first, so it is 3 whatever the others
 are. With `--once` it
 checks once, and exits 2 while one is still open. It changes nothing.
+
+That watch runs in the background of the agent's Claude session, so it goes
+when the agent exits or its tab closes, when Claude Code stops the background
+commands of a session left idle, and after `claude --continue` or `--resume`,
+which don't start it again. For a merge no agent is watching, entourage has a
+watch of its own, in a herdr-core terminal called `entourage-merges`:
+
+```sh
+entourage task merges [--once]
+```
+
+Recording the agent's question with the pull requests' links wakes it, and
+so do `task new`, `task start`, `task build` and `entourage update`, which
+wakes it for the cards that were waiting before it was there. It starts only
+while a card waits on its merge and herdr-core is running, never starts
+herdr-core, and never runs twice. Every minute, for each card whose latest
+hand-off is the pr step's question, in any space and however long ago, it
+asks GitHub about the pull requests as `task watch` does. Once every one has
+merged and no agent is watching them, it records the merge as the agent
+would: your answer, so `task log` shows how long the pull requests waited on
+you, then `done` with `merged` next, which moves the card to Done in Linear.
+No agent is watching them when the task's tab is closed, the agent has exited
+and left its shell, or the agent is idle with no `task watch` of the card
+running. So the merge is recorded within a few minutes, with the Herdr app
+open or closed, while herdr-core is running. It leaves the card to its agent
+while that agent's watch runs, or while the agent is busy, and records nothing
+while a pull request is open, closed without merging or in conflict; it pushes
+nothing. It ends once no card waits, and `--once` checks once. Once a card's
+merge is recorded, by its agent or by this watch, `task handoff` refuses any
+other block for it, saying the merge is recorded already, so it is recorded
+once, whichever sees it first. Then the agent records nothing more and runs
+no `task finish`.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test
