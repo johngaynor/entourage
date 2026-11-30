@@ -42,7 +42,8 @@ panel read after it as they did before.
 **What a machine needs.** entourage runs on macOS or Linux. It needs:
 
 - [Herdr](https://herdr.dev), with the `herdr-app` and `hc` commands its
-  install brings. Its app has to be opened once, and signed in, before
+  install brings, and `~/.local/bin`, where it puts them, on your `PATH`.
+  Its app has to be opened once, and signed in, before
   entourage's panels can be linked into it, but not before
   `entourage install`; see
   [herdr/README.md](herdr/README.md#set-up-a-clean-machine).

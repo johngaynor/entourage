@@ -45,6 +45,18 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
    is the host of the agent in each tab), and the `herdr-app` and `hc`
    commands in `~/.local/bin`.
 
+   Put that folder on your `PATH` if it is not there yet; the installer says
+   when it is not. entourage finds both commands in it either way, but these
+   docs have you run `hc` yourself, such as `hc server start`. With zsh, the
+   shell macOS starts:
+
+   ```sh
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+   ```
+
+   With bash, add the same line to `~/.bashrc` instead. Then open a new
+   terminal, where `which hc herdr-app` prints both.
+
 2. Open Herdr once and sign in, now or after the next two steps. The first
    start creates `~/.config/herdr-app` and fills it with Herdr's own mods
    and layouts. entourage links its own mods and layout into that folder, so
