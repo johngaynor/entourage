@@ -1402,7 +1402,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, what was going then, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, and what used the most
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1457,6 +1457,15 @@ entourage tests run <command>     # run a test command, and record the test run
   read once a reading, with one `sqlite3` that opens `entourage.db`
   read-only, so the recorder never changes a hand-off, and never makes the
   store when there is none.
+- **Working or waiting.** Each reading counts the agents open as working
+  or as waiting, and each share says whether its agent was working. An
+  agent is working while it takes its turn, and waiting while it is open
+  but its turn has ended, it waits on you in its tab, it hit an error, or
+  it has reported no status. That is the status herdr-core gives its
+  terminal, `working` or else `idle`, `done`, `blocked`, `error` or none,
+  read from the same list of each space's terminals the recorder asks hc
+  for before every reading, so it asks hc for nothing more. A tab that
+  holds its shell alone is not open, so it is neither, whatever its status.
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1467,6 +1476,7 @@ entourage tests run <command>     # run a test command, and record the test run
   |---|---|
   | `at`, `secs` | When it was taken, in seconds since 1970, and the seconds before it that it covers |
   | `agents` | How many agents were open |
+  | `working`, `waiting` | How many of those were working, taking their turn, and how many were waiting: their turn had ended, they waited on you, they hit an error, or they had reported no status; empty in a reading from before they were counted |
   | `cpu_busy`, `cpu_system` | The share of all cores' time that was busy, and the share spent in the system |
   | `cpu_p`, `cpu_e` | How busy the performance and the efficiency cores were, on a Mac that has both; empty on one that has not |
   | `cpu_self` | The CPU recording itself used, every tool it ran included, as a share of all cores |
@@ -1498,6 +1508,7 @@ entourage tests run <command>     # run a test command, and record the test run
   | `phase` | `write-up` or `build`; empty with no card |
   | `step` | `define`, `plan` or `breakdown` in the write-up phase, `build`, `review` or `pr` in the build phase; empty when the card is in none of its phase's steps |
   | `open` | 1 when its agent was open, 0 when its tab held its shell alone |
+  | `working` | 1 when its agent was working, 0 when it was waiting or not open; empty in a share from before they were told apart |
   | `cpu` | The share of all cores' time its processes used, as `cpu_agents` counts it |
   | `mem_mb` | The memory its processes held, as `mem_agents_mb` counts it |
 
@@ -1635,6 +1646,22 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
+Then come the agents working at once, under `Agents working at once:`, to
+tell how many agents to run at once:
+
+- **A line for each number of agents working** in the period, from none
+  up: how long that many were working, and how long and how much of that
+  time the CPU or the memory was at its limit. Each reading counts for the
+  part of it in the period, as above.
+- **Readings from before the agents working were counted** hold no count.
+  They are left out of these lines, never counted as none working, and
+  their time is on a line of its own, `not counted`.
+- **The last line names the number from which the host was the limit**:
+  the fewest working at which the CPU or memory was at its limit for at
+  least a quarter of the time. With no such number, it says the host was
+  not the limit at any number of working agents in the period, and with no
+  reading that counted them, it says so.
+
 Then come the longest stretches when the CPU or the memory was at its limit:
 
 - **A stretch** is readings in a row, each starting where the one before
@@ -1648,9 +1675,11 @@ Then come the longest stretches when the CPU or the memory was at its limit:
   phase when its card was in none of that phase's steps, then every test
   run, by its card, its repo and when it started. Each has its share of all
   cores over the stretch, each reading's share counted for that reading's
-  seconds, and the most memory it held in one reading. A share that names
-  no card is left out, and a stretch with no card or test run going says
-  so.
+  seconds, and the most memory it held in one reading. Each card also says
+  for how much of the stretch its agent was working, as `working 50% of
+  it`, or `working not read` for shares from before that was read. A share
+  that names no card is left out, and a stretch with no card or test run
+  going says so.
 - **With none**, the report says the host was never at its limit for CPU or
   memory in the period. Disk is not among the stretches: under 10% free is
   not caused by a moment's work.
