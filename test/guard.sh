@@ -129,6 +129,7 @@ guard_refuses_task_changes() {
   refused task handoff demo ABC-122 <<< "$BLOCK"
   refused task merges
   refused task merges --once
+  refused task merges --wake
   [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
   mkdir -p "$P/demo/tasks/abc-122-insert-task-here"
   cd "$P/demo/tasks/abc-122-insert-task-here" || return

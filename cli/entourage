@@ -45,10 +45,12 @@ Usage:
                                            watch the card's pull requests on GitHub, checking every minute,
                                            until every one has merged, or one is closed or in conflict,
                                            or GitHub cannot be asked (--once: check once)
-  entourage task merges [--once]           entourage's own watch: record the merge of each card whose pull
+  entourage task merges [--once | --wake]  entourage's own watch: record the merge of each card whose pull
                                            requests have all merged while no agent watches them, and wake
                                            the agent of one that is closed or in conflict, checking every
-                                           minute until no card waits (--once: check once)
+                                           minute until no card waits (--once: check once; --wake: only
+                                           start it, while a card waits and herdr-core runs, as the launchd
+                                           agent install writes does every minute)
   entourage task handoff <space> <card>    record how a step ended: a handoff block on stdin
   entourage task log <space> [<card>] [--json]
                                            list a card's hand-offs and how long each step took,
@@ -185,8 +187,12 @@ watch has stopped, entourage's watch records the merge instead, within a few
 minutes, with the Herdr app open or closed: `task merges`, in a herdr-core
 terminal called entourage-merges, which `task handoff` wakes once the pull
 requests wait on you, as do `task new`, `task start`, `task build` and
-`update`. It checks every minute while a card waits, records nothing while the
-card's own watch runs or its agent is busy, and never starts herdr-core. Once
+`update`. After a restart, a launchd agent that `install` and `update` write
+wakes it, with `task merges --wake` every minute, so it is back within a
+minute of herdr-core starting, however herdr-core was started; a machine with
+no launchctl has none. It checks every minute while a card waits, records
+nothing while the card's own watch runs or its agent is busy, and never
+starts herdr-core. Once
 the merge is recorded, `task handoff` refuses any other block for the card,
 so it is recorded once, whichever sees it first. When one is closed, or in
 conflict, while no agent is watching it, entourage's watch wakes the card's

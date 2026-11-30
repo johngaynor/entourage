@@ -104,7 +104,10 @@ it.
 
 The worker in a tab: a harness that entourage starts there with a first
 message, and, when the harness is `claude`, a phase profile. The agent runs
-one phase of a card. Not the program it runs in, which is the harness.
+one phase of a card. Not the program it runs in, which is the harness. A
+launchd agent, macOS's name for a program launchd runs for the user, is not
+one either: the one `entourage install` writes only wakes entourage's watch
+on the merges, and the docs always call it a launchd agent.
 
 ## Harness
 

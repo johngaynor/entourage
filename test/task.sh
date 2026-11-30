@@ -3877,6 +3877,50 @@ summary: Merged.'; do
     fail "did not record both hand-offs: $(abc1_rows)"
 }
 
+# `task merges --wake`, which the launchd agent runs every minute, wakes the
+# watch as the other wakes do: it starts entourage-merges while a card waits
+# on its merge, herdr-core runs and no watch runs. It starts nothing with no
+# card waiting, while a watch holds the name, which hc refuses a second
+# terminal, or with herdr-core stopped, which it never starts. It says
+# nothing, and exits zero, whatever it found.
+task_merges_wake_starts_the_watch_only_when_needed() {
+  watch_demo api
+  hc_forget
+  local out
+  out=$("$E" task merges --wake 2>&1) || fail "exited non-zero with no card waiting: $out"
+  [ -z "$out" ] || fail "said something with no card waiting: $out"
+  [ -z "$(merges_runs)" ] || fail "started the watch with no card waiting: $(merges_runs)"
+
+  store_q "insert into handoffs (at, space, card, step, status, question, options)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes'), 'demo', 'ABC-1', 'pr', 'needs-human',
+      'Merge them.', 'merged | stop here');" >/dev/null
+  hc_forget
+  out=$("$E" task merges --wake 2>&1) || fail "exited non-zero with a card waiting: $out"
+  [ -z "$out" ] || fail "said something when it started the watch: $out"
+  [ "$(merges_runs | grep -c '')" = 1 ] || fail "did not start the watch once: $(merges_runs) $(hc_calls)"
+  [ "$(hc_run_opts)" = "$(merges_run_want | jq -c '.[:index("--")]')" ] || fail "did not start the watch as it should: $(hc_run_opts)"
+  [ "$(hc_run_argv)" = "$(merges_run_want | jq -c '.[(index("--") + 1):]')" ] ||
+    fail "the watch does not run task merges: $(hc_run_argv)"
+
+  hc_forget
+  : > "$TMP/hc-live-entourage-merges"
+  out=$("$E" task merges --wake 2>&1) || fail "exited non-zero with a watch running: $out"
+  [ -z "$out" ] || fail "said something with a watch running: $out"
+  hc_calls | grep -q -- '^run .*--name entourage-merges' || fail "did not ask hc for the watch by its name: $(hc_calls)"
+  [ -z "$(merges_runs)" ] || fail "started a second watch: $(merges_runs)"
+
+  rm -f "$TMP/hc-live-entourage-merges"
+  hc_forget
+  : > "$TMP/core-stopped"
+  out=$("$E" task merges --wake 2>&1) || fail "exited non-zero with herdr-core stopped: $out"
+  [ -z "$out" ] || fail "said something with herdr-core stopped: $out"
+  [ -z "$(merges_runs)" ] || fail "started the watch with herdr-core stopped: $(merges_runs)"
+  ! hc_calls | grep -q '^server start' || fail "started herdr-core: $(hc_calls)"
+
+  out=$("$E" task merges --wake --once 2>&1) && fail "took --once after --wake: $out"
+  case $out in *'usage: entourage task merges [--once | --wake]'*) ;; *) fail "did not give the usage: $out" ;; esac
+}
+
 # While the card's own watch runs, in any process, its agent records the
 # merge, and entourage's watch records nothing: a watch of the card in lower
 # case too. A check with --once is not a watch, and nor is a watch of the
@@ -4576,7 +4620,8 @@ WAKE_CASES="task_merges_wakes_an_idle_agent task_merges_starts_an_exited_agent_a
 
 MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_finishes_the_task
   task_merges_leaves_a_task_it_cannot_finish task_merges_checks_every_minute_until_no_card_waits
-  task_handoff_wakes_the_merges_watch task_merges_leaves_a_card_its_own_watch_watches
+  task_handoff_wakes_the_merges_watch task_merges_wake_starts_the_watch_only_when_needed
+  task_merges_leaves_a_card_its_own_watch_watches
   task_merges_leaves_a_busy_agent task_merges_leaves_a_card_the_agent_has_answered_for
   task_merges_records_nothing_until_every_pull_request_has_merged task_merges_passes_over_a_card_it_cannot_check
   task_merges_covers_a_card_from_before_this_change task_new_start_and_build_wake_the_merges_watch

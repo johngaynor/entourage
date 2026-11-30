@@ -34,6 +34,8 @@ cmd_install() {
       *) say "  note: $BIN_DIR is not on your PATH; add it to run 'entourage' from anywhere" ;;
     esac
   fi
+  # What brings entourage's watch on the merges back after a restart.
+  merges_launchd
 
   # Before Herdr's first run there is no app to refresh, and nothing linked
   # for it to read.
@@ -74,6 +76,9 @@ cmd_update() {
   herdr_opened || say "  waiting  $HERDR_WAITS"
   settings_init
   write_review_profiles
+  # What brings entourage's watch on the merges back after a restart, written
+  # again when it has changed, such as with another PATH.
+  merges_launchd
 
   if herdr_opened; then
     say "Refreshing Herdr"

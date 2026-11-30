@@ -96,7 +96,9 @@ entourage update
 This reinstalls the latest entourage through npm, links any mod, layout, skill
 or phase profile that is new, removes links to ones that were deleted or
 renamed, makes the settings file if it is missing, writes the dev profiles'
-subagents again on a clone (see [Agent settings](#agent-settings)), and
+subagents again on a clone (see [Agent settings](#agent-settings)), writes
+and loads again the launchd agent that wakes entourage's watch on the merges
+when it has changed (see [Hand-offs](#hand-offs)), and
 refreshes Herdr so it re-reads everything, when the app is open. As
 `install` does, it leaves the mods and layouts waiting before Herdr has been
 opened, and links them with the app open or closed once it has.
@@ -638,14 +640,21 @@ entourage task log <space> [<card>]
   terminal in herdr-core, called `entourage-merges`, running
   `entourage task merges`; `hc attach entourage-merges` shows it. It has no
   labels, so the app shows no tab for it and the host recorder does not count
-  it as an agent, no parent, so it goes on when the tab that woke it closes,
-  and no `--keep`, so nothing brings it back after a restart. `task handoff`
-  wakes it once it records a `pr` `needs-human`, and `task new`, `task start`,
-  `task build` and `entourage update` wake it too, the last for cards that
-  were waiting before it was there. Each wake starts it only while a card
-  waits on its merge and herdr-core is running: it never starts herdr-core,
-  and while one runs a second is not started. Every minute, it reads the
-  store for each card, in any space, whose latest hand-off is `pr`
+  it as an agent, and no parent, so it goes on when the tab that woke it
+  closes. `task handoff` wakes it once it records a `pr` `needs-human`, and
+  `task new`, `task start`, `task build` and `entourage update` wake it too,
+  the last for cards that were waiting before it was there. So does a launchd
+  agent, `~/Library/LaunchAgents/com.johngaynor.entourage.merges.plist`,
+  which `entourage install` and `update` write and load: launchd runs
+  `entourage task merges --wake` once it is loaded, as at login, and every
+  minute after, so after a restart the watch is back within a minute of
+  herdr-core starting, however herdr-core was started, and a watch that died
+  comes back the same way. herdr-core cannot bring it back itself: `--keep`
+  puts a shell in place of a lost program and never runs it again. Each wake
+  starts it only while a card waits on its merge and herdr-core is running:
+  it never starts herdr-core, and while one runs a second is not started.
+  Every minute, it reads the store for each card, in any space, whose latest
+  hand-off is `pr`
   `needs-human`, however long ago, and asks GitHub about the pull requests of
   every such card in one call, with `gh api graphql`, however many cards wait
   and in however many spaces and repos (past 100 worktrees, in calls of 100).
@@ -1645,9 +1654,11 @@ entourage tests run <command>     # run a test command, and record the test run
   |---|---|
   | `card`, `phase`, `step` | The agent's work, as its split names it |
   | `started`, `ended` | When the wait started and ended, in seconds since 1970, to the millisecond |
-- **Nothing starts with the machine.** There is no launchd agent, login item
-  or cron job, and the recorder's terminal has no `--keep`, so nothing brings
-  it back after a restart. It starts again with the next agent.
+- **Nothing starts with the machine.** No launchd agent, login item or cron
+  job starts the recorder, and its terminal has no `--keep`, so nothing
+  brings it back after a restart. It starts again with the next agent. (The
+  launchd agent that `install` writes wakes only entourage's watch on the
+  merges.)
 - **A reading every 10 seconds** holds numbers only, each worked out from
   the change since the reading before:
 

@@ -92,6 +92,19 @@ been opened, they link the mods and layouts whether the app is open or not.
 With it open, they refresh it, so it reads them at once; with it closed, it
 reads them when it starts.
 
+Both also write a launchd agent,
+`~/Library/LaunchAgents/com.johngaynor.entourage.merges.plist`, and load it,
+so that entourage's watch on the merges (see [Tasks](#tasks)) comes back by
+itself after a restart. launchd runs `entourage task merges --wake` once the
+launchd agent is loaded, as at login, and every minute after, with the `PATH`
+of the `install` or `update` that wrote it, and its `ENTOURAGE_HOME` if set.
+`update` writes and loads it again when that has changed, such as after a
+change to your `PATH`, and loads it again if it was booted out. Once the
+`entourage` it names is gone, as after `npm uninstall`, the launchd agent
+removes its own file and boots itself out of launchd. On a machine with no
+`launchctl`, both say so and write nothing, and the watch then comes back
+only when an `entourage` command wakes it.
+
 `entourage status` says whether herdr-core, which runs each agent's
 terminal, is running. Not running is in order, since `task new` and
 `task start` start it; Herdr not installed is a problem, which makes `status`
@@ -673,12 +686,18 @@ which don't start it again. For a merge no agent is watching, entourage has a
 watch of its own, in a herdr-core terminal called `entourage-merges`:
 
 ```sh
-entourage task merges [--once]
+entourage task merges [--once | --wake]
 ```
 
 Recording the agent's question with the pull requests' links wakes it, and
 so do `task new`, `task start`, `task build` and `entourage update`, which
-wakes it for the cards that were waiting before it was there. It starts only
+wakes it for the cards that were waiting before it was there. So does the
+launchd agent that `install` and `update` write (see
+[Setting up a machine](#setting-up-a-machine)), which runs
+`entourage task merges --wake` every minute: after a restart, the watch is
+back within a minute of herdr-core starting, whether the Herdr app, the
+phone or an `entourage` command started it, and a watch that died comes back
+the same way. `--wake` only wakes it, and says nothing. It starts only
 while a card waits on its merge and herdr-core is running, never starts
 herdr-core, and never runs twice. Every minute, it asks GitHub about the
 pull requests of every card whose latest hand-off is the pr step's question,
