@@ -1182,7 +1182,13 @@ entourage tests [share|queue]
   does not find `"queue"` there, with no file, no `jq` or a file that is not
   valid settings, shares.
 - **In a worktree**, `./cli/entourage tests` alone reads as the installed
-  copy does; `share` and `queue` are refused.
+  copy does; `share`, `queue` and `run` are refused.
+- **`tests run <command>` is something else**: it runs a test command,
+  whole suite or part, in any repo, and records the test run in the host's
+  readings while recording is on (see [Recording the host](#recording-the-host)).
+  The build phase's skills run every test command through it. A run of
+  `npm test` through it shares the processors, or waits its turn, as it
+  does run alone.
 
 ### The breakdown approval
 
@@ -1242,6 +1248,7 @@ entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
 entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
+entourage tests run <command>     # run a test command, and record the test run
 ```
 
 - **On and off.** `host on` makes `~/.config/entourage/host/`, with the
@@ -1249,7 +1256,7 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
   the folder, every reading with it, each agent's share and the work it
-  names included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  names, and the test runs, included. The hand-offs are kept elsewhere, in `entourage.db`, so
   `host off` never touches one. Each says so when recording is already on
   or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
@@ -1350,6 +1357,44 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   power source, and bash's own count of the CPU the recorder has used. A gap
   of over 30 seconds, such as the machine sleeping, gives no reading: the
   next one starts from the new sample.
+- **Each test run.** The build phase's skills run every test command
+  through `entourage tests run`, whole suite or part, as in
+  `entourage tests run npm test`, in entourage and in every other repo of a
+  space. It runs the command as it is: its output goes straight through, it
+  gets the stdin, and it exits as the command did. While recording is on,
+  with a card named and in one of the space's repos, it records the test
+  run. Otherwise, or without `sqlite3`, `perl` or macOS's `time`, it runs the
+  command and records nothing.
+  - **Its card and repo.** `task build` names the card and the space to its
+    agent, as `ENTOURAGE_CARD` and `ENTOURAGE_SPACE`, so that every command
+    the agent runs has them; the env file cannot set them. The repo is the
+    one whose git common dir the folder it runs in has, so a run in the
+    task's worktree, in the repo's own checkout or in a worktree made to
+    check a test on the default branch is that repo's, named by its folder.
+  - **What it measures.** It runs the command under macOS's `time -l`, as a
+    job, which says how long it took, to 0.01 s, the CPU it and everything
+    it waited for used, and the largest process's peak memory, whatever the
+    run's length, so a run between two readings is there too. While the job
+    runs, `ps` every second adds up the memory of all its processes, and the
+    most it held at once is the larger of that and time's peak. bash leaves
+    Ctrl-C ignored in a job it starts, so `perl` puts it back, and the job
+    stops as the command run alone would.
+  - **Its row** goes in the table `test_runs` as it starts, and gets its end
+    and its figures when the job ends, or on Ctrl-C, `TERM` or a hangup,
+    which go on to the command first. A run whose process has gone with no
+    end, as after `kill -9`, is ended by the recorder at its next reading, as
+    cut short, with no CPU.
+
+  | Column | What it holds |
+  |---|---|
+  | `card`, `repo` | The card, as `LAB-150`, and the repo, by its folder's name |
+  | `started`, `ended` | When it started and ended, in seconds since 1970; no end while it runs |
+  | `secs` | How long it took, to 0.01 s |
+  | `cpu_secs` | The CPU its command, and everything that command waited for, used; empty for a run cut short |
+  | `mem_mb` | The most memory its processes held at once |
+  | `watch_secs` | The CPU watching it used, which counts as recording's own |
+  | `pid` | Its job's process, by which the recorder tells a run that has gone |
+  | `cut` | 1 when the recorder ended it, 0 otherwise |
 - **What a reading never holds**: another app's name, a command line, a
   file's contents, a window title, a prompt or a reply, and no address, host
   or site reached, or the network's name: the Wi-Fi is never asked which
@@ -1360,18 +1405,22 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   they are read, and their numbers and bytes are kept in the recorder's
   memory until the next reading, never in a file. Whatever else a tool
   prints is never kept. Every column is a number but a share's card, phase
-  and step, and those hold only the values entourage gives them: a card ID,
-  `write-up` or `build`, and one of that phase's steps. Any other value, such
-  as a label that is not a card ID, is left empty. The space's name and the
-  tab's are never kept.
+  and step, and a test run's card and repo, and those hold only the values
+  entourage gives them: a card ID, `write-up` or `build`, one of that
+  phase's steps, and the name of one of the space's repos. Any other value,
+  such as a label that is not a card ID, is left empty. The space's name and
+  the tab's are never kept, and nothing of a test run's command line, its
+  folder or its branch: time's file holds numbers, and goes with the run.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
-  is the traffic already there. Readings older
-  than 90 days are deleted, with their shares, when the recorder starts and
-  every hour of readings. A reading takes about a quarter of a second of CPU, so recording
-  uses well under 1% of the CPU, all cores together, and `host report` says
-  how much it used.
+  is the traffic already there. Readings older than 90 days are deleted,
+  with their shares and the test runs that started then, when the recorder
+  starts and every hour of readings. A reading takes about a quarter of a
+  second of CPU, and watching a test run about 20 ms of CPU a second while
+  it runs, for one `ps` and the sums, so recording uses well under 1% of the
+  CPU, all cores together, and `host report` says how much it used,
+  watching the test runs included.
 
 `host report` takes the period it reports on:
 
@@ -1395,7 +1444,7 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
-Last come the steps and the phases that used the most:
+Last come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
   period, and **the 10 of each that held the most memory at once**. Each is
@@ -1404,8 +1453,14 @@ Last come the steps and the phases that used the most:
   of each reading in the period, on that reading's cores, and a phase's is
   its steps' together. Its memory is the most its shares held in one
   reading. Beside each is how long it ran: the recorded time it was in.
-- **With no step or phase in the period**, as when no agent was tied to a
-  card, the report says so in place of the lists.
+- **The 10 test runs that used the most CPU time**, of those that started in
+  the period, and **the 10 that held the most memory at once**, each named by
+  its card, its repo and when it started, with how long it ran. A run the
+  recorder cut short has no CPU, so it is ranked by its memory alone, and
+  says so; one still going says that in place of its time.
+- **With no step, phase or test run in the period**, as when no agent was
+  tied to a card, the report says so in place of the lists. With some, a
+  list that has none says `none recorded`.
 
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
@@ -1431,6 +1486,12 @@ Phases that used the most CPU time:
 Phases that held the most memory at once:
   LAB-150 build phase      memory 3412 MB, ran 3h 48m
   LAB-151 write-up phase   memory 1204 MB, ran 1h 05m
+Test runs that used the most CPU time:
+  LAB-150 entourage 2026-11-29 14:02 CPU time 6m 10s, ran 2m 05s
+  LAB-149 entourage 2026-11-28 10:41 CPU time 5m 58s, ran 2m 01s
+Test runs that held the most memory at once:
+  LAB-150 entourage 2026-11-29 14:02 memory 1830 MB, ran 2m 05s
+  LAB-149 entourage 2026-11-28 10:41 memory 1795 MB, ran 2m 01s
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`
@@ -1498,6 +1559,7 @@ shell, or written as a `NAME=value` line in entourage's env file,
 | `CLAUDE_CONFIG_DIR` | Claude Code's folder, where skills and phase profiles are linked and the dev profiles written. `~/.claude` when it is not set. |
 | `ENTOURAGE_HOME` | entourage's own folder. `~/.config/entourage` when it is not set. Export only: it says where the env file is, so the file cannot set it. |
 | `ENTOURAGE_LIVE` | `1` lets the copy of entourage in a git worktree of its repo change the machine, for that run (see [Changing things](#changing-things)). Export only, best on the command line: the file cannot set it, so it is never left on. |
+| `ENTOURAGE_SPACE`, `ENTOURAGE_CARD` | The space and the card `task build` names to its agent, so that every command the agent runs has them, and `entourage tests run` records its test runs as that card's (see [Recording the host](#recording-the-host)). Set by `task build`: the file cannot set them, so a test run outside an agent's tab is never named a card. |
 
 - **Use the file for anything a Herdr mod's run of entourage needs.** Herdr
   starts a command without your shell's exports, so a variable set only in your

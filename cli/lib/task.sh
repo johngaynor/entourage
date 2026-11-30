@@ -736,6 +736,9 @@ task_build() {
   # so does entourage's watch on the merges, while a card waits on one.
   host_wake
   merges_wake
+  # Every command the agent runs is named its space and card, so that
+  # `entourage tests run` records its test runs as this card's (tests.sh).
+  export ENTOURAGE_SPACE=$name ENTOURAGE_CARD=$card
   # The first message goes last, after the profile's flags.
   exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
 }

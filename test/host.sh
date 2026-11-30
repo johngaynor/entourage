@@ -45,7 +45,9 @@ host_off_stops_the_recorder_and_deletes_every_reading() {
   "$E" task handoff demo ABC-1 <<< "$BLOCK" >/dev/null || fail "could not record a hand-off to start from"
   host_sql "insert into readings (at, secs, agents) values (1800000000, 10, 1);
     insert into shares (at, card, phase, step, open, cpu, mem_mb) values (1800000000, 'ABC-1', 'build', 'build', 1, 5, 100);" >/dev/null
-  [ "$(host_sql 'select count(*) from shares;')" = 1 ] || fail "could not store a share to start from: $(host_sql 'select count(*) from shares;')"
+  host_test_run ABC-1 api 1800000000 12 4 300 0.1
+  [ "$(host_sql 'select count(*) from shares; select count(*) from test_runs;' | tr '\n' ' ')" = '1 1 ' ] ||
+    fail "could not store a share and a test run to start from: $(host_sql 'select count(*) from shares; select count(*) from test_runs;')"
   # The recorder is live until hc kill has stopped it, which takes one wait.
   printf '%s\n' '{"address":"t3","name":"entourage-host","state":"live"}' > "$TMP/hc-get-entourage-host.json"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nrm -f "%s"\n' "$TMP/sleep-calls.log" "$TMP/hc-get-entourage-host.json" > "$TMP/bin/sleep"
@@ -570,11 +572,13 @@ recorder_reads_the_host_on_battery_in_low_power_mode_and_hot() {
     fail "did not read the host on battery, in Low Power Mode and hot: $(net_row)"
 }
 
-# A store made before readings held the network, power and heat gains their
-# columns when the recorder starts, and keeps its readings.
+# A store made before readings held the network, power and heat, and before
+# test runs, gains their columns and table when the recorder starts, and
+# keeps its readings.
 recorder_adds_the_new_columns_to_an_older_store() {
   host_demo; recording_on
   host_sql 'drop table readings;
+    drop table test_runs;
     create table readings (at integer not null, secs integer not null, agents integer not null,
       cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real, cpu_agents real, cpu_rest real,
       mem_pressure integer, mem_used_mb integer, mem_agents_mb integer, mem_rest_mb integer,
@@ -586,8 +590,9 @@ recorder_adds_the_new_columns_to_an_older_store() {
   local out
   out=$("$E" host report 1h 2>&1) || fail "host report exited non-zero on an older store: $out"
   has_line "$out" '  recorded   10s of 1h 00m'
-  has_line "$out" 'No step or phase was recorded in this period.'
+  has_line "$out" 'No step, phase or test run was recorded in this period.'
   record
+  [ "$(host_sql "select count(*) from sqlite_master where name = 'test_runs';")" = 1 ] || fail "did not make the table of test runs"
   [ "$(host_sql "select group_concat(at || ':' || coalesce(net_wifi, '-') || ':' || coalesce(thermal, '-') || ':' || coalesce(cores, '-'), ' ')
       from (select * from readings order by at);")" = '1799999990:-:-:- 1800000010:1:0:2' ] ||
     fail "did not add the columns and keep the reading: $(host_sql 'select * from readings;')"
@@ -597,9 +602,9 @@ recorder_adds_the_new_columns_to_an_older_store() {
 
 # --- what a reading never holds ---------------------------------------------
 
-# Every value is a number but a share's card, phase and step, which hold
-# only the values entourage gives them.
-history_names_work_only_by_card_phase_and_step() {
+# Every value is a number but a share's card, phase and step, and a test
+# run's card and repo, which hold only the values entourage gives them.
+history_names_work_only_by_card_phase_step_and_repo() {
   host_demo; recording_on
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
   # Tools that print names, a command line and a secret beside the numbers,
@@ -628,14 +633,22 @@ history_names_work_only_by_card_phase_and_step() {
   printf '%s\n' @wifi 'CoffeeShopWiFi 192.168.77.1 router.home' >> "$TMP/host/2/osascript"
   record
   [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  # A test run of ABC-2's, whose command line holds a secret, in the task's
+  # worktree of api, on its branch.
+  run_repo
+  stub_time 1.00 0.50 0.10 1048576
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 --token=hunter2 </dev/null >/dev/null) || fail "tests run exited non-zero"
+  [ "$(host_sql 'select card, repo from test_runs;')" = 'ABC-2|api' ] || fail "did not record the test run: $(test_runs)"
   local table types word card phase step
-  for table in readings shares; do
-    types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('$table') where name not in ('card', 'phase', 'step');")
+  for table in readings shares test_runs; do
+    types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('$table') where name not in ('card', 'phase', 'step', 'repo');")
     [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
       fail "a column of $table is not a number: $types"
   done
   [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('shares') where type not in ('INTEGER', 'REAL');")" = \
     'card:TEXT phase:TEXT step:TEXT' ] || fail "a column of shares but card, phase and step is not a number: $(host_sql "select * from pragma_table_info('shares');")"
+  [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('test_runs') where type not in ('INTEGER', 'REAL');")" = \
+    'card:TEXT repo:TEXT' ] || fail "a column of test_runs but card and repo is not a number: $(host_sql "select * from pragma_table_info('test_runs');")"
   while IFS='|' read -r card phase step; do
     [ -z "$card" ] || [[ $card =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || fail "a share's card is not a card ID: $card"
     case $phase in '' | write-up | build) ;; *) fail "a share's phase is not a phase: $phase" ;; esac
@@ -647,9 +660,10 @@ history_names_work_only_by_card_phase_and_step() {
   sqlite3 -init /dev/null "$(host_db)" .dump > "$TMP/dump" 2>&1
   # Slack's pid, 123456, is outside the agents' terminals, so it is neither
   # written down nor asked about, though nettop lists it with its bytes. The
-  # tab's name and the space's are never kept.
+  # tab's name and the space's are never kept, nor anything of the test
+  # run's command line, its folder or its branch.
   for word in Slack SECRET-TOKEN claude zsh launchd Volumes 123456 CoffeeShopWiFi 192.168.77 2603:900a example.com router.home \
-      EVIL export demo; do
+      EVIL export demo hunter2 suite abc-2-x tasks; do
     ! grep -q -- "$word" "$TMP/dump" || fail "a reading holds '$word': $(grep -- "$word" "$TMP/dump")"
     ! grep -rq -- "$word" "$(host_dir)" || fail "the host folder holds '$word': $(grep -rl -- "$word" "$(host_dir)")"
   done
@@ -699,12 +713,213 @@ recorder_drops_readings_older_than_90_days() {
   host_sql "insert into readings (at, secs, agents) values ($((now - 91 * 86400)), 10, 1), ($((now - 89 * 86400)), 10, 1);
     insert into shares (at, card, phase, step, open, cpu, mem_mb) values
       ($((now - 91 * 86400)), 'ABC-1', 'build', 'build', 1, 5, 100), ($((now - 89 * 86400)), 'ABC-1', 'build', 'review', 1, 5, 100);" >/dev/null
+  host_test_run ABC-1 api $((now - 91 * 86400)) 12 4 300
+  host_test_run ABC-1 web $((now - 89 * 86400)) 12 4 300
   host_tool 1 date "$now"; host_no_agent 1
   record
   [ "$(host_sql 'select at from readings;')" = "$((now - 89 * 86400))" ] ||
     fail "kept the wrong readings: $(host_sql 'select at from readings;')"
   [ "$(host_sql 'select at || step from shares;')" = "$((now - 89 * 86400))review" ] ||
     fail "kept the wrong shares: $(host_sql 'select * from shares;')"
+  [ "$(host_sql 'select repo from test_runs;')" = web ] || fail "kept the wrong test runs: $(test_runs)"
+}
+
+# --- test runs --------------------------------------------------------------
+
+# Recording on, and the space demo with one repo, api, a git repo at
+# $API, and the task's worktree of it at $WT, as `task start` makes it for
+# the card ABC-2. The commands run here are named the card and space, as
+# `task build` names them to its agent. The Mac's tools are the real ones
+# but uname, so that `host on` runs, and time, which stub_time gives.
+# $TMP/suite is a test command: it prints its second argument and the first
+# line of its stdin, and exits with its first.
+run_demo() {
+  host_demo; recording_on
+  run_repo
+}
+# What run_demo adds to host_demo with recording on.
+run_repo() {
+  rm -f "$TMP/bin/ps" "$TMP/bin/sleep" "$TMP/bin/date"
+  API=$HOME/Dev/api
+  git init -q -b main "$API"
+  git -C "$API" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  "$E" space add demo "$API" >/dev/null || fail "could not add api to demo"
+  WT=$P/demo/tasks/abc-2-x/api
+  mkdir -p "${WT%/*}"
+  git -C "$API" worktree add -q -b feat/abc-2-x "$WT" main
+  export ENTOURAGE_SPACE=demo ENTOURAGE_CARD=ABC-2
+  cat > "$TMP/suite" <<'EOF'
+#!/usr/bin/env bash
+line=
+read -r line || true
+printf '%s %s\n' "${2:-}" "$line"
+exit "${1:-0}"
+EOF
+  chmod +x "$TMP/suite"
+}
+# The rows of test_runs, a line each in order of id.
+test_runs() { host_sql 'select * from test_runs order by id;'; }
+
+tests_run_records_a_test_run() {
+  run_demo
+  stub_time 12.34 3.00 1.00 209715200
+  local out code=0 before after row
+  before=$(date +%s)
+  out=$(cd "$WT" && printf 'from stdin\n' | "$E" tests run "$TMP/suite" 3 'a line') || code=$?
+  after=$(date +%s)
+  [ "$code" = 3 ] || fail "exited $code, not 3 as the command did"
+  [ "$out" = 'a line from stdin' ] || fail "did not print what the command printed, with its stdin: $out"
+  case $(time_calls) in
+    "-l -o $(host_dir)/run."*" $TMP/suite 3 a line") ;;
+    *) fail "did not run the command under time -l, with its file in the host folder: $(time_calls)" ;;
+  esac
+  row=$(host_sql "select card, repo, started between $before and $after, ended between started and $after, secs, cpu_secs,
+    mem_mb, typeof(watch_secs), watch_secs >= 0, pid > 0, cut from test_runs;")
+  [ "$row" = 'ABC-2|api|1|1|12.34|4.0|200|real|1|1|0' ] || fail "wrong row: $(test_runs)"
+  # time's file is gone with the run.
+  [ -z "$(ls "$(host_dir)" | grep -v '^readings\.db')" ] || fail "left a file in the host folder: $(ls -A "$(host_dir)")"
+  # From any folder in the worktree, and from the repo's own checkout, the
+  # repo is api: the folder of its git common dir.
+  mkdir -p "$WT/sub"
+  (cd "$WT/sub" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "a run in a folder of the worktree exited non-zero"
+  (cd "$API" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "a run in the repo's checkout exited non-zero"
+  [ "$(host_sql 'select group_concat(card || " " || repo, ",") from test_runs;')" = 'ABC-2 api,ABC-2 api,ABC-2 api' ] ||
+    fail "did not record each run as api's: $(test_runs)"
+}
+
+# A run that starts and ends between two readings, with no recorder going,
+# is there too, with the peak time saw as its memory.
+tests_run_records_a_run_between_two_readings() {
+  run_demo
+  stub_time 0.40 0.10 0.05 209715200
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "tests run exited non-zero"
+  [ "$(host_rows)" = 0 ] || fail "took a reading: $(host_rows)"
+  [ "$(host_sql 'select secs, cpu_secs, mem_mb from test_runs;')" = '0.4|0.15|200' ] || fail "wrong row: $(test_runs)"
+  [ -z "$(recorder_runs)" ] || fail "started the recorder: $(hc_calls)"
+}
+
+# time's peak is the largest process's. The run's processes held more than
+# that at once: the job, 100 MB, and two workers under it, 300 MB each, as
+# ps prints them while it runs. The most it saw is kept.
+tests_run_keeps_the_most_memory_it_saw() {
+  run_demo
+  stub_time 1.00 0.50 0.10 209715200
+  touch "$TMP/time-waits"
+  { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'STUB'; } > "$TMP/bin/ps"
+echo "$*" >> "$T/ps-calls.log"
+job=$(cat "$T/time-pid" 2>/dev/null) || job=
+[ -n "$job" ] || exit 0
+printf '%5s %5s %6s\n' 1 0 20480 "$job" 1 102400 90001 "$job" 307200 90002 90001 307200
+touch "$T/ps-saw-job"
+STUB
+  chmod +x "$TMP/bin/ps"
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "tests run exited non-zero"
+  [ -e "$TMP/ps-saw-job" ] || fail "never asked ps about the run's processes: $(cat "$TMP/ps-calls.log" 2>/dev/null)"
+  grep -qx -- '-A -o pid=,ppid=,rss=' "$TMP/ps-calls.log" || fail "did not ask ps for each process's RSS: $(cat "$TMP/ps-calls.log")"
+  [ "$(host_sql 'select mem_mb from test_runs;')" = 700 ] || fail "did not keep the most memory it saw: $(test_runs)"
+}
+
+# A TERM to `tests run` goes on to the command, and the row is finished.
+tests_run_finishes_its_row_when_stopped() {
+  run_demo
+  stub_time 2.00 0.50 0.10 1048576
+  cat > "$TMP/suite" <<EOF
+#!/usr/bin/env bash
+trap 'echo TERM > "$TMP/suite-got"; exit 143' TERM
+: > "$TMP/suite-started"
+while :; do sleep 0.1; done
+EOF
+  local pid code=0 n=0
+  (cd "$WT" && exec "$E" tests run "$TMP/suite" </dev/null >/dev/null 2>&1) &
+  pid=$!
+  until [ -e "$TMP/suite-started" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  [ -e "$TMP/suite-started" ] || fail "the command did not start"
+  kill -TERM "$pid"
+  wait "$pid" || code=$?
+  [ "$code" = 143 ] || fail "exited $code, not 143 as the command did"
+  [ "$(cat "$TMP/suite-got" 2>/dev/null)" = TERM ] || fail "the TERM did not reach the command"
+  [ "$(host_sql 'select ended >= started, secs, cpu_secs, cut from test_runs;')" = '1|2.0|0.6|0' ] ||
+    fail "did not finish the row: $(test_runs)"
+}
+
+tests_run_runs_the_command_alone_while_recording_is_off() {
+  run_demo
+  "$E" host off >/dev/null 2>&1 || fail "host off exited non-zero"
+  stub_time 1.00 0.50 0.10 1048576
+  local out code=0
+  out=$(cd "$WT" && printf 'in\n' | "$E" tests run "$TMP/suite" 4 off) || code=$?
+  [ "$code" = 4 ] || fail "exited $code, not 4 as the command did"
+  [ "$out" = 'off in' ] || fail "did not print what the command printed: $out"
+  [ ! -e "$(host_dir)" ] || fail "made the host folder: $(ls -A "$(host_dir)")"
+  [ -z "$(time_calls)" ] || fail "ran the command under time: $(time_calls)"
+}
+
+# Run $TMP/suite through `tests run`, with stdin, as run_demo leaves things
+# but for $1, which says what is missing, and exit as it did.
+run_outside() {
+  cd "$WT" || return 99
+  case $1 in
+    'no card') unset ENTOURAGE_CARD ;;
+    'no space') unset ENTOURAGE_SPACE ;;
+    'not a card') export ENTOURAGE_CARD='ABC 2' ;;
+    'no such space') export ENTOURAGE_SPACE=nope ;;
+    'outside a repo') cd "$TMP/elsewhere" || return 99 ;;
+    "another space's repo") cd "$TMP/other" || return 99 ;;
+    'the env file')
+      unset ENTOURAGE_SPACE ENTOURAGE_CARD
+      printf 'ENTOURAGE_SPACE=demo\nENTOURAGE_CARD=ABC-2\n' > "$(env_file)" ;;
+  esac
+  printf 'in\n' | "$E" tests run "$TMP/suite" 5 out
+}
+
+# With no card, a card or space entourage would not give, or a folder that is
+# not in one of the space's repos, the command runs as it is, and nothing is
+# recorded. The env file cannot name the card and space either.
+tests_run_records_nothing_outside_a_task() {
+  run_demo
+  stub_time 1.00 0.50 0.10 1048576
+  mkdir -p "$TMP/elsewhere"
+  git init -q -b main "$TMP/other"
+  local out code how
+  for how in 'no card' 'no space' 'not a card' 'no such space' 'outside a repo' "another space's repo" 'the env file'; do
+    code=0
+    out=$(run_outside "$how") || code=$?
+    rm -f "$(env_file)"
+    [ "$code" = 5 ] || fail "$how: exited $code, not 5 as the command did"
+    [ "$out" = 'out in' ] || fail "$how: did not print what the command printed: $out"
+  done
+  [ "$(host_sql 'select count(*) from test_runs;')" = 0 ] || fail "recorded a run: $(test_runs)"
+  [ -z "$(time_calls)" ] || fail "ran the command under time: $(time_calls)"
+}
+
+# A run with no end whose process has gone, as after kill -9, is ended by
+# the recorder at its next reading, as cut short, with no CPU. One whose
+# process is still there, 500, is left going.
+recorder_ends_a_run_whose_process_went() {
+  host_demo; recording_on
+  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  host_sql "insert into test_runs (card, repo, started, pid, mem_mb) values
+    ('ABC-2', 'api', 1799999990, 4242, 300), ('ABC-2', 'web', 1799999995, 500, 100);" >/dev/null
+  record
+  [ "$(host_sql "select repo || ':' || coalesce(ended, '-') || ':' || coalesce(secs, '-') || ':' || coalesce(cpu_secs, '-')
+      || ':' || mem_mb || ':' || cut from test_runs order by id;" | tr '\n' ' ')" = \
+    'api:1800000010:20.0:-:300:1 web:-:-:-:100:0 ' ] || fail "did not end the run whose process went, and only it: $(test_runs)"
+}
+
+# What a test run never runs: no admin command, and nothing that reaches
+# another machine. It writes nothing outside the host folder.
+tests_run_runs_no_admin_or_network_command() {
+  run_demo
+  stub_time 1.00 0.50 0.10 1048576
+  local before tool
+  before=$(outside_host)
+  (cd "$WT" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "tests run exited non-zero"
+  [ "$(host_sql 'select count(*) from test_runs;')" = 1 ] || fail "did not record the run: $(test_runs)"
+  for tool in sudo powermetrics wdutil curl ssh nc; do
+    [ ! -e "$TMP/$tool-calls.log" ] || fail "ran $tool: $(cat "$TMP/$tool-calls.log")"
+  done
+  [ "$(outside_host)" = "$before" ] ||
+    fail "wrote outside the host folder: $(diff <(printf '%s\n' "$before") <(outside_host))"
 }
 
 # --- the report -------------------------------------------------------------
@@ -849,6 +1064,15 @@ report_says_what_recording_cost() {
   local out
   out=$(report 1h)
   has_line "$out" '  recording  used 0.35% of the CPU, all cores together, on average'
+  # On 4 cores, the recorder used 0.56 seconds of CPU over the 40 recorded,
+  # and watching the test runs in the period 0.8: 1.36 of 160 core-seconds.
+  # A run before the period does not count.
+  host_sql 'update readings set cores = 4;' >/dev/null
+  host_test_run ABC-1 api $((NOW - 300)) 60 30 500 0.5
+  host_test_run ABC-1 web $((NOW - 200)) 60 30 500 0.3
+  host_test_run ABC-1 api $((NOW - 7200)) 60 30 500 50
+  out=$(report 1h)
+  has_line "$out" '  recording  used 0.85% of the CPU, all cores together, on average'
 }
 
 # --- the steps and phases that used the most ------------------------------
@@ -869,6 +1093,13 @@ cpu_line() { printf '  %-24s CPU time %s, ran %s\n' "$1" "$2" "${3:-1m 00s}"; }
 mem_line() { printf '  %-24s memory %s MB, ran %s\n' "$1" "$2" "${3:-1m 00s}"; }
 # The report $1's lines from the heading $2 to the end.
 report_from() { printf '%s\n' "$1" | sed -n "/^$2\$/,\$p"; }
+# A line of the report's lists of test runs: a run, $1, as its card, repo
+# and start, with its CPU time, $2, or the most memory it held at once, in
+# MB, and how long it ran, $3.
+run_cpu_line() { printf '  %-32s CPU time %s, ran %s\n' "$1" "$2" "$3"; }
+run_mem_line() { printf '  %-32s memory %s MB, ran %s\n' "$1" "$2" "$3"; }
+# A number of seconds under an hour, as the report words it: 50s, 1m 04s.
+took() { if [ "$1" -lt 60 ]; then echo "${1}s"; else printf '%dm %02ds\n' $(($1 / 60)) $(($1 % 60)); fi; }
 
 # 12 steps, across 6 cards and both phases, each with six readings, a minute
 # of them. Step i used 5i% of the 4 cores, 12i seconds of CPU time over its
@@ -904,29 +1135,90 @@ report_ranks_steps_and_phases() {
     echo 'Phases that held the most memory at once:'
     mem_line 'ABC-1 write-up phase' 1200; mem_line 'ABC-1 build phase' 1100; mem_line 'ABC-2 write-up phase' 1000; mem_line 'ABC-2 build phase' 900
     mem_line 'ABC-3 write-up phase' 800; mem_line 'ABC-3 build phase' 700; mem_line 'ABC-4 write-up phase' 600; mem_line 'ABC-4 build phase' 500
-    mem_line 'ABC-5 write-up phase' 400; mem_line 'ABC-5 build phase' 300)
+    mem_line 'ABC-5 write-up phase' 400; mem_line 'ABC-5 build phase' 300
+    echo 'Test runs that used the most CPU time:'; echo '  none recorded'
+    echo 'Test runs that held the most memory at once:'; echo '  none recorded')
   [ "$(report_from "$out" 'Steps that used the most CPU time:')" = "$want" ] ||
     fail "wrong steps and phases: $(diff <(printf '%s\n' "$want") <(report_from "$out" 'Steps that used the most CPU time:'))"
   # They come after the days.
   case $out in *'By day:'*'2026-11-29  recorded 12m 00s'*'Steps that used the most CPU time:'*) ;;
     *) fail "the steps and phases are not after the days: $out" ;; esac
-  case $out in *'No step or phase'*) fail "said there was no step or phase: $out" ;; esac
+  case $out in *'No step, phase or test run'*) fail "said there was no step, phase or test run: $out" ;; esac
 }
 
-# Readings with no share, a share that names no work, and a step outside
-# the period: no step or phase was recorded in it.
-report_says_when_no_step_or_phase_was_recorded() {
+# Readings with no share, a share that names no work, and a step and a test
+# run outside the period: no step, phase or test run was recorded in it.
+report_says_when_no_work_was_recorded() {
   report_demo
   reading $((NOW - 100)) 10 50 1 50
   share_at $((NOW - 90)) '' '' '' 20 500
   share_at $((NOW - 7200)) ABC-1 build build 20 500
+  host_test_run ABC-1 api $((NOW - 7100)) 12 4 300
   local out
   out=$(report 1h)
   has_line "$out" '  recorded   20s of 1h 00m'
-  has_line "$out" 'No step or phase was recorded in this period.'
-  case $out in *'Steps that'* | *'Phases that'*) fail "listed steps or phases: $out" ;; esac
+  has_line "$out" 'No step, phase or test run was recorded in this period.'
+  case $out in *'Steps that'* | *'Phases that'* | *'Test runs that'*) fail "listed steps, phases or test runs: $out" ;; esac
   out=$(report 3h)
   has_line "$out" "$(cpu_line 'ABC-1 build step' 8s 10s)"
+  has_line "$out" "$(run_cpu_line 'ABC-1 api 2026-11-29 10:01' 4s 12s)"
+  # With test runs alone, the steps and phases say none was recorded.
+  host_sql 'delete from shares;' >/dev/null
+  out=$(report 3h)
+  has_line "$out" "$(run_cpu_line 'ABC-1 api 2026-11-29 10:01' 4s 12s)"
+  [ "$(report_from "$out" 'Steps that used the most CPU time:' | sed -n 2p)" = '  none recorded' ] ||
+    fail "did not say no step was recorded: $out"
+  case $out in *'No step, phase or test run'*) fail "said nothing was recorded: $out" ;; esac
+}
+
+# 12 test runs, of 3 cards and 2 repos, each started a minute after the one
+# before. Run i ran 10i seconds, used 5i seconds of CPU and held
+# 100 * (13 - i) MB at most. The two that started before the period, or
+# after it, are not listed. Each is named by its card, its repo and when it
+# started, with how long it ran. One the recorder cut short has no CPU, and
+# says so.
+report_ranks_test_runs() {
+  report_demo
+  reading $((NOW - 100)) 10 50 1 50
+  local i card repo start want out
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    card=ABC-$(((i + 3) / 4)) repo=api
+    [ $((i % 2)) = 1 ] || repo=web
+    host_test_run "$card" "$repo" $((NOW - 3600 + 60 * i)) $((10 * i)) $((5 * i)) $((100 * (13 - i)))
+  done
+  host_test_run ABC-9 api $((NOW - 3700)) 10 9999 9999
+  host_test_run ABC-9 api $((NOW + 100)) 10 9999 9999
+  host_sql "insert into test_runs (card, repo, started, ended, secs, mem_mb, pid, cut)
+    values ('ABC-4', 'api', $((NOW - 1800)), $((NOW - 1700)), 100, 50, 4242, 1);" >/dev/null
+  out=$(report 1h)
+  want=$(
+    echo 'Test runs that used the most CPU time:'
+    for i in 12 11 10 9 8 7 6 5 4 3; do
+      card=ABC-$(((i + 3) / 4)) repo=api; [ $((i % 2)) = 1 ] || repo=web
+      start=$(printf '2026-11-29 11:%02d' "$i")
+      run_cpu_line "$card $repo $start" "$(took $((5 * i)))" "$(took $((10 * i)))"
+    done
+    echo 'Test runs that held the most memory at once:'
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      card=ABC-$(((i + 3) / 4)) repo=api; [ $((i % 2)) = 1 ] || repo=web
+      start=$(printf '2026-11-29 11:%02d' "$i")
+      run_mem_line "$card $repo $start" $((100 * (13 - i))) "$(took $((10 * i)))"
+    done)
+  [ "$(report_from "$out" 'Test runs that used the most CPU time:')" = "$want" ] ||
+    fail "wrong test runs: $(diff <(printf '%s\n' "$want") <(report_from "$out" 'Test runs that used the most CPU time:'))"
+  # They come after the steps and phases.
+  case $out in *'Phases that held the most memory at once:'*'Test runs that used the most CPU time:'*) ;;
+    *) fail "the test runs are not after the phases: $out" ;; esac
+  case $out in *9999*) fail "listed a test run outside the period: $out" ;; esac
+  # 11 runs held more than the cut one's 50 MB, so it is not in the ten, and
+  # it has no CPU to rank: in a period of its own, it is listed, as cut.
+  out=$(report 2026-11-29)
+  case $out in *"ABC-4 api 2026-11-29 11:30"*) fail "ranked the cut run among the first ten: $out" ;; esac
+  host_sql "delete from test_runs where cut = 0;" >/dev/null
+  out=$(report 1h)
+  has_line "$out" "$(run_mem_line 'ABC-4 api 2026-11-29 11:30' 50 '1m 40s'), cut short"
+  [ "$(report_from "$out" 'Test runs that used the most CPU time:' | sed -n 2p)" = '  none recorded' ] ||
+    fail "ranked the cut run by its CPU: $out"
 }
 
 CASES="host_on_makes_the_store_and_wakes_the_recorder host_off_stops_the_recorder_and_deletes_every_reading
@@ -942,7 +1234,10 @@ recorder_ties_each_agent_to_its_card_phase_and_step recorder_counts_what_an_agen
 recorder_leaves_out_a_step_outside_the_agents_phase recorder_leaves_out_a_label_that_is_not_a_card
 recorder_reads_the_network_and_power recorder_reads_a_wired_host recorder_reads_an_offline_host
 recorder_reads_the_host_on_battery_in_low_power_mode_and_hot recorder_adds_the_new_columns_to_an_older_store
-history_names_work_only_by_card_phase_and_step recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
+history_names_work_only_by_card_phase_step_and_repo recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
+tests_run_records_a_test_run tests_run_records_a_run_between_two_readings tests_run_keeps_the_most_memory_it_saw
+tests_run_finishes_its_row_when_stopped tests_run_runs_the_command_alone_while_recording_is_off tests_run_records_nothing_outside_a_task
+recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
-report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_step_or_phase_was_recorded"
+report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs"

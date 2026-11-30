@@ -68,6 +68,8 @@ Usage:
                                            that on or off (--json for programs)
   entourage tests [share|queue]            say whether the runs of entourage's own tests on this
                                            machine share its processors or go one at a time, or set it
+  entourage tests run <command> [<arg>...] run a test command as it is, and record the test run while
+                                           the host is recorded, as the build phase's skills do
   entourage approval [--json | --breakdown on|off]
                                            say whether breakdown asks you to approve each card, or turn
                                            that off, so it approves a card it has no doubt about and
@@ -76,9 +78,9 @@ Usage:
   entourage host on                        record it every 10 seconds while an agent is open
   entourage host off                       stop recording, and delete every reading
   entourage host report [<period>]         how often CPU, memory and disk were at their limit, and the
-                                           steps and phases that used the most CPU and memory: <n>d or
-                                           <n>h back from now (7d when none is given), a day YYYY-MM-DD,
-                                           or <day>..<day>
+                                           steps, phases and test runs that used the most CPU and
+                                           memory: <n>d or <n>h back from now (7d when none is given),
+                                           a day YYYY-MM-DD, or <day>..<day>
   entourage help
 
 A space groups repos that belong together, with a SPACE.md saying what
@@ -247,18 +249,34 @@ and out, Wi-Fi or wired, the share of TCP bytes sent again, Wi-Fi signal and
 noise) and power and heat (on battery, Low Power Mode, thermal state). With
 it goes each agent's share of the CPU and memory, everything it started
 included, named by the card it works on, its phase and the step that card
-is in: the only names the readings hold. They hold no app's name, command
-line, file, window title, prompt or reply, no address, host or site reached,
-and not the network's name. It needs no admin rights, and is never sent off
+is in. Beside the readings go the test runs that agents start through
+`tests run`, each named by its card and repo, with when it started, how
+long it took, the CPU it used and the most memory it held at once. Those are
+the only names the readings hold. They hold no app's name, command line,
+file, window title, prompt or reply, no address, host or site reached, and
+not the network's name. It needs no admin rights, and is never sent off
 the machine. Readings are kept for 90 days, in
 ~/.config/entourage/host/readings.db. `host report` says, for a period, how
 much of it was recorded and how much of that CPU, memory and disk were each
 at their limit: CPU at least 90% busy across all cores, memory pressure at
 warning or critical, and under 10% of the home folder's disk free. Time with
 no reading, such as when no agent was open, is shown as missing, never as
-idle. It also says how much of the CPU recording used, and lists the 10
-steps and the 10 phases, each one card's own, that used the most CPU time,
-and that held the most memory at once.
+idle. It also says how much of the CPU recording used, watching the test
+runs included, and lists the 10 steps and the 10 phases, each one card's
+own, that used the most CPU time, and that held the most memory at once,
+then the 10 test runs that did.
+
+`tests run <command> [<arg>...]` runs a repo's test command, whole suite or
+part, as in `entourage tests run npm test`: its output goes straight
+through, it gets the stdin, and it exits as the command did. The build
+phase's skills run every test command through it. While the host is
+recorded, it also records the test run, when it runs in one of the space's
+repos, or a worktree of one, with a card named: its card and repo, when it
+started, how long it took, the CPU it and all it waited for used, from
+macOS's time, and the most memory its processes held at once, from ps
+every second while it runs. `task build` names the card and the space to
+its agent as ENTOURAGE_CARD and ENTOURAGE_SPACE. Otherwise, it runs the
+command and records nothing.
 
 Herdr's folder is ~/.config/herdr-app (HERDR_APP_HOME picks another), which
 Herdr makes when it is first opened. Until then install and update link the
@@ -339,8 +357,9 @@ your shell or written as NAME=value lines in ~/.config/entourage/.env, which
 `linear key` writes for you and only you can read. A variable you export wins
 over its line in the file, unless it is empty; of two lines for a name, the
 last is used. Herdr starts commands without your shell's exports, so what a
-mod's run of entourage needs has to be in the file. ENTOURAGE_HOME and
-ENTOURAGE_LIVE are the variables the file cannot set.
+mod's run of entourage needs has to be in the file. ENTOURAGE_HOME,
+ENTOURAGE_LIVE, ENTOURAGE_SPACE and ENTOURAGE_CARD are the variables the
+file cannot set.
 
 The copy of entourage in a git worktree of the entourage repo, run as
 ./cli/entourage, is a change being built. It runs only the commands that
@@ -390,6 +409,8 @@ KEY_EXPORTED=${LINEAR_API_KEY:+1}
 # else is skipped, and so is ENTOURAGE_HOME, which says where this file is.
 # ENTOURAGE_LIVE is skipped too: it lets a worktree's copy change the
 # machine, so it is set for one run, never left on in the file (guard.sh).
+# So are ENTOURAGE_SPACE and ENTOURAGE_CARD, which `task build` sets for its
+# agent alone: in the file, they would name a card to every test run.
 # HERDR_APP_HOME and CLAUDE_CONFIG_DIR are exported, so a program entourage
 # starts finds the same folders it does. The Linear key is not: only
 # entourage reads it, and it hands it to curl on stdin.
@@ -417,7 +438,7 @@ load_env() {
     [[ $line =~ $re ]] || continue
     name=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
     case $name in
-      ENTOURAGE_HOME | ENTOURAGE_LIVE) continue ;;
+      ENTOURAGE_HOME | ENTOURAGE_LIVE | ENTOURAGE_SPACE | ENTOURAGE_CARD) continue ;;
       ENTOURAGE_* | LINEAR_API_KEY | HERDR_APP_HOME | CLAUDE_CONFIG_DIR) ;;
       *) continue ;;
     esac

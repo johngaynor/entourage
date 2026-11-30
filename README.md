@@ -687,6 +687,7 @@ entourage host on                 # turn recording on
 entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
+entourage tests run <command>     # run a test command, and record the test run
 ```
 
 While it is on, `task new`, `task start` and `task build` start the
@@ -702,12 +703,25 @@ and memory of entourage's agents, with everything running in their
 terminals, apart from the rest of the machine, which is one number each.
 With it goes each agent's own share of that CPU and memory, the commands it
 started included, named by the card it works on, its phase and the step
-that card is in, as entourage's hand-offs say. Those are the only names the
-readings hold: no app's name, command line, file, window title, prompt or
-reply, and no address, host or site reached, or the network's name. It
-needs no admin rights, and is never sent off the machine. Readings are kept for 90 days, in
-`~/.config/entourage/host/readings.db`, and recording uses well under 1% of
-the CPU.
+that card is in, as entourage's hand-offs say.
+
+Beside the readings go the test runs. The build phase's skills run every
+test command through `entourage tests run`, whole suite or part, as in
+`entourage tests run npm test`, in entourage and in every other repo. It
+runs the command as it is, with its output, its input and its exit code,
+and while recording is on it records the test run: its card and repo, when
+it started, how long it took, the CPU it used and the most memory it held at
+once, so a run that starts and ends between two readings is there too.
+`task build` names the card to its agent, and a test run is recorded only in
+one of the space's repos, or a worktree of one; anywhere else it runs the
+command alone.
+
+The card, phase, step and repo are the only names the readings hold: no
+app's name, command line, file, window title, prompt or reply, and no
+address, host or site reached, or the network's name. It needs no admin
+rights, and is never sent off the machine. Readings and test runs are kept
+for 90 days, in `~/.config/entourage/host/readings.db`, and recording uses
+well under 1% of the CPU.
 
 `host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
 such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
@@ -715,10 +729,13 @@ and disk it says how much of the recorded time it was at its limit: the CPU
 at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used. Then it lists the 10 steps and the 10
-phases that used the most CPU time in the period, and the 10 of each that
-held the most memory at once, each one card's own, such as LAB-150's build
-step, with how long it ran. See
+much of the CPU recording used, watching the test runs included. Then it
+lists the 10 steps and the 10 phases that used the most CPU time in the
+period, and the 10 of each that held the most memory at once, each one
+card's own, such as LAB-150's build step, with how long it ran. Last come
+the 10 test runs that used the most CPU time, and the 10 that held the most
+memory at once, each named by its card, its repo and when it started, with
+how long it ran. See
 [herdr/README.md](herdr/README.md#recording-the-host) for what a reading
 holds.
 

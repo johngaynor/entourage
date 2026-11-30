@@ -40,7 +40,7 @@ Run the repo's whole test suite in each worktree with commits, unless this sessi
 
 Then don't run it again, and say so on the Review's round line, as in `The tests pass, in the build step's run.` When the build step ran in another session, when anything changed after that run, or when you can't tell, run it yourself: the review step is what shows it.
 
-When you run it, run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it.
+When you run it, run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it. Run it through `entourage tests run`, as the build step does, as in `entourage tests run npm test`, so that the test run is recorded as this card's.
 
 If a test fails, note which one and what it said. Don't fix it, because the review step changes no code. A failing test is work that goes back to the build step, but for a test the human let stand. The build step's done hand-off names such a test in `flags`, and `entourage task log <space> <card ID>` shows the human's answer. Name it on the round line as let stand: it sends nothing back.
 
