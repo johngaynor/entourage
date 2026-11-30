@@ -3082,6 +3082,7 @@ abc1_rows() { store_q "select step || ' ' || status || ' ' || coalesce(next, '')
 # No process runs `task watch` for the card, its tab is closed, and Linear
 # answers a move of ABC-1 from In Review to Done.
 merges_demo() {
+  MERGES_REPOS="$*"
   watch_demo "$@"
   stub_ps 'bash /x/cli/entourage task log demo' 'sleep 60'
   store_q "update handoffs set at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') where card = 'ABC-1';
@@ -3091,13 +3092,26 @@ merges_demo() {
   merges_reset
 }
 # Forget what a pass recorded, and what it asked of GitHub, Linear and hc, for
-# another pass in the same case.
+# another pass in the same case. A pass that recorded the merge finished the
+# task, so the task is put back, as task_back does.
 merges_reset() {
   store_q "delete from handoffs where card = 'ABC-1' and id > (select max(id) from handoffs
     where card = 'ABC-1' and step = 'pr' and status = 'needs-human');" >/dev/null
   gh_reset
   rm -rf "$TMP/linear" "$TMP/curl-calls.log" "$TMP/curl-stdin.log" "$TMP/hc-calls.log"
   linear_for_moves "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)"
+  task_back
+}
+# Put ABC-1's task back once a pass has finished it: a worktree of each repo
+# merges_demo named, on the task's branch from the default branch, as `task
+# start` makes it. It records nothing, so the card still waits on its merge.
+task_back() {
+  local r
+  [ ! -d "$T/abc-1-x" ] || return 0
+  for r in $MERGES_REPOS; do
+    git -C "$HOME/Dev/$r" worktree add -q --no-track -b feat/abc-1-x "$T/abc-1-x/$r" main ||
+      fail "could not put back the task's worktree of $r"
+  done
 }
 # Both of ABC-1's pull requests have merged.
 both_merged() {
@@ -3105,10 +3119,11 @@ both_merged() {
   gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
 }
 # Run entourage's watch with the arguments given, leaving what it said in
-# MERGES_OUT and its exit code in MERGES_CODE.
+# MERGES_OUT and its exit code in MERGES_CODE. It runs in a terminal of its
+# own, none of the task's.
 merges() {
   MERGES_CODE=0
-  MERGES_OUT=$("$E" task merges "$@" 2>&1) || MERGES_CODE=$?
+  MERGES_OUT=$(HC_TERMINAL_ID=t9 "$E" task merges "$@" 2>&1) || MERGES_CODE=$?
 }
 # Fail unless ABC-1's merge is recorded, once, as the agent records it: the
 # log shows the card as merged, with how long the pull requests waited on the
@@ -3170,6 +3185,163 @@ task_merges_records_a_merge_no_agent_watches() {
     *"$API_PR"*"$WEB_PR"*) ;;
     *) fail "the merge does not name each pull request: $(store_q "select summary from handoffs where next = 'merged'")" ;;
   esac
+}
+
+# Fail unless ABC-1's task is gone, as `task finish` removes it: its folder,
+# and its worktree and branch in each repo. $1 says what the case is.
+task_finished() {
+  local r
+  [ ! -e "$T/abc-1-x" ] || fail "$1: the task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
+  for r in $MERGES_REPOS; do
+    [ "$(worktrees_of "$HOME/Dev/$r")" = 1 ] || fail "$1: git still lists a worktree of $r: $(git -C "$HOME/Dev/$r" worktree list)"
+    ! has_branch "$HOME/Dev/$r" feat/abc-1-x || fail "$1: the branch is still there in $r"
+  done
+}
+# Fail unless ABC-1's task is whole: its worktree and branch in each repo.
+# $1 says what the case is.
+task_whole() {
+  local r
+  for r in $MERGES_REPOS; do
+    [ "$(branch_of "$T/abc-1-x/$r" 2>/dev/null)" = feat/abc-1-x ] || fail "$1: the worktree of $r is gone: $MERGES_OUT"
+    has_branch "$HOME/Dev/$r" feat/abc-1-x || fail "$1: the branch is gone in $r"
+  done
+}
+# The line of hc-calls.log that first matches the pattern $1, or nothing.
+hc_line_of() { grep -nE "$1" "$TMP/hc-calls.log" 2>/dev/null | head -n 1 | cut -d: -f1; }
+
+# Once the merge is recorded, the task is finished as its agent finishes it
+# with its last command: its worktrees, its branch in each repo and its
+# folder are removed, then its tab is closed in the app, or with the app
+# closed its terminals are ended in herdr-core. An agent idle in the tab is
+# ended first with /exit, as `task close` ends one; with the tab closed, or
+# its own shell in the foreground, no /exit is sent. Before this change the
+# task stayed on the machine until the human finished it.
+task_merges_finishes_the_task() {
+  merges_demo api web
+  local agent herdr what exit close
+  for agent in closed exited idle; do
+    for herdr in running stopped; do
+      what="agent $agent, Herdr $herdr"
+      merges_reset
+      rm -f "$TMP/hc-ls.json" "$TMP"/hc-get-t1*.json
+      herdr_tabs 1:t5
+      case $agent in
+        exited) core_terminals abc-1-x:t1; hc_term t1 none '' shell; herdr_tabs abc-1-x:t1 ;;
+        idle) core_terminals abc-1-x:t1; hc_term t1 idle; close_term t1 shell after-send; herdr_tabs abc-1-x:t1 ;;
+      esac
+      herdr_as "$herdr"; app_in_hc_log; : > "$TMP/herdr-calls.log"
+      both_merged
+      merges --once
+      [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
+      merge_recorded_once "$what"
+      task_finished "$what"
+      exit=$(hc_line_of '^send t1 /exit$')
+      if [ "$agent" = idle ]; then
+        [ -n "$exit" ] || fail "$what: did not end the idle agent with /exit: $(hc_calls)"
+      else
+        [ -z "$exit" ] || fail "$what: sent /exit with no agent running: $(hc_calls)"
+      fi
+      ! grep -q '^kill t1$' "$TMP/hc-calls.log" || [ "$herdr" = stopped ] ||
+        fail "$what: killed a terminal with the app open: $(hc_calls)"
+      [ "$agent" != closed ] || continue
+      case $herdr in
+        running)
+          grep -qxF 'do tab.close {"id":"tb-abc-1-x"}' "$TMP/herdr-calls.log" ||
+            fail "$what: did not close the task's tab: $(cat "$TMP/herdr-calls.log")"
+          close=$(hc_line_of '^app do tab\.close ') ;;
+        stopped) close=$(hc_line_of '^kill t1$') ;;
+      esac
+      [ -n "$close" ] || { fail "$what: did not close the tab or end its terminal: $(hc_calls)"; continue; }
+      [ -z "$exit" ] || [ "$exit" -lt "$close" ] || fail "$what: closed the tab before the agent exited: $(hc_calls)"
+    done
+  done
+}
+
+# A task that cannot be finished is left whole, nothing in its tab is closed
+# or killed, and the merge's flags say what is in the way, so `task log`
+# shows it: an agent idle in the tab that does not exit after /exit, one that
+# has started a turn since the pass looked, which is left at once with no
+# /exit and no wait, a program beside the agent that reports no status, and
+# a file in api that is not committed. Each time the merge is still recorded
+# once.
+task_merges_leaves_a_task_it_cannot_finish() {
+  merges_demo api web
+  local herdr what out
+  core_terminals abc-1-x:t1; herdr_tabs abc-1-x:t1
+  for herdr in running stopped; do
+    what="agent that does not exit, Herdr $herdr"
+    merges_reset
+    hc_term t1 idle
+    herdr_as "$herdr"; : > "$TMP/herdr-calls.log"
+    both_merged
+    merges --once
+    [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
+    merge_recorded_once "$what"
+    task_whole "$what"
+    [ "$(grep -c '^send t1 /exit$' "$TMP/hc-calls.log")" = 1 ] || fail "$what: did not send /exit once: $(hc_calls)"
+    ! grep -q '^kill ' "$TMP/hc-calls.log" || fail "$what: killed a terminal: $(hc_calls)"
+    ! grep -q 'tab\.close' "$TMP/herdr-calls.log" || fail "$what: closed the tab: $(cat "$TMP/herdr-calls.log")"
+    out=$("$E" task log demo ABC-1 2>&1)
+    printf '%s\n' "$out" | grep -qxF '    flags: task not finished: its agent did not exit' ||
+      fail "$what: the log does not say what is in the way: $out"
+  done
+
+  # The agent starts a turn once the pass has seen it idle, while Linear is
+  # asked to move the card.
+  what='agent busy since the pass looked'
+  merges_reset
+  hc_term t1 idle
+  mv "$TMP/bin/curl" "$TMP/bin/curl-stub"
+  cat > "$TMP/bin/curl" <<EOF
+#!/usr/bin/env bash
+sed 's/"state":"idle"/"state":"working"/' "$TMP/hc-get-t1.json" > "$TMP/hc-get-t1.busy"
+mv "$TMP/hc-get-t1.busy" "$TMP/hc-get-t1.json"
+exec "$TMP/bin/curl-stub" "\$@"
+EOF
+  chmod +x "$TMP/bin/curl"
+  : > "$TMP/sleep-calls.log"
+  both_merged
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once "$what"
+  task_whole "$what"
+  ! grep -Eq '^(send|wait|kill) ' "$TMP/hc-calls.log" || fail "$what: asked the agent something: $(hc_calls)"
+  [ -z "$(sleeps)" ] || fail "$what: waited on its turn: $(sleeps)"
+  out=$("$E" task log demo ABC-1 2>&1)
+  printf '%s\n' "$out" | grep -qxF '    flags: task not finished: its agent did not exit' ||
+    fail "$what: the log does not say what is in the way: $out"
+
+  # Beside the idle agent, a program in the tab that reports no status: the
+  # tab cannot be closed, so the agent is not ended either.
+  what='a program that reports no status beside the agent'
+  merges_reset
+  core_terminals abc-1-x:t1,t2; herdr_tabs abc-1-x:t1,t2
+  hc_term t1 idle; close_term t1 shell after-send; hc_term t2 none
+  both_merged
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once "$what"
+  task_whole "$what"
+  ! grep -Eq '^(send|wait|kill) ' "$TMP/hc-calls.log" || fail "$what: asked a terminal something: $(hc_calls)"
+  out=$("$E" task log demo ABC-1 2>&1)
+  printf '%s\n' "$out" | grep -qxF '    flags: task not finished: t2, in its tab, runs a program that reports no status, so it is left running' ||
+    fail "$what: the log does not say what is in the way: $out"
+
+  what='a file not committed'
+  rm -f "$TMP/hc-ls.json" "$TMP/hc-get-t1.json"; herdr_tabs 1:t5
+  merges_reset
+  echo notes > "$T/abc-1-x/api/notes.txt"
+  herdr_as running; : > "$TMP/herdr-calls.log"
+  both_merged
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once "$what"
+  task_whole "$what"
+  [ "$(cat "$T/abc-1-x/api/notes.txt" 2>/dev/null)" = notes ] || fail "$what: the file is gone"
+  ! grep -q 'tab\.close' "$TMP/herdr-calls.log" || fail "$what: closed the tab: $(cat "$TMP/herdr-calls.log")"
+  out=$("$E" task log demo ABC-1 2>&1)
+  printf '%s\n' "$out" | grep -Eq '^    flags: task not finished: .*api.*notes\.txt' ||
+    fail "$what: the log does not name the file: $out"
 }
 
 # The calls that started entourage's watch on the merges, from every `hc run`
@@ -3433,7 +3605,8 @@ task_new_starts_a_new_run_after_the_merge() {
     fail "refused a block of the new run"
 }
 
-MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_checks_every_minute_until_no_card_waits
+MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_finishes_the_task
+  task_merges_leaves_a_task_it_cannot_finish task_merges_checks_every_minute_until_no_card_waits
   task_handoff_wakes_the_merges_watch task_merges_leaves_a_card_its_own_watch_watches
   task_merges_leaves_a_busy_agent task_merges_leaves_a_card_the_agent_has_answered_for
   task_merges_records_nothing_until_every_pull_request_has_merged task_merges_passes_over_a_card_it_cannot_check

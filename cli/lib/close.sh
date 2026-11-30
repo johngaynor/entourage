@@ -57,14 +57,21 @@ terminal_doing() {
 # End the agent in a terminal of the write-up tab once its turn has ended:
 # wait while it works, or waits on a person, then send /exit and wait for its
 # shell. It returns 0 once no agent runs there, 2 when what the terminal runs
-# is not known, and 1 when the agent did not exit.
-#   end_agent <terminal>
+# is not known, and 1 when the agent did not exit. With nowait, an agent
+# whose turn goes on is not waited for: it returns 1 at once, and the agent
+# is left running. entourage's watch on the merges passes it (merges.sh), so
+# that a pass never waits on a turn; `task close` passes nothing.
+#   end_agent <terminal> [nowait]
 end_agent() {
-  local t=$1 doing said=0 n=0
+  local t=$1 nowait=${2:-} doing said=0 n=0
   while :; do
     doing=$(terminal_doing "$t")
     case $doing in
       working | blocked | error)
+        if [ "$nowait" = nowait ]; then
+          say "  agent     $t is $doing, so it is left running"
+          return 1
+        fi
         [ "$said" = 1 ] || say "  agent     $t is $doing: waiting for its turn to end"
         said=1
         # It comes back when the turn ends, and every so often while it goes on.
