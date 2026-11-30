@@ -50,12 +50,23 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # is on, --settings= gives claude the hooks that mark the time of the agent
 # of that card's phase (host_hooks, in host.sh); when they cannot be given,
 # the agent starts without them.
+#
+# It also leaves in AGENT_ENV the words claude is started after, which run it
+# without ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN, so that the agent runs
+# on the Claude subscription signed in to with /login: in Claude Code's order
+# of sign-ins either variable comes first, and puts claude on the API. They
+# can be exported in the terminal `task build` runs in, or by the human's
+# shell profile, which the login shell around `task new`'s argv reads before
+# it runs the argv. So env drops them as claude starts: unsetting them in
+# entourage's own shell would not reach `task new`'s agent.
+# CLAUDE_CODE_OAUTH_TOKEN is a subscription token and is left as it is.
+# Another harness gets no words, and starts as it always has.
 #   $1 the profile   $2 its name in the settings file
 #   $3 the space     $4 the card   $5 the phase, write-up or build
-PROFILE_ARGS=()
+PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
   local profile=$1 settings=$2 hooks
-  PROFILE_ARGS=()
+  PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
     die "the $profile agent profile is not in $AGENTS_HOME, so the agent could not start with it. Run: entourage update"
@@ -65,6 +76,7 @@ profile_args() {
   if hooks=$(host_hooks "$3" "$4" "$5") && [ -n "$hooks" ]; then
     PROFILE_ARGS+=("--settings=$hooks")
   fi
+  AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
 }
 
 # Stop if Linear has no such card, before an agent is started on it: a
@@ -244,9 +256,9 @@ task_new() {
   # or on a day Claude Code's file could not be written. It comes before the
   # tab, because the agent meets the trust question the moment it starts.
   trust_space "$name"
-  # The tab is named after the card, in the space's folder. The argv is the
-  # harness and its profile's flags, then the agent's first message.
-  open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" \
+  # The tab is named after the card, in the space's folder. The argv is env's
+  # words, the harness and its profile's flags, then the agent's first message.
+  open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
     "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
   # An agent is open now, so recording, when it is on, starts (host.sh), and
@@ -764,9 +776,12 @@ task_build() {
   # `entourage tests run` records its test runs as this card's (tests.sh).
   export ENTOURAGE_SPACE=$name ENTOURAGE_CARD=$card
   # The first message goes last, after the profile's flags, and so does the
-  # message a session continued with, after --continue.
-  [ -z "$again" ] || exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --continue "$again"
-  exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
+  # message a session continued with, after --continue. Either way claude
+  # starts through env's words, without the variables that would put it on
+  # the API (profile_args).
+  [ -z "$again" ] ||
+    exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --continue "$again"
+  exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
 }
 
 # List the open cards of a space's Linear teams, grouped by status: the

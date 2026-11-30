@@ -81,8 +81,9 @@ Usage:
   entourage host                           say whether how hard this machine works is recorded
   entourage host on                        record it every 10 seconds while an agent is open
   entourage host off                       stop recording, and delete every reading
-  entourage host report [<period>]         how often CPU, memory and disk were at their limit, the work
-                                           going in the 5 longest stretches when CPU or memory was, the
+  entourage host report [<period>]         how often CPU, memory and disk were at their limit, how often
+                                           CPU or memory was with each number of agents working, the
+                                           work going in the 5 longest stretches when it was, the
                                            steps, phases and test runs that used the most CPU and
                                            memory, and where the steps' time went: <n>d or <n>h back
                                            from now (7d when none is given), a day YYYY-MM-DD, or
@@ -263,11 +264,13 @@ and out, Wi-Fi or wired, the share of TCP bytes sent again, Wi-Fi signal and
 noise) and power and heat (on battery, Low Power Mode, thermal state). With
 it goes each agent's share of the CPU and memory, everything it started
 included, named by the card it works on, its phase and the step that card
-is in. Beside the readings go the test runs that agents start through
-`tests run`, each named by its card and repo, with when it started, how
-long it took, the CPU it used and the most memory it held at once, and each
-reading holds the share of each test run going then too. Those are
-the only names the readings hold. They hold no app's name, command line,
+is in. Each reading counts the agents working, taking their turn, and those
+open but waiting, and each share says which its agent was. Beside the
+readings go the test runs that agents start through `tests run`, each named
+by its card and repo, with when it started, how long it took, the CPU it
+used and the most memory it held at once, and each reading holds the share
+of each test run going then too. Those are the only names the readings
+hold. They hold no app's name, command line,
 file, window title, prompt or reply, no address, host or site reached, and
 not the network's name. It needs no admin rights, and is never sent off
 the machine. Readings are kept for 90 days, in
@@ -277,12 +280,17 @@ at their limit: CPU at least 90% busy across all cores, memory pressure at
 warning or critical, and under 10% of the home folder's disk free. Time with
 no reading, such as when no agent was open, is shown as missing, never as
 idle. It also says how much of the CPU recording used, watching the test
-runs included. It names the 5 longest stretches when CPU or memory was at
-its limit, each with when it started, how long it lasted, which was at its
-limit, and every card's step and every test run going then, with its share
-of the CPU and the most memory it held. Then it lists the 10 steps and the
-10 phases, each one card's own, that used the most CPU time, and that held
-the most memory at once, then the 10 test runs that did.
+runs included. For each number of agents working at once, it says how long
+that many were working and how much of that time CPU or memory was at its
+limit, and names the fewest working at which that was at least a quarter of
+the time, as the number from which the host was the limit. It names the 5
+longest stretches when CPU or memory was at its limit, each with when it
+started, how long it lasted, which was at its limit, and every card's step
+and every test run going then, with its share of the CPU and the most
+memory it held, and for each card how much of the stretch its agent was
+working. Then it lists the 10 steps and the 10 phases, each one card's own,
+that used the most CPU time, and that held the most memory at once, then
+the 10 test runs that did.
 
 While the host is recorded, `task new` and `task build` also start claude
 with hooks that mark when its agent starts and stops, is given a prompt,

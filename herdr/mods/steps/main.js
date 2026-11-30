@@ -9,8 +9,10 @@
 // hand-offs: every label and every length of time arrives as text.
 //
 // A step is one line. A click on it opens what the step said. When
-// `task log` says a card's agent is stuck or has stopped, that shows in
-// place of where the card stands in the list, and on a line after its steps.
+// `task log` says a card's agent is stuck or has stopped, or that a pull
+// request of the card's has no agent to wake or nothing is watching them,
+// that shows in place of where the card stands in the list, and on a line
+// after its steps.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, spaces, panes, terminals, theme, layout, window, checking, appHome } from "herdr";
@@ -30,13 +32,17 @@ const CARD = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/;
 // `herdr-app check` draws the mod once, with no card selected, which would
 // show one line of text and none of the rows. It is given these to draw, all
 // of them open, so a mistake in a row fails the check: a list of cards and a
-// card's steps, with the way back from one to the other.
+// card's steps, with the way back from one to the other. Their agents are
+// one blocked, one whose pull requests nothing is watching, and one whose
+// pull request is in conflict with no agent running.
 const SAMPLE_CARDS = {
   space: "demo",
   cards: [
+    { card: "ABC-4", state: "waiting on the human", waiting: "waiting on the human for 1h 20m", for: "1h 20m",
+      agent: { state: "unwatched", kind: null, tab: null, label: "nothing watching its pull requests: herdr-core not running", for: "1h 20m", seconds: 4800, pulls: [] } },
     { card: "ABC-3", state: "waiting on the human", waiting: "waiting on the human for 2m 05s", for: "2m 05s" },
     { card: "ABC-2", state: "build done, then review", waiting: null, for: "12m 30s",
-      agent: { state: "blocked", kind: "permission", tab: "abc-2-a-card", label: "agent waiting on a permission prompt", for: "1m 10s", seconds: 70 } },
+      agent: { state: "blocked", kind: "permission", tab: "abc-2-a-card", label: "agent waiting on a permission prompt", for: "1m 10s", seconds: 70, pulls: [] } },
     { card: "ABC-1", state: "plan done, then breakdown", waiting: null, for: "3d 04h" },
   ],
 };
@@ -44,7 +50,8 @@ const SAMPLE = {
   run: 1,
   state: "waiting on the human",
   waiting: "waiting on the human for 2m 05s",
-  agent: { state: "error", kind: null, tab: "ABC-3", label: "agent hit an error", for: "40s", seconds: 40 },
+  agent: { state: "conflict", kind: null, tab: null, label: "acme/api#7 in conflict, no agent running", for: "2m 05s", seconds: 125,
+    pulls: ["https://github.com/acme/api/pull/7"] },
   steps: [
     { run: 1, at: "a", clock: "10:00", kind: "start", label: "started", took: "", short: "" },
     { run: 1, at: "b", clock: "10:00", kind: "step", label: "define done", took: "50s", short: "50s", summary: "A summary.", flags: "A flag." },

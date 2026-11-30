@@ -341,8 +341,11 @@ entourage task new <space> <card>
 - **`claude` starts with the write-up phase profile**,
   [../agents/entourage-write-up.md](../agents/entourage-write-up.md), linked
   into `~/.claude/agents`, on the `write-up` profile's model and effort:
-  `claude --agent=entourage-write-up --strict-mcp-config
+  `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude
+  --agent=entourage-write-up --strict-mcp-config
   --mcp-config=<repo>/agents/linear-mcp.json --model=opus --effort=xhigh`.
+  `env` keeps the two variables out, so the agent runs on your Claude
+  subscription (see [entourage's variables](#entourages-variables)).
   The profile gives the session only the tools the write-up phase uses, the
   MCP config gives it Linear's server alone, whatever your own sessions have,
   and the model and effort are the ones `~/.config/entourage/settings.json`
@@ -474,7 +477,11 @@ has merged.
   after the card's ID, as `task new` names it.
 - **A card whose agent is stuck or has stopped has a mark**, a `!` before its
   button, with what `task log` says about the agent in its tooltip, such as
-  agent waiting on a permission prompt (see [Hand-offs](#hand-offs)). The
+  agent waiting on a permission prompt (see [Hand-offs](#hand-offs)). So
+  does a card whose pull requests wait on you while one is closed or in
+  conflict with no agent running to wake, or while nothing is watching
+  them, with what `task log` says, such as
+  `acme/api#7 in conflict, no agent running`. The
   panel reads `entourage task log <space> --json` after each read of the
   cards, every 6 seconds, and as soon as Herdr's tabs in the space change,
   so a change shows within 5 seconds while the window is visible. When
@@ -730,25 +737,45 @@ entourage task log <space> [<card>]
   | The agent hit an error, on any card | agent hit an error |
   | A step is under way, and the agent's turn has ended without a hand-off | agent stopped without handing off |
   | A step is under way, and the tab is closed, or its shell is back in the foreground: the agent has exited or never started | agent not running |
+  | The pull requests wait on you, entourage's watch saw one closed without merging, and no agent is running to wake: the tab is closed, or its shell is back in the foreground | `acme/api#7 closed without merging, no agent running`, naming each one closed |
+  | The same, with one in conflict with its default branch | `acme/api#7 in conflict, no agent running`, naming each one in conflict |
+  | The pull requests wait on you, and nothing can watch them: the card's own `task watch` is not running, and neither is entourage's watch, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `entourage's watch not running`, or what `gh` said, such as that it needs signing in |
 
   A step is under way when the latest hand-off is an answer, or `done` with
   a step an agent runs next. A card waiting on you, failed, approved and not
   yet started, or merged has none, so it shows as before unless its agent is
-  blocked or hit an error. For 15 seconds after `task new` or `task start`
+  blocked or hit an error. The exception is a card whose pull requests wait
+  on you, its latest hand-off the `pr` step's question, while its own
+  `entourage task watch` is not running: then it shows what can see them,
+  as the last three rows say. That holds with the agent idle in its tab
+  too, except for a pull request closed or in conflict, which entourage's
+  watch wakes an idle agent for. While its own watch runs, or entourage's
+  watch is watching and no pull request is closed or in conflict, it shows
+  as before. `task log` learns what entourage's watch saw from the files
+  each pass leaves: `~/.config/entourage/merges/.alive`, the time its
+  latest pass began, and `~/.config/entourage/merges/<space>/<card>`, the
+  time and what it saw of the card's pull requests. A watch that has not
+  begun a pass in the last 3 minutes is not running, and what it saw longer
+  ago than that is not counted. For 15 seconds after `task new` or `task start`
   records its start the agent is still starting, so it is not yet called
   stopped or not running. A program in the tab that reports nothing, or a
   terminal hc cannot answer for, says nothing either way. The plain list
   shows it in place of where the card stands, with how long it has been so,
   counted from when the agent's status last changed, or else from the
-  latest hand-off. A card's own log ends with `now:` and the same.
+  latest hand-off, and for the pull requests always from the latest
+  hand-off. A card's own log ends with `now:` and the same.
   `--json` gives each card an `agent`: null, or its `state` (`blocked`,
-  `error`, `stopped` or `not running`), its `kind` (`permission`,
-  `question`, `auth` or null), its `tab` (null when closed), its `label`,
-  `for` and `seconds`. The card's own `state`, `for` and `seconds` keep
-  their meaning. None of it is stored: it is read from Herdr each time, and
-  no row or step's time changes with it. With `hc` or `jq` missing, or with
-  neither herdr-core able to list its terminals nor the app open and able to
-  list its tabs, every card shows as before.
+  `error`, `stopped`, `not running`, `closed`, `conflict` or `unwatched`),
+  its `kind` (`permission`, `question`, `auth` or null), its `tab` (null
+  when closed), its `label`, `for`, `seconds` and `pulls`: the URLs of the
+  pull requests its label names, an empty list for any state but `closed`
+  and `conflict`. The card's own `state`, `for` and `seconds` keep
+  their meaning. None of it is stored: it is read from Herdr and those
+  files each time, and no row or step's time changes with it. With `jq`
+  missing, every card shows as before. With `hc` missing, or with neither
+  herdr-core able to list its terminals nor the app open and able to list
+  its tabs, every card shows as before but one whose pull requests wait on
+  you, for which no agent is running then.
 - **They are kept in `~/.config/entourage/entourage.db`,** a SQLite file
   beside your spaces, on this machine only, each one with its space. It
   needs `sqlite3`, which macOS ships; `ENTOURAGE_SQLITE` picks another
@@ -767,7 +794,9 @@ entourage task log <space> [<card>]
   selecting another tab goes back too. The panel draws what
   `entourage task log <space> [<card>] --json` prints, which names the space
   under the key `space`, and works nothing out itself, so the two always
-  agree. When `task log` says a card's agent is stuck or has stopped, the
+  agree. When `task log` says a card's agent is stuck or has stopped, or
+  that a pull request of the card's is closed or in conflict with no agent
+  running, or that nothing is watching its pull requests, the
   list shows that in place of where the card stands, with how long it has
   been so, and the card's steps end with a line that starts `now` and says
   the same, both in the colour of a wait on you. A card with no agent state
@@ -886,9 +915,10 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   [prompts/task-build.md](../prompts/task-build.md). `claude` starts with the
   build phase profile,
   [../agents/entourage-build.md](../agents/entourage-build.md), and Linear's
-  server alone, as `task new` starts the write-up phase's: the tools the build
-  phase uses, on the model and effort the settings file names for the `build`
-  profile. The first message has it build the card with `sdlc-build`, then
+  server alone, on your Claude subscription, as `task new` starts the write-up
+  phase's: the tools the build phase uses, on the model and effort the
+  settings file names for the `build` profile. The first message has it build
+  the card with `sdlc-build`, then
   check that work with `sdlc-review`, and go back to the build step when the
   review step sends it back. When the review step finds every item met,
   `sdlc-pr` pushes the branch and opens the pull requests, and waits for you
@@ -1372,7 +1402,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, what was going then, what used the most, and where the steps' time went
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, and where the steps' time went
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1428,6 +1458,15 @@ entourage tests run <command>     # run a test command, and record the test run
   read once a reading, with one `sqlite3` that opens `entourage.db`
   read-only, so the recorder never changes a hand-off, and never makes the
   store when there is none.
+- **Working or waiting.** Each reading counts the agents open as working
+  or as waiting, and each share says whether its agent was working. An
+  agent is working while it takes its turn, and waiting while it is open
+  but its turn has ended, it waits on you in its tab, it hit an error, or
+  it has reported no status. That is the status herdr-core gives its
+  terminal, `working` or else `idle`, `done`, `blocked`, `error` or none,
+  read from the same list of each space's terminals the recorder asks hc
+  for before every reading, so it asks hc for nothing more. A tab that
+  holds its shell alone is not open, so it is neither, whatever its status.
 - **Each agent's time, split in three.** While recording is on, `task new`
   and `task build` start `claude` with one more flag, `--settings=`, which
   holds Claude Code hooks that mark the agent's time, for the first start
@@ -1496,6 +1535,7 @@ entourage tests run <command>     # run a test command, and record the test run
   |---|---|
   | `at`, `secs` | When it was taken, in seconds since 1970, and the seconds before it that it covers |
   | `agents` | How many agents were open |
+  | `working`, `waiting` | How many of those were working, taking their turn, and how many were waiting: their turn had ended, they waited on you, they hit an error, or they had reported no status; empty in a reading from before they were counted |
   | `cpu_busy`, `cpu_system` | The share of all cores' time that was busy, and the share spent in the system |
   | `cpu_p`, `cpu_e` | How busy the performance and the efficiency cores were, on a Mac that has both; empty on one that has not |
   | `cpu_self` | The CPU recording itself used, every tool it ran included, as a share of all cores |
@@ -1527,6 +1567,7 @@ entourage tests run <command>     # run a test command, and record the test run
   | `phase` | `write-up` or `build`; empty with no card |
   | `step` | `define`, `plan` or `breakdown` in the write-up phase, `build`, `review` or `pr` in the build phase; empty when the card is in none of its phase's steps |
   | `open` | 1 when its agent was open, 0 when its tab held its shell alone |
+  | `working` | 1 when its agent was working, 0 when it was waiting or not open; empty in a share from before they were told apart |
   | `cpu` | The share of all cores' time its processes used, as `cpu_agents` counts it |
   | `mem_mb` | The memory its processes held, as `mem_agents_mb` counts it |
 
@@ -1667,6 +1708,22 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
+Then come the agents working at once, under `Agents working at once:`, to
+tell how many agents to run at once:
+
+- **A line for each number of agents working** in the period, from none
+  up: how long that many were working, and how long and how much of that
+  time the CPU or the memory was at its limit. Each reading counts for the
+  part of it in the period, as above.
+- **Readings from before the agents working were counted** hold no count.
+  They are left out of these lines, never counted as none working, and
+  their time is on a line of its own, `not counted`.
+- **The last line names the number from which the host was the limit**:
+  the fewest working at which the CPU or memory was at its limit for at
+  least a quarter of the time. With no such number, it says the host was
+  not the limit at any number of working agents in the period, and with no
+  reading that counted them, it says so.
+
 Then come the longest stretches when the CPU or the memory was at its limit:
 
 - **A stretch** is readings in a row, each starting where the one before
@@ -1680,14 +1737,16 @@ Then come the longest stretches when the CPU or the memory was at its limit:
   phase when its card was in none of that phase's steps, then every test
   run, by its card, its repo and when it started. Each has its share of all
   cores over the stretch, each reading's share counted for that reading's
-  seconds, and the most memory it held in one reading. A share that names
-  no card is left out, and a stretch with no card or test run going says
-  so.
+  seconds, and the most memory it held in one reading. Each card also says
+  for how much of the stretch its agent was working, as `working 50% of
+  it`, or `working not read` for shares from before that was read. A share
+  that names no card is left out, and a stretch with no card or test run
+  going says so.
 - **With none**, the report says the host was never at its limit for CPU or
   memory in the period. Disk is not among the stretches: under 10% free is
   not caused by a moment's work.
 
-Last come the steps, the phases and the test runs that used the most:
+Then come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
   period, and **the 10 of each that held the most memory at once**. Each is
@@ -1851,6 +1910,15 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - **The Linear key stays with entourage.** The other variables are passed on to
   the programs entourage starts, so they find the same folders it does. The key
   from the file is not: it reaches only `curl`, on its stdin.
+- **An agent's `claude` runs on your Claude subscription.** `task new` and
+  `task build` start `claude` through `env -u ANTHROPIC_API_KEY -u
+  ANTHROPIC_AUTH_TOKEN`. Either variable, exported in your shell, would put
+  the agent on the API instead of the subscription you signed in to with
+  `/login`, since Claude Code takes them before that sign-in. They are taken
+  out as `claude` starts, not by entourage: `task new`'s agent starts in a
+  login shell that reads your shell profile again, and that profile may
+  export them. `CLAUDE_CODE_OAUTH_TOKEN`, a subscription token, reaches it as
+  it is. Another harness starts with every variable, as it always has.
 - **A Claude Code session's variables stay out of Herdr.** Run from inside
   Claude Code, as an agent runs it, entourage has that session's variables,
   such as `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`. It runs `hc` and

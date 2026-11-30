@@ -771,6 +771,22 @@ EOF
   chmod +x "$TMP/bin/ps"
 }
 
+# What entourage's watch on the merges leaves for `task log`, as `task
+# merges` writes it. merges_file: its pass $3 seconds ago saw, for the card
+# $2 of the space $1, what $4 says: open, merged, closed <urls>,
+# conflict <urls>, failed <gh's error> or none.
+#   merges_file <space> <card> <age> <what>
+merges_file() {
+  mkdir -p "$HOME/.config/entourage/merges/$1"
+  printf '%s %s\n' "$(($(date +%s) - $3))" "$4" > "$HOME/.config/entourage/merges/$1/$2"
+}
+# The watch last began a pass $1 seconds ago.
+#   merges_alive <age>
+merges_alive() {
+  mkdir -p "$HOME/.config/entourage/merges"
+  printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/entourage/merges/.alive"
+}
+
 # --- the host ---------------------------------------------------------------
 
 # Stand-ins for the macOS tools `entourage host` reads, for tests of the
@@ -941,17 +957,21 @@ host_no_agent() {
 # labels and its shell, the first of its processes. Each process, as
 # "pid ppid rss", goes on the sample's ps after those already there, and the
 # terminal on its list after those already there, so a sample can hold
-# several. It goes after mac_sample, and after work_sample in test/host.sh,
-# which leaves a sample with no terminal:
-#   host_terminal <n> <terminal> <card> <tab> <pid ppid rss>...
+# several. With HOST_STATUS set, the terminal has that status on the list,
+# as hc ls gives one: working, idle, done, blocked or error. Without it, it
+# has none, as one whose agent has reported none. It goes after mac_sample,
+# and after work_sample in test/host.sh, which leaves a sample with no
+# terminal:
+#   [HOST_STATUS=<status>] host_terminal <n> <terminal> <card> <tab> <pid ppid rss>...
 host_terminal() {
   local n=$1 t=$2 card=$3 tab=$4 list p pp rss
   shift 4
   mkdir -p "$TMP/host/$n"
   list=$(cat "$TMP/host/$n/hc-ls.json" 2>/dev/null) || list='{"terminals":[]}'
-  printf '%s' "$list" | jq -c --arg t "$t" --arg card "$card" --arg tab "$tab" \
+  printf '%s' "$list" | jq -c --arg t "$t" --arg card "$card" --arg tab "$tab" --arg status "${HOST_STATUS:-}" \
     '.terminals += [{address: $t, agent: "claude", state: "live",
-      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}]' > "$TMP/host/$n/hc-ls.json"
+      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}
+      + (if $status == "" then {} else {status: $status} end)]' > "$TMP/host/$n/hc-ls.json"
   read -r p pp rss <<< "$1"
   jq -nc --arg t "$t" --argjson pid "$p" --arg card "$card" --arg tab "$tab" \
     '{address: $t, pid: $pid, state: "live",

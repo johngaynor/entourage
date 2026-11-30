@@ -107,6 +107,11 @@ steps use, whatever your own sessions have. Each also gets Linear's MCP
 server alone, from [agents/linear-mcp.json](agents/linear-mcp.json), not the
 servers of your own sessions. Claude Code asks once to sign in to Linear as
 `linear-server` on a machine where it is not signed in under that name.
+Both start `claude` without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
+even when your shell profile or the terminal you run them from exports them,
+so the agent runs on the Claude subscription you signed in to with `/login`,
+not on the API. See
+[herdr/README.md](herdr/README.md#entourages-variables).
 
 Each of the four profiles, the two phase profiles and the two dev profiles,
 runs on the model and effort you pick for it, kept in
@@ -362,6 +367,21 @@ handing off, or not running. That shows in place of where the card stands,
 and as the last line of the card's own log. It is read from herdr-core each
 time and never stored, so it shows with the Herdr app closed too. See
 [herdr/README.md](herdr/README.md#hand-offs).
+
+While a card's pull requests wait on you to merge them and its agent's own
+watch (below) is not running, `task log` also says when what should happen
+for them cannot. When one is closed without merging, or in conflict with
+its default branch, and the card has no agent running to wake, since its
+tab is closed or its shell is back in the foreground, it names the pull
+request and says so: `acme/api#7 in conflict, no agent running`. When
+nothing can watch them, because herdr-core is not running, Herdr's `hc` is
+not installed, entourage's own watch is not running, or `gh` cannot ask
+GitHub, such as when it is signed out, it says
+`nothing watching its pull requests:` and why. That shows in the list, in
+the card's own log and in the Steps and Cards panels, which draw what
+`task log` says. While the card's own watch runs, or entourage's watch is
+watching and no pull request is closed or in conflict, the card shows as
+waiting on you, as before.
 
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
@@ -656,6 +676,10 @@ runs, nor for one the agent saw itself and is asking you about. A busy agent,
 or a closed tab, is woken at a later pass, once it is idle or has exited.
 What it woke each card's agent for is kept in
 `~/.config/entourage/merges/<space>/<card>.woke` while the card waits.
+For `task log`, each pass also leaves when it began, in
+`~/.config/entourage/merges/.alive`, and what it saw of each card's pull
+requests, in `~/.config/entourage/merges/<space>/<card>`. Both go once no
+card waits.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test
@@ -732,7 +756,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, what was going then, what used the most, and where the steps' time went
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, and where the steps' time went
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -751,7 +775,12 @@ and memory of entourage's agents, with everything running in their
 terminals, apart from the rest of the machine, which is one number each.
 With it goes each agent's own share of that CPU and memory, the commands it
 started included, named by the card it works on, its phase and the step
-that card is in, as entourage's hand-offs say.
+that card is in, as entourage's hand-offs say. Each reading also counts the
+agents open as working or waiting, and each share says which its agent was.
+An agent is working while it takes its turn, and waiting while it is open
+but its turn has ended, it waits on you in its tab, it hit an error, or it
+has reported no status, as herdr-core says. A tab that holds its shell
+alone is neither.
 
 While it is on, `task new` and `task build` also start `claude` with hooks
 that mark the agent's time: when it starts and stops, when it is given a
@@ -792,17 +821,25 @@ and disk it says how much of the recorded time it was at its limit: the CPU
 at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used, watching the test runs included. Then it
+much of the CPU recording used, watching the test runs included. Then, for
+each number of agents working at once, from none up, it says how long that
+many were working and how much of that time the CPU or memory was at its
+limit. It names the fewest working at which that was at least a quarter of
+the time, as the number from which the host was the limit, so you can tell
+how many agents to run at once, or says the host was not the limit at any
+number. Readings from before the agents working were counted are left out
+of these figures, and their time is counted on a line of its own. Then it
 names the 5 longest stretches in the period when the CPU or memory was at
 its limit, longest first: when each started, how long it lasted and which
 of the two was at its limit, then every card going then, with its step, or
 its phase when it was in none, and every test run going then, each with its
-share of all cores over the stretch and the most memory it held. With none,
+share of all cores over the stretch and the most memory it held. Each card
+also says for how much of the stretch its agent was working. With none,
 it says the host was never at its limit for CPU or memory. Disk is not
 among them: a full disk is not caused by a moment's work. Then it lists the
 10 steps and the 10 phases that used the most CPU time in the period, and
 the 10 of each that held the most memory at once, each one card's own, such
-as LAB-150's build step, with how long it ran. Last come the 10 test runs
+as LAB-150's build step, with how long it ran. Then come the 10 test runs
 that used the most CPU time, and the 10 that held the most memory at once,
 each named by its card, its repo and when it started, with how long it ran.
 At the end it says where the steps' time went: the agents' time in all on

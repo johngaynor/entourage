@@ -495,6 +495,83 @@ recorder_leaves_out_a_label_that_is_not_a_card() {
   [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
 }
 
+# --- working or waiting -----------------------------------------------------
+
+# How many agents each reading counts as working and as waiting, as
+# agents|working|waiting, a reading a line.
+working_rows() { host_sql "select agents || '|' || coalesce(working, '-') || '|' || coalesce(waiting, '-') from readings order by at;"; }
+# Each share's card and whether its agent was working, as ABC-1:1, in order
+# of reading and card, on one line, with an empty value as -.
+working_shares() {
+  host_sql "select coalesce(card, '-') || ':' || coalesce(working, '-') from shares order by at, card;" | tr '\n' ' ' | sed 's/ $//'
+}
+
+# Four terminals: t1's agent is taking its turn, t2's has ended its turn,
+# t3's waits on the human in its tab, and t4's tab holds its shell alone,
+# though hc still says it is working. Three agents are open: one working and
+# two waiting. t4's is neither, and its share is not working.
+recorder_counts_the_agents_working_and_waiting() {
+  host_demo; recording_on
+  local n
+  for n in 1 2; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    HOST_STATUS=working host_terminal "$n" t1 ABC-1 abc-1-export '77 1 4096' '500 77 409600'
+    HOST_STATUS=idle host_terminal "$n" t2 ABC-2 abc-2-fix '88 1 4096' '800 88 409600'
+    HOST_STATUS=blocked host_terminal "$n" t3 ABC-3 abc-3-new '99 1 4096' '900 99 409600'
+    HOST_STATUS=working host_terminal "$n" t4 ABC-4 abc-4-old '66 1 4096'
+  done
+  host_no_agent 3
+  record
+  [ "$(working_rows)" = '3|1|2' ] || fail "wrong agents working and waiting: $(working_rows)"
+  [ "$(working_shares)" = 'ABC-1:1 ABC-2:0 ABC-3:0 ABC-4:0' ] || fail "wrong share working: $(working_shares)"
+}
+
+# An open agent that reports no status, as one that has not started its
+# first turn, waits, and so does one that hit an error, or whose turn is
+# done. The count follows each sample's statuses: t2 works in the second.
+recorder_counts_an_agent_with_no_status_as_waiting() {
+  host_demo; recording_on
+  local n
+  for n in 1 2 3; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_terminal "$n" t1 ABC-1 abc-1-export '77 1 4096' '500 77 409600'
+    HOST_STATUS=error host_terminal "$n" t2 ABC-2 abc-2-fix '88 1 4096' '800 88 409600'
+    HOST_STATUS=done host_terminal "$n" t3 ABC-3 abc-3-new '99 1 4096' '900 99 409600'
+  done
+  HOST_STATUS=working host_terminal 3 t4 ABC-4 abc-4-old '66 1 4096' '600 66 409600'
+  jq -c '(.terminals[] | select(.address == "t2") | .status) = "working"' "$TMP/host/3/hc-ls.json" > "$TMP/ls" &&
+    mv "$TMP/ls" "$TMP/host/3/hc-ls.json"
+  host_no_agent 4
+  record
+  [ "$(working_rows | tr '\n' ' ')" = '3|0|3 4|2|2 ' ] || fail "wrong agents working and waiting: $(working_rows | tr '\n' ' ')"
+  [ "$(working_shares)" = 'ABC-1:0 ABC-2:0 ABC-3:0 ABC-1:0 ABC-2:1 ABC-3:0 ABC-4:1' ] ||
+    fail "wrong share working: $(working_shares)"
+}
+
+# The statuses are on the list of each space's terminals that the recorder
+# asks hc for in every sample already, so it asks for nothing more: one ls
+# of the space a sample, the last with none open, and one get of each
+# terminal, the first time it is listed. Over two readings, with three
+# terminals, two of them working.
+recorder_asks_hc_no_more_than_before() {
+  host_demo; recording_on
+  local n want
+  for n in 1 2 3; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    HOST_STATUS=working host_terminal "$n" t1 ABC-1 abc-1-export '77 1 4096' '500 77 409600'
+    HOST_STATUS=idle host_terminal "$n" t2 ABC-2 abc-2-fix '88 1 4096' '800 88 409600'
+    HOST_STATUS=working host_terminal "$n" t3 ABC-3 abc-3-new '99 1 4096' '900 99 409600'
+  done
+  host_no_agent 4
+  : > "$TMP/hc-calls.log"
+  record
+  [ "$(working_rows | tr '\n' ' ')" = '3|2|1 3|2|1 ' ] || fail "wrong agents working and waiting: $(working_rows | tr '\n' ' ')"
+  want=$(printf '%s\n' 'get t1 --json' 'get t2 --json' 'get t3 --json' \
+    'ls --json --label entourage.space=demo' 'ls --json --label entourage.space=demo' \
+    'ls --json --label entourage.space=demo' 'ls --json --label entourage.space=demo')
+  [ "$(hc_calls | sort)" = "$want" ] || fail "asked hc more than before: $(diff <(printf '%s\n' "$want") <(hc_calls | sort))"
+}
+
 # --- each test run's share --------------------------------------------------
 
 # Each test run's share of every reading, as run|at|cpu|mem_mb, in order of
@@ -750,32 +827,46 @@ recorder_reads_the_host_on_battery_in_low_power_mode_and_hot() {
     fail "did not read the host on battery, in Low Power Mode and hot: $(net_row)"
 }
 
-# A store made before readings held the network, power and heat, and before
-# test runs, gains their columns and table when the recorder starts, and
-# keeps its readings.
+# A store made before readings held the network, power and heat, before
+# test runs, and before the agents working were counted, gains their columns
+# and table when the recorder starts, and keeps its readings and shares.
 recorder_adds_the_new_columns_to_an_older_store() {
   host_demo; recording_on
   host_sql 'drop table readings;
     drop table test_runs;
+    drop table shares;
     create table readings (at integer not null, secs integer not null, agents integer not null,
       cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real, cpu_agents real, cpu_rest real,
       mem_pressure integer, mem_used_mb integer, mem_agents_mb integer, mem_rest_mb integer,
       swap_used_mb integer, swap_ins integer, swap_outs integer, compressed_mb integer,
       disk_read_kb integer, disk_write_kb integer, disk_free_pct real);
-    insert into readings (at, secs, agents) values (1799999990, 10, 1);' >/dev/null
+    create table shares (at integer not null, card text, phase text, step text,
+      open integer not null, cpu real, mem_mb integer);
+    insert into readings (at, secs, agents, cpu_busy) values (1799999990, 10, 1, 95);' >/dev/null
+  share_in 1799999990 ABC-1 build build 20 100
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
-  # The report reads it as it is, before the recorder has added them.
-  local out
+  # The report reads it as it is, before the recorder has added them, and
+  # changes nothing in it.
+  local out schema
+  schema=$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)
   out=$("$E" host report 1h 2>&1) || fail "host report exited non-zero on an older store: $out"
   has_line "$out" '  recorded   10s of 1h 00m'
+  has_line "$out" "$(uncounted_line 10s)"
+  has_line "$out" "$NOT_COUNTED"
+  has_line "$out" "$(stretch_line 'ABC-1 build step' 20.0 100 'not read')"
   has_line "$out" 'No step, phase or test run was recorded in this period.'
+  [ "$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)" = "$schema" ] ||
+    fail "the report changed the store: $(diff <(printf '%s\n' "$schema") <(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1))"
   record
   [ "$(host_sql "select count(*) from sqlite_master where name = 'test_runs';")" = 1 ] || fail "did not make the table of test runs"
   [ "$(host_sql "select group_concat(at || ':' || coalesce(net_wifi, '-') || ':' || coalesce(thermal, '-') || ':' || coalesce(cores, '-'), ' ')
       from (select * from readings order by at);")" = '1799999990:-:-:- 1800000010:1:0:2' ] ||
     fail "did not add the columns and keep the reading: $(host_sql 'select * from readings;')"
-  # mac_sample's agent, t1, has no card label, so its share names no work.
-  [ "$(shares_of | tr '\n' ' ')" = '-|-|-|1|-|404 ' ] || fail "did not add the shares: $(shares_of)"
+  # mac_sample's agent, t1, reports no status, so it is waiting.
+  [ "$(working_rows | tr '\n' ' ')" = '1|-|- 1|0|1 ' ] || fail "did not count the agents working: $(working_rows | tr '\n' ' ')"
+  # Its terminal has no card label, so its share names no work.
+  [ "$(shares_of | tr '\n' ' ')" = '-|-|-|1|-|404 ABC-1|build|build|1|20.0|100 ' ] || fail "did not add the shares: $(shares_of)"
+  [ "$(working_shares)" = 'ABC-1:- -:0' ] || fail "did not mark the share working or not: $(working_shares)"
 }
 
 # --- what a reading never holds ---------------------------------------------
@@ -1192,7 +1283,8 @@ report_demo() {
 }
 # A reading at $1 covering the $2 seconds before it, with the CPU busy $3,
 # memory pressure $4, the disk free $5, and the recorder's own CPU $6, or
-# none.
+# none. It has no count of the agents working, as a reading from before they
+# were counted: working_readings makes readings that have one.
 reading() {
   host_sql "insert into readings (at, secs, agents, cpu_busy, mem_pressure, disk_free_pct, cpu_self)
     values ($1, $2, 1, $3, $4, $5, ${6:-NULL});" >/dev/null
@@ -1331,6 +1423,109 @@ report_says_what_recording_cost() {
   host_test_run ABC-1 api $((NOW - 7200)) 60 30 500 50
   out=$(report 1h)
   has_line "$out" '  recording  used 0.85% of the CPU, all cores together, on average'
+}
+
+# --- the agents working at once ---------------------------------------------
+
+# $3 readings in a row, 10 seconds each, the first at $1, each with $2
+# agents working and one waiting, on a Mac of 4 cores. The first $4 of them
+# are at the limit, by turns for the CPU and for memory, and the rest under
+# it: working_readings <at> <working> <readings> <at the limit>.
+working_readings() {
+  host_sql "with recursive r(i) as (select 0 union all select i + 1 from r where i + 1 < $3)
+    insert into readings (at, secs, agents, working, waiting, cpu_busy, mem_pressure, disk_free_pct, cores)
+    select $1 + 10 * i, 10, $2 + 1, $2, 1, case when i < $4 and i % 2 = 0 then 95 else 50 end,
+      case when i < $4 and i % 2 = 1 then 2 else 1 end, 50, 4 from r;" >/dev/null
+}
+# A line of the agents working at once: how many, $1, how long that many
+# were working, $2, and how long the CPU or memory was at its limit then, $3,
+# and how much of it that was, $4.
+working_line() { printf '  %-11s %s, CPU or memory at its limit %s, %s of it\n' "$1 working" "$2" "$3" "$4"; }
+# The line for the recorded time with no count of the agents working, $1.
+uncounted_line() { printf '  not counted %s, by readings from before the agents working were counted\n' "$1"; }
+# The report $1's lines from the heading of the agents working at once to
+# the blank line after them.
+working_of() { printf '%s\n' "$1" | sed -n '/^Agents working at once:$/,/^$/p'; }
+# The lines that say whether the host was the limit.
+NOT_THE_LIMIT='  The host was not the limit at any number of working agents in this period: at each, the CPU or memory was at its limit for under a quarter of the time.'
+NOT_COUNTED='  No reading in this period counted the agents working.'
+
+# For each number of agents working, from none up, how long that many were
+# working, and how much of that the CPU or memory was at its limit: 0%, 10%,
+# 25% and 60%. From 2, the host was the limit, as exactly a quarter of the
+# time counts. The readings are not in the order of their numbers.
+report_shows_each_number_of_agents_working() {
+  report_demo
+  working_readings $((NOW - 3000)) 3 20 12
+  working_readings $((NOW - 2000)) 1 20 2
+  working_readings $((NOW - 1500)) 0 20 0
+  working_readings $((NOW - 1000)) 2 20 5
+  local out want
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    working_line 0 '3m 20s' 0s 0.0%
+    working_line 1 '3m 20s' 20s 10.0%
+    working_line 2 '3m 20s' 50s 25.0%
+    working_line 3 '3m 20s' '2m 00s' 60.0%
+    echo '  The host was the limit from 2 working agents: the fewest at which the CPU or memory was at its limit for at least a quarter of the time.')
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+  # They come after the days, and before the stretches.
+  case $out in *'By day:'*'2026-11-29  recorded '*'Agents working at once:'*'Longest stretches with CPU or memory'*) ;;
+    *) fail "the agents working are not between the days and the stretches: $out" ;; esac
+  # With one agent working, the host was the limit from 1, as from 1 alone.
+  host_sql 'update readings set cpu_busy = 95 where working = 1;' >/dev/null
+  out=$(report 1h)
+  has_line "$out" '  The host was the limit from 1 working agent: the fewest at which the CPU or memory was at its limit for at least a quarter of the time.'
+}
+
+# Each number working was at its limit under a quarter of its time, 24% at
+# most: the host was not the limit at any of them. A number never seen, 0,
+# has no line.
+report_says_the_host_was_not_the_limit_at_any_number() {
+  report_demo
+  working_readings $((NOW - 3000)) 1 10 0
+  working_readings $((NOW - 2000)) 2 25 6
+  local out want
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    working_line 1 '1m 40s' 0s 0.0%
+    working_line 2 '4m 10s' '1m 00s' 24.0%
+    echo "$NOT_THE_LIMIT")
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+}
+
+# Readings from before the agents working were counted have no count. Each
+# is left out of the figures, and its time is on a line of its own: never as
+# no agent working, though every one of them was at the limit. With only
+# those in the period, no reading counted the agents working. A reading
+# counts for the part of it in the period.
+report_leaves_out_readings_from_before() {
+  report_demo
+  local i out want
+  for i in 1 2 3 4 5 6; do reading $((NOW - 3600 + 10 * i - 5)) 10 95 1 50; done
+  working_readings $((NOW - 2000)) 0 10 0
+  working_readings $((NOW - 1000)) 1 10 1
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    working_line 0 '1m 40s' 0s 0.0%
+    working_line 1 '1m 40s' 10s 10.0%
+    uncounted_line 55s
+    echo "$NOT_THE_LIMIT")
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+  host_sql 'delete from readings where working is not null;' >/dev/null
+  out=$(report 1h)
+  want=$(
+    echo 'Agents working at once:'
+    uncounted_line 55s
+    echo "$NOT_COUNTED")
+  [ "$(working_of "$out")" = "$want" ] ||
+    fail "counted the readings from before: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
 }
 
 # --- the steps and phases that used the most ------------------------------
@@ -1490,17 +1685,29 @@ limit_reading() {
     values ($1, ${4:-10}, 1, $2, $3, 50, 4);" >/dev/null
 }
 # A share of the reading at $1, of the card $2, in the phase $3 and the step
-# $4, or none, at $5% of the cores and $6 MB: share_in <at> <card> <phase>
-# <step> <cpu> <mem>.
+# $4, or none, at $5% of the cores and $6 MB, with its agent working when $7
+# is 1 and waiting when it is 0, or neither, as a share from before they were
+# told apart: share_in <at> <card> <phase> <step> <cpu> <mem> [<working>].
 share_in() {
-  host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb)
-    values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6);" >/dev/null
+  if [ -n "${7:-}" ]; then
+    host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb, working)
+      values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6, $7);" >/dev/null
+  else
+    host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb)
+      values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6);" >/dev/null
+  fi
 }
 # The test run $2's share of the reading at $1, at $3% of the cores and $4 MB.
 run_share_in() { host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($1, $2, $3, $4);" >/dev/null; }
 # A line of the work going in a stretch: its name, $1, its share of all
-# cores, $2, and the most memory it held in the stretch, in MB, $3.
-stretch_line() { printf '    %-44s CPU %s%%, memory %s MB\n' "$1" "$2" "$3"; }
+# cores, $2, the most memory it held in the stretch, in MB, $3, and for a
+# card, how much of the stretch its agent was working, $4, as 50%, or 'not
+# read'. A test run has no $4.
+stretch_line() {
+  local working=
+  case ${4:-} in '') ;; 'not read') working=', working not read' ;; *) working=", working $4 of it" ;; esac
+  printf '    %-44s CPU %s%%, memory %s MB%s\n' "$1" "$2" "$3" "$working"
+}
 # The report $1's lines from the heading of the stretches to the blank line
 # after them.
 stretches_of() { printf '%s\n' "$1" | sed -n '/^Longest stretches with CPU or memory at its limit:$/,/^$/p'; }
@@ -1511,9 +1718,10 @@ stretches_of() { printf '%s\n' "$1" | sed -n '/^Longest stretches with CPU or me
 # both. The five longest are listed, longest first, each with the work going
 # then: each card's step, or its phase when it has none, and each test run,
 # with its share of all cores over the stretch, each reading's share counted
-# for its seconds, and the most memory it held in one reading. A share that
-# names no card is left out, and so is the work of the two shortest, and of
-# a reading under the limit.
+# for its seconds, and the most memory it held in one reading. Each card
+# says for how much of the stretch its agent was working, or that it was not
+# read. A share that names no card is left out, and so is the work of the
+# two shortest, and of a reading under the limit.
 report_names_the_longest_stretches_at_the_limit() {
   report_demo
   local k j at start want out
@@ -1528,12 +1736,12 @@ report_names_the_longest_stretches_at_the_limit() {
       esac
       case $k in
         1 | 2) share_in "$at" ABC-9 build build 90 9000 ;;
-        3) [ "$j" = 3 ] || share_in "$at" ABC-5 build pr 15 50 ;;
-        5) share_in "$at" ABC-4 build review 50 1000; share_in "$at" '' '' '' 30 500 ;;
-        6) share_in "$at" ABC-1 build build 20 800 ;;
+        3) [ "$j" = 3 ] || share_in "$at" ABC-5 build pr 15 50 1 ;;
+        5) share_in "$at" ABC-4 build review 50 1000 1; share_in "$at" '' '' '' 30 500 1 ;;
+        6) share_in "$at" ABC-1 build build 20 800 0 ;;
         7)
-          share_in "$at" ABC-1 build build $((10 * j)) $((100 * j))
-          [ "$j" -gt 2 ] || share_in "$at" ABC-2 write-up plan 35 500
+          share_in "$at" ABC-1 build build $((10 * j)) $((100 * j)) $((j % 2))
+          [ "$j" -gt 2 ] || share_in "$at" ABC-2 write-up plan 35 500 1
           share_in "$at" ABC-3 build '' 5 300
           [ "$j" = 1 ] || run_share_in "$at" 1 21 250
           ;;
@@ -1547,18 +1755,18 @@ report_names_the_longest_stretches_at_the_limit() {
   want=$(
     echo 'Longest stretches with CPU or memory at its limit:'
     echo '  2026-11-29 11:35:00 for 1m 10s, CPU and memory at their limit'
-    stretch_line 'ABC-1 build step' 40.0 700
-    stretch_line 'ABC-2 plan step' 10.0 500
-    stretch_line 'ABC-3 build phase' 5.0 300
+    stretch_line 'ABC-1 build step' 40.0 700 57%
+    stretch_line 'ABC-2 plan step' 10.0 500 29%
+    stretch_line 'ABC-3 build phase' 5.0 300 'not read'
     stretch_line 'ABC-1 api test run 2026-11-29 11:34' 18.0 250
     echo '  2026-11-29 11:30:00 for 1m 00s, memory at its limit'
-    stretch_line 'ABC-1 build step' 20.0 800
+    stretch_line 'ABC-1 build step' 20.0 800 0%
     echo '  2026-11-29 11:25:00 for 50s, CPU at its limit'
-    stretch_line 'ABC-4 review step' 50.0 1000
+    stretch_line 'ABC-4 review step' 50.0 1000 100%
     echo '  2026-11-29 11:20:00 for 40s, CPU at its limit'
     echo '    no card or test run was going'
     echo '  2026-11-29 11:15:00 for 30s, CPU at its limit'
-    stretch_line 'ABC-5 pr step' 10.0 50)
+    stretch_line 'ABC-5 pr step' 10.0 50 67%)
   [ "$(stretches_of "$out")" = "$want" ] ||
     fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
   # They come after the days, and before the steps.
@@ -1573,7 +1781,7 @@ report_names_fewer_stretches_when_there_are_fewer() {
   limit_reading $((NOW - 300)) 95 1
   limit_reading $((NOW - 290)) 99 1
   limit_reading $((NOW - 280)) 50 1
-  share_in $((NOW - 600)) ABC-1 build build 10 100
+  share_in $((NOW - 600)) ABC-1 build build 10 100 1
   local out want
   out=$(report 1h)
   want=$(
@@ -1581,7 +1789,34 @@ report_names_fewer_stretches_when_there_are_fewer() {
     echo '  2026-11-29 11:54:50 for 20s, CPU at its limit'
     echo '    no card or test run was going'
     echo '  2026-11-29 11:49:50 for 10s, CPU at its limit'
-    stretch_line 'ABC-1 build step' 10.0 100)
+    stretch_line 'ABC-1 build step' 10.0 100 100%)
+  [ "$(stretches_of "$out")" = "$want" ] ||
+    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
+}
+
+# In a stretch of 4 readings, ABC-1's agent works in 2 and waits in the
+# others: working 50% of it. ABC-2's is in one reading, working, which is
+# 25% of the stretch, not all of its own time in it. ABC-3's shares are from
+# before the agents working were told apart, so its working is not read. The
+# cards are still listed by their share of the CPU, most first.
+report_says_how_much_of_a_stretch_each_agent_worked() {
+  report_demo
+  local j at out want
+  for j in 1 2 3 4; do
+    at=$((NOW - 600 + 10 * j))
+    limit_reading "$at" 95 1
+    share_in "$at" ABC-1 build build 10 100 $((j <= 2 ? 1 : 0))
+    share_in "$at" ABC-3 write-up plan 30 300
+  done
+  share_in $((NOW - 580)) ABC-2 build review 60 200 1
+  limit_reading $((NOW - 550)) 50 1
+  out=$(report 1h)
+  want=$(
+    echo 'Longest stretches with CPU or memory at its limit:'
+    echo '  2026-11-29 11:50:00 for 40s, CPU at its limit'
+    stretch_line 'ABC-3 plan step' 30.0 300 'not read'
+    stretch_line 'ABC-2 review step' 15.0 200 25%
+    stretch_line 'ABC-1 build step' 10.0 100 50%)
   [ "$(stretches_of "$out")" = "$want" ] ||
     fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
 }
@@ -1713,6 +1948,7 @@ recorder_stops_counting_a_process_launchd_takes_over recorder_counts_a_tab_that_
 recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_at_zero_or_more
 recorder_ties_each_agent_to_its_card_phase_and_step recorder_counts_what_an_agent_ran_as_its_own
 recorder_leaves_out_a_step_outside_the_agents_phase recorder_leaves_out_a_label_that_is_not_a_card
+recorder_counts_the_agents_working_and_waiting recorder_counts_an_agent_with_no_status_as_waiting recorder_asks_hc_no_more_than_before
 recorder_names_the_test_runs_going recorder_counts_the_rest_of_a_run_that_ended
 recorder_splits_each_agents_time recorder_counts_tools_run_side_by_side_once recorder_counts_a_permission_wait_as_the_rest
 recorder_starts_a_continued_session_from_the_rest
@@ -1725,7 +1961,10 @@ tests_run_finishes_its_row_when_stopped tests_run_runs_the_command_alone_while_r
 recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
-report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs
+report_says_what_recording_cost
+report_shows_each_number_of_agents_working report_says_the_host_was_not_the_limit_at_any_number report_leaves_out_readings_from_before
+report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs
 report_names_the_longest_stretches_at_the_limit report_names_fewer_stretches_when_there_are_fewer
+report_says_how_much_of_a_stretch_each_agent_worked
 report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches
 report_splits_where_the_steps_time_went report_says_when_no_step_was_split"
