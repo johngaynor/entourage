@@ -59,6 +59,8 @@ Usage:
                                            started status, its last started one (In Review), or Done
   entourage linear archive [on|off|--json] say whether a merged card is archived in Linear, or turn
                                            that on or off (--json for programs)
+  entourage tests [share|queue]            say whether the runs of entourage's own tests on this
+                                           machine share its processors or go one at a time, or set it
   entourage help
 
 A space groups repos that belong together, with a SPACE.md saying what
@@ -233,6 +235,16 @@ sub-issues is never archived. An archived card can still be opened by its ID
 and restored from its team's archive. A card that is not archived never stops
 the merge: the note names it and says why, and the first call Linear refuses
 or cannot answer ends the archiving, which the next merge goes on with.
+The file holds "tests" too, share or queue: how the runs of entourage's own
+tests (npm test) on this machine use its processors. `tests` says which is
+set, and `tests share` and `tests queue` set it, leaving the rest of the file
+as it is. They share with no "tests", and `install` and `update` never write
+one: runs going at the same time run one case per processor between them.
+With queue, a run that starts while another is going says it is waiting, and
+how many runs are ahead of it, and starts no case until none that started
+before it is going; then it has every processor. A run with
+ENTOURAGE_TEST_JOBS set waits its turn too. Each run reads the file as it
+starts.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/entourage/.env, which
@@ -245,11 +257,11 @@ ENTOURAGE_LIVE are the variables the file cannot set.
 The copy of entourage in a git worktree of the entourage repo, run as
 ./cli/entourage, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
-profile ls, linear archive alone or with --json, task ls, task log and
-task watch. Every other command stops before it does anything, says why,
-and leaves this machine as it was. ENTOURAGE_LIVE=1, set for that one run,
-runs it for real. The installed entourage is never stopped, whatever folder
-it is run from.
+profile ls, linear archive alone or with --json, tests alone, task ls,
+task log and task watch. Every other command stops before it does anything,
+says why, and leaves this machine as it was. ENTOURAGE_LIVE=1, set for that
+one run, runs it for real. The installed entourage is never stopped,
+whatever folder it is run from.
 EOF
 }
 
@@ -387,7 +399,7 @@ TEMPLATE_MARK='<!-- entourage:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive task finish watch agents handoff commands; do
+for part in common guard links recipes trust settings space linear archive tests task finish watch agents handoff commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'entourage: %s is missing; reinstall entourage\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -405,6 +417,7 @@ case ${1:-help} in
   task) shift; cmd_task "$@" ;;
   linear) shift; cmd_linear "$@" ;;
   profile) shift; cmd_profile "$@" ;;
+  tests) shift; cmd_tests "$@" ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

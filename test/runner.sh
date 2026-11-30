@@ -64,7 +64,8 @@ stub_getconf() {
 #         where the count file the runner gave the case is.
 #   busy  notes in $FAKE/most how many busy cases of every run are going, as
 #         it starts, then waits until $FAKE/go is there, and ends a moment
-#         later, noting <run> in $FAKE/ends
+#         later, noting <run> in $FAKE/ends. It notes start <run> in
+#         $FAKE/order as it starts, and end <run> as it ends
 #   note  notes $FAKE/ran.<run>.<case>
 # Each waits for at most ten seconds, then fails.
 kit_cases() {
@@ -86,6 +87,7 @@ case ${4:-} in */*) RUN_OUT=${4%/*} ;; esac
 hold() { printf '%s\n' "$TMP" "$RUN_OUT" > "$FAKE/held.$RUN.$case_name"; there "$FAKE/release"; }
 busy() {
   local f n=0
+  echo "start $RUN" >> "$FAKE/order"
   : > "$FAKE/live/$RUN.$case_name"
   for f in "$FAKE"/live/*; do n=$((n + 1)); done
   echo "$n" >> "$FAKE/most"
@@ -93,6 +95,7 @@ busy() {
   sleep 0.2
   rm -f "$FAKE/live/$RUN.$case_name"
   echo "$RUN" >> "$FAKE/ends"
+  echo "end $RUN" >> "$FAKE/order"
 }
 note() { : > "$FAKE/ran.$RUN.$case_name"; }
 EOF
@@ -482,6 +485,149 @@ runner_starts_no_cases_for_a_run_that_was_killed() {
   the_slots_come_back_when_its_cases_end
 }
 
+# --- one test run at a time -------------------------------------------------
+
+# Whether the run named $1 has said it is waiting its turn, with $2 runs ahead
+# of it.
+says_it_waits() {
+  local ahead="$2 are"
+  [ "$2" != 1 ] || ahead="1 is"
+  grep -q "^waiting for its turn: test runs on this machine go one at a time, and $ahead ahead of this one$" "$TMP/$1.out" 2>/dev/null
+}
+
+# On two processors, start run a, whose one case holds its slot until
+# $FAKE/release is there. $a is the run.
+a_run_holds_a_slot() {
+  stub_getconf 2
+  fake_suite "$TMP/a"
+  kit_cases a hold:one
+  start_suite "$TMP/a" a
+  a=$started
+  within 100 at_least 1 "$FAKE/held.*" || fail "the first run did not start its case"
+}
+
+# Set to one at a time with the case's own entourage, as the human sets it,
+# runs that start while another is going start no case, and say they are
+# waiting and how many runs are ahead. Once it ends, the next has both
+# processors, and runs every case before the one after it starts one.
+runner_runs_one_at_a_time_in_the_order_they_started() {
+  local a b c
+  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  a_run_holds_a_slot
+  fake_suite "$TMP/b"
+  kit_cases b busy:one busy:two busy:three
+  fake_suite "$TMP/c"
+  kit_cases c busy:one busy:two
+  start_suite "$TMP/b" b
+  b=$started
+  within 100 says_it_waits b 1 || fail "the second run did not say one run is ahead of it: $(cat "$TMP/b.out")"
+  start_suite "$TMP/c" c
+  c=$started
+  within 100 says_it_waits c 2 || fail "the third run did not say two runs are ahead of it: $(cat "$TMP/c.out")"
+  # A run that shares would have taken the free slot by now.
+  sleep 1
+  ! at_least 1 "$FAKE/live/*" || fail "a run started a case while the first was going: $(ls "$FAKE/live")"
+  : > "$FAKE/release"
+  end_suite "$a" a
+  [ "$code" = 0 ] || fail "the first run failed: $out"
+  # The second run's first cases take both slots, and are held there until
+  # the third run has said that one run is ahead of it now.
+  within 100 at_least 2 "$FAKE/live/*" || fail "the second run did not take both slots: $(ls "$FAKE/live")"
+  within 100 says_it_waits c 1 || fail "the third run did not say when one run was ahead of it: $(cat "$TMP/c.out")"
+  : > "$FAKE/go"
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the second run failed: $out"
+  end_suite "$c" c
+  [ "$code" = 0 ] || fail "the third run failed: $out"
+  [ "$(sort -n "$FAKE/most" | tail -n 1)" = 2 ] || fail "not two cases at once, as two processors take: $(tr '\n' ' ' < "$FAKE/most")"
+  awk '$2 == "b" { lastb = NR } $1 == "start" && $2 == "c" && !firstc { firstc = NR }
+       END { exit !(lastb && firstc && lastb < firstc) }' "$FAKE/order" ||
+    fail "the third run started a case before the second had run all of its: $(tr '\n' ' ' < "$FAKE/order")"
+  ! at_least 1 "$(pool)/*/*" || fail "the runs left entries in the pool: $(ls "$(pool)"/*)"
+}
+
+# A run with ENTOURAGE_TEST_JOBS set waits its turn too, when they go one at a
+# time, though it would otherwise start at once.
+runner_waits_its_turn_with_its_own_number() {
+  local a j
+  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  a_run_holds_a_slot
+  fake_suite "$TMP/j"
+  kit_cases j note:one note:two
+  start_suite "$TMP/j" j 2
+  j=$started
+  within 100 says_it_waits j 1 || fail "the run with ENTOURAGE_TEST_JOBS=2 did not say it is waiting: $(cat "$TMP/j.out")"
+  sleep 1
+  ! at_least 1 "$FAKE/ran.*" || fail "the run with ENTOURAGE_TEST_JOBS=2 started a case while the first was going"
+  : > "$FAKE/release"
+  end_suite "$a" a
+  [ "$code" = 0 ] || fail "the first run failed: $out"
+  end_suite "$j" j
+  [ "$code" = 0 ] || fail "the run with ENTOURAGE_TEST_JOBS=2 failed: $out"
+  at_least 2 "$FAKE/ran.j.*" || fail "the run with ENTOURAGE_TEST_JOBS=2 did not run its cases"
+}
+
+# stop_the_run_ahead <signal>: one at a time, run b waits behind run a, whose
+# one case holds one of two slots. Then the signal goes to a's process group,
+# as Ctrl-C or kill -9 in its terminal sends it. $a and $b are the two runs.
+stop_the_run_ahead() {
+  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  a_run_holds_a_slot
+  fake_suite "$TMP/b"
+  kit_cases b note:one note:two
+  start_suite "$TMP/b" b
+  b=$started
+  within 100 says_it_waits b 1 || fail "the second run did not say it is waiting: $(cat "$TMP/b.out")"
+  { kill "-$1" -- "-$a"; wait "$a"; } 2>/dev/null
+}
+
+# kill -9 leaves the run's entry in the pool, which the run waiting finds
+# has no process, so it starts.
+runner_starts_the_next_run_once_the_one_ahead_is_killed() {
+  local a b
+  stop_the_run_ahead KILL
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the run waiting did not start once the one ahead was killed: $out"
+  at_least 2 "$FAKE/ran.b.*" || fail "the run waiting did not run its cases"
+  remove_what_the_stopped_run_left
+}
+
+# After Ctrl-C the case the run had going holds its slot to its end, and the
+# run waiting starts beside it, in the other slot.
+runner_starts_the_next_run_once_the_one_ahead_is_stopped_with_ctrl_c() {
+  local a b
+  stop_the_run_ahead INT
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the run waiting did not start once the one ahead was stopped: $out"
+  at_least 2 "$FAKE/ran.b.*" || fail "the run waiting did not run its cases"
+  : > "$FAKE/release"
+  within 100 gone "-$a" || { kill -9 -- "-$a" 2>/dev/null; fail "the stopped run's case did not end"; }
+  remove_what_the_stopped_run_left
+}
+
+# Set back to share, a run that starts while another is going runs beside
+# it, and so does one when "tests" is anything but queue.
+runner_shares_unless_set_to_queue() {
+  local a b
+  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  "$E" tests share >/dev/null || fail "entourage tests share exited non-zero"
+  a_run_holds_a_slot
+  fake_suite "$TMP/b"
+  kit_cases b note:one
+  start_suite "$TMP/b" b
+  end_suite "$started" b
+  [ "$code" = 0 ] || fail "set back to share, the run did not run beside the one going: $out"
+  case $out in *waiting*) fail "set back to share, the run waited: $out" ;; esac
+  printf '%s\n' '{"tests":"Queue"}' > "$HOME/.config/entourage/settings.json"
+  start_suite "$TMP/b" b
+  end_suite "$started" b
+  [ "$code" = 0 ] || fail "with \"tests\": \"Queue\", the run did not run beside the one going: $out"
+  case $out in *waiting*) fail "with \"tests\": \"Queue\", the run waited: $out" ;; esac
+  : > "$FAKE/release"
+  end_suite "$a" a
+  [ "$code" = 0 ] || fail "the run holding a slot failed: $out"
+}
+
 CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_listed
   runner_counts_failures_and_exits_non_zero runner_runs_only_the_areas_named
   runner_refuses_an_unknown_area runner_refuses_an_area_with_no_cases
@@ -493,4 +639,8 @@ CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_liste
   runner_counts_a_run_of_its_own_number_for_the_others
   runner_takes_the_slots_of_a_run_killed_with_kill_9
   runner_takes_the_slots_of_a_run_stopped_with_ctrl_c
-  runner_starts_no_cases_for_a_run_that_was_killed"
+  runner_starts_no_cases_for_a_run_that_was_killed
+  runner_runs_one_at_a_time_in_the_order_they_started runner_waits_its_turn_with_its_own_number
+  runner_starts_the_next_run_once_the_one_ahead_is_killed
+  runner_starts_the_next_run_once_the_one_ahead_is_stopped_with_ctrl_c
+  runner_shares_unless_set_to_queue"

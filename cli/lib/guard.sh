@@ -35,7 +35,8 @@ is_worktree_copy() {
 # only read. `profile ls` reads the settings file; `profile set` changes it,
 # and the review subagents in Claude Code's agents folder. `linear archive`
 # alone, or with --json, reads whether archiving is on; with on or off it
-# changes the settings file.
+# changes the settings file. `tests` alone reads how the test runs use the
+# processors; with share or queue it changes the settings file too.
 is_read() {
   case ${1:-help} in
     help | -h | --help | status) return 0 ;;
@@ -61,6 +62,7 @@ is_read() {
         *) return 1 ;;
       esac
       ;;
+    tests) [ "$#" -le 1 ] ;;
     task)
       case ${2:-} in
         ls | list | log | watch) return 0 ;;
@@ -91,7 +93,7 @@ guard_worktree() {
   [ "${ENTOURAGE_LIVE:-}" != 1 ] || return 0
   GUARDED=1
   ! is_read "$@" || return 0
-  die "this is the copy of entourage in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, task ls, task log and task watch), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, Linear key or cards, or Claude Code's skills, agents and trust file.
+  die "this is the copy of entourage in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, task ls, task log and task watch), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, Linear key or cards, or Claude Code's skills, agents and trust file.
   - For the card's own steps, such as recording a hand-off, run plain \`entourage\`: the copy this machine runs, not this one.
   - To try a command that changes the machine, write a test case for it, in test/.
   - To run it on this machine for real, only when that is wanted:

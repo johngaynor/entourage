@@ -12,8 +12,8 @@ are the files in `test/`: `install`, `space`, `task`, `skills`, `handoff`,
 `handoff` tests use the real `sqlite3` and `jq`, the `install`, `linear`,
 `task`, `skills` and `profile` tests the real `jq`, the `release` tests the
 real `git` and `jq`, the `guard` tests all three, the `after-merge` tests
-the real `git`, and the `runner` tests the real `perl`; they have to be in
-`/usr/bin` or `/bin`.
+the real `git`, and the `runner` tests the real `perl` and `jq`; they have to
+be in `/usr/bin` or `/bin`.
 No test reaches Linear: a
 stand-in `curl` answers from canned files. Cases run side by side, each in a
 process of its own, so a case must not depend on another case or on anything
@@ -22,7 +22,11 @@ machine share its processors, through `test-runs` in entourage's folder:
 together they run one case per processor, and a run alone runs one per
 processor. `ENTOURAGE_TEST_JOBS` still sets how many cases a run runs at a
 time, however many others are going. To run one case at a time, set
-`ENTOURAGE_TEST_JOBS=1`.
+`ENTOURAGE_TEST_JOBS=1`. `entourage tests queue` has the runs go one at a
+time instead, which `entourage tests share` undoes: a run that starts while
+another is going waits its turn, saying so, then has every processor, and a
+run with `ENTOURAGE_TEST_JOBS` set waits too. The setting is `"tests"` in
+`settings.json`, which `test/run.sh` reads with `jq` as it starts.
 
 The `justfile` at the root has the `setup` recipe entourage asks every repo
 for. It installs nothing today, since the tests need nothing installed in the
@@ -61,9 +65,9 @@ being built. Which copy to run for what:
 - **`./cli/entourage` to try the change.** It runs the worktree's code against
   the real machine, so it runs only the commands that read: `help`, `status`,
   `space ls`, `space team <name>` with no teams, `profile ls`,
-  `linear archive` alone or with `--json`, `task ls`, `task log` and
-  `task watch`. Any other command stops before it does anything and says
-  so, and the hand-off store is opened read-only.
+  `linear archive` alone or with `--json`, `tests` alone, `task ls`,
+  `task log` and `task watch`. Any other command stops before it does
+  anything and says so, and the hand-off store is opened read-only.
 - **A test case to try a command that changes the machine.** Each case has a
   throwaway home and stand-ins for Herdr and Linear.
 - **`ENTOURAGE_LIVE=1 ./cli/entourage …` only when the human asks for it.** It

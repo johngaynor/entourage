@@ -14,19 +14,31 @@
 # many other runs are going, and its cases count for the others. Set it to 1
 # to run one case at a time.
 #
+# The human can have the runs go one at a time instead, with `entourage tests
+# queue`, which sets "tests": "queue" in settings.json in entourage's own
+# folder. Then a run that starts while another is going waits, before it
+# starts any case, until no run that started before it is going, and says
+# that it is waiting and how many runs are ahead of it. Once its turn comes,
+# it takes slots as a run that shares does, so that alone it has every
+# processor. A run that set ENTOURAGE_TEST_JOBS waits its turn too, then runs
+# that many at a time. The file is read with jq as the run starts, and with
+# no file, no jq, or anything else in "tests", the runs share.
+#
 # The runs share the processors through a pool, the folder test-runs in
 # entourage's own folder ($ENTOURAGE_HOME, or ~/.config/entourage). Each entry
 # is an empty file whose name says whose it is:
-#   runs/<number>.<pid>.<share|jobs>  a run going, numbered in the order the
-#                                     runs started; jobs is a run that set
-#                                     ENTOURAGE_TEST_JOBS
+#   runs/<number>.<pid>.<share|jobs|wait>  a run going, numbered in the order
+#                                     the runs started; jobs is a run that set
+#                                     ENTOURAGE_TEST_JOBS, and wait one that is
+#                                     waiting its turn, which takes no share
 #   slots/<number>.<pid>.<run's pid>  a case being run, by the worker <pid>
 # A run that shares takes slots 1 to the number of processors. A run that set
-# ENTOURAGE_TEST_JOBS never waits: it takes the lowest number free, above those
-# if need be. A run stopped part-way, by Ctrl-C or kill -9, starts no more
-# cases. The cases it has going keep their slots until they end, and an entry
-# whose process has gone is removed by whoever finds it. A run that cannot
-# write to the pool says so, and runs as it would alone.
+# ENTOURAGE_TEST_JOBS never waits for a slot: it takes the lowest number free,
+# above those if need be. A run stopped part-way, by Ctrl-C or kill -9, starts
+# no more cases, and the run waiting behind it no longer waits for it. The
+# cases it has going keep their slots until they end, and an entry whose
+# process has gone is removed by whoever finds it. A run that cannot write to
+# the pool says so, and runs as it would alone.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -175,6 +187,17 @@ else
   JOBS=$CPUS MODE=share
 fi
 
+# QUEUE is 1 when the runs go one at a time: "tests" in entourage's settings
+# file is "queue". The file is read with jq alone, not with cli/entourage,
+# whose copy in a worktree would load the env file and the guard for this one
+# value.
+SETTINGS=${ENTOURAGE_HOME:-$HOME/.config/entourage}/settings.json
+QUEUE=0
+if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1 &&
+  [ "$(jq -r 'if type == "object" then .tests else empty end | strings' "$SETTINGS" 2>/dev/null)" = queue ]; then
+  QUEUE=1
+fi
+
 # Where each case's output waits until it is its turn to be shown.
 OUT=$(mktemp -d)
 xpid= ENTRY=
@@ -200,7 +223,9 @@ for area in "$@"; do
   for c in $CASES; do n=$((n + 1)); echo "$n $area $c"; done
 done > "$OUT/list"
 
-# This run's entry in the pool, numbered after every run in it.
+# This run's entry in the pool, numbered after every run in it. A run that
+# waits its turn is a wait entry until its turn comes.
+NUMBER=
 if mkdir -p "$POOL/runs" "$POOL/slots" 2>/dev/null; then
   last=0
   for f in "$POOL"/runs/*; do
@@ -208,10 +233,53 @@ if mkdir -p "$POOL/runs" "$POOL/slots" 2>/dev/null; then
     k=${k%%.*}
     case $k in '' | *[!0-9]* | 0*) ;; *) [ "$k" -le "$last" ] || last=$k ;; esac
   done
-  ENTRY=$POOL/runs/$((last + 1)).$$.$MODE
+  NUMBER=$((last + 1))
+  if [ "$QUEUE" = 1 ]; then ENTRY=$POOL/runs/$NUMBER.$$.wait; else ENTRY=$POOL/runs/$NUMBER.$$.$MODE; fi
   { : > "$ENTRY"; } 2>/dev/null || ENTRY=
 fi
-[ -n "$ENTRY" ] || echo "could not write to $POOL, so this run does not share the processors with the other test runs" >&2
+if [ -z "$ENTRY" ]; then
+  if [ "$QUEUE" = 1 ]; then
+    echo "could not write to $POOL, so this run does not wait its turn behind the other test runs" >&2
+  else
+    echo "could not write to $POOL, so this run does not share the processors with the other test runs" >&2
+  fi
+fi
+
+# How many runs going started before this one, into AHEAD: those numbered
+# lower, and those of its own number with a lower pid, since two runs that
+# start at the same moment can take one number.
+ahead() {
+  local f k
+  AHEAD=0
+  for f in "$POOL"/runs/*; do
+    k=${f##*/}
+    k=${k%%.*}
+    case $k in '' | *[!0-9]* | 0*) continue ;; esac
+    [ "$k" -le "$NUMBER" ] || continue
+    entry "$f" || continue
+    if [ "$k" -lt "$NUMBER" ] || [ "$e_pid" -lt $$ ]; then
+      AHEAD=$((AHEAD + 1))
+    fi
+  done
+}
+
+# One at a time, wait for this run's turn, saying so each time the number of
+# runs ahead of it changes. While it waits it starts no process but sleep,
+# and rm for an entry whose process has gone. Then its entry is one that
+# shares, or that set ENTOURAGE_TEST_JOBS, as a run's is that does not wait.
+if [ "$QUEUE" = 1 ] && [ -n "$ENTRY" ]; then
+  said=
+  while ahead; [ "$AHEAD" -gt 0 ]; do
+    if [ "$AHEAD" != "$said" ]; then
+      if [ "$AHEAD" = 1 ]; then is='1 is'; else is="$AHEAD are"; fi
+      echo "waiting for its turn: test runs on this machine go one at a time, and $is ahead of this one" >&2
+      said=$AHEAD
+    fi
+    sleep 0.2
+  done
+  turn=$POOL/runs/$NUMBER.$$.$MODE
+  if mv -f "$ENTRY" "$turn" 2>/dev/null; then ENTRY=$turn; fi
+fi
 
 xargs -P "$JOBS" -L 1 "$HERE/run.sh" --worker "$OUT" "$$" "$CPUS" < "$OUT/list" &
 xpid=$!

@@ -132,6 +132,32 @@ by its ID, and can be restored from its team's archive. A card with a parent or
 sub-issues is never archived, whether it is the merged card or another one,
 since archiving a card archives its sub-issues with it.
 
+The file also says how the runs of entourage's own tests on this machine
+(`npm test`, in a clone of entourage or a worktree of one) use its
+processors, as `"tests": "share"` or `"queue"`. They share until you choose
+otherwise: with no `"tests"` in the file, or no file, and `install` and
+`update` never write one.
+
+```sh
+entourage tests          # say which is set
+entourage tests queue    # have test runs go one at a time
+entourage tests share    # have them share the processors again
+```
+
+Sharing, runs going at the same time run one case per processor between
+them. With `queue`, a run that starts while another is going says that it
+is waiting, and how many runs are ahead of it, and starts no case until none
+that started before it is going, whether those ended or were stopped with
+Ctrl-C or `kill -9`. Then it has every processor, though a case that a run
+stopped with Ctrl-C still had going keeps its processor until it ends. Runs
+that wait go in the order they started, and a run with `ENTOURAGE_TEST_JOBS`
+set waits its turn too. Each run reads the setting as it starts, so a run
+already going or waiting keeps to the one it started with. `share` and
+`queue` leave the profiles and `"archive"` as they are, and anything else is
+refused, naming both, with the file left as it was; a `"tests"` that is not
+`"share"` or `"queue"` makes the file not valid settings. A test run reads
+the file with `jq` alone, and shares when it does not find `"queue"` there.
+
 ## Spaces
 
 A space groups the repos that belong together, with a `SPACE.md` saying
@@ -464,9 +490,11 @@ only a file it wrote: one of your own of the same name is left alone, and
 `entourage status` lists each as written, stale, missing or skipped. Run the CLI's tests with `npm test`. The cases run
 side by side, one per processor. Test runs going at the same time on one
 machine share its processors, through `test-runs` in `~/.config/entourage`, so
-that together they still run one case per processor.
+that together they still run one case per processor, or, after
+`entourage tests queue`, go one at a time, each waiting its turn (see above).
 `ENTOURAGE_TEST_JOBS=<n> npm test` runs n at a time however many other runs
-are going, and `ENTOURAGE_TEST_JOBS=1 npm test` runs them one at a time. Once
+are going, though it still waits its turn when they go one at a time, and
+`ENTOURAGE_TEST_JOBS=1 npm test` runs the cases one at a time. Once
 a pull request merges, `scripts/after-merge <name>`, run from the clone,
 removes the Claude Code worktree under `.claude/worktrees/` that the work was
 done in, deletes its branch and updates the clone; see
@@ -476,7 +504,7 @@ A git worktree of the repo, such as the one `task start` makes for one of
 entourage's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/entourage` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `task ls`, `task log` and `task watch`.
+with `--json`), `tests` (alone), `task ls`, `task log` and `task watch`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `ENTOURAGE_LIVE=1 ./cli/entourage …`, for that one run. The installed `entourage` is never stopped, whatever folder
