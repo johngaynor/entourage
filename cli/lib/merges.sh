@@ -1,17 +1,14 @@
-# entourage's own watch on the merges that no agent is watching. Sourced by
-# cli/entourage.
+# entourage's watch on the merges: the one watch on the pull requests of
+# every card that waits on its merge. Sourced by cli/entourage.
 #
-# Once a card's pull requests are open, its agent watches them with `task
-# watch`, run in the background of its Claude session (watch.sh). That watch
-# goes when the agent exits or its tab closes, when Claude Code stops the
-# background commands of a session left idle, and after `claude --continue`
-# or `--resume`, which do not bring them back. Then no agent would see the
-# merge. entourage's watch sees it instead: one terminal in herdr-core, named
-# entourage-merges, running `entourage task merges`. Like the host recorder
-# (host.sh) and `task close` (close.sh), its terminal has no labels, so the
-# Herdr app does not show it and the recorder does not count it as an agent;
-# no parent, so it outlives the tab that woke it; and --rm, so it is gone
-# once it ends. A launchd agent brings it back after a restart (see
+# Once a card's pull requests are open, its agent hands off pr needs-human
+# and runs no watch of its own (sdlc-pr). entourage's watch sees what happens
+# to them instead, whatever the agent is doing: one terminal in herdr-core,
+# named entourage-merges, running `entourage task merges`. Like the host
+# recorder (host.sh) and `task close` (close.sh), its terminal has no labels,
+# so the Herdr app does not show it and the recorder does not count it as an
+# agent; no parent, so it outlives the tab that woke it; and --rm, so it is
+# gone once it ends. A launchd agent brings it back after a restart (see
 # merges_launchd, below), since herdr-core cannot: --keep puts a shell in
 # place of a lost program and never runs the command again, and herdr-core
 # runs nothing as it starts.
@@ -23,45 +20,43 @@
 # many spaces and repos, rather than once for each worktree of each card.
 # Then it takes each card in turn, with what that call saw of its own. It
 # leaves a card alone while:
-#   - its own watch is running: some process runs `entourage task watch
-#     <space> <card>` without --once (own_watch), so its agent records the
-#     merge, as it always has, and GitHub is not asked about the card;
-#   - a pull request is open, closed without merging or in conflict, or
-#     GitHub could not be asked about one: what comes next is for the agent
-#     or the human, and this watch records nothing and pushes nothing;
-#   - its agent is busy, working, blocked or with an error, or runs a program
-#     that reports no status, so what it does is not known (card_seen). The
-#     next pass looks again.
+#   - a pull request is open, or GitHub could not be asked about one: the
+#     next pass looks again, and this watch records nothing and pushes
+#     nothing;
+#   - every pull request has merged, but its agent is busy, working, blocked
+#     or with an error, or runs a program that reports no status, so what it
+#     does is not known (card_seen). The next pass looks again.
 # A pull request closed without merging, or in conflict with its default
-# branch, wakes the card's agent instead, as its own watch would by ending
-# with 3 or 4 (merge_wake_agent). An agent idle in the task's tab is told what
-# was seen and to start its watch again; one that has exited, with the tab's
-# own shell in the foreground, is started again with `task build --continue`
-# and that message. The agent then brings the pull request up to date, or
-# asks the human about the closed one, as sdlc-pr says; this watch records
-# and pushes nothing for it. A busy agent, or a closed tab, is not woken: the
-# next pass looks again. It wakes the agent once for each closed or
-# conflicting pull request, which it notes in the card's .woke file, and
-# never for one the agent has seen itself and is asking the human about.
+# branch, wakes the card's agent (merge_wake_agent). An agent idle in the
+# task's tab is told what was seen, and to bring it up to date or to ask the
+# human whether to stop; one that has exited, with the tab's own shell in the
+# foreground, is started again with `task build --continue` and that
+# message. The agent then brings the pull request up to date, or asks the
+# human about the closed one, as sdlc-pr says; this watch records and pushes
+# nothing for it. A busy agent, or a closed tab, is not woken: the next pass
+# looks again. It wakes the agent once for each closed or conflicting pull
+# request, which it notes in the card's .woke file, and never for one the
+# agent has recorded itself and is asking the human about.
 # When every pull request has merged and the agent is not running, with its
-# tab closed or its own shell in the foreground, or idle, its turn over with
-# no watch of its own, the watch records the merge as the agent would
-# (merge_record): the human's answer, then pr done with merged next, and the
-# card moves to Done in Linear. Then it finishes the task, as the agent does
-# with its last command (merge_finish): an idle agent is ended with /exit, as
-# `task close` ends one, never killed, then `task finish` removes the task and
-# closes its tab. A task that `task finish` refuses, as one that would lose
-# work, or whose agent does not exit, is left as it is, with what is in the
-# way on the merged row's flags, so that `task log` shows it. There is no
-# later try: the card no longer waits, so the human finishes that task.
+# tab closed or its own shell in the foreground, or idle, its turn over, the
+# watch records the merge (merge_record): the human's answer, then pr done
+# with merged next, and the card moves to Done in Linear. Then it finishes
+# the task (merge_finish): an idle agent is ended with /exit, as `task close`
+# ends one, never killed, then `task finish` removes the task and closes its
+# tab. A task that `task finish` refuses, as one that would lose work, or
+# whose agent does not exit, is left as it is, with what is in the way on the
+# merged row's flags, so that `task log` shows it. There is no later try: the
+# card no longer waits, so the human finishes that task. No agent records the
+# merge or runs `task finish` (sdlc-pr).
 #
-# A merge is recorded once, whichever sees it first. The watch's two rows go
-# in one transaction, and only while the card's latest row is still pr
-# needs-human, so an agent that recorded its answer first keeps it. Once the
-# merge is recorded, `task handoff` refuses any block for the card
-# (handoff.sh), so an agent that sees the merge after it records nothing.
+# A merge is recorded once. The watch's two rows go in one transaction, and
+# only while the card's latest row is still pr needs-human, so an answer the
+# agent recorded first keeps the card from being recorded until it asks
+# again. Once the merge is recorded, `task handoff` refuses any block for the
+# card (handoff.sh), so an agent that tries to record one after it records
+# nothing.
 #
-# After a pass it sleeps WATCH_PAUSE, a minute, then runs itself again with
+# After a pass it sleeps MERGES_PAUSE, a minute, then runs itself again with
 # exec, so that each pass runs the code the machine has then, even after
 # `entourage update`. It exits once no card waits. --once makes one pass.
 #
@@ -89,9 +84,15 @@
 
 MERGES_TERMINAL=entourage-merges
 MERGES_USAGE='usage: entourage task merges [--once | --wake]'
-# The human's answer that the watch records, as the agent records one when
-# its own watch sees the merge.
+# The human's answer that the watch records once every pull request of a
+# card has merged: the merge is theirs.
 MERGES_ANSWER="merged on GitHub, seen by entourage's watch"
+# How long to sleep after a pass before the next, in seconds: a minute,
+# however long the pull requests have been open, so that a merge is seen
+# within a minute of it. The launchd agent wakes the watch as often. That is
+# 60 calls to GitHub an hour, however many cards wait, far under the 5,000
+# it allows.
+MERGES_PAUSE=60
 
 # Every card, in every space, whose latest hand-off is pr needs-human: its
 # space, the unit separator, then the card, a line each, by space. Nothing
@@ -105,20 +106,27 @@ merges_waiting() {
     where nth = 1 and step = 'pr' and status = 'needs-human' order by space, id;"
 }
 
-# Whether the card's own watch is running: some line of `ps -A -o args=`,
-# given as $3, runs `entourage task watch <space> <card>` without --once, with
-# the card in either case. task_watch takes nothing after the card but
-# --once, so the line ends with the card.
-#   own_watch <space> <card ID, in upper case> <the lines of ps>
-own_watch() {
-  local space=$1 card=$2 line
-  local re='(^|[[:space:]/])entourage[[:space:]]+task[[:space:]]+watch[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)[[:space:]]*$'
-  while IFS= read -r line; do
-    [[ $line =~ $re ]] || continue
-    [ "${BASH_REMATCH[2]}" = "$space" ] || continue
-    [ "$(printf '%s' "${BASH_REMATCH[3]}" | tr '[:lower:]' '[:upper:]')" != "$card" ] || return 0
-  done <<< "$3"
-  return 1
+# The worktrees of a card's task, as `task finish` finds them, each on its
+# branch, as TASK_WTS and TASK_BRANCHES, in the same order, for the one call
+# to GitHub. It fails with the reason in TASK_WHY, rather than exiting, so
+# that a pass passes over a task it cannot watch and goes on.
+#   task_worktrees <the space's folder> <the task's folder> <card>
+TASK_WTS=() TASK_BRANCHES=() TASK_WHY=''
+task_worktrees() {
+  local dir=$1 tdir=$2 card=$3 f branch
+  TASK_WTS=() TASK_BRANCHES=() TASK_WHY=''
+  for f in "$tdir"/*; do
+    [ -f "$f/.git" ] && [ ! -L "$f" ] || continue
+    if ! branch=$(git -C "$f" symbolic-ref -q --short HEAD 2>/dev/null); then
+      TASK_WHY="the worktree ${f#"$dir"/} is not on a branch, so it has no pull request to watch."
+      return 1
+    fi
+    TASK_WTS+=("$f") TASK_BRANCHES+=("$branch")
+  done
+  [ "${#TASK_WTS[@]}" -gt 0 ] || {
+    TASK_WHY="$card's task, ${tdir#"$dir"/}, has no worktrees, so it has no pull request to watch."
+    return 1
+  }
 }
 
 # Start entourage's watch on the merges while a card waits on its merge,
@@ -145,7 +153,7 @@ merges_wake() {
 # or without the app open. So launchd, macOS's own, wakes it: install and
 # update write a launchd agent into the user's LaunchAgents folder and load
 # it into the user's own domain, gui/<uid>. launchd runs it once it is
-# loaded, as at login, and every WATCH_PAUSE, a minute, after that. It runs
+# loaded, as at login, and every MERGES_PAUSE, a minute, after that. It runs
 # `entourage task merges --wake` (merges_wake), which starts the watch only
 # while a card waits on its merge and herdr-core runs, so the watch is back
 # within a minute of herdr-core starting. It never starts herdr-core.
@@ -198,7 +206,7 @@ merges_plist() {
   [ -z "${ENTOURAGE_HOME:-}" ] ||
     printf '\t\t<key>ENTOURAGE_HOME</key>\n\t\t<string>%s</string>\n' "$(plist_str "$ENTOURAGE_HOME")"
   printf '\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n'
-  printf '\t<key>StartInterval</key>\n\t<integer>%s</integer>\n' "$WATCH_PAUSE"
+  printf '\t<key>StartInterval</key>\n\t<integer>%s</integer>\n' "$MERGES_PAUSE"
   printf '%s\n' '</dict>' '</plist>'
 }
 
@@ -266,8 +274,8 @@ merges_launchd() {
   fi
 }
 
-# Finish a card's task once its merge is recorded, as its agent does with its
-# last command. The tab is the one merges_check found with card_seen. An
+# Finish a card's task once its merge is recorded, which no agent does. The
+# tab is the one merges_check found with card_seen. An
 # agent idle in it is ended first, as `task close` ends one: /exit, then up to
 # CLOSE_EXIT_WAIT seconds for its shell, and never killed (end_agent, with
 # nowait, so that a turn started since the pass looked is not waited on).
@@ -316,12 +324,12 @@ merge_finish() {
   [ -n "$FINISH_LEFT" ] || FINISH_LEFT="task finish stopped (exit $rc) without saying why"
 }
 
-# Record a card's merge as its agent would: the human's answer, then pr done
-# with merged next, naming each pull request. Both go in one transaction,
+# Record a card's merge: the human's answer, then pr done with merged next,
+# naming each pull request. Both go in one transaction,
 # and only while the card's latest row is still pr needs-human. Then the
 # card moves to Done in Linear, and with archiving on what is closed is
 # archived (merge_linear), and what that said is printed. Last, the task is
-# finished, as its agent finishes it (merge_finish). No one reads this
+# finished (merge_finish). No one reads this
 # watch's output, so what still needs the human goes on the merged row's
 # flags, which `task log` shows under it: a card that was not moved, then
 # what kept the task from being finished, as `task not finished: …`. They are
@@ -332,7 +340,7 @@ merge_record() {
   local space=$1 card=$2 urls=$3 at s c summary id notes line kept=''
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   s=$(sql_str "$space") c=$(sql_str "$card")
-  summary="Merged on GitHub: ${urls// /, }. Recorded by entourage's watch, as no agent was watching the pull requests."
+  summary="Merged on GitHub: ${urls// /, }. Recorded by entourage's watch."
   # -bail: a statement that fails ends the run, so that the transaction is
   # rolled back rather than going on without it.
   id=$(store -bail "$STORE" "begin immediate;
@@ -346,7 +354,7 @@ merge_record() {
     select case when changes() = 1 then last_insert_rowid() else '' end;
     commit;") || return 1
   case $id in '' | *[!0-9]*) return 1 ;; esac
-  say "$card in '$space': every pull request has merged, and no agent is watching them, so the merge is recorded"
+  say "$card in '$space': every pull request has merged, so the merge is recorded"
   notes=$(merge_linear "$space" "$card" 2>&1)
   [ -z "$notes" ] || printf '%s\n' "$notes"
   while IFS= read -r line; do
@@ -368,9 +376,8 @@ merge_record() {
 # conflict, then the pull request's URL. A state already there wakes nothing.
 # A line is dropped once its pull request shows another state, so that a new
 # conflict after it was brought up to date wakes the agent again. The file
-# goes once the card's own watch runs again, or the card no longer waits on
-# its merge, as when its agent has recorded what it was woken for: the agent
-# has taken it up by then.
+# goes once the card no longer waits on its merge, as when its agent has
+# recorded what it was woken for: the agent has taken it up by then.
 #   woke_file <space> <card ID, in upper case>
 woke_file() { printf '%s/merges/%s/%s.woke' "$ENT_HOME" "$1" "$2"; }
 
@@ -420,11 +427,11 @@ merges_tidy() {
 }
 
 # What a check of a card's pull requests saw, as MERGES_SAW, for the card's
-# file: closed and the URL of each closed without merging, as `task watch`
-# puts a closed one first; else conflict and each in conflict; else failed
-# and why GitHub could not be asked about one, as check_failed says it; else
-# open while one is open, merged once all have, or none when the card has
-# none. It is none too for a card the pass did not check.
+# file: closed and the URL of each closed without merging, as a closed one
+# comes first; else conflict and each in conflict; else failed and why
+# GitHub could not be asked about one; else open while one is open, merged
+# once all have, or none when the card has none. It is none too for a card
+# the pass did not check, as one whose task is not on this machine.
 #   merges_saw <the check's lines>
 MERGES_SAW=none
 merges_saw() {
@@ -466,18 +473,18 @@ pull_name() {
   fi
 }
 
-# What `task log` reads once a run: the time now, the lines of ps, and
-# whether herdr-core answers, each read only once some card needs it.
-MERGES_NOW='' MERGES_PS='' MERGES_PS_READ=0 MERGES_CORE=''
+# What `task log` reads once a run: the time now, and whether herdr-core
+# answers, each read only once some card needs it.
+MERGES_NOW='' MERGES_CORE=''
 
 # What can see the pull requests of a card whose latest hand-off is pr
 # needs-human, for `task log` (card_agent), from what entourage's watch left
 # (merges_tidy) and what runs. It reads and changes nothing else. MERGES_SEEN
 # is:
-#   ''                 something is watching them, or nothing is known: its
-#                      own watch runs (own_watch), or entourage's watch ran a
-#                      pass within MERGES_FRESH seconds and saw them open,
-#                      merged or none, or has not seen the card in that time
+#   ''                 entourage's watch is watching them, or nothing is
+#                      known: it ran a pass within MERGES_FRESH seconds and
+#                      saw them open, merged or none, or has not seen the
+#                      card in that time
 #   closed, conflict   entourage's watch is running and, within MERGES_FRESH
 #                      seconds, saw one closed without merging or in
 #                      conflict: MERGES_PULLS are their URLs, a space between
@@ -488,17 +495,11 @@ MERGES_NOW='' MERGES_PS='' MERGES_PS_READ=0 MERGES_CORE=''
 #                      its last pass saw
 # Whether an agent runs to be woken is card_agent's to say.
 #   merges_seen <space> <card ID, in upper case>
-MERGES_FRESH=$((3 * WATCH_PAUSE))
+MERGES_FRESH=$((3 * MERGES_PAUSE))
 MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
 merges_seen() {
   local space=$1 card=$2 at what rest
   MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
-  if [ "$MERGES_PS_READ" = 0 ]; then
-    # exec: ps is this shell's own child.
-    MERGES_PS=$(exec ps -A -o args= 2>/dev/null) || MERGES_PS=''
-    MERGES_PS_READ=1
-  fi
-  ! own_watch "$space" "$card" "$MERGES_PS" || return 0
   MERGES_SEEN=unwatched
   have_hc || { MERGES_WHY="Herdr's hc not installed"; return 0; }
   if [ -z "$MERGES_CORE" ]; then
@@ -615,9 +616,9 @@ merges_status() {
 
 # Whether the card's agent has seen the pull request so itself: since the
 # card's latest hand-off of another step, it recorded the pr step's answer
-# naming that state and that pull request, as sdlc-pr does when its own
-# watch ends with 3 or 4, or when this watch has woken it. It is bringing it
-# up to date then, or asking the human about it.
+# naming that state and that pull request, as sdlc-pr does when this watch
+# has woken it, and as it did before when its own watch ended with 3 or 4.
+# It is bringing it up to date then, or asking the human about it.
 #   agent_saw <space> <card ID, in upper case> <closed|conflict> <the pull request's URL>
 agent_saw() {
   local s c said answers answer
@@ -650,9 +651,9 @@ wake_terminal() {
 }
 
 # Wake a card's agent for a pull request closed without merging, or in
-# conflict with its default branch, while no watch of its own runs, as that
-# watch would wake it by ending with 3 or 4. A closed one comes first, as it
-# does for `task watch`: while one is closed, the human is asked about it
+# conflict with its default branch: it is told what was seen, and to bring
+# it up to date or to ask the human whether to stop, as sdlc-pr says. A
+# closed one comes first: while one is closed, the human is asked about it
 # before any conflict. It wakes the agent for the first one it has not woken
 # it for already (.woke) and that the agent has not seen itself (agent_saw),
 # by what card_seen finds in the task's tab:
@@ -684,9 +685,9 @@ merge_wake_agent() {
     *) return 0 ;;
   esac
   if [ "$want" = closed ]; then
-    msg="entourage-merges: $target was closed without merging, and your task watch for $card was not running. Start entourage task watch $space $card in the background again, then ask the human about it as sdlc-pr says."
+    msg="entourage-merges: $target was closed without merging. Ask the human whether to stop, as sdlc-pr says."
   else
-    msg="entourage-merges: $target is in conflict with its default branch, and your task watch for $card was not running. Start entourage task watch $space $card in the background again, then bring it up to date as sdlc-pr says."
+    msg="entourage-merges: $target is in conflict with its default branch. Bring it up to date, as sdlc-pr says."
   fi
   text=$msg how="told in $t"
   [ "$AGENT_SEEN" != none ] || {
@@ -700,15 +701,14 @@ merge_wake_agent() {
   mkdir -p "${woke%/*}" && printf '%s %s\n' "$want" "$target" >> "$woke" ||
     say "could not note in $woke that $card's agent was woken for $target"
   case $want in
-    closed) say "$card in '$space': $target was closed without merging, and no agent is watching it, so its agent is $how" ;;
-    *) say "$card in '$space': $target is in conflict, and no agent is watching it, so its agent is $how" ;;
+    closed) say "$card in '$space': $target was closed without merging, so its agent is $how" ;;
+    *) say "$card in '$space': $target is in conflict, so its agent is $how" ;;
   esac
 }
 
 # What GitHub said of a card's pull requests, from the card's lines of
-# github_pulls, as watch_check gives it for `task watch`: a line for each
-# pull request, merged, open, closed or conflict, then its URL, and the
-# CHECK_* counts. A branch with no pull request is skipped, since the work
+# github_pulls: a line for each pull request, merged, open, closed or
+# conflict, then its URL, and the CHECK_* counts. A branch with no pull request is skipped, since the work
 # did not change that repo. One that GitHub could not be asked about is
 # counted in CHECK_FAILED, with the first why in CHECK_WHY, and said on
 # stderr; CHECK_SIGN_IN is 1 for it when gh needs signing in.
@@ -735,21 +735,16 @@ merges_pulls() {
 }
 
 # One card's turn in a pass, once GitHub has been asked about every card:
-# record its merge when every pull request has merged and no agent is
-# watching them, wake its agent when one is closed or in conflict, or leave
-# it for a later pass. A card with no lines of github_pulls is one that
-# GitHub was not asked about, as one with no task on this machine. MERGES_SAW
-# is what it saw, for the card's file.
-#   merges_check <space> <card> <the lines of ps> <the card's lines of github_pulls> <a folder for its check>
+# record its merge when every pull request has merged and its agent is not
+# busy, wake its agent when one is closed or in conflict, or leave it for a
+# later pass. A card with no lines of github_pulls is one that GitHub was not
+# asked about, as one with no task on this machine. MERGES_SAW is what it
+# saw, for the card's file.
+#   merges_check <space> <card> <the card's lines of github_pulls> <a folder for its check>
 merges_check() {
-  local space=$1 card=$2 ps=$3 pulls=$4 scratch=$5 low state url urls='' woke
+  local space=$1 card=$2 pulls=$3 scratch=$4 low state url urls='' woke
   MERGES_SAW=none
   woke=$(woke_file "$space" "$card")
-  # Its agent is watching again, so whatever it was woken for is taken up.
-  if own_watch "$space" "$card" "$ps"; then
-    woke_forget "$woke"
-    return 0
-  fi
   [ -s "$pulls" ] || return 0
   merges_pulls "$pulls" > "$scratch/check"
   merges_saw "$scratch/check"
@@ -801,15 +796,13 @@ task_merges() {
   [ -n "$waiting" ] || return 0
   merges_write .alive "$(date +%s)"
 
-  local ps scratch sep=$'\x1f' space card last='' dir='' tdir i j how spaces=() cards=() dirs=()
-  # exec: ps is this shell's own child.
-  ps=$(exec ps -A -o args= 2>/dev/null) || ps=''
+  local scratch sep=$'\x1f' space card last='' dir='' tdir i j how spaces=() cards=() dirs=()
   scratch=$(mktemp -d) || die "could not make a folder for GitHub's answers."
   # shellcheck disable=SC2064
   trap "rm -rf $(sh_quote "$scratch")" EXIT
   # The branch of each worktree of each card's task, a line each, keyed by
-  # the card's place in the pass, for the one call to GitHub. A card whose
-  # own watch runs is left to it, and one with no task here is passed over.
+  # the card's place in the pass, for the one call to GitHub. A card with no
+  # task here is passed over.
   : > "$scratch/branches"
   while IFS=$sep read -r space card; do
     [ -n "$card" ] || continue
@@ -820,7 +813,6 @@ task_merges() {
     i=${#cards[@]}
     spaces+=("$space") cards+=("$card") dirs+=("$dir")
     [ -n "$dir" ] || continue
-    ! own_watch "$space" "$card" "$ps" || continue
     tdir=$(task_folder "$dir" "$card" 2>/dev/null) || continue
     task_worktrees "$dir" "$tdir" "$card" || continue
     for ((j = 0; j < ${#TASK_WTS[@]}; j++)); do
@@ -850,12 +842,12 @@ task_merges() {
     # The space's tabs, read once for its cards.
     [ "$space" = "$last" ] || { last=$space; agents_read "$space" "$dir"; }
     grep "^$i " "$scratch/pulls" > "$scratch/card" || true
-    merges_check "$space" "$card" "$ps" "$scratch/card" "$scratch" || true
+    merges_check "$space" "$card" "$scratch/card" "$scratch" || true
     merges_write "$space/$card" "$(date +%s) $MERGES_SAW"
   done
   rm -rf "$scratch"
   trap - EXIT
   [ "$once" = 0 ] || return 0
-  sleep "$WATCH_PAUSE" || exit 0
+  sleep "$MERGES_PAUSE" || exit 0
   exec "$REPO/cli/entourage" task merges
 }

@@ -41,16 +41,12 @@ Usage:
                                            (task start runs it once the build tab is open)
   entourage task finish <space> <card>     end a task whose work has merged: remove its worktrees,
                                            its branch in each repo and its folder, and close its tab
-  entourage task watch <space> <card> [--once]
-                                           watch the card's pull requests on GitHub, checking every minute,
-                                           until every one has merged, or one is closed or in conflict,
-                                           or GitHub cannot be asked (--once: check once)
-  entourage task merges [--once | --wake]  entourage's own watch: record the merge of each card whose pull
-                                           requests have all merged while no agent watches them, and wake
-                                           the agent of one that is closed or in conflict, checking every
-                                           minute until no card waits (--once: check once; --wake: only
-                                           start it, while a card waits and herdr-core runs, as the launchd
-                                           agent install writes does every minute)
+  entourage task merges [--once | --wake]  entourage's watch on the merges: record the merge of each card
+                                           whose pull requests have all merged and finish its task, and
+                                           wake the agent of one that is closed or in conflict, checking
+                                           every minute until no card waits (--once: check once; --wake:
+                                           only start it, while a card waits and herdr-core runs, as the
+                                           launchd agent install writes does every minute)
   entourage task handoff <space> <card>    record how a step ended: a handoff block on stdin
   entourage task log <space> [<card>] [--json]
                                            list a card's hand-offs and how long each step took,
@@ -178,29 +174,27 @@ what it reviews, checks each Done when item against the card's Plan and
 writes what it found on the card as a Review. Neither pushes anything. What is not met goes back to sdlc-build.
 When all is met, sdlc-pr pushes the task's branch and opens a pull request
 into the default branch of each repo the work changed, saying how the review
-step showed each Done when item. You merge it. Meanwhile the agent watches the pull
-requests on GitHub with `task watch`, and records the merge once every pull
-request for the card has merged, with no one typing in the tab; telling it in
-the tab that they have merged makes it check at once. When no agent is
-watching them, because the agent has exited, its tab is closed or its own
-watch has stopped, entourage's watch records the merge instead, within a few
-minutes, with the Herdr app open or closed: `task merges`, in a herdr-core
-terminal called entourage-merges, which `task handoff` wakes once the pull
-requests wait on you, as do `task new`, `task start`, `task build` and
-`update`. After a restart, a launchd agent that `install` and `update` write
-wakes it, with `task merges --wake` every minute, so it is back within a
-minute of herdr-core starting, however herdr-core was started; a machine with
-no launchctl has none. It checks every minute while a card waits, records
-nothing while the card's own watch runs or its agent is busy, and never
-starts herdr-core. Once
+step showed each Done when item. You merge it. Meanwhile the agent waits,
+and runs no watch of its own: entourage's watch is the only one. It records
+the merge once every pull request for the card has merged, with no one
+typing in the tab, and finishes the task, within a few minutes, with the
+Herdr app open or closed; telling the agent in the tab that they have merged
+has it say so, and do nothing more. That watch is `task merges`, in a
+herdr-core terminal called entourage-merges, which `task handoff` wakes once
+the pull requests wait on you, as do `task new`, `task start`, `task build`
+and `update`. After a restart, a launchd agent that `install` and `update`
+write wakes it, with `task merges --wake` every minute, so it is back within
+a minute of herdr-core starting, however herdr-core was started; a machine
+with no launchctl has none. It checks every minute while a card waits,
+records nothing while the card's agent is busy, leaving it for a later pass,
+and never starts herdr-core. Once
 the merge is recorded, `task handoff` refuses any other block for the card,
-so it is recorded once, whichever sees it first. When one is closed, or in
-conflict, while no agent is watching it, entourage's watch wakes the card's
-agent once for it, never while the card's own watch runs: an agent idle in
-the tab is told what was seen and to start its watch again, and one that has
-exited, leaving its shell, is started again with `task build --continue` and
-that message. A busy agent, or a closed tab, is woken at a later pass. The
-agent then goes on as below. When one is closed
+so it is recorded once. When one is closed, or in conflict, entourage's
+watch wakes the card's agent once for it: an agent idle in the tab is told
+what was seen, and to bring it up to date or to ask you whether to stop,
+and one that has exited, leaving its shell, is started again with
+`task build --continue` and that message. A busy agent, or a closed tab, is
+woken at a later pass. The agent then goes on as below. When one is closed
 without merging, it asks you whether to stop. When one is in conflict with its
 default branch, it merges the default branch in, never by a rebase, fixes what
 the tests find, has the review check it again and pushes, never forced; it
@@ -223,18 +217,6 @@ card not moved, and sdlc-pr in its hand-off. `linear move` alone exits
 non-zero then, saying why.
 Each skill also runs alone in an agent: `/sdlc-build ABC-122`,
 `/sdlc-review ABC-122`, `/sdlc-pr ABC-122`.
-`task watch` asks GitHub, with gh, for the pull request of each worktree of
-the card's task, skipping one whose branch has none, and prints a line for
-each: merged, open, closed or conflict (open, and in conflict with its
-default branch), then its URL. It checks every minute, however long the pull
-requests have been open, and ends once every one has merged (exit 0), one is
-closed without merging (exit 3) or one is in conflict (exit 4), a closed one
-first. With --once it checks once, and exits 2 while one is still open. It
-ends with 1 at a check where gh is signed out or GitHub refuses its token,
-saying to run gh auth login, with or without --once, and after 10 checks in a
-row that could not ask GitHub about a pull request, saying why the last one
-failed. A check that asks GitHub about every one starts that count again, so
-a short drop in the network does not end it. It changes nothing.
 Once `task start` has opened the build tab, it puts the card's write-up
 session away, and for a sub-issue the session of the card it was sliced
 from: it starts `task close` for it in herdr-core, detached, with no tab.
@@ -465,8 +447,8 @@ The copy of entourage in a git worktree of the entourage repo, run as
 ./cli/entourage, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
---json, approval alone or with --json, billing alone or with --json, task ls,
-task log and task watch. Every other command
+--json, approval alone or with --json, billing alone or with --json, task ls
+and task log. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 ENTOURAGE_LIVE=1, set for that one run, runs it for real. The installed
 entourage is never stopped, whatever folder it is run from.
@@ -621,7 +603,7 @@ TEMPLATE_MARK='<!-- entourage:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing task finish close watch agents github merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing task finish close agents github merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'entourage: %s is missing; reinstall entourage\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null

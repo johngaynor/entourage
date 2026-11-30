@@ -255,7 +255,7 @@ task_handoff() {
   { store_ready && id=$(store_handoff --unless-merged "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason" "$approved"); } ||
     die "the hand-off was not recorded: could not write to $STORE. Write the block in your message instead."
   # Once every pull request for the card has merged and that is recorded, by
-  # its agent or by entourage's watch on the merges (merges.sh), the card's
+  # entourage's watch on the merges (merges.sh) or by a hand-off, the card's
   # run is over: a second record of the merge, or anything after it, would
   # make the log say it twice.
   [ "$id" != merged ] ||
@@ -273,8 +273,8 @@ task_handoff() {
   #     agent gave, so that `task log` shows it under the row once the tab
   #     that said so has gone.
   #   - Every pull request for the card has merged, so its work is finished.
-  #     Whatever records the merge, a human's answer or a watch on the pull
-  #     requests, moves the card to Done, and a slice's parent once its
+  #     Whatever records the merge, entourage's watch on the merges or a
+  #     hand-off, moves the card to Done, and a slice's parent once its
   #     slices are closed, and archives what is closed (merge_linear).
   if [ "$status" = done ] && [ "$step" = breakdown ] && [ "$next" = start ]; then
     local moves kept=''
@@ -293,12 +293,13 @@ task_handoff() {
     merge_linear "$name" "$card" >&2
   fi
   # The pull requests wait on the human now, so entourage's watch on the
-  # merges runs, to record their merge if no agent is watching them by then.
+  # merges runs, to record their merge, or to wake the agent for one closed
+  # or in conflict.
   [ "$step $status" != 'pr needs-human' ] || merges_wake
 }
 
-# Once every pull request for a card has merged and that is recorded, by its
-# agent's hand-off or by entourage's watch on the merges, its work is
+# Once every pull request for a card has merged and that is recorded, by
+# entourage's watch on the merges or by a hand-off, its work is
 # finished: move the card to its team's first completed status, and for a
 # slice, the card it was sliced from too, once every one of that card's
 # sub-issues is closed; while any is open, the note names them. Then, with

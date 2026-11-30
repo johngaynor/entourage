@@ -2284,16 +2284,15 @@ API7=https://github.com/acme/api/pull/7
 WEB8=https://github.com/acme/web/pull/8
 
 # ABC-122's pull requests wait on the human: its latest hand-off is the pr
-# step's question. No process runs its own watch, herdr-core is running, and
-# the task's tab is closed. What entourage's watch saw is for each case to
-# write, with merges_alive and merges_file.
+# step's question. herdr-core is running, and the task's tab is closed. What
+# entourage's watch saw is for each case to write, with merges_alive and
+# merges_file.
 pr_waits() {
   demo; make_store
   put 2026-01-01T11:00:00Z start done build
   put 2026-01-01T11:20:00Z build done review
   put 2026-01-01T11:25:00Z review done pr
   put 2026-01-01T11:26:30Z pr needs-human
-  stub_ps 'bash /x/cli/entourage task log demo' 'sleep 60'
   stub_core
 }
 # The tab of ABC-122's task, abc-122-fix-it, with t1 in it, as hc_term takes
@@ -2377,8 +2376,8 @@ log_names_a_pull_request_with_no_agent_to_wake() {
   pr_as_today 'an idle agent, in conflict'
 }
 
-# While ABC-122's pull requests wait on the human, and neither its own watch
-# nor entourage's can watch them, the log says that nothing is watching
+# While ABC-122's pull requests wait on the human, and entourage's watch
+# cannot watch them, the log says that nothing is watching
 # them, and why: entourage's watch is not running, gh could not ask GitHub,
 # herdr-core is not running, or hc is not installed. That holds with the
 # task's tab closed, and with the agent idle in it. Before this change, each
@@ -2408,10 +2407,12 @@ log_says_when_nothing_watches_the_pull_requests() {
   pr_is 'no hc' .agent.tab null
 }
 
-# While the card's own watch runs, or entourage's watches it and saw no pull
-# request closed or in conflict, the card shows as today, unless its agent
-# is blocked or hit an error. So does a card that waits on the human at
-# another step, and, with no jq, a card nothing watches.
+# While entourage's watch watches the card and saw no pull request closed or
+# in conflict, the card shows as today, unless its agent is blocked or hit an
+# error. A process that runs `entourage task watch` for the card, as one
+# started before this change may, changes nothing: what entourage's watch
+# saw is said. So does a card that waits on the human at another step, and,
+# with no jq, a card nothing watches.
 log_shows_a_watched_pull_request_as_today() {
   pr_waits
   merges_alive 10
@@ -2424,12 +2425,12 @@ log_shows_a_watched_pull_request_as_today() {
   pr_as_today 'the watch has not seen the card yet'
   merges_file demo ABC-122 600 "conflict $API7"
   pr_as_today 'the watch saw a conflict long ago'
-  # Its own watch runs: nothing else is said, whatever entourage's watch saw.
+  # A task watch in ps: what entourage's watch saw is said all the same.
   merges_file demo ABC-122 10 "conflict $API7"
   stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-122'
-  pr_as_today 'its own watch running, in conflict'
+  says_of_pr conflict 'acme/api#7 in conflict, no agent running' 'a task watch in ps, in conflict'
   : > "$TMP/core-stopped"
-  pr_as_today 'its own watch running, herdr-core stopped'
+  says_of_pr unwatched 'nothing watching its pull requests: herdr-core not running' 'a task watch in ps, herdr-core stopped'
   rm "$TMP/core-stopped"
   stub_ps 'sleep 60'
   # Blocked or hit an error shows first.

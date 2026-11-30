@@ -568,32 +568,31 @@ team's last started status (In Review) with
 `entourage linear move <card> review`; in a team with one started status the
 card stays in it. When the card cannot be moved, it still goes on, and says
 so, and why, in its hand-offs. With the pull requests open it waits as
-`needs-human`, with their links, while you merge them, and watches them on
-GitHub with `entourage task watch`, run in the background, so you don't have
-to tell it they have merged. A change you ask for in the tab instead goes on
-the task's branch and into the same pull requests, and it waits as
-`needs-human` again. Once GitHub says every pull request for the card has
-merged, it records that as your answer, `answered`, so the log shows how long
-the pull requests waited on you, and hands off `done` with `merged` next.
-Recording that hand-off moves the card in Linear to its team's first completed
-status (Done), whatever recorded it: your answer, or a watch on the pull
-requests. A card that is done or canceled already stays as it is. For a
-slice, it then moves the card it was sliced from to Done too, once every one
-of that card's sub-issues is closed; while any is open, that card stays where
-it is and the note names the open ones. When no agent is watching the pull
-requests, because the agent has exited, its tab is closed or its watch in the
-background has stopped, entourage's own watch on the merges records the merge
-in its place, with the same `answered` and `done` rows and the same moves (see
-below). With
+`needs-human`, with their links, while you merge them, and runs no watch of
+its own, so you don't have to tell it they have merged. A change you ask for
+in the tab instead goes on the task's branch and into the same pull
+requests, and it waits as `needs-human` again. Telling it they have merged
+has it record your answer and wait as `needs-human` again, saying that
+entourage's watch records the merge within a minute; it records no merge
+itself. Once GitHub says every pull request for the card has merged,
+entourage's watch on the merges (see below) records that as your answer,
+`answered`, so the log shows how long the pull requests waited on you, and
+then `done` with `merged` next. Recording that hand-off moves the card in
+Linear to its team's first completed status (Done), whatever recorded it. A
+card that is done or canceled already stays as it is. For a slice, it then
+moves the card it was sliced from to Done too, once every one of that card's
+sub-issues is closed; while any is open, that card stays where it is and the
+note names the open ones. With
 archiving on (see [Archiving merged cards](#archiving-merged-cards)), it then
 archives the card in Linear, and every other done, canceled or duplicate card
 of the space's teams, a sliced card with its slices once all of them are
 closed; a card that is not archived is a note naming it and why, and the
 hand-off is recorded either way. When a pull
-request is closed without merging, it records that the same way and asks you
-whether to stop, and the card is not moved. When one is in conflict with its
-default branch, it records that the same way and brings it up to date without
-asking you: it merges the default branch in, never by a rebase, fixes what the
+request is closed without merging, entourage's watch wakes the agent, which
+records that as the answer and asks you whether to stop, and the card is not
+moved. When one is in conflict with its default branch, entourage's watch
+wakes the agent, which records that the same way and brings it up to date
+without asking you: it merges the default branch in, never by a rebase, fixes what the
 tests find, commits the merge and hands off `done` with `review` next. The
 review step checks each Done when item again, with the merge, and hands back
 to `pr`, which pushes only the branch that moved, never forced, adds a
@@ -604,13 +603,13 @@ files in conflict, only when the tests cannot be made to pass or the fix would
 change what a Done when item says, and pushes nothing until you answer. What
 happened to the card is said on stderr, so the block printed is the one
 recorded; when the card cannot be moved, the hand-off is still recorded, and
-the note says why. Right after that hand-off, as the run's last command, the
-agent finishes the task with `entourage task finish` (see
+the note says why. Right after the merge, entourage's watch finishes the
+task with `entourage task finish` (see
 [Finishing a task](#finishing-a-task)): its worktrees, its branch in each repo
 and its folder go, and then its tab closes. When that would lose work, it
-removes nothing, and the agent tells you everything it named and leaves the
-task as it is. A pull request closed without merging finishes nothing either:
-the agent asks you whether to stop. When it cannot push or open a pull
+removes nothing, and the watch leaves the task as it is, with everything it
+named on the merge's flags. A pull request closed without merging finishes
+nothing either: the agent asks you whether to stop. When it cannot push or open a pull
 request, such as when `gh` is not signed in or a repo has no remote, it hands
 off `failed` with the reason. `merged` is where a card ends: it is only ever
 next, and `task handoff` refuses it in the `step:` line, which names the step
@@ -656,7 +655,8 @@ entourage task log <space> [<card>]
   in Linear. So `task log` shows them under the start row, as `flags:`, and in
   `--json`, whoever ran `task start`, once the tab that printed them has
   gone. A `task start` with no such notes records no flags.
-- **entourage's watch records a merge no agent is watching.** It is one
+- **entourage's watch records the merge.** It is the only watch on the
+  pull requests: no agent runs one of its own. It is one
   terminal in herdr-core, called `entourage-merges`, running
   `entourage task merges`; `hc attach entourage-merges` shows it. It has no
   labels, so the app shows no tab for it and the host recorder does not count
@@ -678,22 +678,22 @@ entourage task log <space> [<card>]
   `needs-human`, however long ago, and asks GitHub about the pull requests of
   every such card in one call, with `gh api graphql`, however many cards wait
   and in however many spaces and repos (past 100 worktrees, in calls of 100).
-  It names each worktree's repo by its `origin` on GitHub, and reads the
-  answer as `task watch` does: only a branch's newest pull request counts. A
+  It names each worktree's repo by its `origin` on GitHub, and only a
+  branch's newest pull request counts. A
   repo that GitHub answers with an error, or a worktree whose origin is not on
   GitHub, leaves only its own card as it is, and `task log` says why. It
   records the card's merge, as your answer
   (`merged on GitHub, seen by entourage's watch`) and then `done` with
-  `merged` next, naming each pull request, once every one has merged and no
-  agent is watching them: the task's tab is closed, its shell is back in the
-  foreground, or its agent is idle with no `entourage task watch` of the card
-  running. It leaves the card alone while that watch runs, in any process,
-  while a pull request is open, closed without merging or in conflict, and
-  while the agent is busy or runs a program that reports no status; it
-  pushes nothing. Recording the merge moves the card to Done, as the agent's
-  does, and a card that could not be moved is added to the merge's flags, so
-  `task log` shows why. Then it finishes the task, as the agent does with its
-  last command: it ends an idle agent in the tab with `/exit`, as `task close`
+  `merged` next, naming each pull request, once every one has merged and the
+  agent is not busy: the task's tab is closed, its shell is back in the
+  foreground, or its agent is idle, its turn over, which needs no turn from
+  it. It leaves the card alone while a pull request is open, closed without
+  merging or in conflict, and while the agent is busy or runs a program that
+  reports no status, which a later pass looks at again; it pushes nothing.
+  Recording the merge moves the card to Done, and a card that could not be
+  moved is added to the merge's flags, so `task log` shows why. Then it
+  finishes the task, which no agent does: it ends an idle agent in the tab
+  with `/exit`, as `task close`
   does, never killing it, then runs `task finish`. A task it cannot finish is
   left as it is, with `task not finished: …` on the merge's flags (see
   [Finishing a task](#finishing-a-task)). It runs itself again after each minute, so each check
@@ -702,13 +702,12 @@ entourage task log <space> [<card>]
   refuses it, since it records.
 - **entourage's watch wakes an agent for a closed or conflicting pull
   request.** When a pull request of a card waiting on its merge is closed
-  without merging, or in conflict with its default branch, and the card's own
-  `entourage task watch` is not running, a pass wakes the card's agent, as
-  its own watch would by ending with 3 or 4. A closed one comes first, as it
-  does for `task watch`. What it does depends on what is in the task's tab:
-  an agent that is idle, or whose turn is done, is sent a message with
-  `hc send`, which starts with `entourage-merges:`, names the pull request and
-  what was seen, and tells it to start its watch again; with the agent exited
+  without merging, or in conflict with its default branch, a pass wakes the
+  card's agent. A closed one comes first. What it does depends on what is in
+  the task's tab: an agent that is idle, or whose turn is done, is sent a
+  message with `hc send`, which starts with `entourage-merges:`, names the
+  pull request and what was seen, and tells it to bring it up to date, or to
+  ask you whether to stop, as `sdlc-pr` says; with the agent exited
   and the tab's own shell in the foreground, the shell is sent
   `entourage task build <space> <card> --continue '<message>'`, which starts
   `claude` again on its last session, with its build profile, model and
@@ -719,22 +718,21 @@ entourage task log <space> [<card>]
   once for each closed or conflicting pull request, noting each wake that hc
   took, a line each (`conflict <url>` or `closed <url>`), in
   `~/.config/entourage/merges/<space>/<card>.woke`; a send hc refuses is made
-  again at the next pass. A line is dropped once its pull request shows
-  another state, and the file goes once the card's own watch runs again or
-  the card no longer waits, as once the agent has recorded what it was woken
-  for: so a new conflict, after the pull request was brought up to date,
-  wakes it again. It never wakes the agent while the card's own watch runs,
-  nor for a pull request it saw itself and is asking you about: one it
+  again at the next pass. Later passes that see it still so wake no one. A
+  line is dropped once its pull request shows another state, and the file
+  goes once the card no longer waits, as once the agent has recorded what it
+  was woken for: so a new conflict, after the pull request was brought up to
+  date, wakes it again. It never wakes the agent for a pull request it saw
+  itself and is asking you about: one it
   recorded the `pr` step's answer for, `closed on GitHub, …<url>` or
   `in conflict on GitHub, …<url>`, since the card's latest hand-off of
   another step. A card that was waiting before this came in is woken the
   same way, once `entourage update` wakes the watch.
 - **Nothing is recorded after the merge.** Once a card's merge is recorded,
-  by its agent or by entourage's watch, `task handoff` refuses any block for
-  the card, saying that the merge is recorded already, until `task new`
-  starts the card again. The check is part of recording the row, so the merge
-  is recorded once, whichever sees it first, and the agent records nothing
-  more and runs no `task finish`.
+  `task handoff` refuses any block for the card, saying that the merge is
+  recorded already, until `task new` starts the card again. The check is
+  part of recording the row, so the merge is recorded once, and the agent
+  records nothing more and runs no `task finish`.
 - **It records your answers too.** When you reply to a question, the agent
   records a hand-off with `status: answered` and what you said in a few
   words. `task log` shows how long each step took, and the time a question
@@ -790,19 +788,18 @@ entourage task log <space> [<card>]
   | A step is under way, and the tab is closed, or its shell is back in the foreground: the agent has exited or never started | agent not running |
   | The pull requests wait on you, entourage's watch saw one closed without merging, and no agent is running to wake: the tab is closed, or its shell is back in the foreground | `acme/api#7 closed without merging, no agent running`, naming each one closed |
   | The same, with one in conflict with its default branch | `acme/api#7 in conflict, no agent running`, naming each one in conflict |
-  | The pull requests wait on you, and nothing can watch them: the card's own `task watch` is not running, and neither is entourage's watch, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `entourage's watch not running`, or what `gh` said, such as that it needs signing in |
+  | The pull requests wait on you, and nothing can watch them: entourage's watch is not running, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `entourage's watch not running`, or what `gh` said, such as that it needs signing in |
 
   A step is under way when the latest hand-off is an answer, or `done` with
   a step an agent runs next. A card waiting on you, failed, approved and not
   yet started, or merged has none, so it shows as before unless its agent is
   blocked or hit an error. The exception is a card whose pull requests wait
-  on you, its latest hand-off the `pr` step's question, while its own
-  `entourage task watch` is not running: then it shows what can see them,
-  as the last three rows say. That holds with the agent idle in its tab
-  too, except for a pull request closed or in conflict, which entourage's
-  watch wakes an idle agent for. While its own watch runs, or entourage's
-  watch is watching and no pull request is closed or in conflict, it shows
-  as before. `task log` learns what entourage's watch saw from the files
+  on you, its latest hand-off the `pr` step's question: then it shows what
+  can see them, as the last three rows say. That holds with the agent idle
+  in its tab too, except for a pull request closed or in conflict, which
+  entourage's watch wakes an idle agent for. While entourage's watch is
+  watching and no pull request is closed or in conflict, it shows as
+  before. `task log` learns what entourage's watch saw from the files
   each pass leaves: `~/.config/entourage/merges/.alive`, the time its
   latest pass began, and `~/.config/entourage/merges/<space>/<card>`, the
   time and what it saw of the card's pull requests. Beside them, a pass
@@ -978,22 +975,16 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   check that work with `sdlc-review`, and go back to the build step when the
   review step sends it back. When the review step finds every item met,
   `sdlc-pr` pushes the branch and opens the pull requests, and waits for you
-  to merge them, watching them on GitHub with `entourage task watch
-  <space> <card>` in the background. The watch asks GitHub every minute,
-  however long the pull requests have been open, printing a line for each
-  pull request (`merged`, `open`, `closed` or `conflict`, and its URL),
-  and ends once every one has merged (exit 0), one is closed without merging
-  (exit 3) or one is in conflict with its default branch (exit 4), which the
-  agent then brings up to date. A closed one comes first. It ends with 1 when
-  it cannot ask GitHub: at once when `gh` is signed out or GitHub refuses its
-  token, and after 10 checks in a row that could not ask GitHub, though a
-  short drop in the network does not end it. The agent then asks you, as
-  `needs-human`, with what would put it right, such as `gh auth login`, and
-  starts the watch again once you say it is. It changes nothing, and wakes the agent only when it ends. Telling the agent in
-  the tab that they have merged makes it check at once, with `--once`, which
-  checks once and exits 2 while one is still open. Once it hands off with
-  `merged` next, it finishes the task with `task finish`, which closes the
-  tab, and the run is over. No agent merges a pull request. `task build`
+  to merge them, running no watch of its own. entourage's watch on the
+  merges asks GitHub every minute, however long the pull requests have been
+  open, and wakes the agent when one is in conflict with its default branch,
+  which the agent then brings up to date, or closed without merging, which it
+  asks you about. Telling the agent in the tab that they have merged has it
+  say that entourage's watch records the merge within a minute, and do
+  nothing more. Once every one has merged, entourage's watch records the
+  merge with `merged` next and finishes the task with `task finish`, which
+  ends the agent and closes the tab, and the run is over. No agent merges a
+  pull request. `task build`
   refuses to run outside the card's own task folder, with no harness on your
   `PATH`, with the skills not linked, or, for `claude`, with the build phase
   profile not linked or a settings file that is not valid settings. If the agent stops, run the same command again in the
@@ -1116,11 +1107,10 @@ entourage task close <space> <card>
 
 ### Finishing a task
 
-Once a task's pull requests have merged, one command ends it. The build
-phase's agent runs it itself, as its last command once it has recorded the
-merge, and entourage's watch runs it once it has recorded a merge no agent
-was watching (see [Hand-offs](#hand-offs)). So you run it only for a task one
-of them left, such as one it refused.
+Once a task's pull requests have merged, one command ends it. entourage's
+watch runs it once it has recorded the merge, and no agent runs it (see
+[Hand-offs](#hand-offs)). So you run it only for a task the watch left, such
+as one it refused.
 
 ```sh
 entourage task finish <space> <card>
@@ -2226,7 +2216,7 @@ shell, or written as a `NAME=value` line in entourage's env file,
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
   `--json`), `tests` (alone or with `--json`), `billing` (alone or with
-  `--json`), `task ls`, `task log`, `task watch`, `host` and `host report`. Any other command stops
+  `--json`), `task ls`, `task log`, `host` and `host report`. Any other command stops
   before it changes anything, and says to run plain `entourage` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `ENTOURAGE_LIVE=1 ./cli/entourage …`. Plain `entourage` is never

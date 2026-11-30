@@ -40,17 +40,16 @@
 #     start, the agent is still starting, so it is neither stopped nor not
 #     running yet.
 #   - While a card's pull requests wait on the human (its latest hand-off is
-#     pr needs-human) and its own `task watch` is not running, what can see
-#     them shows (merges_seen in merges.sh), unless its agent is blocked or
-#     hit an error:
+#     pr needs-human), what can see them shows (merges_seen in merges.sh),
+#     unless its agent is blocked or hit an error:
 #       - closed or conflict: entourage's watch is running and saw one closed
 #         without merging or in conflict, and no agent runs to be woken for
 #         it: the tab is closed, or its own shell is in the foreground.
 #       - unwatched: nothing can watch them: hc is not installed, herdr-core
 #         is not running, entourage's watch is not running, or gh could not
 #         ask GitHub. That holds whatever the agent in the tab is doing.
-#     Otherwise, with its own watch running or entourage's watching, the
-#     card shows as it does with no agent state.
+#     Otherwise, with entourage's watch watching, the card shows as it does
+#     with no agent state.
 #   - No card gets an agent state when jq is missing. None but those whose
 #     pull requests wait on the human get one when hc is missing, or when
 #     neither place can list the space's tabs: herdr-core cannot list its

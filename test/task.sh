@@ -3224,316 +3224,29 @@ on_github() {
   git -C "$1" remote set-url origin "$url"
 }
 
-# Run the watch with the arguments given after the card, leaving what it
-# printed in WATCH_OUT, what it said on stderr in WATCH_ERR, and its exit
-# code in WATCH_CODE.
-watch() {
-  WATCH_CODE=0
-  WATCH_OUT=$("$E" task watch demo ABC-1 "$@" 2>"$TMP/watch-err") || WATCH_CODE=$?
-  WATCH_ERR=$(cat "$TMP/watch-err")
-}
-
-# Between checks it sleeps a minute, however long the pull request has been
-# open: 5 minutes, half an hour, 2 hours or 5 hours. Merged just after a
-# check, it is seen at the next one. Each check asks gh once in each
-# worktree for its branch's pull request; web, with no answer, has none, so
-# api's is the only one until both have one.
-task_watch_checks_every_minute() {
-  watch_demo api web
-  local ago
-  for ago in 300 1800 7200 18000; do
-    gh_reset
-    gh_answers api "$(pr_answer OPEN "$API_PR" "$ago")" "$(pr_answer MERGED "$API_PR" "$ago")"
-    watch
-    [ "$WATCH_CODE" = 0 ] || fail "opened ${ago}s ago, the watch exited $WATCH_CODE: $WATCH_OUT $WATCH_ERR"
-    [ "$WATCH_OUT" = "open $API_PR
-merged $API_PR" ] || fail "opened ${ago}s ago, it did not see the merge at the next check: $WATCH_OUT"
-    [ "$(sleeps)" = 60 ] || fail "opened ${ago}s ago, it slept '$(sleeps)', not 60"
-    [ "$(gh_count)" = 4 ] ||
-      fail "opened ${ago}s ago, gh was asked $(gh_count) times in two checks of two worktrees: $(gh_calls)"
-  done
-  [ "$(gh_calls | sort -u)" = "api pr list --head feat/abc-1-x --state all --json url,state,mergeable,createdAt
-web pr list --head feat/abc-1-x --state all --json url,state,mergeable,createdAt" ] ||
-    fail "did not ask gh for the branch's pull request in each worktree: $(gh_calls)"
-  # Two pull requests opened hours ago, open for two checks and merged at the
-  # third: a minute before each check, one call to gh for each pull request
-  # and a line for each, and it ends only once both have merged.
-  gh_reset
-  gh_answers api "$(pr_answer OPEN "$API_PR" 18000)" "$(pr_answer OPEN "$API_PR" 18000)" \
-    "$(pr_answer MERGED "$API_PR" 18000)"
-  gh_answers web "$(pr_answer OPEN "$WEB_PR" 7200)" "$(pr_answer OPEN "$WEB_PR" 7200)" \
-    "$(pr_answer MERGED "$WEB_PR" 7200)"
-  watch
-  [ "$WATCH_CODE" = 0 ] || fail "with two opened hours ago, exited $WATCH_CODE, not 0: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "open $API_PR
-open $WEB_PR
-open $API_PR
-open $WEB_PR
-merged $API_PR
-merged $WEB_PR" ] || fail "with two opened hours ago, did not print each check: $WATCH_OUT"
-  [ "$(sleeps)" = "60 60" ] || fail "with two opened hours ago, it slept '$(sleeps)', not 60 60"
-  [ "$(gh_count)" = 6 ] || fail "gh was asked $(gh_count) times in three checks of two pull requests: $(gh_calls)"
-}
-
-# --once checks once and never sleeps: 2 while a pull request is open, 0 once
-# every one has merged.
-task_watch_once_checks_once() {
+# `task watch` is gone, --once and all: entourage's watch on the merges is the
+# only one. It is refused as any unknown subcommand is, asking GitHub
+# nothing, and neither the usage nor the help names it. Before this change
+# it watched the card's pull requests until they had merged.
+task_watch_is_gone() {
   watch_demo api
   gh_answers api "$(pr_answer OPEN "$API_PR" 60)"
-  watch --once
-  [ "$WATCH_CODE" = 2 ] || fail "exited $WATCH_CODE, not 2, with the pull request open: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "open $API_PR" ] || fail "did not print the open pull request: $WATCH_OUT"
-  [ "$(gh_count)" = 1 ] || fail "gh was asked $(gh_count) times: $(gh_calls)"
-  [ -z "$(sleeps)" ] || fail "slept: $(sleeps)"
-  gh_reset
-  gh_answers api "$(pr_answer MERGED "$API_PR" 60)"
-  watch --once
-  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0, with the pull request merged: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "merged $API_PR" ] || fail "did not print the merged pull request: $WATCH_OUT"
-}
-
-# With two repos, the second merging a check after the first, it ends only
-# once both have, with a line for each and a minute between the two checks.
-task_watch_ends_when_every_pull_request_has_merged() {
-  watch_demo api web
-  gh_answers api "$(pr_answer MERGED "$API_PR" 7200)"
-  gh_answers web "$(pr_answer OPEN "$WEB_PR" 300)" "$(pr_answer MERGED "$WEB_PR" 300)"
-  watch
-  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0, with both merged: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "merged $API_PR
-open $WEB_PR
-merged $API_PR
-merged $WEB_PR" ] || fail "did not print each check: $WATCH_OUT"
-  [ "$(gh_count)" = 4 ] || fail "gh was asked $(gh_count) times in two checks of two repos: $(gh_calls)"
-  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not 60 once"
-}
-
-# A pull request closed without merging ends it with 3, though another is
-# still open.
-task_watch_ends_when_a_pull_request_is_closed() {
-  watch_demo api web
-  gh_answers api "$(pr_answer OPEN "$API_PR" 60)"
-  gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)" "$(pr_answer CLOSED "$WEB_PR" 60)"
-  watch
-  [ "$WATCH_CODE" = 3 ] || fail "exited $WATCH_CODE, not 3, with one closed: $WATCH_OUT $WATCH_ERR"
-  case $WATCH_OUT in *"open $API_PR"$'\n'"closed $WEB_PR") ;; *) fail "did not end with the closed one: $WATCH_OUT" ;; esac
-  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not once"
-}
-
-# A pull request in conflict with its default branch ends it with 4 and a
-# conflict line, though another is still open. UNKNOWN, which GitHub answers
-# while it works out whether one can be merged, counts as open. With --once
-# it is 4 too, and UNKNOWN alone is still 2.
-task_watch_ends_on_a_conflict() {
-  watch_demo api web
-  # Both merge at the third check, so a watch that missed the conflict ends
-  # there, with 0, rather than running on.
-  gh_answers api "$(pr_answer OPEN "$API_PR" 60 UNKNOWN)" "$(pr_answer OPEN "$API_PR" 60 UNKNOWN)" \
-    "$(pr_answer MERGED "$API_PR" 60)"
-  gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)" "$(pr_answer OPEN "$WEB_PR" 60 CONFLICTING)" \
-    "$(pr_answer MERGED "$WEB_PR" 60)"
-  watch
-  [ "$WATCH_CODE" = 4 ] || fail "exited $WATCH_CODE, not 4, with one in conflict: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "open $API_PR
-open $WEB_PR
-open $API_PR
-conflict $WEB_PR" ] || fail "did not print each check, ending with the conflict: $WATCH_OUT"
-  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not once"
-  gh_reset
-  gh_answers api "$(pr_answer OPEN "$API_PR" 60 UNKNOWN)"
-  gh_answers web "$(pr_answer OPEN "$WEB_PR" 60 CONFLICTING)"
-  watch --once
-  [ "$WATCH_CODE" = 4 ] || fail "with --once, exited $WATCH_CODE, not 4, with one in conflict: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "open $API_PR
-conflict $WEB_PR" ] || fail "with --once, did not print the conflict: $WATCH_OUT"
-  # web, with no answer, has no pull request, so api is the only one.
-  gh_reset
-  gh_answers api "$(pr_answer OPEN "$API_PR" 60 UNKNOWN)"
-  watch --once
-  [ "$WATCH_CODE" = 2 ] || fail "with --once, exited $WATCH_CODE, not 2, with UNKNOWN alone: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "open $API_PR" ] || fail "did not count UNKNOWN as open: $WATCH_OUT"
-}
-
-# A pull request closed without merging comes before one in conflict, in
-# either repo: the human is asked about it first. A closed one that GitHub
-# also calls conflicting is closed.
-task_watch_puts_a_closed_one_first() {
-  watch_demo api web
-  local order closed conflict closed_pr conflict_pr once
-  for order in "api $API_PR web $WEB_PR" "web $WEB_PR api $API_PR"; do
-    read -r closed closed_pr conflict conflict_pr <<< "$order"
-    gh_reset
-    gh_answers "$closed" "$(pr_answer CLOSED "$closed_pr" 60 CONFLICTING)"
-    gh_answers "$conflict" "$(pr_answer OPEN "$conflict_pr" 60 CONFLICTING)"
-    for once in '' --once; do
-      watch $once
-      [ "$WATCH_CODE" = 3 ] ||
-        fail "closed in $closed, in conflict in $conflict${once:+, $once}: exited $WATCH_CODE, not 3: $WATCH_OUT $WATCH_ERR"
-      case $WATCH_OUT in
-        *"closed $closed_pr"*) ;;
-        *) fail "closed in $closed${once:+, $once}: did not print it as closed: $WATCH_OUT" ;;
-      esac
-      case $WATCH_OUT in
-        *"conflict $conflict_pr"*) ;;
-        *) fail "in conflict in $conflict${once:+, $once}: did not print the conflict: $WATCH_OUT" ;;
-      esac
-    done
-    [ -z "$(sleeps)" ] || fail "closed in $closed: slept '$(sleeps)'"
+  local out args
+  for args in '' --once; do
+    # shellcheck disable=SC2086
+    out=$("$E" task watch demo ABC-1 $args 2>&1) && fail "task watch ${args:-alone} exited zero: $out"
+    case $out in
+      *'usage: entourage task ls '*) ;;
+      *) fail "task watch ${args:-alone} was not refused as an unknown subcommand: $out" ;;
+    esac
+    case $out in *'task watch'*) fail "the usage for task watch ${args:-alone} still names task watch: $out" ;; esac
   done
+  [ "$(gh_count)" = 0 ] || fail "asked GitHub: $(gh_calls)"
+  out=$("$E" help 2>&1) || fail "help exited non-zero: $out"
+  case $out in *'task watch'*) fail "the help still names task watch: $(printf '%s\n' "$out" | grep -F 'task watch')" ;; esac
 }
 
-# When gh fails, it says so and asks again at the next check. With --once
-# there is no next check, so whether it merged is not known.
-task_watch_tries_again_when_gh_fails() {
-  watch_demo api
-  gh_answers api "$(pr_answer MERGED "$API_PR" 60)"
-  gh_fails_at api 1
-  watch
-  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0, once gh answered: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "merged $API_PR" ] || fail "printed: $WATCH_OUT"
-  case $WATCH_ERR in *"could not ask GitHub"*api*"error connecting to api.github.com"*"Trying again"*) ;; *) fail "did not say gh failed: $WATCH_ERR" ;; esac
-  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not once"
-  gh_reset
-  gh_fails_at api 1
-  watch --once
-  [ "$WATCH_CODE" = 1 ] || fail "with --once, exited $WATCH_CODE, not 1, when gh failed: $WATCH_OUT $WATCH_ERR"
-  case $WATCH_ERR in *"could not ask GitHub"*"not known"*) ;; *) fail "with --once, did not say gh failed: $WATCH_ERR" ;; esac
-}
-
-# Signed out, or with a token GitHub refuses, gh cannot ask GitHub until it is
-# signed in again, so the watch ends at that check, with 1, saying to run
-# gh auth login: with or without --once, and though another pull request is
-# open. A closed one still comes first.
-task_watch_ends_when_gh_is_signed_out() {
-  watch_demo api web
-  local how once
-  for how in signed_out refused; do
-    for once in '' --once; do
-      gh_reset
-      gh_answers api "$(pr_answer MERGED "$API_PR" 60)"
-      gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)" "$(pr_answer MERGED "$WEB_PR" 60)"
-      "gh_${how}_at" api 1
-      watch $once
-      [ "$WATCH_CODE" = 1 ] ||
-        fail "gh $how${once:+, $once}: exited $WATCH_CODE, not 1: $WATCH_OUT $WATCH_ERR"
-      case $WATCH_ERR in
-        *"needs signing in"*"gh auth login"*) ;;
-        *) fail "gh $how${once:+, $once}: did not say gh needs signing in, with gh auth login: $WATCH_ERR" ;;
-      esac
-      case $WATCH_ERR in *"Trying again"*) fail "gh $how${once:+, $once}: said it would try again: $WATCH_ERR" ;; esac
-      [ "$(gh_count)" = 2 ] || fail "gh $how${once:+, $once}: gh was asked $(gh_count) times, not once in each repo: $(gh_calls)"
-      [ -z "$(sleeps)" ] || fail "gh $how${once:+, $once}: slept '$(sleeps)'"
-    done
-  done
-  # api closed and web signed out: the human is asked about the closed one first.
-  gh_reset
-  gh_answers api "$(pr_answer CLOSED "$API_PR" 60)"
-  gh_signed_out_at web 1
-  watch
-  [ "$WATCH_CODE" = 3 ] || fail "with api closed and web signed out, exited $WATCH_CODE, not 3: $WATCH_OUT $WATCH_ERR"
-}
-
-# When 10 checks in a row cannot ask GitHub about a pull request, it ends
-# after the tenth, with 1, giving the last reason, though the next check
-# would have seen both merged. Its line at the tenth does not say it will try
-# again.
-task_watch_ends_after_ten_failed_checks() {
-  watch_demo api web
-  local n
-  for n in 1 2 3 4 5 6 7 8 9 10; do gh_fails_at api "$n"; done
-  gh_answer_at api 11 "$(pr_answer MERGED "$API_PR" 60)"
-  gh_answers web "$(pr_answer OPEN "$WEB_PR" 60)"
-  gh_answer_at web 11 "$(pr_answer MERGED "$WEB_PR" 60)"
-  watch
-  [ "$WATCH_CODE" = 1 ] || fail "exited $WATCH_CODE, not 1, after 10 failed checks: $WATCH_OUT $WATCH_ERR"
-  [ "$(gh_count)" = 20 ] || fail "gh was asked $(gh_count) times, not 20 in 10 checks of two repos: $(gh_calls)"
-  [ "$(sleeps)" = "60 60 60 60 60 60 60 60 60" ] || fail "slept '$(sleeps)', not 60 nine times"
-  [ "$(printf '%s\n' "$WATCH_OUT" | grep -c "^open $WEB_PR\$")" = 10 ] ||
-    fail "did not print web as open at each of the 10 checks: $WATCH_OUT"
-  case $WATCH_ERR in
-    *"10 checks in a row"*) ;;
-    *) fail "did not say GitHub could not be asked 10 checks in a row: $WATCH_ERR" ;;
-  esac
-  [ "$(printf '%s\n' "$WATCH_ERR" | tail -n1 | grep -cF 'error connecting to api.github.com')" = 1 ] ||
-    fail "its last line does not give why the last check failed: $WATCH_ERR"
-  [ "$(printf '%s\n' "$WATCH_ERR" | grep -c 'Trying again')" = 9 ] ||
-    fail "did not say it would try again after each of the first 9 alone: $WATCH_ERR"
-}
-
-# Only failed checks in a row count: 9 that fail, one that reaches GitHub,
-# then 9 more, and it is still watching, and sees the merge at the next.
-task_watch_counts_only_failed_checks_in_a_row() {
-  watch_demo api
-  local n
-  for n in 1 2 3 4 5 6 7 8 9 11 12 13 14 15 16 17 18 19; do gh_fails_at api "$n"; done
-  gh_answer_at api 10 "$(pr_answer OPEN "$API_PR" 60)"
-  gh_answer_at api 20 "$(pr_answer MERGED "$API_PR" 60)"
-  watch
-  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0, with no 10 failed checks in a row: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "open $API_PR
-merged $API_PR" ] || fail "did not print the two checks that reached GitHub: $WATCH_OUT"
-  [ "$(gh_count)" = 20 ] || fail "gh was asked $(gh_count) times, not 20: $(gh_calls)"
-  [ "$(printf '%s\n' "$WATCH_ERR" | grep -c 'Trying again')" = 18 ] ||
-    fail "did not say it would try again after each of the 18 failed checks: $WATCH_ERR"
-}
-
-# A repo whose branch has no pull request is skipped: the work did not change
-# it. Of a branch's pull requests, the newest is the one that counts.
-task_watch_reads_each_branchs_newest_pull_request() {
-  watch_demo api web
-  gh_answers api "$(jq -cn --arg old "${API_PR%/*}/3" --arg new "$API_PR" \
-    '[{url: $old, state: "CLOSED", createdAt: "2026-01-01T00:00:00Z"},
-      {url: $new, state: "MERGED", createdAt: "2026-01-02T00:00:00Z"}]')"
-  watch
-  [ "$WATCH_CODE" = 0 ] || fail "exited $WATCH_CODE, not 0: $WATCH_OUT $WATCH_ERR"
-  [ "$WATCH_OUT" = "merged $API_PR" ] || fail "did not take the newest pull request alone: $WATCH_OUT"
-  [ "$(gh_count)" = 2 ] || fail "did not ask about both repos: $(gh_calls)"
-}
-
-# A task with no pull request at all, and a card with no task, are errors.
-task_watch_needs_a_pull_request() {
-  watch_demo api
-  watch
-  [ "$WATCH_CODE" = 1 ] || fail "exited $WATCH_CODE, not 1, with no pull request: $WATCH_OUT $WATCH_ERR"
-  case $WATCH_ERR in *"no pull request"*feat/abc-1-x*) ;; *) fail "did not say there is no pull request: $WATCH_ERR" ;; esac
-  [ -z "$(sleeps)" ] || fail "slept: $(sleeps)"
-  local out
-  out=$("$E" task watch demo ABC-9 2>&1) && fail "exited zero for a card with no task"
-  case $out in *"ABC-9 has no task"*) ;; *) fail "did not say ABC-9 has no task: $out" ;; esac
-  out=$("$E" task watch demo ABC-1 --twice 2>&1) && fail "exited zero for an unknown option"
-  case $out in *"unknown option"*) ;; *) fail "did not refuse --twice: $out" ;; esac
-}
-
-# Stopped while it sleeps, it stops at once, and takes its sleep with it.
-task_watch_stops_while_it_sleeps() {
-  watch_demo api
-  gh_answers api "$(pr_answer OPEN "$API_PR" 60)"
-  # The real sleep, for a minute: long enough to be stopped in.
-  rm -f "$TMP/bin/sleep"
-  "$E" task watch demo ABC-1 > "$TMP/watch-out" 2>&1 &
-  local pid=$! spid='' n=0
-  until spid=$(pgrep -P "$pid" -x sleep) || [ "$n" -ge 100 ]; do /bin/sleep 0.1; n=$((n + 1)); done
-  if [ -z "$spid" ]; then
-    fail "never started its sleep: $(cat "$TMP/watch-out")"
-    kill -9 "$pid" 2>/dev/null
-    return
-  fi
-  kill "$pid"
-  n=0
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 30 ]; do /bin/sleep 0.1; n=$((n + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then
-    fail "still running 3 seconds after it was stopped"
-    kill -9 "$pid" 2>/dev/null
-  fi
-  wait "$pid" 2>/dev/null
-  /bin/sleep 0.2
-  if kill -0 "$spid" 2>/dev/null; then
-    fail "left its sleep running"
-    kill "$spid" 2>/dev/null
-  fi
-}
-
-# --- tasks: entourage's watch on the merges no agent watches ----------------
+# --- tasks: entourage's watch on the merges ---------------------------------
 
 # One statement against the hand-off store.
 store_q() { sqlite3 -init /dev/null -batch "$HOME/.config/entourage/entourage.db" "$1" 2>&1; }
@@ -3543,12 +3256,11 @@ abc1_rows() { store_q "select step || ' ' || status || ' ' || coalesce(next, '')
 # ABC-1's task on the repos named, its pull requests open, and its agent's
 # hand-off ten minutes ago that asks the human to merge them, the card's
 # latest. It is put straight into the store, so nothing has woken a watch.
-# No process runs `task watch` for the card, its tab is closed, and Linear
-# answers a move of ABC-1 from In Review to Done.
+# Its tab is closed, and Linear answers a move of ABC-1 from In Review to
+# Done.
 merges_demo() {
   MERGES_REPOS="$*"
   watch_demo "$@"
-  stub_ps 'bash /x/cli/entourage task log demo' 'sleep 60'
   store_q "update handoffs set at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') where card = 'ABC-1';
     insert into handoffs (at, space, card, step, status, question, options)
     values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes'), 'demo', 'ABC-1', 'pr', 'needs-human',
@@ -3614,12 +3326,12 @@ nothing_recorded() {
   [ -z "$(changes_sent)" ] || fail "$1: asked Linear to change the card: $(changes_sent)"
 }
 
-# The pull requests merge while no agent watches them: its tab is closed, the
-# agent has exited, leaving its shell in the tab, or its turn has ended with
-# no watch of its own running. With the Herdr app closed or open, a pass of
-# entourage's watch records the merge as the agent would, and moves the card
-# to Done. Before this change there was no `task merges`, and the card stayed
-# waiting on the human.
+# The pull requests merge while no agent is at work on the card: its tab is
+# closed, the agent has exited, leaving its shell in the tab, or its turn has
+# ended. With the Herdr app closed or open, a pass of entourage's watch
+# records the merge, as the human's answer and then the merge, and moves the
+# card to Done. Before `task merges` there was nothing to record it, and the
+# card stayed waiting on the human.
 task_merges_records_a_merge_no_agent_watches() {
   merges_demo api web
   local agent herdr
@@ -3673,8 +3385,8 @@ task_whole() {
 # The line of hc-calls.log that first matches the pattern $1, or nothing.
 hc_line_of() { grep -nE "$1" "$TMP/hc-calls.log" 2>/dev/null | head -n 1 | cut -d: -f1; }
 
-# Once the merge is recorded, the task is finished as its agent finishes it
-# with its last command: its worktrees, its branch in each repo and its
+# Once the merge is recorded, the task is finished with `task finish`, which
+# no agent runs now: its worktrees, its branch in each repo and its
 # folder are removed, then its tab is closed in the app, or with the app
 # closed its terminals are ended in herdr-core. An agent idle in the tab is
 # ended first with /exit, as `task close` ends one; with the tab closed, or
@@ -3921,38 +3633,43 @@ task_merges_wake_starts_the_watch_only_when_needed() {
   case $out in *'usage: entourage task merges [--once | --wake]'*) ;; *) fail "did not give the usage: $out" ;; esac
 }
 
-# While the card's own watch runs, in any process, its agent records the
-# merge, and entourage's watch records nothing: a watch of the card in lower
-# case too. A check with --once is not a watch, and nor is a watch of the
-# same card in another space.
-task_merges_leaves_a_card_its_own_watch_watches() {
+# With the agent idle in its tab, the merge is recorded and the task
+# finished, without a turn from the agent: entourage's watch is the only one,
+# so a process that still runs `entourage task watch demo abc-1`, as an
+# agent started before this change may, keeps nothing from it. With the
+# Herdr app closed or open, the agent is ended with /exit, the task removed
+# and its tab closed. Before this change, such a card was left to the
+# agent's own watch.
+task_merges_records_a_merge_with_an_idle_agent() {
   merges_demo api web
-  herdr_as stopped
-  local before line
-  before=$(abc1_rows)
-  for line in 'bash /x/cli/entourage task watch demo ABC-1' \
-    '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-1'; do
+  local herdr what
+  for herdr in stopped running; do
+    what="Herdr $herdr"
     merges_reset
-    stub_ps 'sleep 60' "$line"
+    rm -f "$TMP/hc-ls.json" "$TMP"/hc-get-t1*.json
+    herdr_tabs 1:t5
+    core_terminals abc-1-x:t1; hc_term t1 idle; close_term t1 shell after-send; herdr_tabs abc-1-x:t1
+    herdr_as "$herdr"; app_in_hc_log; : > "$TMP/herdr-calls.log"
+    stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-1'
     both_merged
     merges --once
-    [ "$MERGES_CODE" = 0 ] || fail "with '$line', exited $MERGES_CODE: $MERGES_OUT"
-    nothing_recorded "with '$line' running" "$before"
+    [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
+    [ "$(gh_count)" = 1 ] || fail "$what: did not ask GitHub once: $(gh_calls)"
+    merge_recorded_once "$what"
+    task_finished "$what"
+    [ -n "$(hc_line_of '^send t1 /exit$')" ] || fail "$what: did not end the idle agent with /exit: $(hc_calls)"
+    case $MERGES_OUT in
+      *'no agent is watching'*) fail "$what: still says no agent is watching: $MERGES_OUT" ;;
+    esac
   done
-  for line in 'bash /x/cli/entourage task watch demo ABC-1 --once' \
-    'bash /x/cli/entourage task watch other ABC-1' \
-    "/bin/zsh -c eval 'entourage task watch demo ABC-1' < /dev/null && pwd -P"; do
-    merges_reset
-    stub_ps "$line"
-    both_merged
-    merges --once
-    merge_recorded_once "with only '$line' running"
-  done
+  case $(store_q "select summary from handoffs where card = 'ABC-1' and next = 'merged'") in
+    *'no agent was watching'*) fail "the merge still says no agent was watching: $(store_q "select summary from handoffs where next = 'merged'")" ;;
+  esac
 }
 
 # An agent that works, waits on a person or hit an error is left to go on;
 # so is a program in the tab that reports no status. Once its turn has ended,
-# with no watch of its own, the merge is recorded.
+# the merge is recorded.
 task_merges_leaves_a_busy_agent() {
   merges_demo api web
   herdr_as stopped
@@ -3974,10 +3691,11 @@ task_merges_leaves_a_busy_agent() {
   merge_recorded_once 'once the turn has ended'
 }
 
-# The agent's answer to the merge, as its own watch records it.
+# The human's answer that they have merged, as the agent records it once told
+# in the tab, before it asks again.
 AGENT_ANSWER='step: pr
 status: answered
-answer: merged on GitHub, seen by the watch'
+answer: merged, says the human'
 
 # An agent that has recorded the human's answer itself keeps it: the card's
 # latest row is no longer the question, so the watch records nothing. That
@@ -4180,7 +3898,7 @@ $call" ] || fail "did not ask GitHub about every card's branches in one call a p
   card_saw other ABC-3 "closed $WEB10" 'ABC-3, closed'
 }
 
-# Of a branch's pull requests, only the newest counts, as for `task watch`:
+# Of a branch's pull requests, only the newest counts:
 # one closed before another was opened is over, whichever GitHub lists
 # first. An open one whose mergeable GitHub has not worked out yet, UNKNOWN,
 # is open. A closed one is closed, though GitHub says it conflicts, and it
@@ -4294,9 +4012,10 @@ task_merges_asks_about_100_worktrees_a_call() {
 # --- tasks: entourage's watch wakes the agent -------------------------------
 
 # What entourage's watch tells ABC-1's agent when its pull request in api is
-# in conflict with its default branch, or was closed without merging.
-WAKE_CONFLICT="entourage-merges: $API_PR is in conflict with its default branch, and your task watch for ABC-1 was not running. Start entourage task watch demo ABC-1 in the background again, then bring it up to date as sdlc-pr says."
-WAKE_CLOSED="entourage-merges: $API_PR was closed without merging, and your task watch for ABC-1 was not running. Start entourage task watch demo ABC-1 in the background again, then ask the human about it as sdlc-pr says."
+# in conflict with its default branch, or was closed without merging: what
+# was seen, and what to do as sdlc-pr says, with no watch to start.
+WAKE_CONFLICT="entourage-merges: $API_PR is in conflict with its default branch. Bring it up to date, as sdlc-pr says."
+WAKE_CLOSED="entourage-merges: $API_PR was closed without merging. Ask the human whether to stop, as sdlc-pr says."
 
 # GitHub answers that api's pull request is in the state $1: CONFLICTING, or
 # OPEN, CLOSED or MERGED. web's is open.
@@ -4340,10 +4059,11 @@ abc1_back() {
 abc1_block() { printf '%s\n' "$@" | "$E" task handoff demo ABC-1 >/dev/null || fail "could not record: $*"; }
 
 # A pull request in conflict with its default branch, or closed without
-# merging, while no agent watches it: an agent idle in the task's tab, or
-# whose turn is done, is told what was seen and to start its watch again,
-# with the Herdr app open or closed. Nothing is recorded or pushed. Before
-# this change it sat there until the human looked.
+# merging: an agent idle in the task's tab, or whose turn is done, is told
+# what was seen and to bring it up to date, or to ask the human whether to
+# stop, with the Herdr app open or closed. The message starts no watch: it
+# names no `task watch`. Nothing is recorded or pushed. Before entourage's
+# watch it sat there until the human looked.
 task_merges_wakes_an_idle_agent() {
   merges_demo api web
   local before origin herdr state api want what
@@ -4361,10 +4081,13 @@ task_merges_wakes_an_idle_agent() {
         want=$WAKE_CONFLICT
         [ "$api" = CONFLICTING ] || want=$WAKE_CLOSED
         [ "$(sends)" = "send t1 $want" ] || fail "$what: did not tell the agent once: $(sends) $MERGES_OUT"
+        case $(sends) in *'task watch'*) fail "$what: the message names task watch: $(sends)" ;; esac
         nothing_recorded "$what" "$before"
       done
     done
   done
+  case $WAKE_CONFLICT in *'Bring it up to date'*) ;; *) fail "the message for a conflict does not say to bring it up to date" ;; esac
+  case $WAKE_CLOSED in *'Ask the human whether to stop'*) ;; *) fail "the message for a closed one does not say to ask the human whether to stop" ;; esac
   [ "$(git -C "$API" ls-remote origin)" = "$origin" ] || fail "changed what origin has: $(git -C "$API" ls-remote origin)"
   [ -z "$(git -C "$T/abc-1-x/api" status --porcelain)" ] || fail "changed the worktree"
 }
@@ -4399,12 +4122,14 @@ task_merges_starts_an_exited_agent_again() {
   [ "$(git -C "$API" ls-remote origin)" = "$origin" ] || fail "changed what origin has: $(git -C "$API" ls-remote origin)"
 }
 
-# The agent is woken once for each conflict or closed pull request: a pass
-# that sees it again sends nothing. Once GitHub shows the pull request in
-# another state, a new conflict wakes the agent again, and so does a closed
-# one after a conflict. So does a conflict after its own watch has run, which
-# took the one before up. A card whose agent has recorded what it was woken
-# for no longer waits, so what the watch noted for it goes.
+# The agent is woken once for each conflict or closed pull request: later
+# passes that see it still so send nothing. Once GitHub shows the pull
+# request in another state, a new conflict wakes the agent again, and so does
+# a closed one after a conflict. A pull request closed without merging, after
+# it was open, wakes it once too, to ask the human whether to stop. A process
+# that still runs `entourage task watch` for the card, as one started before
+# this change may, keeps no wake from it. A card whose agent has recorded
+# what it was woken for no longer waits, so what the watch noted for it goes.
 task_merges_wakes_the_agent_once_for_each() {
   merges_demo api web
   herdr_as stopped
@@ -4413,6 +4138,8 @@ task_merges_wakes_the_agent_once_for_each() {
   [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "the first pass did not wake the agent: $(sends) $MERGES_OUT"
   wake_pass CONFLICTING
   [ -z "$(sends)" ] || fail "a second pass with the same conflict woke the agent again: $(sends)"
+  wake_pass CONFLICTING
+  [ -z "$(sends)" ] || fail "a third pass with the same conflict woke the agent again: $(sends)"
   wake_pass OPEN
   [ -z "$(sends)" ] || fail "woke the agent for an open pull request: $(sends)"
   wake_pass CONFLICTING
@@ -4421,14 +4148,20 @@ task_merges_wakes_the_agent_once_for_each() {
   [ "$(sends)" = "send t1 $WAKE_CLOSED" ] || fail "a closed pull request after a conflict did not wake the agent: $(sends)"
   wake_pass CLOSED
   [ -z "$(sends)" ] || fail "a second pass with it closed woke the agent again: $(sends)"
-  # Its own watch runs at a pass, then has gone at the next.
+  # Closed without merging after it was open, with no conflict before.
+  forget_wakes
+  wake_pass OPEN
+  [ -z "$(sends)" ] || fail "woke the agent for an open pull request: $(sends)"
+  wake_pass CLOSED
+  [ "$(sends)" = "send t1 $WAKE_CLOSED" ] || fail "a pull request closed after it was open did not wake the agent: $(sends) $MERGES_OUT"
+  case $(sends) in *'Ask the human whether to stop'*) ;; *) fail "the wake for a closed one does not ask the human whether to stop: $(sends)" ;; esac
+  wake_pass CLOSED
+  [ -z "$(sends)" ] || fail "a second pass with it closed woke the agent again: $(sends)"
+  # A process that runs `task watch` for the card does not stand in the way.
+  forget_wakes
+  stub_ps 'sleep 60' 'bash /x/cli/entourage task watch demo ABC-1'
   wake_pass CONFLICTING
-  stub_ps 'bash /x/cli/entourage task watch demo ABC-1'
-  wake_pass CONFLICTING
-  [ -z "$(sends)" ] || fail "woke the agent while its own watch runs: $(sends)"
-  stub_ps 'sleep 60'
-  wake_pass CONFLICTING
-  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "a conflict after its own watch ran did not wake the agent: $(sends)"
+  [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "a task watch in ps kept the agent from being woken: $(sends) $MERGES_OUT"
   [ -e "$(abc1_woke)" ] || fail "noted nothing of the wake"
   # The agent records what it was woken for: the card no longer waits.
   merges_reset
@@ -4436,24 +4169,6 @@ task_merges_wakes_the_agent_once_for_each() {
   merges --once
   [ ! -e "$(abc1_woke)" ] || fail "kept what it woke the agent for once the card no longer waits: $(cat "$(abc1_woke)")"
   [ ! -e "$HOME/.config/entourage/merges" ] || fail "left the folder: $(ls -R "$HOME/.config/entourage/merges")"
-}
-
-# While the card's own watch runs, in any process, the agent is not woken,
-# and GitHub is not asked about the card.
-task_merges_wakes_no_agent_its_own_watch_watches() {
-  merges_demo api web
-  herdr_as stopped
-  agent_in_tab idle
-  local line api
-  for line in 'bash /x/cli/entourage task watch demo ABC-1' \
-    '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-1'; do
-    for api in CONFLICTING CLOSED; do
-      stub_ps 'sleep 60' "$line"
-      wake_pass "$api"
-      [ -z "$(sends)" ] || fail "with '$line' and api $api, woke the agent: $(sends)"
-      [ "$(gh_count)" = 0 ] || fail "with '$line' and api $api, asked GitHub: $(gh_calls)"
-    done
-  done
 }
 
 # An agent that works, waits on a person or hit an error is not woken, nor is
@@ -4493,12 +4208,13 @@ task_merges_wakes_again_when_hc_refuses_the_send() {
 }
 
 # An agent that has seen the pull request so itself, since the card's latest
-# hand-off of another step, is not woken for it: its own watch ended with 3
-# and it is asking the human whether to stop, or ended with 4 and the
-# conflict cannot be settled without the human, or entourage's watch woke it
-# and it recorded that. One it saw before the review step checked its work
-# again is over: a conflict now is a new one. So is an answer that names
-# another pull request.
+# hand-off of another step, is not woken for it: it recorded the closed one
+# and is asking the human whether to stop, or recorded the conflict and it
+# cannot be settled without the human, as when entourage's watch woke it, or
+# as an agent recorded it before this change, when its own watch saw it.
+# One it saw before the review step checked its work again is over: a
+# conflict now is a new one. So is an answer that names another pull
+# request.
 task_merges_wakes_no_agent_that_saw_it_itself() {
   merges_demo api web
   herdr_as stopped
@@ -4531,8 +4247,8 @@ task_merges_wakes_no_agent_that_saw_it_itself() {
   [ "$(sends)" = "send t1 $WAKE_CLOSED" ] || fail "an answer for another pull request kept the agent from being woken: $(sends) $MERGES_OUT"
 }
 
-# A card that was waiting on its merge before this change, whose agent sits
-# idle with no watch of its own, with nothing done to it by hand: `entourage
+# A card that was waiting on its merge before entourage's watch was there,
+# whose agent sits idle, with nothing done to it by hand: `entourage
 # update` wakes entourage's watch, and its first pass wakes the agent for the
 # conflict.
 task_merges_wakes_an_agent_from_before_this_change() {
@@ -4585,8 +4301,9 @@ no_gh_left() {
 # Each pass leaves for `task log` the time it began, in merges/.alive, and
 # for each card waiting on its merge, in merges/<space>/<card>, the time and
 # what it saw: the pull requests closed or in conflict, gh's error when
-# GitHub could not be asked about one, open, or none while the card's own
-# watch runs. So with the task's tab closed, `task log` names the pull
+# GitHub could not be asked about one, open, or none for a card it did not
+# check, as one whose task is not on this machine. So with the task's tab
+# closed, `task log` names the pull
 # request in conflict. A pass whose call to GitHub failed leaves, for
 # status, in merges/.gh, the time, whether gh needs signing in, and gh's
 # words; the next pass whose call worked removes it. Once no card waits, all
@@ -4625,11 +4342,14 @@ task_merges_leaves_what_it_saw_for_task_log() {
   gh_refused_at api 1
   merges --once
   gh_left sign-in 'HTTP 401: Bad credentials (https://api.github.com/graphql)' 'token refused'
-  stub_ps 'sleep 60' 'bash /x/cli/entourage task watch demo ABC-1'
-  wake_pass CONFLICTING
-  abc1_saw none 'its own watch running'
-  [ "$(gh_count)" = 0 ] || fail "asked GitHub while its own watch runs: $(gh_calls)"
+  # The task is not on this machine: GitHub is asked nothing.
+  mv "$T/abc-1-x" "$TMP/abc-1-x.away"
+  gh_reset
+  merges --once
+  abc1_saw none 'no task'
+  [ "$(gh_count)" = 0 ] || fail "asked GitHub about a card with no task: $(gh_calls)"
   no_gh_left 'a pass that asked GitHub nothing'
+  mv "$TMP/abc-1-x.away" "$T/abc-1-x"
   # The card no longer waits.
   merges_reset
   abc1_block 'step: pr' 'status: answered' 'answer: stop here'
@@ -4640,28 +4360,20 @@ task_merges_leaves_what_it_saw_for_task_log() {
 SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log"
 
 WAKE_CASES="task_merges_wakes_an_idle_agent task_merges_starts_an_exited_agent_again
-  task_merges_wakes_the_agent_once_for_each task_merges_wakes_no_agent_its_own_watch_watches
+  task_merges_wakes_the_agent_once_for_each
   task_merges_wakes_a_busy_agent_once_its_turn_ends task_merges_wakes_again_when_hc_refuses_the_send
   task_merges_wakes_no_agent_that_saw_it_itself task_merges_wakes_an_agent_from_before_this_change"
 
 MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_finishes_the_task
   task_merges_leaves_a_task_it_cannot_finish task_merges_checks_every_minute_until_no_card_waits
   task_handoff_wakes_the_merges_watch task_merges_wake_starts_the_watch_only_when_needed
-  task_merges_leaves_a_card_its_own_watch_watches
+  task_merges_records_a_merge_with_an_idle_agent task_watch_is_gone
   task_merges_leaves_a_busy_agent task_merges_leaves_a_card_the_agent_has_answered_for
   task_merges_records_nothing_until_every_pull_request_has_merged task_merges_passes_over_a_card_it_cannot_check
   task_merges_covers_a_card_from_before_this_change task_new_start_and_build_wake_the_merges_watch
   task_new_starts_a_new_run_after_the_merge task_merges_asks_github_once_a_pass
   task_merges_reads_each_branchs_newest_pull_request task_merges_marks_only_the_card_github_could_not_answer
   task_merges_asks_about_100_worktrees_a_call"
-
-WATCH_CASES="task_watch_checks_every_minute task_watch_once_checks_once
-  task_watch_ends_when_every_pull_request_has_merged task_watch_ends_when_a_pull_request_is_closed
-  task_watch_ends_on_a_conflict task_watch_puts_a_closed_one_first
-  task_watch_tries_again_when_gh_fails task_watch_ends_when_gh_is_signed_out
-  task_watch_ends_after_ten_failed_checks task_watch_counts_only_failed_checks_in_a_row
-  task_watch_reads_each_branchs_newest_pull_request
-  task_watch_needs_a_pull_request task_watch_stops_while_it_sleeps"
 
 FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_repos
   task_finish_removes_a_branch_with_no_commits task_finish_refuses_uncommitted_changes
@@ -4672,7 +4384,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES $BILLING_CASES
+CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES $BILLING_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

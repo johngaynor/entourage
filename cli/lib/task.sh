@@ -10,8 +10,9 @@
 #               the card, unless they hold it; then they run it.
 # The agent runs `task handoff` as each step ends, and `task log` shows what
 # it recorded. Both are in handoff.sh. While the pull requests wait on the
-# human, `task watch` watches them on GitHub; it is in watch.sh. Once the work
-# has merged, `task finish` removes the task; it is in finish.sh.
+# human, `task merges`, entourage's watch on the merges, watches them on
+# GitHub; it is in merges.sh. Once the work has merged, it records the merge
+# and runs `task finish`, which removes the task; that is in finish.sh.
 
 # A card ID is a team key and a number, like ABC-122.
 CARD_RE='^[A-Za-z][A-Za-z0-9]*-[0-9]+$'
@@ -838,10 +839,9 @@ cmd_task() {
     build) shift; task_build "$@" ;;
     finish) shift; task_finish "$@" ;;
     close) shift; task_close "$@" ;;
-    watch) shift; task_watch "$@" ;;
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card> [--continue <message>], or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task merges [--once | --wake], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
+    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card> [--continue <message>], or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task merges [--once | --wake], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
   esac
 }

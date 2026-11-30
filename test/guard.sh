@@ -242,8 +242,7 @@ task ls demo --json
 task log demo
 task log demo --json
 task log demo ABC-122
-task log demo ABC-122 --json
-task watch demo ABC-122 --once'
+task log demo ABC-122 --json'
 
 # Run every read, and print what each printed and how it exited. How long a
 # card has stood where it is counts on from now, so it is left out.
@@ -265,11 +264,7 @@ guard_runs_the_reads_and_changes_nothing() {
   # A build effort that is not the default, for `profile ls` to read.
   "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
   linear_answers "$TEAM_CARDS"
-  # A task for ABC-122 whose pull request is open, for `task watch`.
-  git -C "$HOME/Dev/api" worktree add -q -b feat/abc-122-insert-task-here "$P/demo/tasks/abc-122-insert-task-here/api"
-  stub_gh
-  gh_answers api "$(pr_answer OPEN https://github.com/acme/api/pull/7 60)"
-  # Its tab is open, for `task log` to ask hc about.
+  # ABC-122's tab is open, for `task log` to ask hc about.
   herdr_tabs abc-122-insert-task-here:t1
   local usual worktree before
   usual=$(all_reads)
@@ -281,7 +276,6 @@ guard_runs_the_reads_and_changes_nothing() {
   [ "$worktree" = "$usual" ] ||
     fail "a worktree's copy read otherwise: $(diff <(printf '%s\n' "$usual") <(printf '%s\n' "$worktree"))"
   case $usual in *'ABC-2  Second card'*'build done, then review'*'Built the export.'*) ;; *) fail "the reads did not show the cards and the hand-off: $usual" ;; esac
-  case $usual in *'open https://github.com/acme/api/pull/7'$'\n''[exit 2]'*) ;; *) fail "the watch did not show the open pull request: $usual" ;; esac
   case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
   case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
