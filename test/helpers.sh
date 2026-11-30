@@ -605,6 +605,8 @@ sleeps() { cat "$TMP/sleep-calls.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; 
 #                print $TMP/host/<n>/<tool>, or fail when there is none. ioreg
 #                asked for the device tree (-p IODeviceTree) prints
 #                $TMP/host/ioreg-tree, which is the same in every sample.
+#                osascript also writes the arguments after its script to
+#                osascript-args.log, a line a call.
 #   date         `date +%s` prints $TMP/host/<n>/date; anything else runs the
 #                real one
 #   sleep        logs its seconds to sleep-calls.log, as stub_sleep does, then
@@ -622,6 +624,11 @@ stub_host() {
     { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'STUB'; } > "$TMP/bin/$tool"
 f=$T/host/$(cat "$T/host/n")/${0##*/}
 [ "${0##*/}" != ioreg ] || case " $* " in *" IODeviceTree "*) f=$T/host/ioreg-tree ;; esac
+if [ "${0##*/}" = osascript ]; then
+  while [ "$#" -gt 0 ] && [ "$1" != -e ]; do shift; done
+  if [ "$#" -ge 2 ]; then shift 2; else set --; fi
+  echo "$*" >> "$T/osascript-args.log"
+fi
 [ -f "$f" ] || exit 1
 cat "$f"
 STUB
@@ -689,15 +696,16 @@ IOREG_TREE='+-o cpus  <class IOPlatformDevice, id 0x100000266>
 
 # An agent open in sample $1, in the space demo: herdr-core lists the
 # terminal t1, labelled with the space, whose shell is the process 77, and ps
-# shows the agent, 500, as its child. With closed as $2, the terminal holds
-# its shell alone. Every sample before it is the same unless written again.
+# shows the agent, 500, as its child, each with its pid, ppid and RSS in KB.
+# With closed as $2, the terminal holds its shell alone. Every sample before
+# it is the same unless written again.
 host_agent() {
   mkdir -p "$TMP/host/$1"
   printf '%s\n' '{"terminals":[{"address":"t1","agent":"claude","state":"live","labels":{"entourage.space":"demo"}}]}' \
     > "$TMP/host/$1/hc-ls.json"
   printf '%s\n' '{"address":"t1","pid":77,"state":"live"}' > "$TMP/hc-get-t1.json"
-  if [ "${2:-}" = closed ]; then host_tool "$1" ps $'    1     0\n   77     1'
-  else host_tool "$1" ps $'    1     0\n   77     1\n  500    77'
+  if [ "${2:-}" = closed ]; then host_tool "$1" ps $'    1     0  20480\n   77     1   4096'
+  else host_tool "$1" ps $'    1     0  20480\n   77     1   4096\n  500    77 409600'
   fi
   [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
 }
@@ -705,8 +713,20 @@ host_agent() {
 host_no_agent() {
   mkdir -p "$TMP/host/$1"
   echo '{"terminals":[]}' > "$TMP/host/$1/hc-ls.json"
-  host_tool "$1" ps $'    1     0\n   77     1\n  500    77'
+  host_tool "$1" ps $'    1     0  20480\n   77     1   4096\n  500    77 409600'
   [ "$1" != 1 ] || cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
+}
+# The CPU time of the agents' processes that osascript prints in sample $1,
+# after the cores' ticks, so it goes after mac_sample or host_tool has
+# written those: agent_times <n> <pid> <secs> [<pid> <secs> …].
+agent_times() {
+  local n=$1
+  shift
+  { echo @time; while [ "$#" -ge 2 ]; do echo "$1 $2"; shift 2; done; } >> "$TMP/host/$n/osascript"
+}
+# The pids osascript was given in sample $1, in order of number.
+osascript_pids() {
+  sed -n "${1}p" "$TMP/osascript-args.log" 2>/dev/null | tr ' ' '\n' | sed '/^$/d' | sort -n | tr '\n' ' ' | sed 's/ $//'
 }
 
 # Sample $1 of a Mac with two cores, at the time $2, with an agent open:
