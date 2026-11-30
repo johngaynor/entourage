@@ -680,10 +680,21 @@ Recording the agent's question with the pull requests' links wakes it, and
 so do `task new`, `task start`, `task build` and `entourage update`, which
 wakes it for the cards that were waiting before it was there. It starts only
 while a card waits on its merge and herdr-core is running, never starts
-herdr-core, and never runs twice. Every minute, for each card whose latest
-hand-off is the pr step's question, in any space and however long ago, it
-asks GitHub about the pull requests as `task watch` does. Once every one has
-merged and no agent is watching them, it records the merge as the agent
+herdr-core, and never runs twice. Every minute, it asks GitHub about the
+pull requests of every card whose latest hand-off is the pr step's question,
+in any space and however long ago, in one call, with `gh api graphql`,
+however many cards wait and in however many spaces and repos; past 100
+worktrees, it asks in calls of 100. It names each worktree's repo by its
+`origin`, `https://github.com/<owner>/<name>` or
+`git@github.com:<owner>/<name>`, and its branch, and reads the answer as
+`task watch` does: only the branch's newest pull request counts, and an open
+one that GitHub says conflicts with its default branch is in conflict. A
+repo that GitHub answers with an error, or a worktree whose origin is not on
+GitHub, leaves only its own card as it is, and `task log` says why; the
+other cards are answered all the same. With `gh` signed out, or its token
+refused, no card's pull requests can be seen, and the watch says to run
+`gh auth login`. Once every pull request of a card has merged and no agent
+is watching them, it records the merge as the agent
 would: your answer, so `task log` shows how long the pull requests waited on
 you, then `done` with `merged` next, which moves the card to Done in Linear.
 No agent is watching them when the task's tab is closed, the agent has exited

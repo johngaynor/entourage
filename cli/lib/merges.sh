@@ -15,10 +15,14 @@
 #
 # Each pass reads the store for every card, in every space, whose latest
 # hand-off is pr needs-human, however long ago: its pull requests wait on the
-# human. It leaves a card alone while:
+# human. It asks GitHub about the pull requests of all of them at once, in
+# one call (github_pulls, in github.sh), however many cards wait, in however
+# many spaces and repos, rather than once for each worktree of each card.
+# Then it takes each card in turn, with what that call saw of its own. It
+# leaves a card alone while:
 #   - its own watch is running: some process runs `entourage task watch
 #     <space> <card>` without --once (own_watch), so its agent records the
-#     merge, as it always has;
+#     merge, as it always has, and GitHub is not asked about the card;
 #   - a pull request is open, closed without merging or in conflict, or
 #     GitHub could not be asked about one: what comes next is for the agent
 #     or the human, and this watch records nothing and pushes nothing;
@@ -478,13 +482,44 @@ merge_wake_agent() {
   esac
 }
 
-# One card's turn in a pass: record its merge when every pull request has
-# merged and no agent is watching them, wake its agent when one is closed or
-# in conflict, or leave it for a later pass. MERGES_SAW is what it saw, for
-# the card's file.
-#   merges_check <space> <card> <the space's folder> <the lines of ps> <a folder for gh's errors>
+# What GitHub said of a card's pull requests, from the card's lines of
+# github_pulls, as watch_check gives it for `task watch`: a line for each
+# pull request, merged, open, closed or conflict, then its URL, and the
+# CHECK_* counts. A branch with no pull request is skipped, since the work
+# did not change that repo. One that GitHub could not be asked about is
+# counted in CHECK_FAILED, with the first why in CHECK_WHY, and said on
+# stderr; CHECK_SIGN_IN is 1 for it when gh needs signing in.
+#   merges_pulls <the card's lines of github_pulls>
+merges_pulls() {
+  local key state rest
+  CHECK_OPEN=0 CHECK_CLOSED=0 CHECK_MERGED=0 CHECK_CONFLICT=0 CHECK_FAILED=0
+  CHECK_SIGN_IN=0 CHECK_WHY=''
+  while read -r key state rest; do
+    case $state in
+      merged) CHECK_MERGED=$((CHECK_MERGED + 1)); say "merged $rest" ;;
+      closed) CHECK_CLOSED=$((CHECK_CLOSED + 1)); say "closed $rest" ;;
+      conflict) CHECK_CONFLICT=$((CHECK_CONFLICT + 1)); say "conflict $rest" ;;
+      open) CHECK_OPEN=$((CHECK_OPEN + 1)); say "open $rest" ;;
+      none) ;;
+      *)
+        CHECK_FAILED=$((CHECK_FAILED + 1))
+        [ -n "$CHECK_WHY" ] || CHECK_WHY=$rest
+        [ "$GITHUB_SIGN_IN" = 0 ] || CHECK_SIGN_IN=1
+        printf 'entourage: could not ask GitHub for the pull request of %s. Trying again at the next pass.\n' "$rest" >&2
+        ;;
+    esac
+  done < "$1"
+}
+
+# One card's turn in a pass, once GitHub has been asked about every card:
+# record its merge when every pull request has merged and no agent is
+# watching them, wake its agent when one is closed or in conflict, or leave
+# it for a later pass. A card with no lines of github_pulls is one that
+# GitHub was not asked about, as one with no task on this machine. MERGES_SAW
+# is what it saw, for the card's file.
+#   merges_check <space> <card> <the lines of ps> <the card's lines of github_pulls> <a folder for its check>
 merges_check() {
-  local space=$1 card=$2 dir=$3 ps=$4 scratch=$5 tdir low state url urls='' woke
+  local space=$1 card=$2 ps=$3 pulls=$4 scratch=$5 low state url urls='' woke
   MERGES_SAW=none
   woke=$(woke_file "$space" "$card")
   # Its agent is watching again, so whatever it was woken for is taken up.
@@ -492,9 +527,8 @@ merges_check() {
     woke_forget "$woke"
     return 0
   fi
-  tdir=$(task_folder "$dir" "$card" 2>/dev/null) || return 0
-  task_worktrees "$dir" "$tdir" "$card" || return 0
-  watch_check 0 "$scratch" "${TASK_WTS[@]}" -- "${TASK_BRANCHES[@]}" > "$scratch/check"
+  [ -s "$pulls" ] || return 0
+  merges_pulls "$pulls" > "$scratch/check"
   merges_saw "$scratch/check"
   woke_keep "$woke" "$scratch/check"
   if [ "$CHECK_CLOSED" -gt 0 ] || [ "$CHECK_CONFLICT" -gt 0 ]; then
@@ -518,8 +552,9 @@ merges_check() {
 }
 
 # entourage's watch on the merges: `task merges`, which merges_wake starts in
-# its terminal. A pass checks each card that waits on its merge; then it
-# sleeps a minute and runs itself again, until no card waits.
+# its terminal. A pass asks GitHub about the pull requests of every card that
+# waits on its merge, in one call (github_pulls), then checks each card in
+# turn; then it sleeps a minute and runs itself again, until no card waits.
 task_merges() {
   local once=0
   case ${1:-} in
@@ -540,25 +575,48 @@ task_merges() {
   [ -n "$waiting" ] || return 0
   merges_write .alive "$(date +%s)"
 
-  local ps scratch sep=$'\x1f' space card last='' dir=''
+  local ps scratch sep=$'\x1f' space card last='' dir='' tdir i j spaces=() cards=() dirs=()
   # exec: ps is this shell's own child.
   ps=$(exec ps -A -o args= 2>/dev/null) || ps=''
   scratch=$(mktemp -d) || die "could not make a folder for GitHub's answers."
   # shellcheck disable=SC2064
   trap "rm -rf $(sh_quote "$scratch")" EXIT
+  # The branch of each worktree of each card's task, a line each, keyed by
+  # the card's place in the pass, for the one call to GitHub. A card whose
+  # own watch runs is left to it, and one with no task here is passed over.
+  : > "$scratch/branches"
   while IFS=$sep read -r space card; do
     [ -n "$card" ] || continue
-    # The space's tabs, read once for its cards.
     if [ "$space" != "$last" ]; then
       last=$space dir=''
-      if [ -d "$SPACES/$space" ] && dir=$(cd -P "$SPACES/$space" && pwd); then
-        agents_read "$space" "$dir"
-      fi
+      [ ! -d "$SPACES/$space" ] || dir=$(cd -P "$SPACES/$space" && pwd) || dir=''
     fi
+    i=${#cards[@]}
+    spaces+=("$space") cards+=("$card") dirs+=("$dir")
     [ -n "$dir" ] || continue
-    merges_check "$space" "$card" "$dir" "$ps" "$scratch" || true
-    merges_write "$space/$card" "$(date +%s) $MERGES_SAW"
+    ! own_watch "$space" "$card" "$ps" || continue
+    tdir=$(task_folder "$dir" "$card" 2>/dev/null) || continue
+    task_worktrees "$dir" "$tdir" "$card" || continue
+    for ((j = 0; j < ${#TASK_WTS[@]}; j++)); do
+      printf '%s\n' "$i$sep${TASK_WTS[j]}$sep${TASK_BRANCHES[j]}" >> "$scratch/branches"
+    done
   done <<< "$waiting"
+  : > "$scratch/pulls"
+  if [ -s "$scratch/branches" ]; then
+    github_pulls "$scratch" < "$scratch/branches" > "$scratch/pulls"
+    [ "$GITHUB_SIGN_IN" = 0 ] ||
+      say "entourage: gh needs signing in to GitHub: it is signed out, or GitHub refused its token, so no card's pull requests can be seen. Sign in with: gh auth login" >&2
+  fi
+  last=''
+  for ((i = 0; i < ${#cards[@]}; i++)); do
+    space=${spaces[i]} card=${cards[i]} dir=${dirs[i]}
+    [ -n "$dir" ] || continue
+    # The space's tabs, read once for its cards.
+    [ "$space" = "$last" ] || { last=$space; agents_read "$space" "$dir"; }
+    grep "^$i " "$scratch/pulls" > "$scratch/card" || true
+    merges_check "$space" "$card" "$ps" "$scratch/card" "$scratch" || true
+    merges_write "$space/$card" "$(date +%s) $MERGES_SAW"
+  done
   rm -rf "$scratch"
   trap - EXIT
   [ "$once" = 0 ] || return 0

@@ -3206,11 +3206,22 @@ API_PR=https://github.com/acme/api/pull/7
 WEB_PR=https://github.com/acme/web/pull/8
 
 # The space demo with the repos named, the task for ABC-1 started on them,
-# and stand-ins for gh and sleep.
+# and stand-ins for gh and sleep. Each repo's origin is on GitHub (on_github).
 watch_demo() {
+  local r
   finish_demo "$@"
+  for r in "$@"; do on_github "$HOME/Dev/$r"; done
   stub_gh
   stub_sleep
+}
+# Give the repo $1, made by make_git_repo, the origin
+# https://github.com/acme/<its folder's name>.git, which is what GitHub is
+# asked about. git turns it into the repo's local origin, $1.origin.git
+# (url.<base>.insteadOf), so that it still pushes to and fetches from there.
+on_github() {
+  local url=https://github.com/acme/${1##*/}.git
+  git -C "$1" config "url.$1.origin.git.insteadOf" "$url"
+  git -C "$1" remote set-url origin "$url"
 }
 
 # Run the watch with the arguments given after the card, leaving what it
@@ -3818,8 +3829,9 @@ options: merged | a change you want made | stop here'
 
 # The watch checks a minute after each pass, however long the pull requests
 # have waited, by running itself again, and records the merge in the pass
-# that first sees it. It ends once no card waits: after the merge, the pass
-# that follows finds none, asks GitHub nothing and does not sleep.
+# that first sees it. Each pass asks GitHub once about both pull requests.
+# It ends once no card waits: after the merge, the pass that follows finds
+# none, asks GitHub nothing and does not sleep.
 task_merges_checks_every_minute_until_no_card_waits() {
   merges_demo api web
   herdr_as stopped
@@ -3829,7 +3841,7 @@ task_merges_checks_every_minute_until_no_card_waits() {
   merges
   [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
   [ "$(sleeps)" = '60 60' ] || fail "slept '$(sleeps)', not a minute after each of the two passes"
-  [ "$(gh_count)" = 4 ] || fail "asked GitHub $(gh_count) times, not in two passes of two pull requests: $(gh_calls)"
+  [ "$(gh_count)" = 2 ] || fail "asked GitHub $(gh_count) times, not once in each of two passes: $(gh_calls)"
   merge_recorded_once 'merged at the second check'
 }
 
@@ -3938,20 +3950,21 @@ task_merges_leaves_a_card_the_agent_has_answered_for() {
   [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
   nothing_recorded 'after the agent answered' "$before"
   [ "$(gh_count)" = 0 ] || fail "asked GitHub about a card that waits on nothing: $(gh_calls)"
-  # The agent answers while GitHub is asked about web.
+  # The agent answers while GitHub is asked about the pull requests.
   store_q "delete from handoffs where card = 'ABC-1' and status = 'answered'" >/dev/null
   merges_reset
   mv "$TMP/bin/gh" "$TMP/bin/gh-stub"
   cat > "$TMP/bin/gh" <<EOF
 #!/usr/bin/env bash
-[ "\${PWD##*/}" != web ] || printf '%s\n' "\$AGENT_ANSWER" | "$E" task handoff demo ABC-1 >/dev/null
+printf '%s\n' "\$AGENT_ANSWER" | "$E" task handoff demo ABC-1 >/dev/null
 exec "$TMP/bin/gh-stub" "\$@"
 EOF
   chmod +x "$TMP/bin/gh"
   both_merged
   AGENT_ANSWER=$AGENT_ANSWER merges --once
   [ "$MERGES_CODE" = 0 ] || fail "with the agent answering meanwhile, exited $MERGES_CODE: $MERGES_OUT"
-  [ "$(gh_count)" = 2 ] || fail "did not ask GitHub about both pull requests: $(gh_calls)"
+  [ "$(gh_calls)" = 'graphql acme/api:feat/abc-1-x acme/web:feat/abc-1-x' ] ||
+    fail "did not ask GitHub about both pull requests in one call: $(gh_calls)"
   [ "$(abc1_rows)" = "$before" ] || fail "recorded more than the agent's answer: $(abc1_rows)"
   [ -z "$(changes_sent)" ] || fail "asked Linear to change the card: $(changes_sent)"
 }
@@ -4056,6 +4069,182 @@ task_new_starts_a_new_run_after_the_merge() {
   start_logged ABC-1 || fail "the new run was not recorded: $("$E" task log demo ABC-1 2>&1)"
   printf 'step: define\nstatus: done\nnext: plan\nsummary: Set the type.\n' | "$E" task handoff demo ABC-1 >/dev/null ||
     fail "refused a block of the new run"
+}
+
+# --- tasks: entourage's watch asks GitHub once a pass -----------------------
+
+API9=https://github.com/acme/api/pull/9
+WEB10=https://github.com/acme/web/pull/10
+
+# The card $2, in the space $1, waits on its merge: its agent asked the human
+# to merge its pull requests ten minutes ago, its latest hand-off.
+#   merge_asked <space> <card>
+merge_asked() {
+  store_q "insert into handoffs (at, space, card, step, status, question, options)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes'), '$1', '$2', 'pr', 'needs-human',
+      'Merge them.', 'merged | stop here');" >/dev/null
+}
+# The card $2, in the space $1, waits on its merge, with a task in the folder
+# $3 of the space's tasks: a worktree of each repo named after it, made under
+# $HOME/Dev, on the branch feat/$3, as `task start` makes it.
+#   card_waits_in <space> <card> <the task's folder> <repo>...
+card_waits_in() {
+  local space=$1 card=$2 folder=$3 r
+  shift 3
+  for r in "$@"; do
+    git -C "$HOME/Dev/$r" worktree add -q --no-track -b "feat/$folder" "$P/$space/tasks/$folder/$r" main ||
+      fail "could not make $card's worktree of $r"
+  done
+  merge_asked "$space" "$card"
+}
+# Fail unless the last pass left, in the file of the card $2 of the space $1,
+# what it saw: $3. $4 says what the case is.
+card_saw() {
+  local at what
+  { read -r at what < "$HOME/.config/entourage/merges/$1/$2"; } 2>/dev/null ||
+    { fail "$4: left no file for $2 in $1: $MERGES_OUT"; return; }
+  [ "$what" = "$3" ] || fail "$4: $2's file says '$what', not '$3': $MERGES_OUT"
+}
+
+# A pass asks GitHub about the pull requests of every card that waits on its
+# merge in one call, however many cards wait, in however many spaces and
+# repos: ABC-1 in demo, on api and web, ABC-2 in demo, on api, and ABC-3 in
+# the space other, on web. The call names each worktree's repo and branch,
+# GitHub answers each for its own branch, and each card's file says what it
+# saw of its own. The next pass makes one call again. Before this change, a
+# pass asked once for each worktree: four calls.
+task_merges_asks_github_once_a_pass() {
+  merges_demo api web
+  herdr_as stopped
+  "$E" space new other >/dev/null || fail "could not make the space other"
+  "$E" space add other "$HOME/Dev/web" >/dev/null || fail "could not add web to other"
+  card_waits_in demo ABC-2 abc-2-y api
+  card_waits_in other ABC-3 abc-3-z web
+  gh_answers api "$(pr_all "$(pr_on feat/abc-1-x "$(pr_answer OPEN "$API_PR" 600)")" \
+    "$(pr_on feat/abc-2-y "$(pr_answer OPEN "$API9" 600 CONFLICTING)")")"
+  gh_answers web "$(pr_all "$(pr_on feat/abc-1-x "$(pr_answer OPEN "$WEB_PR" 600)")" \
+    "$(pr_on feat/abc-3-z "$(pr_answer CLOSED "$WEB10" 600)")")"
+  stub_sleep_ends_at 2
+  merges
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(sleeps)" = '60 60' ] || fail "did not make two passes: slept '$(sleeps)'"
+  local call='graphql acme/api:feat/abc-1-x acme/web:feat/abc-1-x acme/api:feat/abc-2-y acme/web:feat/abc-3-z'
+  [ "$(gh_calls)" = "$call
+$call" ] || fail "did not ask GitHub about every card's branches in one call a pass: $(gh_calls)"
+  card_saw demo ABC-1 open 'ABC-1, open in both repos'
+  card_saw demo ABC-2 "conflict $API9" 'ABC-2, in conflict'
+  card_saw other ABC-3 "closed $WEB10" 'ABC-3, closed'
+}
+
+# Of a branch's pull requests, only the newest counts, as for `task watch`:
+# one closed before another was opened is over, whichever GitHub lists
+# first. An open one whose mergeable GitHub has not worked out yet, UNKNOWN,
+# is open. A closed one is closed, though GitHub says it conflicts, and it
+# comes before one in conflict in the other repo, in either repo.
+task_merges_reads_each_branchs_newest_pull_request() {
+  merges_demo api web
+  herdr_as stopped
+  local old=${API_PR%/*}/3
+  gh_answers api "$(jq -cn --arg old "$old" --arg new "$API_PR" \
+    '[{url: $old, state: "CLOSED", mergeable: "MERGEABLE", createdAt: "2026-01-01T00:00:00Z"},
+      {url: $new, state: "OPEN", mergeable: "UNKNOWN", createdAt: "2026-01-02T00:00:00Z"}]')"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  abc1_saw open 'an old one closed, the newest open with UNKNOWN, none in web'
+  merges_reset
+  gh_answers api "$(pr_answer CLOSED "$API_PR" 600 CONFLICTING)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 600 CONFLICTING)"
+  merges --once
+  abc1_saw "closed $API_PR" 'api closed and said to conflict, web in conflict'
+  merges_reset
+  gh_answers api "$(pr_answer OPEN "$API_PR" 600 CONFLICTING)"
+  gh_answers web "$(pr_answer CLOSED "$WEB_PR" 600)"
+  merges --once
+  abc1_saw "closed $WEB_PR" 'api in conflict, web closed'
+  merges_reset
+  gh_answers api "$(jq -cn --arg old "$old" --arg new "$API_PR" \
+    '[{url: $new, state: "MERGED", mergeable: "UNKNOWN", createdAt: "2026-01-02T00:00:00Z"},
+      {url: $old, state: "OPEN", mergeable: "CONFLICTING", createdAt: "2026-01-01T00:00:00Z"}]')"
+  gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with the newest merged, exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once 'the newest merged, listed before an older one in conflict'
+}
+
+# A repo that GitHub answers with an error, such as one it cannot find, and
+# a worktree whose origin is not on GitHub, fail only their own card, which
+# records nothing, though its other pull requests have merged; the other
+# cards are answered from the same call. Here ABC-1 is on api and web, ABC-2
+# on api, and ABC-3 on ops, whose origin is on this machine. A call refused
+# as a whole, with gh signed out or its token refused, fails every card it
+# asked about, with gh's words, and the watch says to sign in.
+task_merges_marks_only_the_card_github_could_not_answer() {
+  merges_demo api web
+  herdr_as stopped
+  make_git_repo "$HOME/Dev/ops"
+  "$E" space add demo "$HOME/Dev/ops" >/dev/null || fail "could not add ops to demo"
+  card_waits_in demo ABC-2 abc-2-y api
+  card_waits_in demo ABC-3 abc-3-z ops
+  local before not_github how
+  before=$(abc1_rows)
+  not_github="failed ops: its origin, $HOME/Dev/ops.origin.git, is not on GitHub"
+  gh_answers api "$(pr_all "$(pr_on feat/abc-1-x "$(pr_answer MERGED "$API_PR" 600)")" \
+    "$(pr_on feat/abc-2-y "$(pr_answer OPEN "$API9" 600)")")"
+  gh_no_repo_at web 1
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with web not found, exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(gh_calls)" = 'graphql acme/api:feat/abc-1-x acme/web:feat/abc-1-x acme/api:feat/abc-2-y' ] ||
+    fail "did not ask GitHub about the cards on GitHub in one call: $(gh_calls)"
+  abc1_saw "failed web: Could not resolve to a Repository with the name 'acme/web'." 'web not found'
+  nothing_recorded 'web not found' "$before"
+  card_saw demo ABC-2 open 'web not found'
+  card_saw demo ABC-3 "$not_github" 'web not found'
+  for how in signed_out refused; do
+    merges_reset
+    gh_answers api "$(pr_answer MERGED "$API_PR" 600)"
+    gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
+    "gh_${how}_at" web 1
+    merges --once
+    [ "$MERGES_CODE" = 0 ] || fail "gh $how: exited $MERGES_CODE: $MERGES_OUT"
+    [ "$(gh_count)" = 1 ] || fail "gh $how: asked GitHub $(gh_count) times, not once: $(gh_calls)"
+    nothing_recorded "gh $how" "$before"
+    case $how in
+      signed_out) abc1_saw 'failed api: To get started with GitHub CLI, please run:  gh auth login' "gh $how"
+        card_saw demo ABC-2 'failed api: To get started with GitHub CLI, please run:  gh auth login' "gh $how" ;;
+      refused) abc1_saw 'failed api: HTTP 401: Bad credentials (https://api.github.com/graphql)' "gh $how"
+        card_saw demo ABC-2 'failed api: HTTP 401: Bad credentials (https://api.github.com/graphql)' "gh $how" ;;
+    esac
+    card_saw demo ABC-3 "$not_github" "gh $how"
+    case $MERGES_OUT in
+      *'gh needs signing in'*'gh auth login'*) ;;
+      *) fail "gh $how: did not say gh needs signing in, with gh auth login: $MERGES_OUT" ;;
+    esac
+  done
+}
+
+# More than 100 worktrees are asked about in calls of 100: ABC-1's 2 and
+# ABC-2's 99, in two calls, the first of 100 and the second of 1. Each card
+# is answered from its own, though ABC-2's are in both calls.
+task_merges_asks_about_100_worktrees_a_call() {
+  merges_demo api web
+  herdr_as stopped
+  local n
+  for ((n = 1; n <= 99; n++)); do
+    git -C "$HOME/Dev/api" worktree add -q --no-track -b "feat/abc-2-y-$n" "$T/abc-2-y/api-$n" main ||
+      fail "could not make ABC-2's worktree $n"
+  done
+  merge_asked demo ABC-2
+  gh_answers api "$(pr_all "$(pr_answer OPEN "$API_PR" 600)" \
+    "$(pr_on feat/abc-2-y-99 "$(pr_answer CLOSED "$API9" 60)")")"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 600)"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(gh_count)" = 2 ] || fail "asked GitHub $(gh_count) times about 101 worktrees, not twice: $(gh_calls)"
+  [ "$(gh_calls | awk '{ print NF - 1 }' | tr '\n' ' ')" = '100 1 ' ] ||
+    fail "did not ask about 100 worktrees, then 1: $(gh_calls | awk '{ print NF - 1 }' | tr '\n' ' ')"
+  [ "$(gh_calls | tail -n 1)" = 'graphql acme/api:feat/abc-2-y-99' ] || fail "the second call is not for the last worktree: $(gh_calls | tail -n 1)"
+  abc1_saw open 'ABC-1, in the first call'
+  card_saw demo ABC-2 "closed $API9" 'ABC-2, its last in the second call'
 }
 
 # --- tasks: entourage's watch wakes the agent -------------------------------
@@ -4391,7 +4580,9 @@ MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_finishes_
   task_merges_leaves_a_busy_agent task_merges_leaves_a_card_the_agent_has_answered_for
   task_merges_records_nothing_until_every_pull_request_has_merged task_merges_passes_over_a_card_it_cannot_check
   task_merges_covers_a_card_from_before_this_change task_new_start_and_build_wake_the_merges_watch
-  task_new_starts_a_new_run_after_the_merge"
+  task_new_starts_a_new_run_after_the_merge task_merges_asks_github_once_a_pass
+  task_merges_reads_each_branchs_newest_pull_request task_merges_marks_only_the_card_github_could_not_answer
+  task_merges_asks_about_100_worktrees_a_call"
 
 WATCH_CASES="task_watch_checks_every_minute task_watch_once_checks_once
   task_watch_ends_when_every_pull_request_has_merged task_watch_ends_when_a_pull_request_is_closed

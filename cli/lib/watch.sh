@@ -7,8 +7,10 @@
 # learns of the merge without being told in the tab. While it sleeps it costs
 # the agent nothing; only its end wakes the agent. It changes nothing, so a
 # worktree's copy of entourage runs it too (guard.sh). entourage's own watch
-# on the merges (merges.sh) checks a card's pull requests the same way, with
-# task_worktrees and watch_check, for a merge no agent is watching.
+# on the merges (merges.sh), for a merge no agent is watching, finds a card's
+# worktrees with task_worktrees too, but asks GitHub about every waiting
+# card's pull requests in one call (github.sh), and reads what it answers by
+# the rules of WATCH_PR.
 #
 # Each check asks GitHub, in each worktree of the task, for the pull request of
 # that worktree's branch, and prints one line for each: merged, open, closed or

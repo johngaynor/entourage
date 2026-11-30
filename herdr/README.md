@@ -646,8 +646,14 @@ entourage task log <space> [<card>]
   waits on its merge and herdr-core is running: it never starts herdr-core,
   and while one runs a second is not started. Every minute, it reads the
   store for each card, in any space, whose latest hand-off is `pr`
-  `needs-human`, however long ago, and asks GitHub about its pull requests as
-  `task watch` does. It records the card's merge, as your answer
+  `needs-human`, however long ago, and asks GitHub about the pull requests of
+  every such card in one call, with `gh api graphql`, however many cards wait
+  and in however many spaces and repos (past 100 worktrees, in calls of 100).
+  It names each worktree's repo by its `origin` on GitHub, and reads the
+  answer as `task watch` does: only a branch's newest pull request counts. A
+  repo that GitHub answers with an error, or a worktree whose origin is not on
+  GitHub, leaves only its own card as it is, and `task log` says why. It
+  records the card's merge, as your answer
   (`merged on GitHub, seen by entourage's watch`) and then `done` with
   `merged` next, naming each pull request, once every one has merged and no
   agent is watching them: the task's tab is closed, its shell is back in the
