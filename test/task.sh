@@ -657,8 +657,43 @@ task_start_goes_on_when_the_card_cannot_be_moved() {
   case $out in *"Opened task 'abc-1-x'"*) ;; *) fail "did not say the task was opened: $out" ;; esac
 }
 
+# Each note task start prints that still needs the human is kept as its start
+# row's flags, so task log shows it once the tab that printed it has gone: here
+# a repo Claude Code has not trusted, and a card a key that cannot write could
+# not move. The case runs task start from no Herdr terminal, so the notes are
+# kept whoever ran it: the write-up agent in its tab, or the human.
+task_start_keeps_its_notes_in_the_log() {
+  claude_state; task_demo api
+  linear_answers "$(card_answer ABC-1 X feat)" "$(move_answer ABC-1 Todo)" "$NO_WRITE"
+  linear_status_at 3 400
+  out=$("$E" task start demo ABC-1) || fail "task start exited non-zero: $out"
+  local trust='Claude Code will ask once in the tab whether to trust api. It asks once for each repo.'
+  local moved='ABC-1 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required'
+  for want in "$trust" "$moved"; do
+    case $out in *"note      $want"$'\n'*) ;; *) fail "task start did not say: $want: $out" ;; esac
+  done
+  out=$("$E" task log demo ABC-1) || fail "task log exited non-zero: $out"
+  printf '%s\n' "$out" | sed -n 2p | grep -Eq '  start      done, then build$' ||
+    fail "the log does not show the start: $out"
+  [ "$(printf '%s\n' "$out" | sed -n 3p)" = "    flags: $trust; $moved" ] ||
+    fail "the log does not show task start's notes under its row: $out"
+  out=$("$E" task log demo ABC-1 --json) || fail "task log --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -r '.steps[0].flags')" = "$trust; $moved" ] ||
+    fail "the JSON does not show task start's notes: $out"
+  # With the repo trusted and the card moved, there is nothing to keep.
+  claude_state "{\"projects\":{\"$HOME/Dev/api\":{\"hasTrustDialogAccepted\":true}}}"
+  linear_answers "$(card_answer ABC-1 X feat)" "$(move_answer ABC-1 Todo)" "$NO_WRITE" \
+    "$(card_answer ABC-2 Y feat)" "$(move_answer ABC-2 Todo)" "$(moved_answer 'In Progress')"
+  out=$("$E" task start demo ABC-2) || fail "task start exited non-zero for a card with no notes: $out"
+  case $out in *"note "*) fail "task start printed a note: $out" ;; esac
+  out=$("$E" task log demo ABC-2 --json) || fail "task log --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -r '.steps[0].flags')" = null ] ||
+    fail "kept flags for a task start with no notes: $out"
+}
+
 CARD_MOVE_CASES="task_start_moves_the_card_to_started task_start_moves_the_card_in_a_team_of_other_names
-  task_start_moves_no_card_back task_start_goes_on_when_the_card_cannot_be_moved"
+  task_start_moves_no_card_back task_start_goes_on_when_the_card_cannot_be_moved
+  task_start_keeps_its_notes_in_the_log"
 
 # --- tasks: a card started with its type and title given --------------------
 
@@ -1099,8 +1134,10 @@ task_start_starts_in_herdr_core() {
   case $out in *herdr-core*'hc attach t9'*) ;; *) fail "did not say where the agent is, and how to see it: $out" ;; esac
   case $out in *"Opened task '$task' on branch feat/$task"*) ;; *) fail "did not say the task was opened: $out" ;; esac
   ! grep -q 'not running' "$TMP/err" || fail "said something is not running: $(cat "$TMP/err")"
-  "$E" task log demo ABC-122 2>/dev/null | grep -q 'start      done, then build' ||
-    fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
+  # The log is read whole before grep: grep -q stops at the start row, and the
+  # notes under it would then find the pipe closed.
+  out=$("$E" task log demo ABC-122 2>&1) || fail "task log exited non-zero: $out"
+  printf '%s\n' "$out" | grep -q 'start      done, then build' || fail "the start was not recorded: $out"
 }
 
 # With several repos the terminal is in the task folder, as the app's tab is,
@@ -1146,7 +1183,11 @@ nothing_started() {
   has_branch "$API" feat/abc-1-x && fail "made a branch ($1)"
   [ "$(hc_runs)" = 0 ] || fail "started a terminal in herdr-core ($1): $(hc_calls)"
   ! grep -q '^do ' "$TMP/herdr-calls.log" 2>/dev/null || fail "asked the app to do something ($1): $(cat "$TMP/herdr-calls.log")"
-  ! "$E" task log demo ABC-1 2>/dev/null | grep -q 'start      done' || fail "recorded a start ($1)"
+  # Read whole first, as in task_start_starts_in_herdr_core: a start row with
+  # notes under it would close the pipe on them, and the check would pass.
+  local log
+  log=$("$E" task log demo ABC-1 2>/dev/null) || true
+  ! printf '%s\n' "$log" | grep -q 'start      done' || fail "recorded a start ($1)"
 }
 
 # herdr-core does not start: stop before anything is made, and say what hc

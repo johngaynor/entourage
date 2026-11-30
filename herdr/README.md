@@ -456,7 +456,10 @@ you to run when you chose to start later. Recording that hand-off moves the card
 in Lab, Ready for Dev in PHY), and each of its sub-issues with it, by its own
 team's statuses. What happened to each card is said on stderr; when one cannot
 be moved, the hand-off is still recorded, the note names each card that was
-not moved and why, and the agent tells you. The build phase hands off too. The
+not moved and why, and the agent tells you. Each card that was not moved is
+added to the hand-off's flags too, after any the agent gave, so `task log`
+shows it under the breakdown row, as `flags:`; an approval that moves every
+card adds nothing. The build phase hands off too. The
 build step, which the `sdlc-build` skill runs in a started task, hands off as
 `build`, `done` only when the tests pass, with `review` next. So does the
 review step after it, which the `sdlc-review` skill runs: it hands off as
@@ -542,7 +545,13 @@ entourage task log <space> [<card>]
   hand-off recorded before the step was called `start` keeps the name it was
   recorded with, `setup`. Like the start of the write-up phase it shows as
   started, with no time, but it begins no new run: the Steps panel shows the
-  write-up phase and the build phase of a card together.
+  write-up phase and the build phase of a card together. Its flags are the
+  notes `task start` printed that still need you, joined by `; `, such as
+  where the branch's type and title came from, a repo Claude Code will ask
+  about trusting, a terminal it could not label, or a card it could not move
+  in Linear. So `task log` shows them under the start row, as `flags:`, and in
+  `--json`, whoever ran `task start`, once the tab that printed them has
+  gone. A `task start` with no such notes records no flags.
 - **It records your answers too.** When you reply to a question, the agent
   records a hand-off with `status: answered` and what you said in a few
   words. `task log` shows how long each step took, and the time a question
@@ -759,7 +768,9 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   and one that is done or canceled is never moved; the output says why. The
   move needs your key to have Write permission. When no key is saved,
   Linear cannot be reached, or it refuses the move, the task is still made
-  and open, and the output says that the card was not moved, and why. Move it by hand then.
+  and open, and the output says that the card was not moved, and why. The
+  note is kept in `task log` too, under the start row (see
+  [Hand-offs](#hand-offs)). Move it by hand then.
   Once every pull request is open, `sdlc-pr` moves it to In Review, and once
   every one has merged, recording the merge moves it to Done (see
   [Hand-offs](#hand-offs)).

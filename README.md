@@ -253,12 +253,16 @@ running, `task new` starts it. See
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a
 card cannot be moved, the approval is still recorded, and the agent tells you
-which card, and why. Then the agent starts the build phase with `task start`,
-unless you hold it for later.
+which card, and why. `task log` shows that too, under the approval's row.
+Then the agent starts the build phase with `task start`, unless you hold it
+for later.
 
 As it goes, the agent records how each step ended. `task log` lists that for
 a card, oldest first, with how long each step took and how long a question
-waited for your answer:
+waited for your answer. It also shows what still needs you from `task start`
+and from your approval, such as a repo Claude Code will ask about trusting or
+a card that was not moved in Linear, as `flags:` under that row, so it is
+there once the tab that printed it has gone:
 
 ```sh
 entourage task log my-space ABC-122
@@ -369,7 +373,9 @@ and `task build` stop before they start anything, and say to run
 always has, with no profile, model or effort. When the task has one repo and
 Claude Code has not trusted that repo yet, `task start` says so: Claude Code
 asks once in the tab, and not again for that repo. `task log` shows when the
-work was started.
+work was started and, under it, each note `task start` printed that still
+needs you, such as that one or a card it could not move in Linear, whoever
+ran it.
 
 See [herdr/README.md](herdr/README.md#tasks) for the details.
 

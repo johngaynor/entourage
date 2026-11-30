@@ -88,6 +88,16 @@ agent_labels() {
   AGENT_LABELS=("entourage.space=$1" "entourage.card=$2" "entourage.tab=$3")
 }
 
+# Say a note that still needs the human, and keep it in START_NOTES. `task
+# start` records the notes it kept as its start row's flags (record_start), so
+# that `task log` shows them once the tab that printed them has gone. `task
+# new` says its notes the same way, and records none.
+START_NOTES=()
+start_note() {
+  START_NOTES+=("$1")
+  say "  note      $1"
+}
+
 # Print the herdr.space label of the terminal $1, or fail when it has none.
 herdr_space_of() {
   local id
@@ -174,7 +184,7 @@ open_agent_tab() {
     # The agent is running in its tab by now, so a terminal that cannot be
     # labelled is a note, never a failure.
     [ -n "$AGENT_TERMINAL" ] && hc_cmd label "$AGENT_TERMINAL" "${AGENT_LABELS[@]}" >/dev/null 2>&1 ||
-      say "  note      could not label the tab's terminal in herdr-core; the agent is running in the tab"
+      start_note "could not label the tab's terminal in herdr-core; the agent is running in the tab"
     return 0
   fi
   # Each of these says why on its own when it fails.
@@ -433,9 +443,9 @@ repo_trust_note() {
   repo=$(cd -P "$1" 2>/dev/null && pwd) || return 0
   if [ -e "$CLAUDE_STATE" ] && command -v jq >/dev/null 2>&1; then
     ! trust_recorded "$repo" "$CLAUDE_STATE" || return 0
-    say "  note      Claude Code will ask once in the tab whether to trust $name. It asks once for each repo."
+    start_note "Claude Code will ask once in the tab whether to trust $name. It asks once for each repo."
   else
-    say "  note      Claude Code may ask once in the tab whether to trust $name."
+    start_note "Claude Code may ask once in the tab whether to trust $name."
   fi
 }
 
@@ -593,7 +603,8 @@ task_start() {
   sync_links "$dir"
 
   say "Making task '$task' for $card on branch $branch, in $tdir"
-  for note in ${BRANCH_NOTES[@]+"${BRANCH_NOTES[@]}"}; do say "  note      $note"; done
+  START_NOTES=()
+  for note in ${BRANCH_NOTES[@]+"${BRANCH_NOTES[@]}"}; do start_note "$note"; done
   # From here until the worktrees and links are all made, any failure or
   # interruption removes what was made.
   MADE=() UNDO_DIR=$tdir UNDO_BRANCH=$branch
@@ -646,14 +657,17 @@ task_start() {
     [ -z "$AGENT_TERMINAL" ] || say "  attach    to see it here: hc attach $AGENT_TERMINAL"
   fi
   [ "${#repos[@]}" -gt 1 ] || repo_trust_note "${repos[0]}"
-  record_start "$name" "$card" start
   host_wake
   # The work has started, so the card shows it in Linear. The task is made and
   # open by now, so a card that cannot be moved is a note, never a failure.
-  local moved
+  local moved notes=''
   if moved=$(linear_move_note "$card" started); then say "  card      $moved"
-  else say "  note      $moved"
+  else start_note "$moved"
   fi
+  # The start is recorded last, so that its flags hold every note above that
+  # still needs the human, the move's too, joined by "; ".
+  for note in ${START_NOTES[@]+"${START_NOTES[@]}"}; do notes=${notes:+$notes; }$note; done
+  record_start "$name" "$card" start "$notes"
   say "Opened task '$task' on branch $branch"
 }
 
