@@ -1496,7 +1496,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, and what to upgrade first
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1505,8 +1505,8 @@ entourage tests run <command>     # run a test command, and record the test run
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
   the folder, every reading with it, each agent's share and the work it
-  names, the test runs and their shares, and the marks of the agents' time
-  and their splits, included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  names, the test runs and their shares, and the marks of the agents' time,
+  their splits and the waits on the model, included. The hand-offs are kept elsewhere, in `entourage.db`, so
   `host off` never touches one. Each says so when recording is already on
   or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
@@ -1619,6 +1619,26 @@ entourage tests run <command>     # run a test command, and record the test run
   | `card`, `phase`, `step` | The agent's work, as its share names it |
   | `host_secs` | The seconds of the reading the agent was on the host, to the millisecond |
   | `model_secs` | The seconds of the reading it waited on the model, to the millisecond |
+
+  - **Each wait on the model.** The same `awk` gives each wait on the model
+    that ended in the reading's seconds, after the reading before and by
+    this one. A wait starts as the agent comes to wait on the model, with a
+    `prompt`, or a `post` that leaves no tool running, and ends as it stops
+    waiting, with a `pre`, an `ask`, a `start` or a `stop`. As the file is
+    replayed from its start, a wait that began before the reading keeps its
+    real start, and one that spans readings is written once, by the reading
+    it ends in. One that ends where no reading is taken, as while the
+    machine sleeps, or has not ended by the last reading, as when the
+    agent's tab is closed while it waits, is not written. Its work is the
+    split's.
+
+  Each wait is a row of the table `model_waits`, in the same transaction as
+  its reading:
+
+  | Column | What it holds |
+  |---|---|
+  | `card`, `phase`, `step` | The agent's work, as its split names it |
+  | `started`, `ended` | When the wait started and ended, in seconds since 1970, to the millisecond |
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1769,8 +1789,9 @@ entourage tests run <command>     # run a test command, and record the test run
   `nettop` lists every process with its bytes; their names are dropped as
   they are read, and their numbers and bytes are kept in the recorder's
   memory until the next reading, never in a file. Whatever else a tool
-  prints is never kept. Every column is a number but a share's card, phase
-  and step, and a test run's card and repo, and those hold only the values
+  prints is never kept. Every column is a number but the card, phase and
+  step of a share, a split and a wait on the model, and a test run's card
+  and repo, and those hold only the values
   entourage gives them: a card ID, `write-up` or `build`, one of that
   phase's steps, and the name of one of the space's repos. Any other value,
   such as a label that is not a card ID, is left empty. The space's name and
@@ -1783,8 +1804,9 @@ entourage tests run <command>     # run a test command, and record the test run
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
   is the traffic already there. Readings older than 90 days are deleted,
-  with their shares, their splits and their test runs' shares, the test
-  runs that started then, and the marks files untouched for 90 days, when
+  with their shares, their splits and their test runs' shares, the waits on
+  the model that ended then, the test runs that started then, and the marks
+  files untouched for 90 days, when
   the recorder starts and every hour of readings. A reading takes about a quarter of a
   second of CPU, and watching a test run about 20 ms of CPU a second while
   it runs, for one `ps` and the sums, and about 20 ms once, for the
@@ -1909,6 +1931,26 @@ Then comes where the steps' time went:
   With no split in the period, or a store made before the splits, the
   report says no step was split.
 
+Then, after a blank line, it says whether the network may be the cause, as
+a slow wait on the model can be the network rather than the host:
+
+- **A slow wait** took over twice the median of every wait in
+  `model_waits`, so 90 days at most. The median is the wait halfway in order
+  of length, the later of the two for an even count. A wait of exactly twice
+  it is not slow.
+- **It counts for the network** when there is a reading over it, in whole or
+  in part, and every reading over it had the CPU, memory and disk below
+  their limit, as above. A slow wait with no reading over it does not count.
+- **The period's waits** are those that ended in it, whenever they started.
+- **With any that count**, it says how many of the period's waits on the
+  model were slow while the host was below its limit, and the median, to a
+  tenth of a second under a minute: `The network may be the cause: 14 of 412
+  waits on the model were slow (over twice the median of 6.2s) while CPU,
+  memory and disk were below their limit.` With none, or a store made before
+  the waits on the model, it says nothing.
+- **It cannot tell a slow network from a slow model**: the line says only
+  that the network may be the cause.
+
 Last comes the verdict on the host, one line after a blank one, with the
 numbers behind it, so that money goes on what slows the agents' work on the
 host. It is the first of these that holds:
@@ -1931,8 +1973,16 @@ host. It is the first of these that holds:
   Mode off or letting the machine cool costs nothing. The line gives how
   much of that time it was, too. At exactly half it is an upgrade. A
   reading from before the power state was read counts as on power.
-- **No upgrade is needed**, when none of the three was at its limit for 10%
-  of the agents' time on the host, with the three shares.
+- **The network was the limit**, when none of the three was at its limit
+  for 10% of the agents' time on the host, and the slow waits that count for
+  the network, as above, are at least 10% of the period's waits on the
+  model: `the network was the limit: 12.0% of the 100 waits on the model
+  were slow (over twice the median of 6.2s) while CPU, memory and disk were
+  below their limit, and each was at its limit for under 10% of the agents'
+  2h 46m on the host (CPU 0.0%, memory 4.0%, disk 0.0%)`. Then no host
+  upgrade is bought that would not have helped. A store made before the
+  waits on the model never has it.
+- **No upgrade is needed**, otherwise, with the three shares.
 
 The agents' time on the host is the seconds their tools ran, from the
 splits, an agent's second each: two agents on the host for a second are two
@@ -1986,6 +2036,8 @@ Where the steps' time went:
   LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
   LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
   1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
+
+The network may be the cause: 14 of 412 waits on the model were slow (over twice the median of 6.2s) while CPU, memory and disk were below their limit.
 
 Verdict: too little data yet: 2 steps had their time split, with 1h 02m of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.
 ```
