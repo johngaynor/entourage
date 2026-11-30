@@ -493,6 +493,94 @@ recorder_leaves_out_a_label_that_is_not_a_card() {
   [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
 }
 
+# --- each test run's share --------------------------------------------------
+
+# Each test run's share of every reading, as run|at|cpu|mem_mb, in order of
+# run and reading, with an empty value as -, on one line.
+run_shares_of() {
+  host_sql "select run || '|' || at || '|' || coalesce(cpu, '-') || '|' || coalesce(mem_mb, '-')
+    from run_shares order by run, at;" | tr '\n' ' ' | sed 's/ $//'
+}
+# A test run of ABC-2's in api, started at $1, as `tests run` writes its row
+# while its job, the process $2, runs.
+going_run() {
+  host_sql "insert into test_runs (card, repo, started, pid) values ('ABC-2', 'api', $1, $2);" >/dev/null
+}
+
+# ABC-2's test run, run 1, is its job, 810, under the build agent's harness,
+# 800, and a child, 811. Its share is their CPU and memory, and the agent's
+# share holds it too. Run 2's process, 4343, is under no terminal, so it has
+# no share, and osascript is never asked about it.
+recorder_names_the_test_runs_going() {
+  host_demo; recording_on
+  handoff_row ABC-2 start done build
+  going_run 1799999995 810
+  going_run 1799999995 4343
+  local n
+  for n in 1 2; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    printf '%5s %5s %6s\n' 4343 1 51200 >> "$TMP/host/$n/ps"
+    host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 409600' '810 800 102400' '811 810 204800'
+  done
+  host_no_agent 3
+  agent_times 1 88 1.000 800 20.000 810 2.000 811 1.000
+  agent_times 2 88 1.000 800 21.000 810 3.000 811 3.000
+  record
+  [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  # 3 seconds of the two cores' 20, and 300 MB.
+  [ "$(run_shares_of)" = '1|1800000010|15.0|300' ] || fail "wrong share for the test run: $(run_shares_of)"
+  # The harness's second, and the run's 3; 704 MB.
+  [ "$(shares_of | tr '\n' ' ')" = 'ABC-2|build|build|1|20.0|704 ' ] ||
+    fail "the agent's share does not hold the test run's: $(shares_of | tr '\n' ' ')"
+  [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
+  ! grep -q 4343 "$TMP/osascript-args.log" || fail "osascript was asked about a run under no terminal: $(cat "$TMP/osascript-args.log")"
+  [ "$(host_sql 'select count(*) from test_runs where ended is null;')" = 2 ] || fail "ended a run that is going: $(test_runs)"
+}
+
+# ABC-2's test run, run 1, 810, is in the first two samples, and has ended
+# by the third, as its row says: 7 seconds of CPU in all. 3 of them were
+# used before the first sample, and the first reading counted 2. The second
+# reading gets the rest, 2 seconds, with the most memory the run held. Run
+# 3 started and ended between the second sample and the third, so that
+# reading gets all its CPU, 1 second. The agent's share holds both: what its
+# harness waited for, less what was counted. Run 2's process, 4343, was
+# under no terminal, so it has no share, before its end or after. The third
+# reading gives none of them anything, though each ended in the seconds the
+# recorder looks back over.
+recorder_counts_the_rest_of_a_run_that_ended() {
+  host_demo; recording_on
+  handoff_row ABC-2 start done build
+  going_run 1799999995 810
+  going_run 1799999995 4343
+  local n
+  for n in 1 2 3 4; do
+    work_sample "$n" $((1800000000 + 10 * (n - 1)))
+    if [ "$n" -le 2 ]; then
+      printf '%5s %5s %6s\n' 4343 1 51200 >> "$TMP/host/$n/ps"
+      host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 409600' '810 800 102400' '811 810 204800'
+    else
+      host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 409600'
+    fi
+  done
+  host_no_agent 5
+  echo "update test_runs set ended = 1800000015, secs = 20, cpu_secs = 7, mem_mb = 400 where id = 1;
+    update test_runs set ended = 1800000015, secs = 20, cpu_secs = 30, mem_mb = 50 where id = 2;
+    insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, pid, cut)
+      values ('ABC-2', 'web', 1800000012, 1800000014, 2, 1, 80, 900, 0);" > "$TMP/host/3/sql"
+  agent_times 1 88 1.000 800 20.000 810 2.000 811 1.000
+  agent_times 2 88 1.000 800 20.000 810 3.000 811 2.000
+  agent_times 3 88 1.000 800 28.000
+  agent_times 4 88 1.000 800 28.000
+  record
+  [ "$(host_rows)" = 3 ] || fail "expected 3 readings, got $(host_rows)"
+  [ "$(run_shares_of)" = '1|1800000010|10.0|300 1|1800000020|10.0|400 3|1800000020|5.0|80' ] ||
+    fail "did not give each run the rest of its CPU once, and the run under no terminal none: $(run_shares_of)"
+  [ "$(shares_of 1800000020)" = 'ABC-2|build|build|1|15.0|404' ] ||
+    fail "the agent's share does not hold the rest: $(shares_of 1800000020)"
+  [ "$(host_sql 'select group_concat(cpu_secs || ":" || cut, " ") from (select * from test_runs order by id);')" = '7.0:0 30.0:0 1.0:0' ] ||
+    fail "changed a run's row: $(test_runs)"
+}
+
 # --- the network, and power and heat ----------------------------------------
 
 # The cores' ticks of mac_sample's sample $1, for an osascript written again.
@@ -640,7 +728,7 @@ history_names_work_only_by_card_phase_step_and_repo() {
   (cd "$WT" && "$E" tests run "$TMP/suite" 0 --token=hunter2 </dev/null >/dev/null) || fail "tests run exited non-zero"
   [ "$(host_sql 'select card, repo from test_runs;')" = 'ABC-2|api' ] || fail "did not record the test run: $(test_runs)"
   local table types word card phase step
-  for table in readings shares test_runs; do
+  for table in readings shares test_runs run_shares; do
     types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('$table') where name not in ('card', 'phase', 'step', 'repo');")
     [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
       fail "a column of $table is not a number: $types"
@@ -685,14 +773,16 @@ recorder_never_asks_for_the_network_name() {
 }
 
 # With an agent tied to its card's step, which the recorder reads from the
-# hand-off store: the store is read, and never written to.
+# hand-off store, and a test run going under it: the store is read, and
+# never written to.
 recorder_runs_no_admin_or_network_command() {
   host_demo; recording_on
   handoff_row ABC-2 start done build
+  going_run 1799999995 810
   local n before tool
   for n in 1 2 3; do
     mac_sample "$n" $((1800000000 + 10 * (n - 1)))
-    host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 102400'
+    host_terminal "$n" t2 ABC-2 abc-2-export '88 1 4096' '800 88 102400' '810 800 10240'
   done
   host_no_agent 4
   before=$(outside_host)
@@ -700,6 +790,7 @@ recorder_runs_no_admin_or_network_command() {
   [ "$(host_rows)" = 2 ] || fail "expected 2 readings, got $(host_rows)"
   [ "$(host_sql "select count(*) from shares where card = 'ABC-2' and step = 'build';")" = 2 ] ||
     fail "did not tie the agent to its step: $(shares_of | tr '\n' ' ')"
+  [ "$(host_sql 'select count(*) from run_shares where run = 1;')" = 2 ] || fail "did not give the test run a share: $(run_shares_of)"
   for tool in sudo powermetrics wdutil curl ssh nc; do
     [ ! -e "$TMP/$tool-calls.log" ] || fail "ran $tool: $(cat "$TMP/$tool-calls.log")"
   done
@@ -715,6 +806,7 @@ recorder_drops_readings_older_than_90_days() {
       ($((now - 91 * 86400)), 'ABC-1', 'build', 'build', 1, 5, 100), ($((now - 89 * 86400)), 'ABC-1', 'build', 'review', 1, 5, 100);" >/dev/null
   host_test_run ABC-1 api $((now - 91 * 86400)) 12 4 300
   host_test_run ABC-1 web $((now - 89 * 86400)) 12 4 300
+  host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($((now - 91 * 86400)), 1, 5, 100), ($((now - 89 * 86400)), 2, 5, 100);" >/dev/null
   host_tool 1 date "$now"; host_no_agent 1
   record
   [ "$(host_sql 'select at from readings;')" = "$((now - 89 * 86400))" ] ||
@@ -722,6 +814,7 @@ recorder_drops_readings_older_than_90_days() {
   [ "$(host_sql 'select at || step from shares;')" = "$((now - 89 * 86400))review" ] ||
     fail "kept the wrong shares: $(host_sql 'select * from shares;')"
   [ "$(host_sql 'select repo from test_runs;')" = web ] || fail "kept the wrong test runs: $(test_runs)"
+  [ "$(run_shares_of)" = "2|$((now - 89 * 86400))|5.0|100" ] || fail "kept the wrong test runs' shares: $(run_shares_of)"
 }
 
 # --- test runs --------------------------------------------------------------
@@ -893,17 +986,29 @@ tests_run_records_nothing_outside_a_task() {
 }
 
 # A run with no end whose process has gone, as after kill -9, is ended by
-# the recorder at its next reading, as cut short, with no CPU. One whose
-# process is still there, 500, is left going.
+# the recorder at its next reading, as cut short, with the CPU the recorder
+# counted of it as its CPU. api's, 610, under the agent's harness, used 2
+# seconds before the first sample, and the first reading counted 1 more,
+# and it has gone by the third sample. db's, 4242, was never seen, so the
+# recorder counted none of it, and it has no CPU. web's, 620, whose process
+# is still there, is left going.
 recorder_ends_a_run_whose_process_went() {
   host_demo; recording_on
-  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  local ps=$'    1     0  20480\n   77     1   4096\n  500    77 409600\n  610   500 10240\n  620   500 10240'
+  mac_sample 1 1800000000; mac_sample 2 1800000010; mac_sample 3 1800000020; host_no_agent 4
+  host_tool 1 ps "$ps"; host_tool 2 ps "$ps"
+  host_tool 3 ps $'    1     0  20480\n   77     1   4096\n  500    77 409600\n  620   500 10240'
+  agent_times 1 77 1.000 500 10.000 610 2.000 620 1.000
+  agent_times 2 77 1.000 500 10.000 610 3.000 620 1.000
+  agent_times 3 77 1.000 500 10.000 620 1.000
   host_sql "insert into test_runs (card, repo, started, pid, mem_mb) values
-    ('ABC-2', 'api', 1799999990, 4242, 300), ('ABC-2', 'web', 1799999995, 500, 100);" >/dev/null
+    ('ABC-2', 'api', 1799999990, 610, 300), ('ABC-2', 'web', 1799999995, 620, 100),
+    ('ABC-2', 'db', 1799999990, 4242, 200);" >/dev/null
   record
   [ "$(host_sql "select repo || ':' || coalesce(ended, '-') || ':' || coalesce(secs, '-') || ':' || coalesce(cpu_secs, '-')
       || ':' || mem_mb || ':' || cut from test_runs order by id;" | tr '\n' ' ')" = \
-    'api:1800000010:20.0:-:300:1 web:-:-:-:100:0 ' ] || fail "did not end the run whose process went, and only it: $(test_runs)"
+    'api:1800000020:30.0:3.0:300:1 web:-:-:-:100:0 db:1800000010:20.0:-:200:1 ' ] ||
+    fail "did not end the runs whose process went, and only them, with the CPU counted: $(test_runs)"
 }
 
 # What a test run never runs: no admin command, and nothing that reaches
@@ -1221,6 +1326,151 @@ report_ranks_test_runs() {
     fail "ranked the cut run by its CPU: $out"
 }
 
+# --- the longest stretches at the limit -------------------------------------
+
+# A reading at $1 covering the $4 seconds before it, or 10, on a Mac of 4
+# cores, with the CPU busy $2 and memory pressure $3: limit_reading <at>
+# <cpu busy> <mem pressure> [<secs>].
+limit_reading() {
+  host_sql "insert into readings (at, secs, agents, cpu_busy, mem_pressure, disk_free_pct, cores)
+    values ($1, ${4:-10}, 1, $2, $3, 50, 4);" >/dev/null
+}
+# A share of the reading at $1, of the card $2, in the phase $3 and the step
+# $4, or none, at $5% of the cores and $6 MB: share_in <at> <card> <phase>
+# <step> <cpu> <mem>.
+share_in() {
+  host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb)
+    values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6);" >/dev/null
+}
+# The test run $2's share of the reading at $1, at $3% of the cores and $4 MB.
+run_share_in() { host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($1, $2, $3, $4);" >/dev/null; }
+# A line of the work going in a stretch: its name, $1, its share of all
+# cores, $2, and the most memory it held in the stretch, in MB, $3.
+stretch_line() { printf '    %-44s CPU %s%%, memory %s MB\n' "$1" "$2" "$3"; }
+# The report $1's lines from the heading of the stretches to the blank line
+# after them.
+stretches_of() { printf '%s\n' "$1" | sed -n '/^Longest stretches with CPU or memory at its limit:$/,/^$/p'; }
+
+# Seven stretches at the limit, the k-th starting 5k minutes into the hour
+# and k readings long, each followed by a reading under the limit. The sixth
+# is at the limit for memory alone, and the seventh for the CPU, then for
+# both. The five longest are listed, longest first, each with the work going
+# then: each card's step, or its phase when it has none, and each test run,
+# with its share of all cores over the stretch, each reading's share counted
+# for its seconds, and the most memory it held in one reading. A share that
+# names no card is left out, and so is the work of the two shortest, and of
+# a reading under the limit.
+report_names_the_longest_stretches_at_the_limit() {
+  report_demo
+  local k j at start want out
+  for k in 1 2 3 4 5 6 7; do
+    start=$((NOW - 3600 + 300 * k))
+    for ((j = 1; j <= k; j++)); do
+      at=$((start + 10 * j))
+      case $k in
+        6) limit_reading "$at" 50 2 ;;
+        7) if [ "$j" -le 3 ]; then limit_reading "$at" 95 1; else limit_reading "$at" 92 4; fi ;;
+        *) limit_reading "$at" 95 1 ;;
+      esac
+      case $k in
+        1 | 2) share_in "$at" ABC-9 build build 90 9000 ;;
+        3) [ "$j" = 3 ] || share_in "$at" ABC-5 build pr 15 50 ;;
+        5) share_in "$at" ABC-4 build review 50 1000; share_in "$at" '' '' '' 30 500 ;;
+        6) share_in "$at" ABC-1 build build 20 800 ;;
+        7)
+          share_in "$at" ABC-1 build build $((10 * j)) $((100 * j))
+          [ "$j" -gt 2 ] || share_in "$at" ABC-2 write-up plan 35 500
+          share_in "$at" ABC-3 build '' 5 300
+          [ "$j" = 1 ] || run_share_in "$at" 1 21 250
+          ;;
+      esac
+    done
+    limit_reading $((start + 10 * k + 10)) 50 1
+  done
+  share_in $((NOW - 3600 + 2100 + 80)) ABC-8 build build 90 9000
+  host_test_run ABC-1 api $((NOW - 3600 + 2040)) 70 20 250
+  out=$(report 1h)
+  want=$(
+    echo 'Longest stretches with CPU or memory at its limit:'
+    echo '  2026-11-29 11:35:00 for 1m 10s, CPU and memory at their limit'
+    stretch_line 'ABC-1 build step' 40.0 700
+    stretch_line 'ABC-2 plan step' 10.0 500
+    stretch_line 'ABC-3 build phase' 5.0 300
+    stretch_line 'ABC-1 api test run 2026-11-29 11:34' 18.0 250
+    echo '  2026-11-29 11:30:00 for 1m 00s, memory at its limit'
+    stretch_line 'ABC-1 build step' 20.0 800
+    echo '  2026-11-29 11:25:00 for 50s, CPU at its limit'
+    stretch_line 'ABC-4 review step' 50.0 1000
+    echo '  2026-11-29 11:20:00 for 40s, CPU at its limit'
+    echo '    no card or test run was going'
+    echo '  2026-11-29 11:15:00 for 30s, CPU at its limit'
+    stretch_line 'ABC-5 pr step' 10.0 50)
+  [ "$(stretches_of "$out")" = "$want" ] ||
+    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
+  # They come after the days, and before the steps.
+  case $out in *'By day:'*'2026-11-29  recorded '*'Longest stretches with CPU or memory'*'Steps that used the most CPU time:'*) ;;
+    *) fail "the stretches are not between the days and the steps: $out" ;; esac
+}
+
+# With two stretches, both are listed, and no more.
+report_names_fewer_stretches_when_there_are_fewer() {
+  report_demo
+  limit_reading $((NOW - 600)) 95 1
+  limit_reading $((NOW - 300)) 95 1
+  limit_reading $((NOW - 290)) 99 1
+  limit_reading $((NOW - 280)) 50 1
+  share_in $((NOW - 600)) ABC-1 build build 10 100
+  local out want
+  out=$(report 1h)
+  want=$(
+    echo 'Longest stretches with CPU or memory at its limit:'
+    echo '  2026-11-29 11:54:50 for 20s, CPU at its limit'
+    echo '    no card or test run was going'
+    echo '  2026-11-29 11:49:50 for 10s, CPU at its limit'
+    stretch_line 'ABC-1 build step' 10.0 100)
+  [ "$(stretches_of "$out")" = "$want" ] ||
+    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
+}
+
+# Neither CPU nor memory was at its limit, though the disk was: the report
+# says so in place of the stretches. A reading at the limit outside the
+# period is not one of them.
+report_says_when_the_host_was_never_at_its_limit() {
+  report_demo
+  limit_reading $((NOW - 7200)) 95 4
+  host_sql "insert into readings (at, secs, agents, cpu_busy, mem_pressure, disk_free_pct)
+    values ($((NOW - 100)), 10, 1, 89.9, 1, 5);" >/dev/null
+  local out
+  out=$(report 1h)
+  has_line "$out" '  disk       at its limit 10s, 100.0% of the recorded time (under 10% free on the disk holding the home folder)'
+  has_line "$out" 'The host was never at its limit for CPU or memory in this period.'
+  case $out in *'Longest stretches'*) fail "listed a stretch: $out" ;; esac
+  # It comes after the days.
+  case $out in *'By day:'*'2026-11-29  recorded '*'The host was never at its limit'*) ;;
+    *) fail "did not say so after the days: $out" ;; esac
+}
+
+# A stretch is readings in a row, each starting where the one before ended.
+# Two readings at the limit with a gap between them are two stretches, and
+# one that covers 30 seconds, from the end of the one before, carries a
+# stretch on.
+report_keeps_a_gap_between_two_stretches() {
+  report_demo
+  limit_reading $((NOW - 600)) 95 1
+  limit_reading $((NOW - 570)) 95 1
+  limit_reading $((NOW - 540)) 95 1 30
+  local out want
+  out=$(report 1h)
+  want=$(
+    echo 'Longest stretches with CPU or memory at its limit:'
+    echo '  2026-11-29 11:50:20 for 40s, CPU at its limit'
+    echo '    no card or test run was going'
+    echo '  2026-11-29 11:49:50 for 10s, CPU at its limit'
+    echo '    no card or test run was going')
+  [ "$(stretches_of "$out")" = "$want" ] ||
+    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
+}
+
 CASES="host_on_makes_the_store_and_wakes_the_recorder host_off_stops_the_recorder_and_deletes_every_reading
 host_on_when_on host_off_when_off host_on_refuses_another_os host_says_whether_recording_is_on
 host_on_leaves_nothing_to_start_with_the_machine
@@ -1232,6 +1482,7 @@ recorder_stops_counting_a_process_launchd_takes_over recorder_counts_a_tab_that_
 recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_at_zero_or_more
 recorder_ties_each_agent_to_its_card_phase_and_step recorder_counts_what_an_agent_ran_as_its_own
 recorder_leaves_out_a_step_outside_the_agents_phase recorder_leaves_out_a_label_that_is_not_a_card
+recorder_names_the_test_runs_going recorder_counts_the_rest_of_a_run_that_ended
 recorder_reads_the_network_and_power recorder_reads_a_wired_host recorder_reads_an_offline_host
 recorder_reads_the_host_on_battery_in_low_power_mode_and_hot recorder_adds_the_new_columns_to_an_older_store
 history_names_work_only_by_card_phase_step_and_repo recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
@@ -1240,4 +1491,6 @@ tests_run_finishes_its_row_when_stopped tests_run_runs_the_command_alone_while_r
 recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
-report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs"
+report_says_what_recording_cost report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs
+report_names_the_longest_stretches_at_the_limit report_names_fewer_stretches_when_there_are_fewer
+report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches"

@@ -707,7 +707,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, what was going then, and what used the most
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -737,7 +737,10 @@ it started, how long it took, the CPU it used and the most memory it held at
 once, so a run that starts and ends between two readings is there too.
 `task build` names the card to its agent, and a test run is recorded only in
 one of the space's repos, or a worktree of one; anywhere else it runs the
-command alone.
+command alone. Each reading also holds the share of each test run going
+then, the CPU and memory of everything the run started, which is in its
+agent's share too. A run that ended since the reading before gets the rest
+of its CPU in the next one.
 
 The card, phase, step and repo are the only names the readings hold: no
 app's name, command line, file, window title, prompt or reply, and no
@@ -753,14 +756,20 @@ at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
 much of the CPU recording used, watching the test runs included. Then it
-lists the 10 steps and the 10 phases that used the most CPU time in the
-period, and the 10 of each that held the most memory at once, each one
-card's own, such as LAB-150's build step, with how long it ran. Last come
-the 10 test runs that used the most CPU time, and the 10 that held the most
-memory at once, each named by its card, its repo and when it started, with
-how long it ran. See
-[herdr/README.md](herdr/README.md#recording-the-host) for what a reading
-holds.
+names the 5 longest stretches in the period when the CPU or memory was at
+its limit, longest first: when each started, how long it lasted and which
+of the two was at its limit, then every card going then, with its step, or
+its phase when it was in none, and every test run going then, each with its
+share of all cores over the stretch and the most memory it held. With none,
+it says the host was never at its limit for CPU or memory. Disk is not
+among them: a full disk is not caused by a moment's work. Then it lists the
+10 steps and the 10 phases that used the most CPU time in the period, and
+the 10 of each that held the most memory at once, each one card's own, such
+as LAB-150's build step, with how long it ran. Last come the 10 test runs
+that used the most CPU time, and the 10 that held the most memory at once,
+each named by its card, its repo and when it started, with how long it ran.
+See [herdr/README.md](herdr/README.md#recording-the-host) for what a
+reading holds.
 
 ## Releasing
 
