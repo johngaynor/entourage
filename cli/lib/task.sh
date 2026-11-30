@@ -46,7 +46,10 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # not read. Each flag holds its value after an =, because --mcp-config takes
 # several values and would take the first message as one of them. --model=
 # and --effort= beat the profile's own model and the human's own Claude Code
-# settings; only CLAUDE_CODE_EFFORT_LEVEL beats --effort=.
+# settings; only CLAUDE_CODE_EFFORT_LEVEL beats --effort=. While recording
+# is on, --settings= gives claude the hooks that mark the time of the agent
+# of that card's phase (host_hooks, in host.sh); when they cannot be given,
+# the agent starts without them.
 #
 # It also leaves in AGENT_ENV the words claude is started after, which run it
 # without ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN, so that the agent runs
@@ -58,10 +61,19 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # entourage's own shell would not reach `task new`'s agent.
 # CLAUDE_CODE_OAUTH_TOKEN is a subscription token and is left as it is.
 # Another harness gets no words, and starts as it always has.
+#
+# With billing on api (billing.sh), the agent runs on the Anthropic API key
+# the human saved instead: claude also gets --settings= holding an
+# apiKeyHelper, the command it runs to get the key, which comes before the
+# /login sign-in in Claude Code's order. The key itself is in no argument and
+# in no environment, and env's words still drop the exported variables,
+# which would come before the helper. With no key saved it stops, before an
+# agent is started. The profile's model and effort hold either way.
 #   $1 the profile   $2 its name in the settings file
+#   $3 the space     $4 the card   $5 the phase, write-up or build
 PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
-  local profile=$1 settings=$2
+  local profile=$1 settings=$2 hooks
   PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
@@ -69,7 +81,14 @@ profile_args() {
   settings_check
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
+  if hooks=$(host_hooks "$3" "$4" "$5") && [ -n "$hooks" ]; then
+    PROFILE_ARGS+=("--settings=$hooks")
+  fi
   AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
+  if [ "$SET_BILLING" = api ]; then
+    [ -n "$SAVED_ANTHROPIC_KEY" ] || die "$BILLING_NO_KEY"
+    PROFILE_ARGS+=("--settings={\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\"}")
+  fi
 }
 
 # Stop if Linear has no such card, before an agent is started on it: a
@@ -239,7 +258,7 @@ task_new() {
     [ -f "$SKILLS_HOME/$skill/SKILL.md" ] ||
       die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: entourage update"
   done
-  profile_args "$CARD_PROFILE" "$CARD_SETTINGS"
+  profile_args "$CARD_PROFILE" "$CARD_SETTINGS" "$name" "$card" write-up
   [ -f "$CARD_PROMPT" ] || die "the agent's first message is missing from $CARD_PROMPT"
   prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$CARD_PROMPT")
   check_card "$card"
@@ -755,7 +774,7 @@ task_build() {
     [ -f "$SKILLS_HOME/$skill/SKILL.md" ] ||
       die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: entourage update"
   done
-  profile_args "$BUILD_PROFILE" "$BUILD_SETTINGS"
+  profile_args "$BUILD_PROFILE" "$BUILD_SETTINGS" "$name" "$card" build
   if [ -z "$again" ]; then
     [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
     prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")

@@ -574,6 +574,257 @@ approval_needs_jq() {
   refuses_approval 'jq is not installed' --breakdown off
 }
 
+# --- billing ----------------------------------------------------------------
+
+# An Anthropic API key for tests, and another one. No test reaches Anthropic.
+ANTHROPIC_KEY=sk-ant-api03-Test0123456789_abc-DEF
+OTHER_ANTHROPIC_KEY=sk-ant-api03-Exported9876543210
+
+# The Anthropic key the env file holds, or nothing.
+anthropic_key_in_file() { sed -n 's/^ANTHROPIC_API_KEY=//p' "$(env_file)" 2>/dev/null; }
+
+# Whether `billing` and its --json form both say every agent runs on $1
+# (subscription or api), and the JSON that a key is saved, $2 (true or
+# false), naming the settings file.
+billing_says() {
+  local want=$1 key=${2:-false} said='the API' out
+  [ "$want" = api ] || said='the subscription'
+  out=$("$E" billing 2>&1) || { fail "billing exited non-zero: $out"; return; }
+  case $out in "Billing is on $said:"*) ;; *) fail "billing did not say it is on $said: $out" ;; esac
+  case $out in *"$ANTHROPIC_KEY"*) fail "billing printed the key: $out" ;; esac
+  out=$("$E" billing --json 2>&1) || { fail "billing --json exited non-zero: $out"; return; }
+  [ "$(printf '%s\n' "$out" | grep -c '')" = 1 ] || fail "billing --json is not one line: $out"
+  printf '%s' "$out" | jq -e --arg f "$(settings)" --arg v "$want" --argjson key "$key" \
+    '.file == $f and .billing == $v and .key == $key and length == 3' >/dev/null ||
+    fail "billing --json does not say $want with key $key for $(settings): $out"
+}
+
+# Run `billing` with the arguments given, which it must refuse with a message
+# holding $1, leaving the settings file byte for byte as it was.
+refuses_billing() {
+  local want=$1 before out
+  shift
+  before=$(cksum < "$(settings)")
+  if out=$("$E" billing "$@" 2>&1); then fail "billing $* exited zero: $out"; fi
+  case $out in *"$want"*) ;; *) fail "billing $* did not say $want: $out" ;; esac
+  [ "$(cksum < "$(settings)")" = "$before" ] || fail "billing $* changed the file: $(cat "$(settings)")"
+}
+
+# The key is read from stdin, and saved as one line of the env file, which
+# keeps its other lines, an older key's line going, and is readable by its
+# owner alone. It is never printed.
+billing_key_saves_the_key() {
+  mkdir -p "$HOME/.config/entourage"
+  printf '%s\n' '# mine' "LINEAR_API_KEY=$KEY" 'ANTHROPIC_API_KEY=sk-ant-old' 'ENTOURAGE_HARNESS=codex' > "$(env_file)"
+  chmod 644 "$(env_file)"
+  out=$(printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key 2>&1) || fail "billing key exited non-zero: $out"
+  case $out in *"$ANTHROPIC_KEY"*) fail "printed the key: $out" ;; esac
+  case $out in *"$(env_file)"*) ;; *) fail "did not say where the key was saved: $out" ;; esac
+  want=$(printf '%s\n' '# mine' "LINEAR_API_KEY=$KEY" 'ENTOURAGE_HARNESS=codex' "ANTHROPIC_API_KEY=$ANTHROPIC_KEY")
+  [ "$(cat "$(env_file)" 2>&1)" = "$want" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
+  case $(ls -l "$(env_file)" 2>&1) in
+    -rw-------*) ;;
+    *) fail "others can read the env file: $(ls -l "$(env_file)" 2>&1)" ;;
+  esac
+  # With no file yet, it makes one, holding the key alone.
+  rm -f "$(env_file)"
+  printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null 2>&1 || fail "billing key exited non-zero with no env file"
+  [ "$(cat "$(env_file)" 2>&1)" = "ANTHROPIC_API_KEY=$ANTHROPIC_KEY" ] || fail "the env file made holds: $(cat "$(env_file)" 2>&1)"
+  case $(ls -l "$(env_file)" 2>&1) in
+    -rw-------*) ;;
+    *) fail "others can read the env file made: $(ls -l "$(env_file)" 2>&1)" ;;
+  esac
+  billing_says subscription true
+}
+
+# The key is never an argument, where the shell's history and ps would show
+# it: an argument after key is refused, without being printed, and nothing is
+# saved.
+billing_key_refuses_an_argument() {
+  local args
+  for args in "$ANTHROPIC_KEY" "--print $ANTHROPIC_KEY" "$ANTHROPIC_KEY --print" '--json'; do
+    # shellcheck disable=SC2086
+    out=$(printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key $args 2>&1) && fail "billing key $args exited zero"
+    case $out in *'it asks for the key, or reads it from stdin; the key is never an argument'*) ;; *) fail "billing key $args did not say how the key is given: $out" ;; esac
+    case $out in *"$ANTHROPIC_KEY"*) fail "printed the key: $out" ;; esac
+  done
+  [ ! -e "$(env_file)" ] || fail "saved something: $(cat "$(env_file)")"
+}
+
+# Only an Anthropic API key is saved: sk-ant- and then letters, digits, - and
+# _. Anything else is refused, and the file is left as it was.
+billing_key_refuses_what_is_not_a_key() {
+  local k before
+  mkdir -p "$HOME/.config/entourage"
+  printf '%s\n' "ANTHROPIC_API_KEY=$ANTHROPIC_KEY" > "$(env_file)"
+  before=$(cksum < "$(env_file)")
+  for k in '' '   ' 'sk-ant-' "$KEY" 'sk-proj-abc' 'two words' 'sk-ant-two words' 'sk-ant-quote"d' "sk-ant-it's" \
+      'sk-ant-back\slash' 'sk-ant-a#b' 'sk-ant-a=b' 'SK-ANT-abc'; do
+    out=$(printf '%s\n' "$k" | "$E" billing key 2>&1) && fail "accepted the key '$k'"
+    case $out in *'not an Anthropic API key'* | *'no key was given'*) ;; *) fail "did not say '$k' is not a key: $out" ;; esac
+  done
+  [ "$(cksum < "$(env_file)")" = "$before" ] || fail "changed the env file: $(cat "$(env_file)")"
+  # A key pasted with spaces or a line ending around it is the key.
+  printf '  %s \r\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null 2>&1 || fail "refused a key with spaces around it"
+  [ "$(anthropic_key_in_file)" = "$ANTHROPIC_KEY" ] || fail "the env file holds: $(cat -v "$(env_file)")"
+}
+
+# A linked env file is left alone, as `linear key` leaves it, before the key
+# is asked for.
+billing_key_leaves_a_linked_env_file_alone() {
+  mkdir -p "$HOME/.config/entourage" "$TMP/dotfiles"
+  echo 'ENTOURAGE_HARNESS=codex' > "$TMP/dotfiles/env"
+  ln -s "$TMP/dotfiles/env" "$(env_file)"
+  out=$(printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key 2>&1) && fail "exited zero for a linked env file"
+  is_link_to "$(env_file)" "$TMP/dotfiles/env" || fail "the link was replaced"
+  [ "$(cat "$TMP/dotfiles/env")" = 'ENTOURAGE_HARNESS=codex' ] ||
+    fail "the file it links to holds: $(cat "$TMP/dotfiles/env")"
+  case $out in *"is a link"*"ANTHROPIC_API_KEY=<your key>"*) ;; *) fail "did not say the env file is a link, and the line to add: $out" ;; esac
+  case $out in *"$ANTHROPIC_KEY"*) fail "printed the key: $out" ;; esac
+}
+
+# Every agent runs on the subscription with no file, and with the file
+# install makes, which has no "billing" in it; update adds none either.
+billing_is_subscription_by_default() {
+  billing_says subscription
+  [ ! -e "$(settings)" ] || fail "billing made the file"
+  "$E" install >/dev/null
+  billing_says subscription
+  jq -e 'has("billing") | not' "$(settings)" >/dev/null || fail "install wrote \"billing\": $(cat "$(settings)")"
+  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
+  billing_says subscription
+  jq -e 'has("billing") | not' "$(settings)" >/dev/null || fail "update wrote \"billing\": $(cat "$(settings)")"
+}
+
+# api and subscription set "billing" in the file, and the profiles,
+# "archive", "tests" and "approval" stay as they were. api with no key saved
+# says that task new and task build stop until one is.
+billing_api_and_subscription_keep_the_rest() {
+  "$E" install >/dev/null
+  "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
+  "$E" linear archive on >/dev/null || fail "could not turn archiving on to start from"
+  "$E" tests queue >/dev/null || fail "could not have the test runs queue to start from"
+  "$E" approval --breakdown off >/dev/null || fail "could not turn the breakdown approval off to start from"
+  local before
+  before=$(jq -c '{profiles, archive, tests, approval}' "$(settings)")
+  out=$("$E" billing api) || fail "billing api exited non-zero: $out"
+  case $out in "Billing is on the API now."*) ;; *) fail "billing api did not say it is on the API: $out" ;; esac
+  case $out in *"entourage billing key"*) ;; *) fail "billing api did not say how to save the key it needs: $out" ;; esac
+  [ "$(jq -c '.billing' "$(settings)")" = '"api"' ] || fail "the file does not hold \"billing\": \"api\": $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive, tests, approval}' "$(settings)")" = "$before" ] || fail "billing api changed the rest: $(cat "$(settings)")"
+  billing_says api
+  out=$("$E" billing subscription) || fail "billing subscription exited non-zero: $out"
+  case $out in "Billing is on the subscription now."*) ;; *) fail "billing subscription did not say it is on the subscription: $out" ;; esac
+  [ "$(jq -c '.billing' "$(settings)")" = '"subscription"' ] || fail "the file does not hold \"billing\": \"subscription\": $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive, tests, approval}' "$(settings)")" = "$before" ] || fail "billing subscription changed the rest: $(cat "$(settings)")"
+  billing_says subscription
+  # With a key saved, api does not ask for one.
+  printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null || fail "could not save a key"
+  out=$("$E" billing api) || fail "billing api exited non-zero with a key saved: $out"
+  case $out in *"entourage billing key"*) fail "billing api asked for a key with one saved: $out" ;; esac
+  case $out in *"$ANTHROPIC_KEY"*) fail "billing api printed the key: $out" ;; esac
+  billing_says api true
+  "$E" profile ls >/dev/null || fail "profile ls exited non-zero after the changes"
+  archive_says on
+  tests_says queue
+  approval_says off
+}
+
+# With no file yet, api makes one, with every profile on the defaults.
+billing_api_makes_a_missing_file() {
+  "$E" billing api >/dev/null || fail "billing api exited non-zero with no file"
+  [ "$(jq -c '.billing' "$(settings)" 2>&1)" = '"api"' ] || fail "the file made does not hold \"billing\": \"api\": $(cat "$(settings)" 2>&1)"
+  [ "$(all_values)" = "$(printf '%s\n' 'build opus xhigh' 'reviewer opus xhigh' 'verifier opus xhigh' 'write-up opus xhigh')" ] ||
+    fail "the file made does not name every profile on the defaults: $(cat "$(settings)" 2>&1)"
+  billing_says api
+}
+
+# Anything but api, subscription, key or --json, or nothing, is refused,
+# naming what it takes, and the file is left as it was.
+billing_refuses_anything_else() {
+  "$E" install >/dev/null
+  local takes='api or subscription' v
+  for v in API Api Subscription sub claude console on off true '' --api --JSON json 'api subscription'; do refuses_billing "$takes" "$v"; done
+  refuses_billing 'usage: entourage billing' api subscription
+  refuses_billing 'usage: entourage billing' api --json
+  refuses_billing 'usage: entourage billing' --json api
+  refuses_billing 'usage: entourage billing' --json --json
+  refuses_billing 'usage: entourage billing' subscription extra
+  "$E" billing api >/dev/null
+  refuses_billing "$takes" yes
+  [ "$(jq -c '.billing' "$(settings)")" = '"api"' ] || fail "a refusal undid the setting: $(cat "$(settings)")"
+}
+
+# A "billing" that is not subscription or api makes the file not valid
+# settings: billing, billing --json and status say so, and nothing mends it
+# on top.
+billing_says_a_broken_value() {
+  stub_core
+  "$E" install >/dev/null
+  local body want plain
+  while IFS='|' read -r body want; do
+    settings_file "$body"
+    if out=$("$E" billing 2>&1); then fail "billing exited zero with the file '$body': $out"; continue; fi
+    case $out in *"$(settings) is not valid settings: $want"*) ;; *) fail "the file '$body' did not give '$want': $out" ;; esac
+    plain=$out
+    if out=$("$E" billing --json 2>&1); then fail "billing --json exited zero with the file '$body': $out"; fi
+    [ "$out" = "$plain" ] || fail "billing --json did not refuse the file '$body' as billing does: $out"
+    if out=$("$E" status 2>&1); then fail "status exited zero with the file '$body'"; fi
+    case $out in *"problem    $(settings) is not valid settings: $want"*) ;; *) fail "status did not report '$want': $out" ;; esac
+    refuses_billing "$want" api
+  done <<'EOF'
+{"billing":"API"}|its "billing" is "API", which is not subscription or api
+{"billing":"console","profiles":{}}|its "billing" is "console", which is not subscription or api
+{"billing":true}|its "billing" is true, which is not subscription or api
+{"billing":null}|its "billing" is null, which is not subscription or api
+{"billing":{"mode":"api"}}|its "billing" is {"mode":"api"}, which is not subscription or api
+EOF
+  settings_file '{"billing":"api","approval":{"breakdown":false},"tests":"queue","archive":true,"profiles":{"build":{"effort":"high"}}}'
+  "$E" status >/dev/null || fail "status reported a file with \"billing\": \"api\""
+  "$E" profile ls >/dev/null || fail "profile ls refused a file with \"billing\": \"api\""
+  archive_says on
+  tests_says queue
+  approval_says off
+  billing_says api
+}
+
+billing_needs_jq() {
+  "$E" install >/dev/null
+  hide_cmd jq
+  out=$("$E" billing 2>&1) && fail "billing exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
+  out=$("$E" billing --json 2>&1) && fail "billing --json exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "--json did not say jq is missing: $out" ;; esac
+  refuses_billing 'jq is not installed' api
+}
+
+# `billing key --print` is what claude's apiKeyHelper runs: it prints the
+# saved key, whatever billing is set to now, so that an agent started on the
+# API keeps it after a switch. A key exported in the shell never takes the
+# saved one's place. With no key saved, it fails, printing nothing.
+billing_key_print_ignores_the_mode() {
+  "$E" install >/dev/null
+  out=$("$E" billing key --print 2>"$TMP/err") && fail "billing key --print exited zero with no key saved: $out"
+  [ -z "$out" ] || fail "billing key --print printed something with no key saved: $out"
+  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
+  printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null || fail "could not save a key"
+  local mode
+  for mode in api subscription; do
+    "$E" billing "$mode" >/dev/null || fail "billing $mode exited non-zero"
+    out=$("$E" billing key --print 2>&1) || fail "billing key --print exited non-zero on $mode: $out"
+    [ "$out" = "$ANTHROPIC_KEY" ] || fail "billing key --print on $mode printed: $out"
+    out=$(ANTHROPIC_API_KEY=$OTHER_ANTHROPIC_KEY "$E" billing key --print 2>&1) || fail "billing key --print exited non-zero with a key exported"
+    [ "$out" = "$ANTHROPIC_KEY" ] || fail "billing key --print printed the exported key, not the saved one: $out"
+  done
+  # Nor does an exported key count as saved when none is.
+  rm -f "$(env_file)"
+  out=$(ANTHROPIC_API_KEY=$OTHER_ANTHROPIC_KEY "$E" billing key --print 2>/dev/null) &&
+    fail "billing key --print took the exported key as saved: $out"
+  [ -z "$out" ] || fail "billing key --print printed the exported key: $out"
+  out=$(ANTHROPIC_API_KEY=$OTHER_ANTHROPIC_KEY "$E" billing --json 2>&1)
+  printf '%s' "$out" | jq -e '.key == false' >/dev/null || fail "billing --json took the exported key as saved: $out"
+}
+
 # --- in Herdr ---------------------------------------------------------------
 
 # The default layout puts the settings button at the right end of the tab
@@ -664,4 +915,9 @@ CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_e
   tests_refuses_anything_else tests_says_a_broken_value tests_needs_jq
   approval_is_on_by_default approval_off_and_on_keep_the_rest approval_off_makes_a_missing_file
   approval_refuses_anything_else approval_says_a_broken_value approval_needs_jq
+  billing_key_saves_the_key billing_key_refuses_an_argument billing_key_refuses_what_is_not_a_key
+  billing_key_leaves_a_linked_env_file_alone billing_is_subscription_by_default
+  billing_api_and_subscription_keep_the_rest billing_api_makes_a_missing_file
+  billing_refuses_anything_else billing_says_a_broken_value billing_needs_jq
+  billing_key_print_ignores_the_mode
   layouts_place_agent_settings agent_settings_mod_asks_entourage agent_settings_button_is_a_cog"

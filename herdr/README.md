@@ -345,7 +345,10 @@ entourage task new <space> <card>
   --agent=entourage-write-up --strict-mcp-config
   --mcp-config=<repo>/agents/linear-mcp.json --model=opus --effort=xhigh`.
   `env` keeps the two variables out, so the agent runs on your Claude
-  subscription (see [entourage's variables](#entourages-variables)).
+  subscription (see [entourage's variables](#entourages-variables)). With
+  billing on `api`, `--settings=` and an `apiKeyHelper` come after
+  `--effort=`, and the agent runs on the Anthropic API key you saved instead
+  (see [Billing](#billing)).
   The profile gives the session only the tools the write-up phase uses, the
   MCP config gives it Linear's server alone, whatever your own sessions have,
   and the model and effort are the ones `~/.config/entourage/settings.json`
@@ -915,7 +918,7 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   [prompts/task-build.md](../prompts/task-build.md). `claude` starts with the
   build phase profile,
   [../agents/entourage-build.md](../agents/entourage-build.md), and Linear's
-  server alone, on your Claude subscription, as `task new` starts the write-up
+  server alone, on the account billing sets, as `task new` starts the write-up
   phase's: the tools the build phase uses, on the model and effort the
   settings file names for the `build` profile. The first message has it build
   the card with `sdlc-build`, then
@@ -1391,6 +1394,71 @@ entourage approval [--json | --breakdown on|off]
   reads as the installed copy does; `--breakdown on` and `--breakdown off`
   are refused.
 
+### Billing
+
+The settings file also says which account every agent `task new` and
+`task build` start runs on, as `"billing": "subscription"` or `"api"` beside
+`"profiles"`: your Claude subscription, or an Anthropic API key you save for
+entourage. Claude Code sessions you start yourself keep their own login
+either way.
+
+```sh
+entourage billing [--json | api | subscription]
+entourage billing key
+```
+
+- **It is the subscription until you choose otherwise.** With no
+  `"billing"` in the file, or no file, it is the subscription, and `install`
+  and `update` never write one. On the subscription, `claude` starts through
+  `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN`, so it runs on the
+  subscription you signed in to with `/login` (see
+  [entourage's variables](#entourages-variables)).
+- **`billing key` saves an Anthropic API key**, as the line
+  `ANTHROPIC_API_KEY=…` in entourage's env file, as `linear key` saves the
+  Linear key: it asks for the key without showing it, or reads it from stdin,
+  and never takes it as an argument. Every other line of the file is kept,
+  and the file is left readable by you alone. A linked env file, or one in a
+  git repo, is left alone, and it says which line to add yourself. It takes
+  only a key that starts `sk-ant-`, followed by letters, digits, `-` and `_`,
+  and does not check it with Anthropic.
+- **`billing` says which is set**, and whether a key is saved, never the key
+  itself. `--json` prints the same as one line for programs, with the file it
+  is kept in: `{"file":"…/settings.json","billing":"subscription","key":true}`.
+- **`billing api` and `billing subscription` set it**, and leave the
+  profiles, `"archive"`, `"tests"` and `"approval"` as they are. Anything else
+  is refused, saying what it takes, and the file is left as it was. With no
+  file yet, either makes one that names every profile on the defaults.
+  `billing api` with no key saved says that `task new` and `task build` stop
+  until one is. A `"billing"` that is not `"subscription"` or `"api"` makes
+  the file not valid settings, which `billing`, `profile`, `linear archive`,
+  `tests`, `approval`, `task new`, `task build` and `entourage status` all
+  say.
+- **On `api`, the agent runs on the saved key.** `claude` starts with
+  `--settings={"apiKeyHelper":"ENTOURAGE_HOME='…' '<repo>/cli/entourage'
+  billing key --print"}` after its profile's flags. Claude Code runs that
+  command to get the key, and takes a key from it ahead of the `/login`
+  sign-in, so its `/status` shows the API key, and it starts without asking
+  whether to use it. The key is in no argument given to `claude`, `hc` or
+  `herdr-app`, and in no agent's environment: `billing key --print` prints it
+  to Claude Code alone, read from the env file. `env` still keeps an exported
+  `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` out, since either would come
+  before the helper.
+- **On `api` with no key saved, `task new` and `task build` stop** before an
+  agent starts, and say to run `entourage billing key`.
+- **A change reaches the next agent started.** One already running keeps the
+  account it started on: the helper prints the saved key whatever is set when
+  Claude Code asks, and an agent started on the subscription has no helper.
+- **The profiles' model and effort hold either way.** The
+  `entourage-reviewer` and `entourage-verifier` subagents bill as the session
+  they run in. Another harness, named by `ENTOURAGE_HARNESS`, starts as it
+  always has.
+- **A Claude Code signed in to a Console API key** with `/login` uses that key
+  whatever billing says, since Claude Code takes it ahead of anything
+  entourage sets.
+- **In a worktree**, `./cli/entourage billing`, alone or with `--json`, reads
+  as the installed copy does; `api`, `subscription`, `key` and `key --print`
+  are refused.
+
 ## Recording the host
 
 entourage can keep a record of how hard the host, the machine it runs on,
@@ -1402,7 +1470,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, and where the steps' time went
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1411,7 +1479,8 @@ entourage tests run <command>     # run a test command, and record the test run
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
   the folder, every reading with it, each agent's share and the work it
-  names, and the test runs and their shares, included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  names, the test runs and their shares, and the marks of the agents' time
+  and their splits, included. The hand-offs are kept elsewhere, in `entourage.db`, so
   `host off` never touches one. Each says so when recording is already on
   or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
@@ -1466,6 +1535,64 @@ entourage tests run <command>     # run a test command, and record the test run
   read from the same list of each space's terminals the recorder asks hc
   for before every reading, so it asks hc for nothing more. A tab that
   holds its shell alone is not open, so it is neither, whatever its status.
+- **Each agent's time, split in three.** While recording is on, `task new`
+  and `task build` start `claude` with one more flag, `--settings=`, which
+  holds Claude Code hooks that mark the agent's time, for the first start
+  and for `task build --continue`. Each hook runs
+  `cli/host-mark <mark> <file>`, which appends one line, `<mark> <time>`, to
+  the file, with the time in seconds since 1970, to the millisecond, from
+  `perl`'s `Time::HiRes`. The file is
+  `~/.config/entourage/host/marks/<space>/<card>.<phase>`, one for each
+  card's phase, which every session of that phase appends to; the space's
+  folder is made with the flag. Another harness gets no hooks, and neither
+  does an agent while recording is off or with no `perl`.
+
+  | Mark | Claude Code's hooks | What follows it |
+  |---|---|---|
+  | `start` | `SessionStart`, as the session starts or is continued | The rest, with no tool running |
+  | `prompt` | `UserPromptSubmit` | Waiting on the model, with no tool running |
+  | `pre` | `PreToolUse` | On the host, while one tool or more runs |
+  | `post` | `PostToolUse`, `PostToolUseFailure` | Waiting on the model, once no tool runs |
+  | `ask` | `PermissionRequest` | The rest, until the next tool's end: the human is asked |
+  | `stop` | `Stop`, `StopFailure`, `SessionEnd` | The rest, with no tool running |
+
+  - **`host-mark` holds nothing of the work.** It never reads its stdin,
+    where Claude Code gives a hook the prompt, the reply, or what a tool was
+    called with and gave back, so none of it can reach the file. It prints
+    nothing, since what a `SessionStart` or `UserPromptSubmit` hook prints
+    goes into the agent's context, and it always exits 0, since a
+    `PreToolUse` hook that exits 2 stops the tool. It writes only while the
+    file's folder is there, so after `host off` it writes nothing, and only
+    the six marks above. One run takes about 10 ms.
+  - **The split.** With each reading, for each terminal whose agent is open
+    and has a card and a phase, one `awk` replays that phase's marks file
+    from its start, so the recorder keeps nothing between readings, and
+    splits the seconds the reading covers. Each `pre` raises a count of
+    tools running, and each `post` lowers it, never below 0: while it is
+    above 0, the agent is on the host. At 0, from a `post` or a `prompt`, it
+    waits on the model. An `ask` is the rest until the next tool's end, and
+    `start` and `stop` are the rest. A `prompt`, `start` or `stop` puts the
+    count at 0, so a session ended in the middle of a tool leaves none
+    running. The step is the share's, and the rest is the reading's seconds
+    less the other two, so the three add up to the time the agent was open.
+    An agent with no marks file, as one started in another harness or while
+    recording was off, has no split, nor does a tab that holds its shell
+    alone.
+  - **Known limits.** No hook marks a permission being given, so a tool
+    that asked for one is the rest from the ask to its end. Auto mode's
+    check on a tool call counts as time on the host, and so does all the
+    time a subagent works, which is one tool call of its agent's. A tool
+    whose end is never marked counts as on the host until the next
+    `prompt`, `start` or `stop`.
+
+  Each split is a row of the table `splits`:
+
+  | Column | What it holds |
+  |---|---|
+  | `at` | The `at` of its reading |
+  | `card`, `phase`, `step` | The agent's work, as its share names it |
+  | `host_secs` | The seconds of the reading the agent was on the host, to the millisecond |
+  | `model_secs` | The seconds of the reading it waited on the model, to the millisecond |
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1623,13 +1750,16 @@ entourage tests run <command>     # run a test command, and record the test run
   such as a label that is not a card ID, is left empty. The space's name and
   the tab's are never kept, and nothing of a test run's command line but its
   fingerprint, nor its folder or its branch: time's file holds numbers, and
-  goes with the run.
+  goes with the run. A marks file holds a mark and a time a line, and
+  nothing of what the agent was given or did; its space and card are only
+  in its path.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
   is the traffic already there. Readings older than 90 days are deleted,
-  with their shares and their test runs' shares, and the test runs that
-  started then, when the recorder starts and every hour of readings. A reading takes about a quarter of a
+  with their shares, their splits and their test runs' shares, the test
+  runs that started then, and the marks files untouched for 90 days, when
+  the recorder starts and every hour of readings. A reading takes about a quarter of a
   second of CPU, and watching a test run about 20 ms of CPU a second while
   it runs, for one `ps` and the sums, and about 20 ms once, for the
   fingerprint of its command, so recording uses well under 1% of the CPU,
@@ -1720,7 +1850,7 @@ Then come the longest stretches when the CPU or the memory was at its limit:
   memory in the period. Disk is not among the stretches: under 10% free is
   not caused by a moment's work.
 
-Last come the steps, the phases and the test runs that used the most:
+Then come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
   period, and **the 10 of each that held the most memory at once**. Each is
@@ -1738,6 +1868,20 @@ Last come the steps, the phases and the test runs that used the most:
 - **With no step, phase or test run in the period**, as when no agent was
   tied to a card, the report says so in place of the lists. With some, a
   list that has none says `none recorded`.
+
+At the end comes where the steps' time went:
+
+- **All agents**: their time on the host, waiting on the model and the
+  rest, from the splits in the period, each reading's split counted for the
+  part of the reading in the period, as the report counts a reading. With
+  it is how long they were open, which the three add up to.
+- **The 10 steps open longest**, each one card's own, such as LAB-152's
+  build step, with the same: how long its agents were open with a split,
+  and its three parts, each to the second.
+- **How many steps had no split**: steps open in the period with no split,
+  as of an agent started in another harness or while recording was off.
+  With no split in the period, or a store made before the splits, the
+  report says no step was split.
 
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
@@ -1778,6 +1922,12 @@ Test runs that used the most CPU time:
 Test runs that held the most memory at once:
   LAB-150 entourage 2026-11-29 14:02 memory 1830 MB, ran 2m 05s
   LAB-149 entourage 2026-11-28 10:41 memory 1795 MB, ran 2m 01s
+
+Where the steps' time went:
+  all agents               open 3h 31m: on the host 1h 02m, waiting on the model 1h 49m, the rest 40m 00s
+  LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
+  LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
+  1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`
@@ -1838,6 +1988,7 @@ shell, or written as a `NAME=value` line in entourage's env file,
 | Variable | What it sets |
 |---|---|
 | `LINEAR_API_KEY` | Your Linear API key. `entourage linear key` writes this line for you. |
+| `ANTHROPIC_API_KEY` | The Anthropic API key every agent runs on with billing on `api` (see [Billing](#billing)). `entourage billing key` writes this line for you. Read from the file alone: an `ANTHROPIC_API_KEY` you export is never taken for it. |
 | `ENTOURAGE_HARNESS` | The harness: the command `task new` and `task build` start the agent with. `claude` when it is not set, which starts with a phase profile. Another harness starts as it is, with no profile. |
 | `ENTOURAGE_SQLITE` | The command that records hand-offs. `sqlite3` when it is not set. |
 | `ENTOURAGE_SETUP` | `1` makes `task start` run each repo's `setup` recipe. Off when it is not set, for now. |
@@ -1861,10 +2012,13 @@ shell, or written as a `NAME=value` line in entourage's env file,
   comment after a value that has no quotes. Only entourage's own variables are
   taken from it: the ones in the table, and any other whose name starts with
   `ENTOURAGE_`. A line for anything else, such as `PATH`, is ignored.
-- **The Linear key stays with entourage.** The other variables are passed on to
-  the programs entourage starts, so they find the same folders it does. The key
-  from the file is not: it reaches only `curl`, on its stdin.
-- **An agent's `claude` runs on your Claude subscription.** `task new` and
+- **The keys stay with entourage.** The other variables are passed on to
+  the programs entourage starts, so they find the same folders it does. The
+  Linear key from the file is not: it reaches only `curl`, on its stdin. Nor
+  is the Anthropic key: it reaches only Claude Code, from
+  `entourage billing key --print`, which an agent's `apiKeyHelper` runs.
+- **An agent's `claude` runs on your Claude subscription**, unless billing is
+  on `api` (see [Billing](#billing)). `task new` and
   `task build` start `claude` through `env -u ANTHROPIC_API_KEY -u
   ANTHROPIC_AUTH_TOKEN`. Either variable, exported in your shell, would put
   the agent on the API instead of the subscription you signed in to with
@@ -1888,16 +2042,17 @@ shell, or written as a `NAME=value` line in entourage's env file,
   - herdr-core started that way keeps them until it starts again. To give it
     a clean environment, run `hc server restart --fresh` from a terminal
     outside Herdr. Its terminals keep running.
-- **Keep the file to yourself.** It holds your Linear key. `linear key` makes
-  it readable only by you; if you make it by hand, run
+- **Keep the file to yourself.** It holds your keys. `linear key` and
+  `billing key` make it readable only by you; if you make it by hand, run
   `chmod 600 ~/.config/entourage/.env`. A file entourage cannot read stops every
   command, with a message saying so, rather than being skipped, and so does
   anything at `.env` that is not a file, such as a folder.
 - **A linked env file, or one in a git repo, is left alone.** If `.env` is a
   link, for example into a dotfiles repo, or entourage's folder is inside a git
   repo, as it is when GNU Stow links the whole folder into one, `linear key`
-  saves nothing and says so, so that the key does not land in that repo. Add
-  the `LINEAR_API_KEY` line yourself, once the repo ignores the file.
+  and `billing key` save nothing and say so, so that the key does not land in
+  that repo. Add the `LINEAR_API_KEY` or `ANTHROPIC_API_KEY` line yourself,
+  once the repo ignores the file.
 
 ## Changing things
 
@@ -1916,8 +2071,8 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
-  `--json`), `tests` (alone or with `--json`), `task ls`, `task log`,
-  `task watch`, `host` and `host report`. Any other command stops
+  `--json`), `tests` (alone or with `--json`), `billing` (alone or with
+  `--json`), `task ls`, `task log`, `task watch`, `host` and `host report`. Any other command stops
   before it changes anything, and says to run plain `entourage` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `ENTOURAGE_LIVE=1 ./cli/entourage …`. Plain `entourage` is never

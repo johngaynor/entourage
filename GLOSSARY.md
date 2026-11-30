@@ -122,6 +122,21 @@ The machine entourage runs on, whose CPU, memory and disk `entourage host`
 records while agents are open. Alone, host means this machine. The agent's
 host is herdr-core, and is always called herdr-core.
 
+## Time on the host
+
+An agent's time while its tools run on the host: its commands, its test
+runs and every other tool it calls, from the mark of a tool's start to the
+mark of its end. It is one of the three parts `host report` splits a step's
+time into, with the wait on the model and the rest, such as waiting on the
+human.
+
+## Wait on the model
+
+An agent's time from a prompt, or from the end of its tools, to the model's
+next tool call or its stop: the model working out what to do next. It is
+one of the three parts `host report` splits a step's time into, with the
+time on the host and the rest.
+
 ## Test run
 
 One run of a repo's tests, whole suite or part, such as `npm test` or

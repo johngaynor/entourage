@@ -413,63 +413,19 @@ linear_card_known() {
   esac
 }
 
-# Print the top folder of the git repo a folder is in, through any links on
-# the way, or fail when it is in none. A folder not made yet is looked for
-# from the nearest folder above it that is, where mkdir -p would make it.
-#   git_repo_around <folder>
-git_repo_around() {
-  local dir=$1
-  while [ ! -d "$dir" ]; do dir=$(dirname "$dir"); done
-  dir=$(cd -P "$dir" 2>/dev/null && pwd) || return 1
-  while [ ! -e "$dir/.git" ]; do
-    [ "$dir" != / ] || return 1
-    dir=$(dirname "$dir")
-  done
-  printf '%s\n' "$dir"
-}
-
 # Save the human's Linear API key as LINEAR_API_KEY in entourage's env file,
 # once Linear has said whose it is, and say when the key cannot change cards
 # or that could not be checked. The key is asked for or read from stdin,
 # never taken as an argument, so that it stays out of the shell's history.
 linear_key() {
-  # Every line the loader in cli/entourage would read as the key, one that
-  # starts with the mark some editors put at the start of a file included.
-  local key='' data who tmp tty_was repo writes writes_rc=0
-  local key_line=$'^(\357\273\277)?[[:space:]]*(export[[:space:]]+)?LINEAR_API_KEY[[:space:]]*='
+  local key data who writes writes_rc=0
   [ "$#" -eq 0 ] ||
     die "usage: entourage linear key (it asks for the key, or reads it from stdin; the key is never an argument)"
-  # A linked env file is often kept in a dotfiles repo. Replacing the link
-  # would cut it loose, and writing through it would put the key in that
-  # repo, so it is left alone, as trust.sh leaves a linked Claude Code file.
-  # This comes before the key is asked for, so nobody pastes one for nothing.
-  # (Anything else there that is not a file has stopped cli/entourage already.)
-  [ ! -L "$ENV_FILE" ] ||
-    die "$ENV_FILE is a link, so entourage left it alone and saved no key. Add the line LINEAR_API_KEY=<your key> to the file it links to yourself, or put a plain file in its place and run this again."
-  # The same goes for a plain file in a git repo, where the key could be
-  # committed and pushed. GNU Stow, for one, links a whole folder into a
-  # dotfiles repo when it can, so entourage's folder may lead into one.
-  if repo=$(git_repo_around "$ENT_HOME"); then
-    die "$ENT_HOME is in the git repo at $repo, where a saved key could be committed and pushed, so entourage saved no key. Add the line LINEAR_API_KEY=<your key> to $ENV_FILE yourself if that repo ignores the file, or move $ENT_HOME out of the repo and run this again."
-  fi
+  # Before the key is asked for, so nobody pastes one for nothing.
+  env_file_writable LINEAR_API_KEY
   linear_tools
-  if [ -t 0 ]; then
-    printf 'Linear API key (it is not shown as you type or paste it): ' >&2
-    # read -s turns the terminal's echo off, and Ctrl-C at the prompt would
-    # leave it off. Put the terminal back as it was, then stop as Ctrl-C would
-    # have, so that whatever ran this sees it end the same way.
-    tty_was=$(stty -g 2>/dev/null) || tty_was=
-    trap 'stty "$tty_was" 2>/dev/null || stty echo 2>/dev/null; printf "\n" >&2; trap - INT; kill -INT $$' INT
-    IFS= read -rs key || true
-    trap - INT
-    printf '\n' >&2
-  else
-    IFS= read -r key || true
-  fi
-  # A pasted key often brings a space or a line ending with it.
-  key=${key%$'\r'}
-  key=${key#"${key%%[![:space:]]*}"}
-  key=${key%"${key##*[![:space:]]}"}
+  read_secret 'Linear API key (it is not shown as you type or paste it): '
+  key=$SECRET
   [ -n "$key" ] || die "no key was given. Make one in $KEY_PLACE, then run this again."
   [[ $key =~ $KEY_RE ]] ||
     die "that is not a Linear API key. A key is lin_api_ and then letters and digits. Make one in $KEY_PLACE."
@@ -483,32 +439,8 @@ linear_key() {
   # Whether the key can change cards too. A key that cannot is still saved,
   # since task ls and the Cards panel work with it, and it is said below.
   writes=$(linear_key_writes "$key" 2>&1) || writes_rc=$?
-
-  # The file is the human's too: every other line of it is kept, and the key
-  # gets one line, in place of any it had. It is written beside itself and
-  # moved into place whole, so a run cut short leaves the old file or the new
-  # one, never half of one. It is made for its owner's eyes only.
-  mkdir -p "$ENT_HOME"
-  tmp=$ENV_FILE.entourage.$$
-  # grep -a: a file with a NUL or another odd byte in it is still text here.
-  # Without it grep calls the file binary and prints a note in place of its
-  # lines. LC_ALL=C: macOS grep in a UTF-8 locale does not match that mark
-  # in such a file, so its key line would be kept. grep exits 1 when no line
-  # is left, which is fine; 2 is an error, and must not leave a file with
-  # only the key in it.
-  if (umask 077
-      {
-        if [ -f "$ENV_FILE" ]; then
-          LC_ALL=C grep -a -v -E "$key_line" "$ENV_FILE"
-          [ "$?" -le 1 ]
-        fi &&
-        printf 'LINEAR_API_KEY=%s\n' "$key"
-      } > "$tmp") 2>/dev/null && mv -f "$tmp" "$ENV_FILE" 2>/dev/null; then
-    chmod 600 "$ENV_FILE" 2>/dev/null || true
-  else
-    rm -f "$tmp" 2>/dev/null || true
-    die "could not write $ENV_FILE, so the key was not saved."
-  fi
+  # The key gets one line, in place of any it had (common.sh).
+  env_file_put LINEAR_API_KEY "$key" || die "could not write $ENV_FILE, so the key was not saved."
   say "Saved the Linear key of ${who:-a user with no name} in $ENV_FILE"
   case $writes_rc in
     0) ;;

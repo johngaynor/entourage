@@ -1411,8 +1411,107 @@ EOF
   start_logged ABC-122 || fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
 }
 
+# --- tasks: marking the agent's time while recording ------------------------
+
+# The hooks of the --settings= argument among the arguments on stdin, one
+# argument a line, a line each, as "<event> <matcher, or -> <type>
+# <command>", in the order given; nothing when there is none.
+hooks_in() {
+  sed -n 's/^--settings=//p' | jq -r '.hooks | to_entries[] | .key as $e | .value[]
+    | (.matcher // "-") as $m | .hooks[] | "\($e) \($m) \(.type) \(.command)"' 2>&1
+}
+# The hooks that mark an agent's time in the marks file $1, as hooks_in
+# prints them.
+want_hooks() {
+  local m="'$REPO/cli/host-mark'" f="'$1'"
+  printf '%s\n' "SessionStart startup|resume command $m start $f" "UserPromptSubmit - command $m prompt $f" \
+    "PreToolUse * command $m pre $f" "PostToolUse * command $m post $f" "PostToolUseFailure * command $m post $f" \
+    "PermissionRequest * command $m ask $f" "Stop - command $m stop $f" "StopFailure - command $m stop $f" \
+    "SessionEnd - command $m stop $f"
+}
+# The marks file of the card $1 of the space demo, in the phase $2.
+marks_file() { printf '%s' "$HOME/.config/entourage/host/marks/demo/$1.$2"; }
+# Each argument the build agent was given, a line each.
+agent_args() {
+  local n
+  for n in $(seq 1 "$(cat "$TMP/agent-argc")"); do agent_arg "$n"; echo; done
+}
+
+# While recording is on, the write-up agent starts with hooks that mark its
+# time in its card's write-up marks file, each running host-mark, in the tab
+# the app opens and in the terminal herdr-core starts. Each hook's command
+# runs as a shell runs it, and writes its mark.
+task_new_marks_the_agents_time_while_recording() {
+  card_demo; host_recording_on
+  local f c
+  f=$(marks_file ABC-122 write-up)
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  [ "$(tab_argv | jq -r '.[]' | hooks_in)" = "$(want_hooks "$f")" ] ||
+    fail "the agent did not start with the hooks: $(diff <(want_hooks "$f") <(tab_argv | jq -r '.[]' | hooks_in))"
+  [ "$(tab_argv | jq -r '.[-2]' | cut -c1-9)" = --effort= ] && [ "$(tab_argv | jq -r '.[-1]' | cut -c1-11)" = --settings= ] ||
+    fail "the hooks are not last, after the profile's flags: $(tab_argv)"
+  [ -d "${f%/*}" ] && [ ! -e "$f" ] || fail "did not make the space's marks folder alone: $(find "$HOME/.config/entourage/host")"
+  while IFS= read -r c; do
+    sh -c "${c#* * command }" </dev/null || fail "the hook failed: $c"
+  done <<< "$(tab_argv | jq -r '.[]' | hooks_in)"
+  [ "$(cut -d' ' -f1 "$f" 2>&1 | tr '\n' ' ')" = 'start prompt pre post post ask stop stop stop ' ] ||
+    fail "the hooks did not write their marks: $(cat "$f" 2>&1)"
+  app_closed
+  : > "$TMP/hc-runs.jsonl"
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ "$(head -n 1 "$TMP/hc-runs.jsonl" | jq -r '.[]' | hooks_in)" = "$(want_hooks "$(marks_file ABC-123 write-up)")" ] ||
+    fail "the agent herdr-core started did not have the hooks: $(head -n 1 "$TMP/hc-runs.jsonl")"
+}
+
+# While recording is on, the build agent starts with hooks that mark its
+# time in its card's build marks file, when it starts and when it is
+# continued.
+task_build_marks_the_agents_time_while_recording() {
+  build_demo; stub_core; host_recording_on
+  local f
+  f=$(marks_file ABC-1 build)
+  (cd "$WT" && "$E" task build demo abc-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(agent_args | hooks_in)" = "$(want_hooks "$f")" ] ||
+    fail "the agent did not start with the hooks: $(diff <(want_hooks "$f") <(agent_args | hooks_in))"
+  [ "$(cat "$TMP/agent-argc")" = 7 ] && [ "$(agent_arg 6 | cut -c1-11)" = --settings= ] ||
+    fail "the hooks are not after the profile's flags: $(agent_args)"
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
+  [ "$(agent_args | hooks_in)" = "$(want_hooks "$f")" ] ||
+    fail "the continued agent did not have the hooks: $(agent_args)"
+  [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] || fail "the hooks are not before --continue: $(agent_args)"
+}
+
+# While recording is off, the agent starts with no hooks, and no marks
+# folder is made.
+task_new_adds_no_hooks_while_off() {
+  card_demo
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  case $(tab_argv) in *--settings*) fail "the agent started with hooks: $(tab_argv)" ;; esac
+  [ ! -e "$HOME/.config/entourage/host" ] || fail "made the host folder: $(find "$HOME/.config/entourage/host")"
+  agent_stub claude
+  WT=$P/demo/tasks/abc-1-x/api
+  mkdir -p "$WT"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the build agent did not start"
+  [ -z "$(agent_args | grep -e --settings)" ] || fail "the build agent started with hooks: $(agent_args)"
+}
+
+# Another harness has no Claude Code hooks, so its agent starts with none,
+# and its steps have no split.
+task_build_adds_no_hooks_for_another_harness() {
+  build_demo; stub_core; host_recording_on
+  agent_stub codex
+  (cd "$WT" && ENTOURAGE_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "codex was given flags: $(agent_args)"
+  [ ! -e "$HOME/.config/entourage/host/marks" ] || fail "made a marks folder: $(find "$HOME/.config/entourage/host/marks")"
+}
+
 HOST_WAKE_CASES="task_new_starts_no_recorder_while_off task_new_wakes_the_recorder task_start_wakes_the_recorder
-  task_build_wakes_the_recorder task_new_goes_on_when_the_recorder_cannot_start"
+  task_build_wakes_the_recorder task_new_goes_on_when_the_recorder_cannot_start
+  task_new_marks_the_agents_time_while_recording task_build_marks_the_agents_time_while_recording
+  task_new_adds_no_hooks_while_off task_build_adds_no_hooks_for_another_harness"
 
 # --- tasks: what must survive, and what must not be left half-made ----------
 
@@ -1657,6 +1756,181 @@ task_new_needs_jq_only_for_a_settings_file() {
 PROFILE_CASES="task_new_starts_with_the_write_up_settings task_new_stops_on_a_broken_settings_file
   task_new_needs_jq_only_for_a_settings_file task_build_starts_with_the_build_settings
   task_build_stops_on_a_broken_settings_file"
+
+# --- tasks: billing ---------------------------------------------------------
+
+# An Anthropic API key saved in the env file, as `billing key` saves it, and
+# another, exported where entourage runs, as a human's shell profile could.
+SAVED_ANTHROPIC=sk-ant-api03-Saved0123456789_abc
+EXPORTED_ANTHROPIC=sk-ant-api03-Exported9876543210
+save_anthropic_key() {
+  printf '%s\n' "$SAVED_ANTHROPIC" | "$E" billing key >/dev/null || fail "could not save an Anthropic key"
+}
+export_other_keys() { export ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUTH_TOKEN=made-up-token; }
+
+# The value of the --settings= argument in the JSON argv on stdin, or
+# nothing when it has none.
+settings_arg() { jq -r '[.[] | strings | select(startswith("--settings="))] | .[0] // empty | ltrimstr("--settings=")'; }
+
+# Fail unless the JSON $1 is {"apiKeyHelper": <command>}, whose command names
+# the case's copy of entourage and not the key, and, run with sh -c as
+# claude runs it, prints the saved key, while another key is exported. $2
+# says which run it was.
+helper_prints_the_key() {
+  local helper out
+  helper=$(printf '%s' "$1" | jq -er 'select(type == "object" and keys == ["apiKeyHelper"]) | .apiKeyHelper | strings' 2>/dev/null) ||
+    { fail "the --settings= JSON is not an apiKeyHelper alone ($2): $1"; return; }
+  case $helper in *"$REPO/cli/entourage"*) ;; *) fail "the apiKeyHelper does not run the case's entourage ($2): $helper" ;; esac
+  case $helper in *"$SAVED_ANTHROPIC"*) fail "the apiKeyHelper holds the key ($2): $helper" ;; esac
+  out=$(ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUTH_TOKEN=made-up-token sh -c "$helper" 2>&1) ||
+    { fail "the apiKeyHelper exited non-zero ($2): $out"; return; }
+  [ "$out" = "$SAVED_ANTHROPIC" ] || fail "the apiKeyHelper did not print the saved key ($2): $out"
+}
+
+# Fail if the saved key is anywhere the case can see what hc, herdr-app or
+# the agent were given: their calls, the environment each saw, and the
+# agent's arguments and environment. $1 says which run it was.
+key_seen_nowhere() {
+  local f
+  for f in "$TMP/hc-calls.log" "$TMP/hc-env.log" "$TMP/hc-runs.jsonl" "$TMP/herdr-calls.log" "$TMP/herdr-env.log" \
+      "$TMP"/agent-arg.* "$TMP/agent-environ" "$TMP/agent-anthropic"; do
+    [ -e "$f" ] || continue
+    ! grep -qF "$SAVED_ANTHROPIC" "$f" || fail "the saved key is in ${f##*/} ($1)"
+  done
+}
+
+# With billing on api, the write-up agent runs on the saved key: claude
+# starts through env's words, with the profile's flags as on the
+# subscription, and a --settings= whose apiKeyHelper asks entourage for the
+# key. Neither the key nor an exported one is in an argument, or the
+# environment, of hc, herdr-app or claude. With the app open, the tab's argv
+# says so; with it closed, the argv herdr-core runs is run from env on, as
+# the login shell around it would, with another key exported.
+task_new_runs_on_the_api_key() {
+  card_demo
+  agent_stub claude
+  save_anthropic_key
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  export_other_keys
+  local mcp="--mcp-config=$REPO/agents/linear-mcp.json" argv cmd
+  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  argv=$(tab_argv)
+  jq -e --argjson env "$NO_ANTHROPIC" --arg mcp "$mcp" \
+    '.[:6] == $env and .[6:11] == ["--agent=entourage-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh"]
+     and length == 12 and (.[11] | startswith("--settings="))' <<< "$argv" >/dev/null ||
+    fail "the tab does not start claude on its profile with an apiKeyHelper: $argv"
+  helper_prints_the_key "$(settings_arg <<< "$argv")" "the app open"
+  key_seen_nowhere "the app open"
+  app_closed
+  "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero with the app closed"
+  argv=$(hc_run_argv)
+  jq -e --argjson env "$NO_ANTHROPIC" --arg mcp "$mcp" --arg msg "$(first_message ABC-123)" \
+    'index("env") as $i | $i != null and .[$i:$i + 6] == $env
+     and .[$i + 6:$i + 11] == ["--agent=entourage-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh"]
+     and (.[$i + 11] | startswith("--settings=")) and .[$i + 12:] == [$msg]' <<< "$argv" >/dev/null || {
+    fail "herdr-core does not start claude on its profile with an apiKeyHelper: $argv"
+    return
+  }
+  helper_prints_the_key "$(settings_arg <<< "$argv")" "the app closed"
+  eval "cmd=($(jq -r '.[index("env"):] | @sh' <<< "$argv"))"
+  # shellcheck disable=SC2016
+  sh -c '"$@"' sh "${cmd[@]}" || fail "the agent's command exited non-zero"
+  [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
+    fail "the agent was started with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
+  case $(agent_arg 6) in --settings=*) ;; *) fail "the agent's sixth argument is not --settings=: $(agent_arg 6)" ;; esac
+  key_seen_nowhere "the app closed"
+}
+
+# With billing on api, the build agent runs on the saved key, as the
+# write-up agent does, and so does a session continued with --continue.
+task_build_runs_on_the_api_key() {
+  build_demo
+  save_anthropic_key
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  export_other_keys
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || { fail "the agent did not start"; return; }
+  [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
+  [ "$(agent_arg 1)" = --agent=entourage-build ] || fail "the first argument is '$(agent_arg 1)'"
+  [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
+  [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
+  [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
+  [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
+  case $(agent_arg 6) in --settings=*) ;; *) fail "the sixth argument is not --settings=: $(agent_arg 6)" ;; esac
+  [ "$(agent_arg 7)" = "$(cat "$TMP/agent-message")" ] || fail "the first message is not the last argument"
+  case $(agent_arg 7) in *"Linear card ABC-1"*) ;; *) fail "the last argument is not the first message: $(agent_arg 7)" ;; esac
+  [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
+    fail "the agent was started with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
+  helper_prints_the_key "$(agent_arg 6 | sed 's/^--settings=//')" "task build"
+  key_seen_nowhere "task build"
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
+  [ "$(cat "$TMP/agent-argc")" = 8 ] || fail "the continued agent was given $(cat "$TMP/agent-argc") arguments, not 8"
+  case $(agent_arg 6) in --settings=*) ;; *) fail "the continued agent's sixth argument is not --settings=: $(agent_arg 6)" ;; esac
+  [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] ||
+    fail "the session was not continued with the message: '$(agent_arg 7)' '$(agent_arg 8)'"
+  [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
+    fail "the agent was continued with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
+  helper_prints_the_key "$(agent_arg 6 | sed 's/^--settings=//')" "task build --continue"
+  key_seen_nowhere "task build --continue"
+}
+
+# On the subscription, a saved key changes nothing: no --settings=, and the
+# key is nowhere the agents see, for task build or task new.
+task_build_leaves_the_key_out_on_the_subscription() {
+  build_demo
+  stub_core
+  save_anthropic_key
+  "$E" billing subscription >/dev/null || fail "billing subscription exited non-zero"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || { fail "the agent did not start"; return; }
+  [ "$(cat "$TMP/agent-argc")" = 6 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 6"
+  local n
+  for n in 1 2 3 4 5 6; do
+    case $(agent_arg "$n") in --settings*) fail "the agent was given $(agent_arg "$n")" ;; esac
+  done
+  [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
+    fail "the agent was started with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
+  key_seen_nowhere "task build"
+  : > "$TMP/herdr-calls.log"
+  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  [ -z "$(tab_argv | settings_arg)" ] || fail "task new gave claude --settings= on the subscription: $(tab_argv)"
+  [ "$(tab_argv | jq -c 'length')" = 11 ] || fail "task new's tab does not start claude as on the subscription: $(tab_argv)"
+  key_seen_nowhere "task new"
+}
+
+# With billing on api and no key saved, task new stops before anything is
+# opened or started, with the app open or closed, and says how to save one.
+task_new_stops_on_api_with_no_key() {
+  card_demo
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  export_other_keys
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task new exited zero on api with no key saved"
+  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
+  [ "$(tab_calls)" = 0 ] || fail "opened a tab"
+  ! grep -q '^do ' "$TMP/herdr-calls.log" || fail "asked Herdr to do something: $(cat "$TMP/herdr-calls.log")"
+  app_closed
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task new exited zero on api with no key saved, the app closed"
+  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key with the app closed: $(cat "$TMP/err")"
+  [ "$(hc_runs)" = 0 ] || fail "started an agent in herdr-core: $(hc_calls)"
+  start_logged ABC-122 && fail "recorded a start"
+}
+
+# The same for task build, and for a session it would continue.
+task_build_stops_on_api_with_no_key() {
+  build_demo
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  export_other_keys
+  (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "task build exited zero on api with no key saved"
+  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) >/dev/null 2>"$TMP/err" &&
+    fail "task build --continue exited zero on api with no key saved"
+  grep -qF 'entourage billing key' "$TMP/err" || fail "--continue did not say how to save a key: $(cat "$TMP/err")"
+  agent_ran && fail "the agent started"
+}
+
+BILLING_CASES="task_new_runs_on_the_api_key task_build_runs_on_the_api_key
+  task_build_leaves_the_key_out_on_the_subscription
+  task_new_stops_on_api_with_no_key task_build_stops_on_api_with_no_key"
 
 CARD_CASES="task_new_refuses_a_card_linear_does_not_have task_new_starts_a_card_linear_has
   task_new_asks_linear_nothing_without_a_key task_new_starts_anyway_when_linear_is_out_of_reach
@@ -1969,13 +2243,15 @@ agent_ran() { [ -e "$TMP/agent-folder" ]; }
 # An agent on PATH, named $1, that notes where it ran, how many arguments it
 # was given, each one in agent-arg.<n>, its last, the first message, in
 # agent-message, the space and card it was named, as
-# ENTOURAGE_SPACE|ENTOURAGE_CARD, in agent-env, and the Anthropic variables
+# ENTOURAGE_SPACE|ENTOURAGE_CARD, in agent-env, the Anthropic variables
 # that would put it on the API, as ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN, in
-# agent-anthropic.
+# agent-anthropic, and the whole environment it sees, as env prints it, in
+# agent-environ.
 agent_stub() {
   cat > "$TMP/bin/$1" <<EOF
 #!/usr/bin/env bash
 pwd -P > "$TMP/agent-folder"
+env > "$TMP/agent-environ"
 printf '%s|%s' "\${ENTOURAGE_SPACE-unset}" "\${ENTOURAGE_CARD-unset}" > "$TMP/agent-env"
 printf '%s|%s' "\${ANTHROPIC_API_KEY-unset}" "\${ANTHROPIC_AUTH_TOKEN-unset}" > "$TMP/agent-anthropic"
 rm -f "$TMP"/agent-arg.*
@@ -4134,7 +4410,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES $BILLING_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone
