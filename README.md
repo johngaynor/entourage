@@ -596,12 +596,15 @@ recorder, a terminal in herdr-core called `entourage-host`. It takes a
 reading every 10 seconds while an agent is open, and stops once none is.
 Nothing starts it with the machine: after a restart it starts again with the
 next agent. A reading is numbers only: CPU (busy, system, and by core type),
-memory (pressure, used, swap and compressed) and disk (read, written and the
-home folder's disk free). It keeps the CPU and memory of entourage's agents,
-with everything running in their terminals, apart from the rest of the
-machine, which is one number each. It holds no app's name, command line,
-file, window title, prompt or reply, needs no admin rights, and is never sent
-off the machine. Readings are kept for 90 days, in
+memory (pressure, used, swap and compressed), disk (read, written and the
+home folder's disk free), network (bytes in and out, Wi-Fi or wired, the
+share of TCP bytes sent again, and the Wi-Fi's signal and noise), and power
+and heat (on battery, Low Power Mode and the thermal state). It keeps the CPU
+and memory of entourage's agents, with everything running in their
+terminals, apart from the rest of the machine, which is one number each. It
+holds no app's name, command line, file, window title, prompt or reply, and
+no address, host or site reached, or the network's name. It needs no admin
+rights, and is never sent off the machine. Readings are kept for 90 days, in
 `~/.config/entourage/host/readings.db`, and recording uses well under 1% of
 the CPU.
 

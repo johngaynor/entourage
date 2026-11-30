@@ -617,12 +617,14 @@ sleeps() { cat "$TMP/sleep-calls.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; 
 # $TMP/host/n and starts at 1:
 #   uname        `uname -s` prints $TMP/host/uname, or Darwin; anything else
 #                runs the real one
-#   osascript, ps, vm_stat, sysctl, ioreg and df
+#   osascript, ps, vm_stat, sysctl, ioreg, df, scutil, netstat, nettop and
+#   pmset
 #                print $TMP/host/<n>/<tool>, or fail when there is none. ioreg
 #                asked for the device tree (-p IODeviceTree) prints
 #                $TMP/host/ioreg-tree, which is the same in every sample.
 #                osascript also writes the arguments after its script to
-#                osascript-args.log, a line a call.
+#                osascript-args.log, a line a call; every other one writes
+#                its name and arguments to host-calls.log.
 #   date         `date +%s` prints $TMP/host/<n>/date; anything else runs the
 #                real one
 #   sleep        logs its seconds to sleep-calls.log, as stub_sleep does, then
@@ -630,13 +632,13 @@ sleeps() { cat "$TMP/sleep-calls.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; 
 #                stub_core, or lists no terminals when it has none. A sample
 #                with a file called gone deletes the host folder first, and
 #                one called hangup hangs the recorder up, as `hc kill` does.
-#   sudo, powermetrics, curl, ssh and nc
+#   sudo, powermetrics, wdutil, curl, ssh and nc
 #                log their calls, as stub does, and fail
 stub_host() {
   local tool
   mkdir -p "$TMP/host/1"
   echo 1 > "$TMP/host/n"
-  for tool in osascript ps vm_stat sysctl ioreg df; do
+  for tool in osascript ps vm_stat sysctl ioreg df scutil netstat nettop pmset; do
     { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'STUB'; } > "$TMP/bin/$tool"
 f=$T/host/$(cat "$T/host/n")/${0##*/}
 [ "${0##*/}" != ioreg ] || case " $* " in *" IODeviceTree "*) f=$T/host/ioreg-tree ;; esac
@@ -644,6 +646,8 @@ if [ "${0##*/}" = osascript ]; then
   while [ "$#" -gt 0 ] && [ "$1" != -e ]; do shift; done
   if [ "$#" -ge 2 ]; then shift 2; else set --; fi
   echo "$*" >> "$T/osascript-args.log"
+else
+  echo "${0##*/} $*" >> "$T/host-calls.log"
 fi
 [ -f "$f" ] || exit 1
 cat "$f"
@@ -673,7 +677,7 @@ fi
 exit 0
 STUB
   chmod +x "$TMP/bin/uname" "$TMP/bin/date" "$TMP/bin/sleep"
-  for tool in sudo powermetrics curl ssh nc; do stub "$tool" 1; done
+  for tool in sudo powermetrics wdutil curl ssh nc; do stub "$tool" 1; done
 }
 
 # Write what the tool $2 prints in sample $1: host_tool <n> <tool> <output>.
@@ -701,6 +705,41 @@ ioreg_out() {
 df_out() {
   printf 'Filesystem   1024-blocks      Used Available Capacity iused      ifree %%iused  Mounted on\n/dev/disk3s1 %s 1 %s 50%% 6917751 4724709840    0%%   /System/Volumes/Data\n' "$1" "$2"
 }
+# scutil --nwi's output, with the interface the host's traffic goes by, $1,
+# or none when it is left out, and the interface's addresses.
+nwi_out() {
+  printf 'Network information\n\nIPv4 network interface information\n'
+  if [ -n "${1:-}" ]; then
+    printf '     %s : flags      : 0x7 (IPv4,IPv6,DNS)\n           address    : 192.168.77.20\n           reach      : 0x00000002 (Reachable)\n' "$1"
+  else
+    printf '   No IPv4 states found\n'
+  fi
+  printf '\n   REACH : flags 0x00000002 (Reachable)\n\nIPv6 network interface information\n   No IPv6 states found\n\n'
+  printf 'Network interfaces: %s\n' "${1:-}"
+}
+# netstat -ibn's output for the interface $1, whose link is number $2, with
+# its bytes in, $3, and out, $4, and an address line after the link's. With
+# nomac as $5, the link's line has no address, as a tunnel's has not.
+netstat_out() {
+  local mac=a4:83:e7:12:34:56
+  [ "${5:-}" != nomac ] || mac=
+  printf 'Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\n'
+  printf '%-10s 1500  <Link#%s>   %17s 20441931     0 %s 15338345     0 %s     0\n' "$1" "$2" "$mac" "$3" "$4"
+  printf '%-10s 1500  192.168.77    192.168.77.20   20441931     - %s 15338345     - %s     -\n' "$1" "$3" "$4"
+}
+# pmset -g batt's output, drawing from $1: AC or Battery.
+pmset_out() {
+  printf "Now drawing from '%s Power'\n -InternalBattery-0 (id=30474339)\t83%%; discharging; 4:12 remaining present: true\n" "$1"
+}
+# What osascript prints in sample $1 after the cores' ticks for the Wi-Fi
+# interface, $2, or none when it is empty, with its signal and noise in dBm,
+# $3 and $4, and for the power: the thermal state, $5, and Low Power Mode, $6.
+# It goes after mac_sample or host_tool has written the cores' ticks:
+#   wifi_power <n> <interface> <rssi> <noise> <thermal> <low power>
+wifi_power() {
+  { echo @wifi; [ -z "$2" ] || echo "$2 $3 $4"; echo @power; echo "$5 $6"; } >> "$TMP/host/$1/osascript"
+}
+
 # The device tree of a Mac with an E core and then a P core.
 IOREG_TREE='+-o cpus  <class IOPlatformDevice, id 0x100000266>
   +-o cpu0@0  <class IOPlatformDevice, id 0x10000025d>
@@ -745,19 +784,26 @@ osascript_pids() {
   sed -n "${1}p" "$TMP/osascript-args.log" 2>/dev/null | tr ' ' '\n' | sed '/^$/d' | sort -n | tr '\n' ' ' | sed 's/ $//'
 }
 
-# Sample $1 of a Mac with two cores, at the time $2, with an agent open:
-# every tool answers, and each counter has gone up by the same amount since
-# the sample before, 10 seconds earlier.
+# Sample $1 of a Mac with two cores, at the time $2, with an agent open, on
+# Wi-Fi and on AC power: every tool answers, and each counter has gone up by
+# the same amount since the sample before, 10 seconds earlier.
 mac_sample() {
   local n=$1
   host_tool "$n" date "$2"
   host_tool "$n" osascript "$((300 * n)) $((100 * n)) $((600 * n)) 0
 $((300 * n)) $((100 * n)) $((600 * n)) 0"
+  wifi_power "$n" en0 -60 -90 0 0
   host_tool "$n" vm_stat "$(vm_stat_out 100000 4000 50000 10048 $((10 * n)) $((5 * n)))"
   host_tool "$n" sysctl '1
 total = 2048.00M  used = 512.00M  free = 1536.00M  (encrypted)'
   host_tool "$n" ioreg "$(ioreg_out $((1048576 * n)) $((2097152 * n)))"
   host_tool "$n" df "$(df_out 1000000 400000)"
+  host_tool "$n" scutil "$(nwi_out en0)"
+  host_tool "$n" netstat "$(netstat_out en0 12 $((1048576 * n)) $((524288 * n)))"
+  host_tool "$n" nettop ",bytes_out,re-tx,
+launchd.1,0,0,
+curl.555,$((100000 * n)),$((1000 * n)),"
+  host_tool "$n" pmset "$(pmset_out AC)"
   host_agent "$n"
   printf '%s\n' "$IOREG_TREE" > "$TMP/host/ioreg-tree"
 }

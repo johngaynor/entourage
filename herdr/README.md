@@ -1187,27 +1187,46 @@ entourage host report [<period>]  # how often CPU, memory and disk were at their
   | `swap_used_mb`, `swap_ins`, `swap_outs` | Swap in use, and the pages swapped in and out |
   | `disk_read_kb`, `disk_write_kb` | What every disk read and wrote |
   | `disk_free_pct` | The share of the disk holding your home folder that is free |
+  | `net_in_kb`, `net_out_kb` | What the network interface in use took in and sent; empty when it is not the one in use the reading before |
+  | `net_wifi` | 1 when the interface in use is the Wi-Fi, 0 when it is another, such as a wired one; empty when the host is offline |
+  | `net_resent_pct` | The share of the TCP bytes sent that had to be sent again |
+  | `wifi_rssi`, `wifi_noise` | The Wi-Fi's signal and noise, in dBm; empty when the host is not on Wi-Fi |
+  | `on_battery`, `low_power` | 1 when the host runs on its battery, and when Low Power Mode is on, 0 when not |
+  | `thermal` | macOS's thermal state: 0 nominal, 1 fair, 2 serious, 3 critical, when the host slows itself down to cool |
+
+  Offline, every network column is empty, and power and heat are still
+  read. A value that cannot be read is empty, and the rest of the reading is
+  kept.
 
   It comes from macOS's own tools, run as you: `ps` for the agents'
   processes and their memory, one `osascript` that asks the kernel for each
   core's ticks and for the CPU time of each of the agents' processes, with
   that of the children it has waited for, so that a test run's short-lived
-  processes count, `vm_stat`, `sysctl`, `ioreg` and `df`, and bash's own
-  count of the CPU the recorder has used. A gap of over 30 seconds, such as
-  the machine sleeping, gives no reading: the next one starts from the new
-  sample.
+  processes count, and asks macOS for the Wi-Fi interface's signal and noise,
+  the thermal state and Low Power Mode, `vm_stat`, `sysctl`, `ioreg` and
+  `df`, `scutil --nwi` for the interface in use, `netstat` for its bytes,
+  `nettop` for each process's TCP bytes sent and sent again, `pmset` for the
+  power source, and bash's own count of the CPU the recorder has used. A gap
+  of over 30 seconds, such as the machine sleeping, gives no reading: the
+  next one starts from the new sample.
 - **What a reading never holds**: another app's name, a command line, a
-  file's contents, a window title, a prompt or a reply. The agents'
-  processes are known by number alone, and a process outside their terminals
-  counts only in the rest: not even its number is written down, and the
-  recorder never asks for its time. Whatever else a tool prints is never
-  kept. Every column is a number.
-- **Safe on a work computer.** It needs no admin rights and runs no `sudo`
-  or `powermetrics`: the CPU time it asks for is that of your own processes
-  alone. It sends nothing off the machine. Readings older than 90
-  days are deleted, when the recorder starts and every hour of readings. A
-  reading takes about a fifth of a second of CPU, so recording uses well under
-  1% of the CPU, all cores together, and `host report` says how much it used.
+  file's contents, a window title, a prompt or a reply, and no address, host
+  or site reached, or the network's name: the Wi-Fi is never asked which
+  network it has joined. The agents' processes are known by number alone,
+  and a process outside their terminals counts only in the rest: not even
+  its number is written down, and the recorder never asks for its time.
+  `nettop` lists every process with its bytes; their names are dropped as
+  they are read, and their numbers and bytes are kept in the recorder's
+  memory until the next reading, never in a file. Whatever else a tool
+  prints is never kept. Every column is a number.
+- **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
+  `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
+  processes alone. It sends nothing off the machine: the network it reads
+  is the traffic already there. Readings older
+  than 90 days are deleted, when the recorder starts and every hour of
+  readings. A reading takes about a quarter of a second of CPU, so recording
+  uses well under 1% of the CPU, all cores together, and `host report` says
+  how much it used.
 
 `host report` takes the period it reports on:
 
