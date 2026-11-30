@@ -801,6 +801,37 @@ pr_asks_when_a_pull_request_is_closed() {
     fail "sdlc-pr's 'If something goes wrong' row for a closed pull request does not say it runs no task finish"
 }
 
+# entourage's own watch records a merge that no agent is watching, and once
+# it has, `task handoff` refuses the agent's blocks. The agent knows that
+# refusal: the merge is recorded, so it records nothing more and runs no
+# `task finish`, both in its wait and in its table of what goes wrong. It
+# still starts its own watch: entourage's is for when that one is gone.
+pr_knows_a_merge_entourage_recorded() {
+  local wait row
+  wait=$(pr_wait_section)
+  case $wait in
+    *'`entourage task merges`'*'no agent is watching'*) ;;
+    *) fail "sdlc-pr's wait does not say that entourage's watch records a merge no agent is watching" ;;
+  esac
+  case $wait in
+    *'does not take the place of starting it'*) ;;
+    *) fail "sdlc-pr's wait does not say to start its own watch all the same" ;;
+  esac
+  case $wait in
+    *'`entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already'*'record nothing more for the card, and run no `task finish`'*) ;;
+    *) fail "sdlc-pr's wait does not say what to do when task handoff says the merge is recorded already" ;;
+  esac
+  row=$(grep -E '^\| `entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already' "$REPO/skills/sdlc-pr/SKILL.md")
+  [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a merge recorded already"; return; }
+  case $row in
+    *'Record nothing more for the card, and run no `task finish`'*) ;;
+    *) fail "sdlc-pr's row for a merge recorded already does not say to record nothing more and run no task finish: $row" ;;
+  esac
+  # What the skill says the refusal reads like is what `task handoff` says.
+  grep -qF "merge is recorded already, so this hand-off was not recorded" "$REPO/cli/lib/handoff.sh" ||
+    fail "task handoff does not say that the merge is recorded already, as sdlc-pr expects"
+}
+
 # A watch that can no longer ask GitHub ends with 1, so the agent hears of
 # it: it hands off needs-human with what the watch said and what would put it
 # right, such as gh auth login, and starts the watch again once the human
@@ -1310,6 +1341,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   no_agent_merges_a_pull_request pr_checks_it_can_push_before_pushing
   pr_makes_a_change_asked_for_in_the_tab
   pr_watches_the_pull_requests pr_records_a_merge_the_watch_sees pr_asks_when_a_pull_request_is_closed
+  pr_knows_a_merge_entourage_recorded
   pr_asks_when_the_watch_cannot_ask_github
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
   pr_finishes_the_task_after_the_merge pr_says_what_finish_would_lose

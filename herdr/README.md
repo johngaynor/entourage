@@ -531,7 +531,11 @@ status (Done), whatever recorded it: your answer, or a watch on the pull
 requests. A card that is done or canceled already stays as it is. For a
 slice, it then moves the card it was sliced from to Done too, once every one
 of that card's sub-issues is closed; while any is open, that card stays where
-it is and the note names the open ones. With
+it is and the note names the open ones. When no agent is watching the pull
+requests, because the agent has exited, its tab is closed or its watch in the
+background has stopped, entourage's own watch on the merges records the merge
+in its place, with the same `answered` and `done` rows and the same moves (see
+below). With
 archiving on (see [Archiving merged cards](#archiving-merged-cards)), it then
 archives the card in Linear, and every other done, canceled or duplicate card
 of the space's teams; a card that is not archived is a note naming it and
@@ -602,6 +606,39 @@ entourage task log <space> [<card>]
   in Linear. So `task log` shows them under the start row, as `flags:`, and in
   `--json`, whoever ran `task start`, once the tab that printed them has
   gone. A `task start` with no such notes records no flags.
+- **entourage's watch records a merge no agent is watching.** It is one
+  terminal in herdr-core, called `entourage-merges`, running
+  `entourage task merges`; `hc attach entourage-merges` shows it. It has no
+  labels, so the app shows no tab for it and the host recorder does not count
+  it as an agent, no parent, so it goes on when the tab that woke it closes,
+  and no `--keep`, so nothing brings it back after a restart. `task handoff`
+  wakes it once it records a `pr` `needs-human`, and `task new`, `task start`,
+  `task build` and `entourage update` wake it too, the last for cards that
+  were waiting before it was there. Each wake starts it only while a card
+  waits on its merge and herdr-core is running: it never starts herdr-core,
+  and while one runs a second is not started. Every minute, it reads the
+  store for each card, in any space, whose latest hand-off is `pr`
+  `needs-human`, however long ago, and asks GitHub about its pull requests as
+  `task watch` does. It records the card's merge, as your answer
+  (`merged on GitHub, seen by entourage's watch`) and then `done` with
+  `merged` next, naming each pull request, once every one has merged and no
+  agent is watching them: the task's tab is closed, its shell is back in the
+  foreground, or its agent is idle with no `entourage task watch` of the card
+  running. It leaves the card alone while that watch runs, in any process,
+  while a pull request is open, closed without merging or in conflict, and
+  while the agent is busy or runs a program that reports no status; it
+  pushes nothing. Recording the merge moves the card to Done, as the agent's
+  does, and a card that could not be moved is added to the merge's flags, so
+  `task log` shows why. It runs itself again after each minute, so each check
+  runs the entourage the machine has then, and ends once no card waits.
+  `entourage task merges --once` checks once. A worktree's copy of entourage
+  refuses it, since it records.
+- **Nothing is recorded after the merge.** Once a card's merge is recorded,
+  by its agent or by entourage's watch, `task handoff` refuses any block for
+  the card, saying that the merge is recorded already, until `task new`
+  starts the card again. The check is part of recording the row, so the merge
+  is recorded once, whichever sees it first, and the agent records nothing
+  more and runs no `task finish`.
 - **It records your answers too.** When you reply to a question, the agent
   records a hand-off with `status: answered` and what you said in a few
   words. `task log` shows how long each step took, and the time a question

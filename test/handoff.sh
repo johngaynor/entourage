@@ -530,10 +530,6 @@ status: done
 next: merged
 summary: https://github.com/acme/shop/pull/7 has merged into main.'
 
-# A Linear that answers with what is given, one answer for each call, and a
-# key to ask it with.
-linear_for_moves() { export LINEAR_API_KEY=$KEY; stub_linear; linear_answers "$@"; }
-
 # Recording the merge moves the card to its team's first completed status.
 # It is recorded with no answer from the human before it, as a watch on the
 # pull requests would record it. The block is printed as it is, on stdout,
@@ -612,6 +608,58 @@ handoff_records_the_merge_with_no_key_saved() {
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
   grep -qF 'ABC-122 was not moved in Linear: no Linear key is saved' "$TMP/err" ||
     fail "did not say why the card was not moved: $(cat "$TMP/err")"
+}
+
+# --- nothing is recorded after the merge ------------------------------------
+
+PR_ANSWER='step: pr
+status: answered
+answer: merged on GitHub, seen by the watch'
+# The rows of ABC-122 in demo that record its merge.
+merges_of() { q "select count(*) from handoffs where space = 'demo' and card = 'ABC-122' and status = 'done' and next = 'merged'"; }
+
+# Once the merge is recorded, by the agent or by entourage's watch, the card's
+# run is over: a second answer, a second merge, or any other block for it is
+# refused, saying the merge is recorded already, and the store keeps one
+# merge. Linear is asked nothing more.
+handoff_refuses_a_block_once_the_merge_is_recorded() {
+  demo
+  stub_linear
+  local block out
+  for block in "$PR_ANSWER" "$MERGE_BLOCK"; do
+    hand "$block" >/dev/null 2>"$TMP/err" || fail "refused a block before the merge: $(cat "$TMP/err")"
+  done
+  [ "$(rows)" = 2 ] || fail "expected two rows, got $(rows)"
+  for block in "$PR_ANSWER" "$MERGE_BLOCK" "$DONE_BLOCK" 'step: pr
+status: needs-human
+question: Merge https://github.com/acme/shop/pull/7.
+options: merged | stop here'; do
+    out=$(hand "$block" 2>"$TMP/err") && fail "recorded a block after the merge: $block"
+    [ -z "$out" ] || fail "printed the block back as if it were recorded: $out"
+    grep -qF "ABC-122's merge is recorded already, so this hand-off was not recorded." "$TMP/err" ||
+      fail "did not say the merge is recorded already: $(cat "$TMP/err")"
+  done
+  [ "$(rows)" = 2 ] || fail "the store has $(rows) rows, not the two it had"
+  [ "$(merges_of)" = 1 ] || fail "the store has $(merges_of) merges of the card, not one"
+  [ "$(curl_count)" = 0 ] || fail "asked Linear: $(curl_calls)"
+}
+
+# Only the card's own latest row counts: another card's merge, or the same
+# card's in another space, refuses nothing, and once `task new` starts the
+# card again its blocks are recorded.
+handoff_refuses_only_the_merged_card() {
+  demo
+  "$E" space new other >/dev/null
+  stub_linear
+  printf '%s\n' "$MERGE_BLOCK" | "$E" task handoff demo ABC-1 >/dev/null 2>&1 || fail "could not record ABC-1's merge"
+  printf '%s\n' "$MERGE_BLOCK" | "$E" task handoff other ABC-122 >/dev/null 2>&1 || fail "could not record other's merge"
+  hand "$PR_ANSWER" >/dev/null 2>"$TMP/err" || fail "refused ABC-122 for another card's merge: $(cat "$TMP/err")"
+  hand "$MERGE_BLOCK" >/dev/null 2>"$TMP/err" || fail "refused ABC-122's merge: $(cat "$TMP/err")"
+  hand "$DONE_BLOCK" >/dev/null 2>&1 && fail "recorded a block after ABC-122's merge"
+  # A new run, as `task new` records its start.
+  put "$(date -u +%Y-%m-%dT%H:%M:%SZ)" new done define
+  hand "$DONE_BLOCK" >/dev/null 2>"$TMP/err" || fail "refused a block of the card's new run: $(cat "$TMP/err")"
+  [ "$(merges_of)" = 1 ] || fail "the store has $(merges_of) merges of ABC-122 in demo"
 }
 
 # --- a slice's merge moves its parent ---------------------------------------
@@ -1429,27 +1477,6 @@ log_list_with_nothing_recorded() {
 
 # --- the agent on a card's step, as Herdr sees it ---------------------------
 
-# What hc says about the terminal $1: its status $2 (blocked, error, working,
-# done or idle, or none for one that has reported none), the kind $3 a
-# blocked one gives (permission, question or auth, or nothing), and $4 what
-# is in its foreground: agent, a program other than its shell (the default),
-# or shell, its own shell, as when the agent has exited or never started. A
-# status changed 125 seconds ago. Its labels are the ones core_terminals
-# gave it, or none.
-hc_term() {
-  local t=$1 state=$2 kind=${3:-} fg=${4:-agent} status=null ms=null fgpid=4201 labels='{}'
-  [ "$fg" = agent ] || fgpid=4200
-  if [ "$state" != none ]; then
-    status=$(jq -cn --arg s "$state" --arg k "$kind" \
-      '{app: "claude-code", state: $s} + (if $k == "" then {} else {kind: $k} end)')
-    ms=$(( ($(date +%s) - 125) * 1000 ))
-  fi
-  [ ! -f "$TMP/hc-ls.json" ] ||
-    labels=$(jq -c --arg t "$t" 'first(.terminals[]? | select(.address == $t) | .labels) // {}' "$TMP/hc-ls.json")
-  printf '{"address":"%s","pid":4200,"state":"live","argv":["/bin/zsh","-l"],"labels":%s,"foreground":{"pid":%s,"name":"2.1.332"},"status":%s,"status_ms":%s,"reported":%s}\n' \
-    "$t" "$labels" "$fgpid" "$status" "$ms" "$([ "$state" = none ] && echo false || echo true)" > "$TMP/hc-get-$t.json"
-}
-
 # What the label for an agent blocked with the kind $1 reads.
 blocked_label() {
   case $1 in
@@ -1692,20 +1719,6 @@ log_shows_a_card_with_no_step_under_way_as_today() {
   log_has '^ABC-4 +agent waiting on a permission prompt +for 2m [0-5][0-9]s$'
 }
 
-# A stand-in for herdr-app that logs its calls, says Herdr is running only
-# when $1 is running, and answers `ls` with the tabs herdr_tabs wrote,
-# exiting with $2 (0 when left out).
-herdr_as() {
-  cat > "$TMP/bin/herdr-app" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >> "$TMP/herdr-calls.log"
-if [ "\$1" = status ] && [ "$1" = running ]; then echo '  "layout": "test",'; fi
-if [ "\$1" = ls ]; then cat "$TMP/herdr-ls.json"; exit ${2:-0}; fi
-exit 0
-EOF
-  chmod +x "$TMP/bin/herdr-app"
-}
-
 # With no hc or no jq, or with neither herdr-core nor Herdr able to list the
 # space's tabs, every card shows as it does today, and hc is asked about no
 # terminal. With Herdr not running, or unable to list its tabs, the agent is
@@ -1945,6 +1958,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_moves_the_card_to_done_on_the_merge handoff_moves_no_closed_card_on_the_merge
   handoff_moves_the_card_only_on_the_merge handoff_records_the_merge_when_linear_refuses_the_move
   handoff_records_the_merge_with_no_key_saved
+  handoff_refuses_a_block_once_the_merge_is_recorded handoff_refuses_only_the_merged_card
   handoff_moves_a_slices_parent_to_done_on_the_merge handoff_leaves_a_parent_with_open_slices_on_the_merge
   handoff_records_the_merge_when_the_parent_cannot_be_moved
   handoff_archives_nothing_with_archiving_off handoff_archives_the_merged_card

@@ -32,7 +32,9 @@ is_worktree_copy() {
 # may not, so a command added later is refused until it is added here as a
 # read. Each of these leaves the machine as it was, the hand-off store
 # included; `task ls` asks Linear, and `task watch` asks GitHub, and both
-# only read. `profile ls` reads the settings file; `profile set` changes it,
+# only read. `task merges` asks GitHub too, but it records the merges it
+# sees and moves their cards in Linear, so it is not a read and is not here.
+# `profile ls` reads the settings file; `profile set` changes it,
 # and the review subagents in Claude Code's agents folder. `linear archive`
 # alone, or with --json, reads whether archiving is on; with on or off it
 # changes the settings file. `tests` alone reads how the test runs use the

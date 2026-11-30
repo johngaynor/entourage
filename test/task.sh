@@ -3069,6 +3069,377 @@ task_watch_stops_while_it_sleeps() {
   fi
 }
 
+# --- tasks: entourage's watch on the merges no agent watches ----------------
+
+# One statement against the hand-off store.
+store_q() { sqlite3 -init /dev/null -batch "$HOME/.config/entourage/entourage.db" "$1" 2>&1; }
+# Every row of ABC-1 in demo, a line each, oldest first.
+abc1_rows() { store_q "select step || ' ' || status || ' ' || coalesce(next, '') from handoffs where card = 'ABC-1' order by id"; }
+
+# ABC-1's task on the repos named, its pull requests open, and its agent's
+# hand-off ten minutes ago that asks the human to merge them, the card's
+# latest. It is put straight into the store, so nothing has woken a watch.
+# No process runs `task watch` for the card, its tab is closed, and Linear
+# answers a move of ABC-1 from In Review to Done.
+merges_demo() {
+  watch_demo "$@"
+  stub_ps 'bash /x/cli/entourage task log demo' 'sleep 60'
+  store_q "update handoffs set at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') where card = 'ABC-1';
+    insert into handoffs (at, space, card, step, status, question, options)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes'), 'demo', 'ABC-1', 'pr', 'needs-human',
+      'Merge them.', 'merged | stop here');" >/dev/null
+  merges_reset
+}
+# Forget what a pass recorded, and what it asked of GitHub, Linear and hc, for
+# another pass in the same case.
+merges_reset() {
+  store_q "delete from handoffs where card = 'ABC-1' and id > (select max(id) from handoffs
+    where card = 'ABC-1' and step = 'pr' and status = 'needs-human');" >/dev/null
+  gh_reset
+  rm -rf "$TMP/linear" "$TMP/curl-calls.log" "$TMP/curl-stdin.log" "$TMP/hc-calls.log"
+  linear_for_moves "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)"
+}
+# Both of ABC-1's pull requests have merged.
+both_merged() {
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600)"
+  gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
+}
+# Run entourage's watch with the arguments given, leaving what it said in
+# MERGES_OUT and its exit code in MERGES_CODE.
+merges() {
+  MERGES_CODE=0
+  MERGES_OUT=$("$E" task merges "$@" 2>&1) || MERGES_CODE=$?
+}
+# Fail unless ABC-1's merge is recorded, once, as the agent records it: the
+# log shows the card as merged, with how long the pull requests waited on the
+# human, and Linear was asked to move it to Done. $1 says what the case is.
+merge_recorded_once() {
+  local out
+  [ "$(abc1_rows | grep -c '^pr done merged$')" = 1 ] ||
+    fail "$1: the merge is not recorded once: $(abc1_rows) $MERGES_OUT"
+  out=$("$E" task log demo 2>&1)
+  printf '%s\n' "$out" | grep -Eq '^ABC-1 +merged +for ' || fail "$1: the log does not show ABC-1 as merged: $out"
+  out=$("$E" task log demo ABC-1 2>&1)
+  printf '%s\n' "$out" | grep -Eq '  pr +answered +waited 10m [0-9]{2}s$' ||
+    fail "$1: the card's log does not show how long the pull requests waited on the human: $out"
+  printf '%s\n' "$out" | grep -Eq '  pr +done, then merged( |$)' || fail "$1: the card's log has no merge: $out"
+  case $(changes_sent) in
+    *'"id":"id-ABC-1"'*'"stateId":"s-done"'*) ;;
+    *) fail "$1: did not move the card to Done: $(changes_sent)" ;;
+  esac
+}
+# Fail unless the pass recorded nothing for ABC-1, whose rows were $2 before
+# it. $1 says what the case is.
+nothing_recorded() {
+  [ "$(abc1_rows)" = "$2" ] || fail "$1: recorded something: $(abc1_rows) $MERGES_OUT"
+  [ -z "$(changes_sent)" ] || fail "$1: asked Linear to change the card: $(changes_sent)"
+}
+
+# The pull requests merge while no agent watches them: its tab is closed, the
+# agent has exited, leaving its shell in the tab, or its turn has ended with
+# no watch of its own running. With the Herdr app closed or open, a pass of
+# entourage's watch records the merge as the agent would, and moves the card
+# to Done. Before this change there was no `task merges`, and the card stayed
+# waiting on the human.
+task_merges_records_a_merge_no_agent_watches() {
+  merges_demo api web
+  local agent herdr
+  for agent in closed exited idle; do
+    rm -f "$TMP/hc-ls.json" "$TMP"/hc-get-t1.json
+    herdr_tabs 1:t5
+    case $agent in
+      exited) core_terminals abc-1-x:t1; hc_term t1 none '' shell; herdr_tabs abc-1-x:t1 ;;
+      idle) core_terminals abc-1-x:t1; hc_term t1 idle; herdr_tabs abc-1-x:t1 ;;
+    esac
+    for herdr in stopped running; do
+      merges_reset
+      herdr_as "$herdr"
+      both_merged
+      merges --once
+      [ "$MERGES_CODE" = 0 ] || fail "agent $agent, Herdr $herdr: exited $MERGES_CODE: $MERGES_OUT"
+      merge_recorded_once "agent $agent, Herdr $herdr"
+      abc1_rows | tail -n 2 | tr '\n' ' ' | grep -qx 'pr answered  pr done merged ' ||
+        fail "agent $agent, Herdr $herdr: did not record the answer, then the merge: $(abc1_rows)"
+    done
+  done
+  # What it recorded, as the agent would: the answer, then the merge with
+  # each pull request.
+  [ "$(store_q "select answer from handoffs where card = 'ABC-1' and status = 'answered'")" = \
+    "merged on GitHub, seen by entourage's watch" ] || fail "recorded another answer: $(store_q 'select * from handoffs')"
+  case $(store_q "select summary from handoffs where card = 'ABC-1' and next = 'merged'") in
+    *"$API_PR"*"$WEB_PR"*) ;;
+    *) fail "the merge does not name each pull request: $(store_q "select summary from handoffs where next = 'merged'")" ;;
+  esac
+}
+
+# The calls that started entourage's watch on the merges, from every `hc run`
+# made, one line each, as JSON lists of their arguments.
+merges_runs() { grep -F '"entourage-merges"' "$TMP/hc-runs.jsonl" 2>/dev/null || true; }
+# The one call that should start it: detached, with no parent, removed once
+# it ends, named, in entourage's folder, with no labels and no --keep, running
+# `entourage task merges` with the PATH of what woke it.
+merges_run_want() {
+  jq -cn --arg home "$HOME/.config/entourage" --arg path "PATH=$PATH" --arg e "$REPO/cli/entourage" \
+    '["--bg", "--no-parent", "--rm", "--name", "entourage-merges", "--cwd", $home,
+      "--", "/usr/bin/env", $path, $e, "task", "merges"]'
+}
+# Forget every call to hc, and every run it was asked for.
+hc_forget() { rm -f "$TMP/hc-calls.log" "$TMP/hc-run.json" "$TMP/hc-runs.jsonl"; }
+# The block an agent records once the pull requests are open.
+PR_WAITS='step: pr
+status: needs-human
+question: Merge https://github.com/acme/api/pull/7.
+options: merged | a change you want made | stop here'
+
+# The watch checks a minute after each pass, however long the pull requests
+# have waited, by running itself again, and records the merge in the pass
+# that first sees it. It ends once no card waits: after the merge, the pass
+# that follows finds none, asks GitHub nothing and does not sleep.
+task_merges_checks_every_minute_until_no_card_waits() {
+  merges_demo api web
+  herdr_as stopped
+  stub_sleep_ends_at 3
+  gh_answers api "$(pr_answer OPEN "$API_PR" 18000)" "$(pr_answer MERGED "$API_PR" 18000)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 18000)" "$(pr_answer MERGED "$WEB_PR" 18000)"
+  merges
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(sleeps)" = '60 60' ] || fail "slept '$(sleeps)', not a minute after each of the two passes"
+  [ "$(gh_count)" = 4 ] || fail "asked GitHub $(gh_count) times, not in two passes of two pull requests: $(gh_calls)"
+  merge_recorded_once 'merged at the second check'
+}
+
+# Recording the agent's question with the pull requests' links wakes the
+# watch, and nothing else it records does. herdr-core not running, it starts
+# nothing, and the hand-off is recorded all the same.
+task_handoff_wakes_the_merges_watch() {
+  watch_demo api
+  hc_forget
+  local out block
+  for block in 'step: build
+status: needs-human
+question: Build on top of it?
+options: yes | no' 'step: pr
+status: done
+next: merged
+summary: Merged.'; do
+    out=$(printf '%s\n' "$block" | "$E" task handoff demo ABC-9 2>&1) || fail "task handoff exited non-zero: $out"
+  done
+  [ -z "$(merges_runs)" ] || fail "woke the watch with no card waiting on its merge: $(merges_runs)"
+  out=$(printf '%s\n' "$PR_WAITS" | "$E" task handoff demo ABC-1 2>&1) || fail "task handoff exited non-zero: $out"
+  [ "$out" = "$PR_WAITS" ] || fail "did not print the block back as it is: $out"
+  [ "$(hc_run_opts)" = "$(merges_run_want | jq -c '.[:index("--")]')" ] || fail "did not start the watch as it should: $(hc_run_opts)"
+  [ "$(hc_run_argv)" = "$(merges_run_want | jq -c '.[(index("--") + 1):]')" ] ||
+    fail "the watch does not run task merges: $(hc_run_argv)"
+  [ "$(merges_runs | grep -c '')" = 1 ] || fail "did not start the watch once: $(merges_runs)"
+  hc_forget
+  : > "$TMP/core-stopped"
+  out=$(printf '%s\n' "$PR_WAITS" | "$E" task handoff demo ABC-1 2>&1) || fail "with herdr-core stopped, task handoff exited non-zero: $out"
+  [ -z "$(merges_runs)" ] || fail "woke the watch with herdr-core stopped: $(merges_runs)"
+  ! hc_calls | grep -q '^server start' || fail "started herdr-core: $(hc_calls)"
+  [ "$(store_q "select count(*) from handoffs where card = 'ABC-1' and status = 'needs-human'")" = 2 ] ||
+    fail "did not record both hand-offs: $(abc1_rows)"
+}
+
+# While the card's own watch runs, in any process, its agent records the
+# merge, and entourage's watch records nothing: a watch of the card in lower
+# case too. A check with --once is not a watch, and nor is a watch of the
+# same card in another space.
+task_merges_leaves_a_card_its_own_watch_watches() {
+  merges_demo api web
+  herdr_as stopped
+  local before line
+  before=$(abc1_rows)
+  for line in 'bash /x/cli/entourage task watch demo ABC-1' \
+    '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-1'; do
+    merges_reset
+    stub_ps 'sleep 60' "$line"
+    both_merged
+    merges --once
+    [ "$MERGES_CODE" = 0 ] || fail "with '$line', exited $MERGES_CODE: $MERGES_OUT"
+    nothing_recorded "with '$line' running" "$before"
+  done
+  for line in 'bash /x/cli/entourage task watch demo ABC-1 --once' \
+    'bash /x/cli/entourage task watch other ABC-1' \
+    "/bin/zsh -c eval 'entourage task watch demo ABC-1' < /dev/null && pwd -P"; do
+    merges_reset
+    stub_ps "$line"
+    both_merged
+    merges --once
+    merge_recorded_once "with only '$line' running"
+  done
+}
+
+# An agent that works, waits on a person or hit an error is left to go on;
+# so is a program in the tab that reports no status. Once its turn has ended,
+# with no watch of its own, the merge is recorded.
+task_merges_leaves_a_busy_agent() {
+  merges_demo api web
+  herdr_as stopped
+  core_terminals abc-1-x:t1
+  local before state
+  before=$(abc1_rows)
+  for state in working blocked error none; do
+    merges_reset
+    hc_term t1 "$state" permission
+    both_merged
+    merges --once
+    [ "$MERGES_CODE" = 0 ] || fail "with the agent $state, exited $MERGES_CODE: $MERGES_OUT"
+    nothing_recorded "with the agent $state" "$before"
+  done
+  merges_reset
+  hc_term t1 done
+  both_merged
+  merges --once
+  merge_recorded_once 'once the turn has ended'
+}
+
+# The agent's answer to the merge, as its own watch records it.
+AGENT_ANSWER='step: pr
+status: answered
+answer: merged on GitHub, seen by the watch'
+
+# An agent that has recorded the human's answer itself keeps it: the card's
+# latest row is no longer the question, so the watch records nothing. That
+# holds when the agent records it while the watch is asking GitHub, after
+# the watch has read the store: the log holds the agent's answer alone.
+task_merges_leaves_a_card_the_agent_has_answered_for() {
+  merges_demo api web
+  herdr_as stopped
+  local before
+  printf '%s\n' "$AGENT_ANSWER" | "$E" task handoff demo ABC-1 >/dev/null || fail "could not record the agent's answer"
+  before=$(abc1_rows)
+  both_merged
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  nothing_recorded 'after the agent answered' "$before"
+  [ "$(gh_count)" = 0 ] || fail "asked GitHub about a card that waits on nothing: $(gh_calls)"
+  # The agent answers while GitHub is asked about web.
+  store_q "delete from handoffs where card = 'ABC-1' and status = 'answered'" >/dev/null
+  merges_reset
+  mv "$TMP/bin/gh" "$TMP/bin/gh-stub"
+  cat > "$TMP/bin/gh" <<EOF
+#!/usr/bin/env bash
+[ "\${PWD##*/}" != web ] || printf '%s\n' "\$AGENT_ANSWER" | "$E" task handoff demo ABC-1 >/dev/null
+exec "$TMP/bin/gh-stub" "\$@"
+EOF
+  chmod +x "$TMP/bin/gh"
+  both_merged
+  AGENT_ANSWER=$AGENT_ANSWER merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with the agent answering meanwhile, exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(gh_count)" = 2 ] || fail "did not ask GitHub about both pull requests: $(gh_calls)"
+  [ "$(abc1_rows)" = "$before" ] || fail "recorded more than the agent's answer: $(abc1_rows)"
+  [ -z "$(changes_sent)" ] || fail "asked Linear to change the card: $(changes_sent)"
+}
+
+# Until every pull request has merged, nothing is recorded and nothing is
+# pushed: one still open, one closed without merging, one in conflict, or
+# one GitHub could not be asked about.
+task_merges_records_nothing_until_every_pull_request_has_merged() {
+  merges_demo api web
+  herdr_as stopped
+  local before origin web
+  before=$(abc1_rows)
+  origin=$(git -C "$API" ls-remote origin)
+  for web in "$(pr_answer OPEN "$WEB_PR" 600)" "$(pr_answer CLOSED "$WEB_PR" 600)" \
+    "$(pr_answer OPEN "$WEB_PR" 600 CONFLICTING)" fails; do
+    merges_reset
+    gh_answers api "$(pr_answer MERGED "$API_PR" 600)"
+    if [ "$web" = fails ]; then gh_fails_at web 1; else gh_answers web "$web"; fi
+    merges --once
+    [ "$MERGES_CODE" = 0 ] || fail "with web $web, exited $MERGES_CODE: $MERGES_OUT"
+    nothing_recorded "with web $web" "$before"
+  done
+  [ "$(git -C "$API" ls-remote origin)" = "$origin" ] || fail "changed what origin has: $(git -C "$API" ls-remote origin)"
+  [ -z "$(git -C "$T/abc-1-x/api" status --porcelain)" ] || fail "changed the worktree"
+}
+
+# A card that cannot be checked is passed over, and the others are still
+# checked: a card with no task on this machine, and one in a space that has
+# gone.
+task_merges_passes_over_a_card_it_cannot_check() {
+  merges_demo api web
+  herdr_as stopped
+  store_q "insert into handoffs (at, space, card, step, status, question, options) values
+    (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day'), 'demo', 'ABC-7', 'pr', 'needs-human', 'Merge it.', 'merged'),
+    (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day'), 'gone', 'ABC-1', 'pr', 'needs-human', 'Merge it.', 'merged');" >/dev/null
+  both_merged
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once 'beside cards it cannot check'
+  [ "$(store_q "select count(*) from handoffs where card = 'ABC-7' or space = 'gone'")" = 2 ] ||
+    fail "recorded something for a card it could not check: $(store_q 'select * from handoffs')"
+}
+
+# A card that was waiting on its merge before entourage's watch was there,
+# whose agent has gone: nothing ever woke a watch for it. `entourage update`,
+# which follows a change to entourage, wakes the watch, and the watch it
+# starts records the merge.
+task_merges_covers_a_card_from_before_this_change() {
+  merges_demo api web
+  herdr_as stopped
+  both_merged
+  hc_forget
+  local out cmd=() arg
+  out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero: $out"
+  [ "$(merges_runs)" = "$(merges_run_want)" ] || fail "update did not wake the watch once: $(merges_runs)"
+  # What update started, run as herdr-core would run it.
+  while IFS= read -r arg; do cmd+=("$arg"); done < <(hc_run_argv | jq -r '.[]')
+  out=$("${cmd[@]}" 2>&1) || fail "the watch exited non-zero: $out"
+  merge_recorded_once 'woken by update'
+  [ "$(sleeps)" = 60 ] || fail "slept '$(sleeps)', not once before the pass that found no card waiting"
+}
+
+# A card that waits on its merge, recorded with no hc to wake a watch.
+card_waits() {
+  local hc=$TMP/bin/hc
+  [ ! -e "$hc" ] || mv "$hc" "$hc.away"
+  printf '%s\n' "$PR_WAITS" | "$E" task handoff demo ABC-9 >/dev/null || fail "could not record ABC-9's question"
+  [ ! -e "$hc.away" ] || mv "$hc.away" "$hc"
+  hc_forget
+}
+
+# With a card waiting on its merge, starting an agent wakes the watch too,
+# as it wakes the host recorder.
+task_new_start_and_build_wake_the_merges_watch() {
+  task_demo api
+  card_waits
+  "$E" task start demo ABC-1 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero: $(cat "$TMP/err")"
+  [ "$(merges_runs)" = "$(merges_run_want)" ] || fail "task start did not wake the watch once: $(merges_runs)"
+  hc_forget
+  stub claude
+  "$E" install >/dev/null
+  "$E" task new demo ABC-2 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  [ "$(merges_runs)" = "$(merges_run_want)" ] || fail "task new did not wake the watch once: $(merges_runs)"
+  hc_forget
+  agent_stub claude
+  (cd "$T/abc-1-x/api" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(merges_runs)" = "$(merges_run_want)" ] || fail "task build did not wake the watch once: $(merges_runs)"
+}
+
+# Once the merge is recorded, `task new` starts the card again, and the
+# blocks of that run are recorded.
+task_new_starts_a_new_run_after_the_merge() {
+  merges_demo api web
+  herdr_as stopped
+  both_merged
+  merges --once
+  merge_recorded_once 'before task new'
+  stub claude
+  "$E" install >/dev/null
+  "$E" task new demo ABC-1 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  start_logged ABC-1 || fail "the new run was not recorded: $("$E" task log demo ABC-1 2>&1)"
+  printf 'step: define\nstatus: done\nnext: plan\nsummary: Set the type.\n' | "$E" task handoff demo ABC-1 >/dev/null ||
+    fail "refused a block of the new run"
+}
+
+MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_checks_every_minute_until_no_card_waits
+  task_handoff_wakes_the_merges_watch task_merges_leaves_a_card_its_own_watch_watches
+  task_merges_leaves_a_busy_agent task_merges_leaves_a_card_the_agent_has_answered_for
+  task_merges_records_nothing_until_every_pull_request_has_merged task_merges_passes_over_a_card_it_cannot_check
+  task_merges_covers_a_card_from_before_this_change task_new_start_and_build_wake_the_merges_watch
+  task_new_starts_a_new_run_after_the_merge"
+
 WATCH_CASES="task_watch_checks_every_minute task_watch_once_checks_once
   task_watch_ends_when_every_pull_request_has_merged task_watch_ends_when_a_pull_request_is_closed
   task_watch_ends_on_a_conflict task_watch_puts_a_closed_one_first
@@ -3086,7 +3457,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$WATCH_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
+CASES="$WATCH_CASES $MERGES_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

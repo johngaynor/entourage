@@ -242,8 +242,10 @@ task_new() {
   open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" \
     "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
-  # An agent is open now, so recording, when it is on, starts (host.sh).
+  # An agent is open now, so recording, when it is on, starts (host.sh), and
+  # entourage's watch on the merges, while a card waits on one (merges.sh).
   host_wake
+  merges_wake
   if [ "$AGENT_IN_APP" = 1 ]; then
     say "Started $card in the space for '$name'"
   else
@@ -675,6 +677,7 @@ task_start() {
   fi
   [ "${#repos[@]}" -gt 1 ] || repo_trust_note "${repos[0]}"
   host_wake
+  merges_wake
   # The work has started, so the card shows it in Linear, and so does the card
   # it was sliced from, if it is a slice: linear_move says one line for each.
   # The task is made and open by now, so a card that cannot be moved is a
@@ -729,8 +732,10 @@ task_build() {
   [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
   prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")
   # The agent is about to start in this tab, so recording, when it is on,
-  # starts too, as it does when the build agent is started again here.
+  # starts too, as it does when the build agent is started again here, and
+  # so does entourage's watch on the merges, while a card waits on one.
   host_wake
+  merges_wake
   # The first message goes last, after the profile's flags.
   exec "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
 }
@@ -778,8 +783,9 @@ cmd_task() {
     finish) shift; task_finish "$@" ;;
     close) shift; task_close "$@" ;;
     watch) shift; task_watch "$@" ;;
+    merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card>, or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
+    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card>, or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task watch <space> <card> [--once], or: entourage task merges [--once], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
   esac
 }

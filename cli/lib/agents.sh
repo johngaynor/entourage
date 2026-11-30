@@ -121,6 +121,80 @@ took_text() {
   fi
 }
 
+# What the agent in a card's tab is doing, from the tabs agents_read found:
+# AGENT_SEEN is one word, and AGENT_TAB the tab it was seen in. The tab is the
+# write-up phase's, named after the card, until the work starts, then the
+# task's, named after its folder, as the step says. AGENT_SEEN is:
+#   closed     no such tab is open
+#   none       a terminal with its own shell in the foreground and no status,
+#              or one that has finished: no agent runs there
+#   unknown    a program that reports no status, or a terminal hc cannot
+#              answer for
+#   blocked, error, working, done or idle
+#              what the program last reported: of several terminals with a
+#              status, the most urgent, blocked first, then error, working,
+#              done and idle
+# AGENT_KIND is the kind of a blocked one, and AGENT_MS when the status last
+# changed, in milliseconds, or empty. It sets these rather than printing them,
+# which would take a subshell, and starts no program when no tab is open.
+# `task log` reads it for each card (card_agent), and entourage's watch on
+# the merges for each card whose pull requests have merged (merges.sh).
+#   card_seen <card> <the card in lower case> <step>
+AGENT_SEEN=closed AGENT_KIND='' AGENT_MS='' AGENT_TAB=''
+card_seen() {
+  local card=$1 low=$2 step=$3
+  AGENT_SEEN=closed AGENT_KIND='' AGENT_MS='' AGENT_TAB=''
+
+  # The write-up phase's tab until the work starts, then the task's, named
+  # after its folder: the card in lower case, alone or before a dash.
+  local writeup=0 sep=$'\x1f' name terms tabs=() termlists=()
+  case $step in new | define | plan | breakdown) writeup=1 ;; esac
+  while IFS=$sep read -r name terms; do
+    [ -n "$name" ] || continue
+    if [ "$writeup" = 1 ]; then
+      [ "$name" = "$card" ] || continue
+    else
+      case $name in "$low" | "$low"-*) ;; *) continue ;; esac
+    fi
+    tabs+=("$name")
+    termlists+=("$terms")
+  done <<< "$AGENT_TABS"
+  [ "${#tabs[@]}" -gt 0 ] || return 0
+
+  # The most urgent of the tabs' terminals: what it says, the kind of a
+  # blocked one, when its status changed, and the tab it is in.
+  local seen kind='' ms='' tab=${tabs[0]} i=0 t out wrapped='' failed=0
+  while [ "$i" -lt "${#tabs[@]}" ]; do
+    for t in ${termlists[$i]}; do
+      if out=$(hc_cmd get "$t" --json 2>/dev/null) && [ -n "$out" ]; then
+        wrapped="$wrapped{\"tab\":$i,\"hc\":$out}"$'\n'
+      else
+        failed=1
+      fi
+    done
+    i=$((i + 1))
+  done
+  seen=$(printf '%s' "$wrapped" | jq -rs '
+    {blocked: 0, error: 1, working: 2, done: 3, idle: 4} as $rank
+    | [.[] | .tab as $tab | .hc
+      | (.status | if type == "object" then .state else null end) as $s
+      | if .state == "finished" then {w: "none"}
+        elif .status == null then
+          (if (.foreground.pid? // null) != null and .foreground.pid != .pid
+           then {w: "unknown"} else {w: "none"} end)
+        elif ($s | type) == "string" and ($rank | has($s))
+        then {w: $s, r: $rank[$s], kind: .status.kind, ms: .status_ms, tab: $tab}
+        else {w: "unknown"} end] as $t
+    | ([$t[] | select(.r != null)] | sort_by(.r) | first)
+      // (if any($t[]; .w == "unknown") then {w: "unknown"} else {w: "none"} end)
+    | [.w, (.kind // "" | tostring), (.ms // "" | tostring), (.tab // "" | tostring)]
+    | join("\u001f")' 2>/dev/null) || seen=unknown
+  IFS=$sep read -r seen kind ms i <<< "$seen"
+  case $i in '' | *[!0-9]*) ;; *) [ "$i" -ge "${#tabs[@]}" ] || tab=${tabs[$i]} ;; esac
+  [ "$seen" != none ] || [ "$failed" = 0 ] || seen=unknown
+  AGENT_SEEN=${seen:-unknown} AGENT_KIND=$kind AGENT_MS=$ms AGENT_TAB=$tab
+}
+
 # Work out a card's agent from its latest hand-off, as AGENT_JSON: null when
 # there is nothing to say, or one line of JSON, {state, kind, tab, label,
 # for, seconds}. state is blocked, error, stopped or not running; kind is
@@ -143,60 +217,10 @@ card_agent() {
     done) case $next in '' | start | setup | merged) ;; *) under=1 ;; esac ;;
   esac
 
-  # The write-up phase's tab until the work starts, then the task's, named
-  # after its folder: the card in lower case, alone or before a dash.
-  local writeup=0 sep=$'\x1f' name terms tabs=() termlists=()
-  case $step in new | define | plan | breakdown) writeup=1 ;; esac
-  while IFS=$sep read -r name terms; do
-    [ -n "$name" ] || continue
-    if [ "$writeup" = 1 ]; then
-      [ "$name" = "$card" ] || continue
-    else
-      case $name in "$low" | "$low"-*) ;; *) continue ;; esac
-    fi
-    tabs+=("$name")
-    termlists+=("$terms")
-  done <<< "$AGENT_TABS"
+  card_seen "$card" "$low" "$step"
   # With no tab open, only a step under way has anything to say.
-  [ "${#tabs[@]}" -gt 0 ] || [ "$under" = 1 ] || return 0
-
-  # The most urgent of the tabs' terminals: what it says, the kind of a
-  # blocked one, when its status changed, and the tab it is in. none is a
-  # terminal with its own shell in the foreground and no status: no agent.
-  # unknown is one running a program that reports nothing, or that hc cannot
-  # answer for.
-  local seen=closed kind='' ms='' tab='' i=0 t out wrapped='' failed=0
-  if [ "${#tabs[@]}" -gt 0 ]; then
-    tab=${tabs[0]}
-    while [ "$i" -lt "${#tabs[@]}" ]; do
-      for t in ${termlists[$i]}; do
-        if out=$(hc_cmd get "$t" --json 2>/dev/null) && [ -n "$out" ]; then
-          wrapped="$wrapped{\"tab\":$i,\"hc\":$out}"$'\n'
-        else
-          failed=1
-        fi
-      done
-      i=$((i + 1))
-    done
-    seen=$(printf '%s' "$wrapped" | jq -rs '
-      {blocked: 0, error: 1, working: 2, done: 3, idle: 4} as $rank
-      | [.[] | .tab as $tab | .hc
-        | (.status | if type == "object" then .state else null end) as $s
-        | if .state == "finished" then {w: "none"}
-          elif .status == null then
-            (if (.foreground.pid? // null) != null and .foreground.pid != .pid
-             then {w: "unknown"} else {w: "none"} end)
-          elif ($s | type) == "string" and ($rank | has($s))
-          then {w: $s, r: $rank[$s], kind: .status.kind, ms: .status_ms, tab: $tab}
-          else {w: "unknown"} end] as $t
-      | ([$t[] | select(.r != null)] | sort_by(.r) | first)
-        // (if any($t[]; .w == "unknown") then {w: "unknown"} else {w: "none"} end)
-      | [.w, (.kind // "" | tostring), (.ms // "" | tostring), (.tab // "" | tostring)]
-      | join("\u001f")' 2>/dev/null) || seen=unknown
-    IFS=$sep read -r seen kind ms i <<< "$seen"
-    case $i in '' | *[!0-9]*) ;; *) [ "$i" -ge "${#tabs[@]}" ] || tab=${tabs[$i]} ;; esac
-    [ "$seen" != none ] || [ "$failed" = 0 ] || seen=unknown
-  fi
+  [ "$AGENT_SEEN" != closed ] || [ "$under" = 1 ] || return 0
+  local seen=$AGENT_SEEN kind=$AGENT_KIND ms=$AGENT_MS tab=$AGENT_TAB
 
   local state=''
   case $seen in

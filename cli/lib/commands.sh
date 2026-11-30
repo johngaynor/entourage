@@ -75,13 +75,18 @@ cmd_update() {
   settings_init
   write_review_profiles
 
-  herdr_opened || return 0
-  say "Refreshing Herdr"
-  if [ "$before" != "$after" ] || [ "$CHANGED" -gt 0 ] || [ "$pull" = 0 ]; then
-    refresh_herdr
-  else
-    say "  nothing changed"
+  if herdr_opened; then
+    say "Refreshing Herdr"
+    if [ "$before" != "$after" ] || [ "$CHANGED" -gt 0 ] || [ "$pull" = 0 ]; then
+      refresh_herdr
+    else
+      say "  nothing changed"
+    fi
   fi
+  # entourage's watch on the merges, for a card that waits on one with no
+  # agent watching it, such as one that waited before the watch was there.
+  # Only while herdr-core runs: an update never starts it (merges.sh).
+  merges_wake
 }
 
 cmd_status() {
