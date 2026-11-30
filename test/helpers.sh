@@ -544,25 +544,45 @@ changes_sent() { curl_calls | grep issueUpdate || true; }
 
 # --- archiving --------------------------------------------------------------
 
-# Linear's answer to the archive's question about the merged card: the card
-# $1, in Lab's status named $2, with the parent card $3 (an ID, or none when
-# empty) and the sub-issues $4 (a JSON list of IDs, or none).
-archive_card_answer() {
-  jq -cn --arg card "$1" --arg now "$2" --arg parent "${3:-}" --argjson kids "${4:-[]}" --argjson states "$LAB_STATUSES" \
-    '{data: {issues: {nodes: [{id: ("id-" + $card), identifier: $card,
-       state: ($states[] | select(.name == $now) | {name, type}),
-       parent: (if $parent == "" then null else {identifier: $parent} end),
-       children: {nodes: [$kids[] | {identifier: .}]}}]}}}'
-}
-# A card as a page of closed cards lists it: the card $1, in Lab's status
-# named $2, with the parent card $3 (an ID, or none) and the sub-issues $4 (a
-# JSON list of IDs, or none).
-closed_card() {
-  jq -cn --arg card "$1" --arg now "$2" --arg parent "${3:-}" --argjson kids "${4:-[]}" --argjson states "$LAB_STATUSES" \
+# A card as the archive's questions list it: the card $1, in Lab's status
+# named $2, with the parent card $3 (an ID, or none when empty) in Lab's
+# status named $4, and the sub-issues $5 (a JSON list of IDs, or none).
+archive_node() {
+  jq -cn --arg card "$1" --arg now "$2" --arg parent "${3:-}" --arg then "${4:-}" --argjson kids "${5:-[]}" \
+    --argjson states "$LAB_STATUSES" \
     '{id: ("id-" + $card), identifier: $card,
       state: ($states[] | select(.name == $now) | {name, type}),
-      parent: (if $parent == "" then null else {identifier: $parent} end),
+      parent: (if $parent == "" then null
+        else {identifier: $parent, state: ($states[] | select(.name == $then) | {name, type})} end),
       children: {nodes: [$kids[] | {identifier: .}]}}'
+}
+# Linear's answer to the archive's question about the merged card: the card
+# $1, in Lab's status named $2, with the parent card $3 (an ID, or none when
+# empty) in Lab's status named $4, and the sub-issues $5 (a JSON list of IDs,
+# or none).
+archive_card_answer() {
+  jq -cn --argjson card "$(archive_node "$@")" '{data: {issues: {nodes: [$card]}}}'
+}
+# A card as a page of closed cards lists it, with the same arguments.
+closed_card() { archive_node "$@"; }
+# Linear's answer to the archive's question about a family: the parent card
+# $1, in Lab's status named $2, and its sub-issues $3 with their statuses, as
+# JSON in Linear's order, like {"ABC-122":"Done","ABC-123":"Canceled"}. $4 is
+# a JSON list of the sub-issues that have sub-issues of their own, or none;
+# $5 is true when Linear has more sub-issues than it was asked for; and $6 is
+# the parent's own parent, or none.
+family_answer() {
+  local none='{}'
+  jq -cn --arg card "$1" --arg now "$2" --argjson subs "${3:-$none}" --argjson deep "${4:-[]}" \
+    --argjson more "${5:-false}" --arg parent "${6:-}" --argjson states "$LAB_STATUSES" \
+    'def status($name): $states[] | select(.name == $name) | {name, type};
+     {data: {issues: {nodes: [{id: ("id-" + $card), identifier: $card, state: status($now),
+       parent: (if $parent == "" then null else {identifier: $parent} end),
+       children: {nodes: [$subs | to_entries[]
+           | .key as $sub
+           | {id: ("id-" + $sub), identifier: $sub, state: status(.value),
+              children: {nodes: (if any($deep[]; . == $sub) then [{identifier: ($sub + "0")}] else [] end)}}],
+         pageInfo: {hasNextPage: $more}}}]}}}'
 }
 # Linear's answer with one page of closed cards: $1, a JSON list of
 # closed_card's, and $2, where the next page starts, or nothing when this

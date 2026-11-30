@@ -156,9 +156,12 @@ archives the card, once its move has put it in Done, and every other card of
 the space's teams that is done, canceled or a duplicate. On Linear's free
 plan, which makes no new card once 250 are not archived, closed cards then stop
 counting against that. Archiving is not deleting: an archived card still opens
-by its ID, and can be restored from its team's archive. A card with a parent or
-sub-issues is never archived, whether it is the merged card or another one,
-since archiving a card archives its sub-issues with it.
+by its ID, and can be restored from its team's archive. A sliced card is
+archived with its slices, whether it is the merged card's family or another
+one, once the card and every one of its slices are closed: each slice, and
+then the card. Since archiving a card archives its sub-issues with it, a
+family that is open anywhere stays as it is, and so does one that goes
+deeper than a card and its slices.
 
 The file also says how the runs of entourage's own tests on this machine
 (`npm test`, in a clone of entourage or a worktree of one) use its
@@ -534,11 +537,14 @@ Linear key to have Write permission. A move that cannot be made is a note
 saying why, and the step goes on. With archiving on
 (`entourage linear archive on`, see above), recording the merge then archives
 the card in Linear, and every other done, canceled or duplicate card of the
-space's teams, leaving a card with a parent or sub-issues as it is. A card
-that is not archived never stops the merge either: the note names it and says
-why, such as no key saved, a key that cannot write, Linear out of reach, or a
-card that is not closed. The first call Linear refuses or cannot answer ends
-the archiving, and the next merge goes on with it. Telling the agent
+space's teams. A slice or a sliced card is archived with its family once all
+of it is closed, so the merge that closes a parent archives it with all its
+slices, and a family with a card still open stays as it is. A card that is
+not archived never stops the merge either: the note names it and says why,
+such as no key saved, a key that cannot write, Linear out of reach, a card
+that is not closed, or a parent with slices still open. The first call
+Linear refuses or cannot answer ends the archiving, and the next merge goes
+on with it. Telling the agent
 in the tab that they have merged makes it check at once, with
 `task watch --once`; if one has not merged yet, it names it and asks again.
 When one is closed without merging, it asks you whether to stop. No agent

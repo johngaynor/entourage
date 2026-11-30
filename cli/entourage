@@ -307,11 +307,13 @@ The file also holds "archive", true or false: `linear archive on` and
 `install` and `update` never write one. With it on, recording a card's merge
 archives the card in Linear once its move has put it in Done, and every other
 done, canceled or duplicate card of the space's teams, so that closed cards
-stop counting against Linear's free plan's 250. A card with a parent or
-sub-issues is never archived. An archived card can still be opened by its ID
-and restored from its team's archive. A card that is not archived never stops
-the merge: the note names it and says why, and the first call Linear refuses
-or cannot answer ends the archiving, which the next merge goes on with.
+stop counting against Linear's free plan's 250. A sliced card is archived
+with its slices once the card and all of them are closed, each slice and
+then the card, and left as it is while any is open. An archived card can
+still be opened by its ID and restored from its team's archive. A card that
+is not archived never stops the merge: the note names it and says why, and
+the first call Linear refuses or cannot answer ends the archiving, which the
+next merge goes on with.
 The file holds "tests" too, share or queue: how the runs of entourage's own
 tests (npm test) on this machine use its processors. `tests` says which is
 set, and `tests share` and `tests queue` set it, leaving the rest of the file

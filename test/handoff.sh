@@ -788,22 +788,6 @@ handoff_archives_the_teams_other_closed_cards() {
   said 'Archived 4 other closed cards of ABC, XYZ in Linear'
 }
 
-# A card with a parent or sub-issues is left as it is, whether it is the
-# merged card or another closed one; the note names each, and why.
-handoff_archives_no_card_with_a_parent_or_sub_issues() {
-  archive_demo
-  linear_for_archive "$(archive_card_answer ABC-122 Done ABC-100)" \
-    "$(closed_page "[$(closed_card ABC-7 Done '' '["ABC-8"]'),$(closed_card ABC-9 Canceled ABC-7),$(closed_card ABC-10 Done)]")" \
-    "$ARCHIVED"
-  merge_recorded
-  [ "$(archived_ids)" = id-ABC-10 ] || fail "archived a card with a parent or sub-issues: $(archives_sent)"
-  [ "$(cat "$TMP/err")" = 'ABC-122 moved to Done in Linear (it was In Review)
-ABC-122 was not archived in Linear: it is a sub-issue of ABC-100, and a card with a parent or sub-issues is never archived
-ABC-7 was not archived in Linear: it has sub-issues, and a card with a parent or sub-issues is never archived
-ABC-9 was not archived in Linear: it is a sub-issue of ABC-7, and a card with a parent or sub-issues is never archived
-Archived 1 other closed card of ABC in Linear' ] || fail "did not say what happened to each card: $(cat "$TMP/err")"
-}
-
 # A merged card the move left open is not archived, and the other closed
 # cards still are.
 handoff_archives_no_merged_card_left_open() {
@@ -882,7 +866,7 @@ handoff_archives_what_linear_lists_at_most() {
   archive_demo
   local answers=() i
   for i in $(seq 1 50); do answers+=("$(closed_page "[$(closed_card ABC-1 Done)]" "cursor-$i")"); done
-  linear_for_archive "$(archive_card_answer ABC-122 Done ABC-100)" "${answers[@]}" "$ARCHIVED"
+  linear_for_archive "$(archive_card_answer ABC-122 Done ABC-100 'In Progress')" "${answers[@]}" "$ARCHIVED"
   merge_recorded
   [ "$(curl_count)" = 54 ] || fail "asked Linear $(curl_count) times, not 54: $(curl_calls | tail -n 3)"
   [ "$(archived_ids)" = id-ABC-1 ] || fail "did not archive the card listed once: $(archived_ids)"
@@ -912,6 +896,163 @@ handoff_archives_nothing_when_the_settings_are_broken() {
   merge_recorded
   [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
   said "ABC-122 was not archived in Linear: $HOME/.config/entourage/settings.json is not valid settings: its \"archive\" is \"yes\", which is not true or false"
+}
+
+# --- a sliced card is archived with its slices, once all are closed ----------
+
+# The Linear answers for the merge of ABC-122, the last open slice of ABC-100,
+# whose other slices are ABC-123, done, and ABC-124, canceled: the slice moves
+# to Done, and then its parent. Then those given.
+linear_for_last_slice() {
+  linear_for_moves "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' \
+      '{"ABC-122":"In Review","ABC-123":"Done","ABC-124":"Canceled"}')" \
+    "$(moved_answer Done)" "$(moved_answer Done)" "$@"
+}
+# Linear's answer about ABC-100's family once the merge has closed it.
+closed_family() { family_answer ABC-100 Done '{"ABC-122":"Done","ABC-123":"Done","ABC-124":"Canceled"}'; }
+# How many times Linear was asked about a family: the only question that
+# asks for each sub-issue's own sub-issues.
+families_asked() { curl_calls | grep -cF 'state { name type } children(first: 1)' || true; }
+
+# The merge that closes a slice's parent archives the whole family, once all
+# of it is closed: each slice in Linear's order, and then the parent.
+handoff_archives_a_closed_parent_with_its_slices() {
+  archive_demo
+  linear_for_last_slice "$(archive_card_answer ABC-122 Done ABC-100 Done)" "$(closed_family)" \
+    "$ARCHIVED" "$ARCHIVED" "$ARCHIVED" "$ARCHIVED" "$(closed_page '[]')"
+  merge_recorded
+  [ "$(curl_count)" = 10 ] || fail "asked Linear $(curl_count) times, not 10: $(curl_calls)"
+  [ "$(archived_ids)" = 'id-ABC-122 id-ABC-123 id-ABC-124 id-ABC-100' ] ||
+    fail "did not archive the slices, then their parent: $(archived_ids)"
+  curl_calls | sed -n 5p | grep -qF '"variables":{"team":"ABC","number":100}' ||
+    fail "did not ask Linear about ABC-100's family: $(curl_calls | sed -n 5p)"
+  [ "$(cat "$TMP/err")" = 'ABC-122 moved to Done in Linear (it was In Review)
+ABC-100 moved to Done in Linear (it was In Progress)
+ABC-122 archived in Linear
+ABC-123 archived in Linear
+ABC-124 archived in Linear
+ABC-100 archived in Linear
+Archived 0 other closed cards of ABC in Linear' ] || fail "did not say what was archived: $(cat "$TMP/err")"
+}
+
+# With archiving off, the same merge moves the slice and its parent, and
+# archives none of them.
+handoff_archives_no_family_with_archiving_off() {
+  archive_demo
+  archiving false
+  linear_for_last_slice
+  merge_recorded
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  [ -z "$(archives_sent)" ] || fail "asked Linear to archive a card: $(archives_sent)"
+}
+
+# A merged slice whose parent is still open is not archived, and Linear is not
+# asked about the family: the note says the parent is open. A closed slice of
+# the same family on the page of closed cards is left out of the rest, since
+# the merged card has said why already.
+handoff_archives_no_slice_whose_parent_is_open() {
+  archive_demo
+  linear_for_moves "$(move_answer ABC-122 'In Review' '' '' ABC-100 'In Progress' \
+      '{"ABC-122":"In Review","ABC-123":"In Progress","ABC-124":"Canceled"}')" "$(moved_answer Done)" \
+    "$(archive_card_answer ABC-122 Done ABC-100 'In Progress')" \
+    "$(closed_page "[$(closed_card ABC-124 Canceled ABC-100 'In Progress'),$(closed_card ABC-1 Done)]")" "$ARCHIVED"
+  merge_recorded
+  [ "$(curl_count)" = 5 ] || fail "asked Linear $(curl_count) times, not 5: $(curl_calls)"
+  [ "$(families_asked)" = 0 ] || fail "asked Linear about a family: $(curl_calls)"
+  [ "$(archived_ids)" = id-ABC-1 ] || fail "did not archive the card with no family alone: $(archived_ids)"
+  [ "$(cat "$TMP/err")" = 'ABC-122 moved to Done in Linear (it was In Review)
+ABC-100 stays in In Progress: 1 of its 3 slices is still open (ABC-123)
+ABC-122 was not archived in Linear: its parent ABC-100 is in In Progress, which is not closed
+Archived 1 other closed card of ABC in Linear' ] || fail "did not say why each card was left: $(cat "$TMP/err")"
+}
+
+# The rest of the space's closed cards are taken a family at a time: a closed
+# parent whose sub-issues are all closed is archived with them, asking Linear
+# about the family once, whichever of them the page lists first. A closed
+# parent with a sub-issue open, and a closed slice of an open parent, are left
+# as they are, each with a note saying why.
+handoff_archives_closed_families_in_the_sweep() {
+  archive_demo
+  linear_for_archive "$(archive_card_answer ABC-122 Done)" "$ARCHIVED" \
+    "$(closed_page "[$(closed_card ABC-8 Done ABC-7 Done),$(closed_card ABC-7 Done '' '' '["ABC-8","ABC-9"]'),$(closed_card ABC-20 Done '' '' '["ABC-21"]'),$(closed_card ABC-9 Canceled ABC-7 Done),$(closed_card ABC-31 Done ABC-30 'In Progress'),$(closed_card ABC-10 Done)]")" \
+    "$(family_answer ABC-7 Done '{"ABC-8":"Done","ABC-9":"Canceled"}')" "$ARCHIVED" "$ARCHIVED" "$ARCHIVED" \
+    "$(family_answer ABC-20 Done '{"ABC-21":"In Progress"}')" "$ARCHIVED"
+  merge_recorded
+  [ "$(curl_count)" = 11 ] || fail "asked Linear $(curl_count) times, not 11: $(curl_calls)"
+  [ "$(archived_ids)" = 'id-ABC-122 id-ABC-8 id-ABC-9 id-ABC-7 id-ABC-10' ] ||
+    fail "did not archive ABC-7's family, then ABC-10: $(archived_ids)"
+  [ "$(families_asked)" = 2 ] || fail "did not ask about each family once: $(curl_calls)"
+  curl_calls | sed -n 6p | grep -qF '"variables":{"team":"ABC","number":7}' ||
+    fail "did not ask Linear about ABC-7's family: $(curl_calls | sed -n 6p)"
+  curl_calls | sed -n 10p | grep -qF '"variables":{"team":"ABC","number":20}' ||
+    fail "did not ask Linear about ABC-20's family: $(curl_calls | sed -n 10p)"
+  [ "$(cat "$TMP/err")" = 'ABC-122 moved to Done in Linear (it was In Review)
+ABC-122 archived in Linear
+ABC-20 was not archived in Linear: it has 1 of its 1 slices still open (ABC-21)
+ABC-31 was not archived in Linear: its parent ABC-30 is in In Progress, which is not closed
+Archived 4 other closed cards of ABC in Linear' ] || fail "did not say what happened to each card: $(cat "$TMP/err")"
+}
+
+# A family is archived only when it is a parent and its slices, one level
+# deep, all of which Linear has listed: a slice with sub-issues of its own, a
+# parent with more sub-issues than entourage reads, and a parent that is a
+# sub-issue itself each leave the family as it is.
+handoff_archives_a_family_only_one_level_deep() {
+  archive_demo
+  linear_for_archive "$(archive_card_answer ABC-122 Done)" "$ARCHIVED" \
+    "$(closed_page "[$(closed_card ABC-7 Done '' '' '["ABC-8"]'),$(closed_card ABC-20 Done '' '' '["ABC-21"]'),$(closed_card ABC-41 Done ABC-40 Done)]")" \
+    "$(family_answer ABC-7 Done '{"ABC-8":"Done"}' '["ABC-8"]')" \
+    "$(family_answer ABC-20 Done '{"ABC-21":"Done"}' '[]' true)" \
+    "$(family_answer ABC-40 Done '{"ABC-41":"Done"}' '[]' false ABC-39)"
+  merge_recorded
+  [ "$(curl_count)" = 8 ] || fail "asked Linear $(curl_count) times, not 8: $(curl_calls)"
+  [ "$(archived_ids)" = id-ABC-122 ] || fail "archived a family it could not read whole: $(archived_ids)"
+  said 'ABC-7 was not archived in Linear: it has a slice with sub-issues of its own (ABC-8)'
+  said 'ABC-20 was not archived in Linear: it has more than 50 sub-issues, more than entourage reads'
+  said 'ABC-41 was not archived in Linear: its parent ABC-40 is itself a sub-issue of ABC-39'
+  said 'Archived 0 other closed cards of ABC in Linear'
+}
+
+# A key that cannot write is refused at the family's first archive. The
+# hand-off is recorded all the same, the note names the slice and why, and
+# Linear is asked nothing more.
+handoff_archives_no_family_when_the_key_cannot_write() {
+  archive_demo
+  linear_for_last_slice "$(archive_card_answer ABC-122 Done ABC-100 Done)" "$(closed_family)" "$NO_WRITE"
+  linear_status_at 6 400
+  merge_recorded
+  [ "$(curl_count)" = 6 ] || fail "asked Linear $(curl_count) times, not 6: $(curl_calls)"
+  said 'ABC-122 was not archived in Linear: Linear answered with an error: Invalid scope: `write` required'
+  said 'The other closed cards were not archived in Linear: archiving stopped at ABC-122, and the next merge tries again'
+}
+
+# Linear going out of reach part way through a family stops archiving at the
+# slice it was on: the slices before it are archived, and nothing after it is
+# asked for.
+handoff_archives_a_family_until_linear_is_out_of_reach() {
+  archive_demo
+  linear_for_last_slice "$(archive_card_answer ABC-122 Done ABC-100 Done)" "$(closed_family)" "$ARCHIVED"
+  linear_gone_from 7
+  merge_recorded
+  [ "$(curl_count)" = 7 ] || fail "asked Linear $(curl_count) times, not 7: $(curl_calls)"
+  [ "$(archived_ids)" = 'id-ABC-122 id-ABC-123' ] || fail "did not stop at ABC-123: $(archived_ids)"
+  said 'ABC-122 archived in Linear'
+  said 'ABC-123 was not archived in Linear: could not reach Linear (curl: (6) Could not resolve host: api.linear.app)'
+  said 'The other closed cards were not archived in Linear: archiving stopped at ABC-123, and the next merge tries again'
+}
+
+# In the rest of the space's closed cards too, Linear out of reach when it is
+# asked about a family stops archiving there, naming the family's parent.
+handoff_archives_closed_families_until_linear_is_out_of_reach() {
+  archive_demo
+  linear_for_archive "$(archive_card_answer ABC-122 Done)" "$ARCHIVED" \
+    "$(closed_page "[$(closed_card ABC-1 Done),$(closed_card ABC-8 Done ABC-7 Done),$(closed_card ABC-10 Done)]")" "$ARCHIVED"
+  linear_gone_from 7
+  merge_recorded
+  [ "$(curl_count)" = 7 ] || fail "asked Linear $(curl_count) times, not 7: $(curl_calls)"
+  [ "$(archived_ids)" = 'id-ABC-122 id-ABC-1' ] || fail "did not stop at ABC-7's family: $(archived_ids)"
+  said 'ABC-7 was not archived in Linear: could not reach Linear (curl: (6) Could not resolve host: api.linear.app)'
+  said 'Archived 1 other closed card of ABC in Linear, and stopped at ABC-7: the next merge tries the rest'
 }
 
 # --- the card and its slices move to not-started on approval ----------------
@@ -1962,12 +2103,17 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_moves_a_slices_parent_to_done_on_the_merge handoff_leaves_a_parent_with_open_slices_on_the_merge
   handoff_records_the_merge_when_the_parent_cannot_be_moved
   handoff_archives_nothing_with_archiving_off handoff_archives_the_merged_card
-  handoff_archives_the_teams_other_closed_cards handoff_archives_no_card_with_a_parent_or_sub_issues
-  handoff_archives_no_merged_card_left_open handoff_archives_nothing_with_no_key_saved
+  handoff_archives_the_teams_other_closed_cards handoff_archives_no_merged_card_left_open
+  handoff_archives_nothing_with_no_key_saved
   handoff_archives_nothing_when_the_key_cannot_write handoff_archives_until_linear_is_out_of_reach
   handoff_archives_none_when_the_list_cannot_be_had handoff_archives_only_the_card_with_no_team
   handoff_archives_what_linear_lists_at_most handoff_archives_nothing_from_an_unreadable_answer
   handoff_archives_nothing_when_the_settings_are_broken
+  handoff_archives_a_closed_parent_with_its_slices handoff_archives_no_family_with_archiving_off
+  handoff_archives_no_slice_whose_parent_is_open handoff_archives_closed_families_in_the_sweep
+  handoff_archives_a_family_only_one_level_deep handoff_archives_no_family_when_the_key_cannot_write
+  handoff_archives_a_family_until_linear_is_out_of_reach
+  handoff_archives_closed_families_until_linear_is_out_of_reach
   handoff_moves_the_card_to_todo_on_approval handoff_moves_a_triage_card_to_ready_for_dev_on_approval
   handoff_moves_the_card_and_its_slices_on_approval handoff_moves_no_slice_back_on_approval
   handoff_records_the_approval_when_linear_is_out_of_reach
