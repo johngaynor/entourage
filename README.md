@@ -107,6 +107,11 @@ steps use, whatever your own sessions have. Each also gets Linear's MCP
 server alone, from [agents/linear-mcp.json](agents/linear-mcp.json), not the
 servers of your own sessions. Claude Code asks once to sign in to Linear as
 `linear-server` on a machine where it is not signed in under that name.
+Both start `claude` without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
+even when your shell profile or the terminal you run them from exports them,
+so the agent runs on the Claude subscription you signed in to with `/login`,
+not on the API. See
+[herdr/README.md](herdr/README.md#entourages-variables).
 
 Each of the four profiles, the two phase profiles and the two dev profiles,
 runs on the model and effort you pick for it, kept in
