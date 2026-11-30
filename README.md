@@ -142,8 +142,8 @@ the file leaves out is Opus at `xhigh`. A file that is not valid settings
 stops `task new` and `task build` before an agent starts, saying what in it is
 wrong, and `entourage status` says so too. The file is read with `jq`. In
 Herdr, the settings button, a cog at the right end of the tab bar, shows and
-changes the same values, and below them archiving, the tests setting and the
-breakdown approval, which follow here, each with a click; see
+changes the same values, and below them archiving, the tests setting, the
+breakdown approval and billing, which follow here, each with a click; see
 [herdr/README.md](herdr/README.md#the-settings-button).
 
 The same file says whether a merged card is archived in Linear, as
@@ -254,6 +254,14 @@ they run in. `--json` prints it as one line, such as
 refused, with the file left as it was; a `"billing"` that is not
 `"subscription"` or `"api"` makes the file not valid settings. A Claude Code
 whose own `/login` is a Console API key uses that key whatever is set here.
+
+`entourage status` shows billing below the Linear key: a `mode` line saying
+which is set, and a `key` line saying whether a key is saved, never the key
+itself. On `api` with no key saved, a `problem` line takes the `key` line's
+place, saying to run `entourage billing key`, and `status` exits non-zero.
+In Herdr, the settings button shows which is set and switches it with a
+click, through `billing subscription` and `billing api`; the key is saved in a
+terminal, with `billing key`.
 
 ## Spaces
 

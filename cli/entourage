@@ -15,8 +15,9 @@ Usage:
   entourage install            first-time setup: link everything into the tools on this machine
   entourage update [--no-pull] get the latest entourage, link anything new, drop stale links, refresh Herdr
   entourage status             show whether herdr-core is running and what is linked and what is
-                               not, and check your spaces and your Linear key: whose it is, and
-                               whether it can change cards
+                               not, check your spaces and your Linear key: whose it is, and
+                               whether it can change cards, and say which account the agents
+                               run on and whether an Anthropic API key is saved
   entourage space new <name> [<path>...]    make a space from the template, with the repos at those paths
   entourage space add <name> <path>         add a repo that is already on this machine
   entourage space open <name>               show the space in Herdr
@@ -361,7 +362,8 @@ is opus at xhigh. A file that is not valid settings stops `task new` and
 `task build` before an agent starts, saying what in it is wrong, and
 `status` says so too. The file is read with jq. The settings button, a cog at
 the right end of Herdr's tab bar, shows and changes them with these commands,
-and the "archive", "tests" and "approval" settings below with their own.
+and the "archive", "tests", "approval" and "billing" settings below with
+their own.
 The file also holds "archive", true or false: `linear archive on` and
 `linear archive off` set it, leaving the profiles as they are, and
 `linear archive` says whether it is on. It is off with no "archive", and
@@ -410,10 +412,13 @@ agent's environment; an exported key is still kept from it. `billing key`
 asks for the key, or reads it from stdin, and saves it in the env file as
 `linear key` saves the Linear key; the key is never an argument, and it is not
 checked with Anthropic. On api with no key saved, `task new` and `task build`
-stop before an agent starts. A change reaches the next agent started; one
-already running keeps the account it started on. The profiles' model and
-effort hold either way, and another harness starts as it always has. A Claude
-Code signed in with /login to a Console API key uses that key whatever is set.
+stop before an agent starts, and `status` lists that as a problem. A change
+reaches the next agent started; one already running keeps the account it
+started on. The profiles' model and effort hold either way, and another
+harness starts as it always has. A Claude Code signed in with /login to a
+Console API key uses that key whatever is set. The settings button switches
+it with `billing api` and `billing subscription`; the key is saved in a
+terminal.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/entourage/.env, which

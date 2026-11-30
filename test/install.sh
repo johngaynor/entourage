@@ -741,6 +741,76 @@ status_says_the_settings_file_is_not_valid() {
     *) fail "status did not say what is wrong with the file: $out" ;; esac
 }
 
+# --- status: billing ----------------------------------------------------------
+
+# An Anthropic API key for these cases. No test reaches Anthropic.
+STATUS_ANTHROPIC_KEY=sk-ant-api03-Status0123456789_abc-DEF
+
+# Fail unless status printed the line $2, whole, saying $1 is missing.
+status_said() {
+  printf '%s\n' "$out" | grep -qxF -- "$2" || fail "status did not say $1: $out"
+}
+
+# status says which account the agents run on, below the Linear key, and
+# whether an Anthropic API key is saved, never the key itself. Neither the
+# subscription, with a key or without, nor the API with a key saved, is a
+# problem. With a settings file it cannot read, which is a problem of its
+# own, it says nothing of billing.
+status_shows_billing() {
+  local settings=$HOME/.config/entourage/settings.json env=$HOME/.config/entourage/.env
+  local on_sub='  mode       subscription: every agent task new and task build start runs on the Claude subscription Claude Code is signed in to'
+  local on_api='  mode       api: every agent task new and task build start runs on an Anthropic API key'
+  local saved="  key        an Anthropic API key is saved in $env"
+  stub_core
+  "$E" install >/dev/null
+  out=$("$E" status) || fail "status exited non-zero on the subscription with no key saved: $out"
+  status_said "where billing is set" "Billing: $settings"
+  case $out in *$'\n'"Linear key: "*$'\n'"Billing: $settings"$'\n'*) ;; *) fail "status did not say billing below the Linear key: $out" ;; esac
+  status_said "it is on the subscription" "$on_sub"
+  status_said "no key is saved" '  key        no Anthropic API key is saved, and the subscription needs none'
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order: $out" ;; esac
+
+  printf '%s\n' "$STATUS_ANTHROPIC_KEY" | "$E" billing key >/dev/null 2>&1 || fail "could not save a key"
+  "$E" billing api >/dev/null || fail "could not set billing to api"
+  out=$("$E" status) || fail "status exited non-zero on the API with a key saved: $out"
+  status_said "it is on the API" "$on_api"
+  status_said "the key is saved" "$saved"
+  case $out in *"$STATUS_ANTHROPIC_KEY"*) fail "status printed the key: $out" ;; esac
+  case $out in *"  problem "*) fail "status listed a problem on the API with a key saved: $out" ;; esac
+  case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order on the API: $out" ;; esac
+
+  "$E" billing subscription >/dev/null || fail "could not set billing back to the subscription"
+  out=$("$E" status) || fail "status exited non-zero on the subscription with a key saved: $out"
+  status_said "it is on the subscription again" "$on_sub"
+  status_said "the key is still saved" "$saved"
+
+  echo '{"billing":"metered"}' > "$settings"
+  out=$("$E" status) && fail "status exited zero with a billing it does not take: $out"
+  case $out in *"problem    $settings is not valid settings: its \"billing\" is \"metered\""*) ;;
+    *) fail "status did not say what is wrong with the file: $out" ;; esac
+  case $out in *"Billing: "* | *"  mode       "*) fail "status said billing from a file it cannot read: $out" ;; esac
+}
+
+# On the API with no key saved, task new and task build stop before an agent
+# starts, so status lists it as a problem, saying how to save one, and exits
+# non-zero. A key exported in the shell is not a saved key.
+status_says_api_without_a_key_is_a_problem() {
+  local problem='  problem    no Anthropic API key is saved, so task new and task build stop before an agent starts. Save one with: entourage billing key, or go back to the subscription with: entourage billing subscription'
+  stub_core
+  "$E" install >/dev/null
+  "$E" billing api >/dev/null 2>&1 || fail "could not set billing to api"
+  out=$("$E" status) && fail "status exited zero on the API with no key saved: $out"
+  status_said "it is on the API" '  mode       api: every agent task new and task build start runs on an Anthropic API key'
+  status_said "the missing key is a problem" "$problem"
+  [ "$(printf '%s\n' "$out" | grep -c '^  problem ')" = 1 ] || fail "status listed another problem: $out"
+  case $out in *"Everything is in order."*) fail "status said everything is in order: $out" ;; esac
+  out=$(ANTHROPIC_API_KEY=$STATUS_ANTHROPIC_KEY "$E" status) && fail "status took an exported key for a saved one: $out"
+  status_said "the missing key is a problem with one exported" "$problem"
+  # Saving one puts it in order.
+  printf '%s\n' "$STATUS_ANTHROPIC_KEY" | "$E" billing key >/dev/null 2>&1 || fail "could not save a key"
+  out=$("$E" status) || fail "status exited non-zero once a key was saved: $out"
+}
+
 CASES="install_links_everything install_is_repeatable works_through_the_path_link
   update_links_what_is_new update_removes_stale_links
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
@@ -768,4 +838,5 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   a_persons_reviewer_file_is_left_alone npm_install_writes_no_review_profiles
   status_lists_the_review_profiles update_removes_a_review_profile_whose_source_is_gone
   status_says_the_settings_file_is_not_valid
+  status_shows_billing status_says_api_without_a_key_is_a_problem
   update_wakes_the_merges_watch update_wakes_nothing_while_no_card_waits"

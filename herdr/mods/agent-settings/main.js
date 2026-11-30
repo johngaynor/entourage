@@ -3,15 +3,15 @@
 // is the same mod again, with props { menu: true }.
 //
 // The popup shows the model and effort each of entourage's agent profiles
-// runs on, then the breakdown approval, archiving and how the test runs use
-// the processors. What the profiles are, what each is set to, and which
-// models and efforts there are to choose from, are the entourage command's
-// to say: `entourage profile ls --json`. A change is made with
-// `entourage profile set <profile> <model|effort> <value>`, which refuses a
-// value it does not take. Each of the other three is read with its own
-// command's --json and set with that command, as SETTINGS lists. This mod
-// draws what entourage answers and holds no rules of its own: it reads no
-// file, so it and the command cannot disagree.
+// runs on, then the breakdown approval, archiving, how the test runs use the
+// processors and which account the agents run on. What the profiles are,
+// what each is set to, and which models and efforts there are to choose
+// from, are the entourage command's to say: `entourage profile ls --json`. A
+// change is made with `entourage profile set <profile> <model|effort>
+// <value>`, which refuses a value it does not take. Each of the other four is
+// read with its own command's --json and set with that command, as SETTINGS
+// lists. This mod draws what entourage answers and holds no rules of its
+// own: it reads no file, so it and the command cannot disagree.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, theme, props, openOverlay, closeOverlay, checking, appHome } from "herdr";
@@ -22,11 +22,13 @@ const DIVIDER = 9; // the line between the profiles and the settings, with its m
 const ERROR_LINE = 36; // one line of what entourage said, with its margin and padding
 const WIDTH = 330;
 // Tall enough to show the header, the four profiles, the divider and the
-// three settings without scrolling, with one line of error below them: eight
-// rows, the 1px gap between each two of the body's nine children, and the
+// four settings without scrolling, with one line of error below them: nine
+// rows, the 1px gap between each two of the body's ten children, and the
 // popup's padding, 4px at the top and at the bottom.
-const HEIGHT = 8 * ROW + DIVIDER + 8 * 1 + ERROR_LINE + 2 * 4;
-const SWITCH = 128; // the width of a setting's two values
+const HEIGHT = 9 * ROW + DIVIDER + 9 * 1 + ERROR_LINE + 2 * 4;
+// The width of a setting's two values, which share it evenly: wide enough
+// for "subscription".
+const SWITCH = 168;
 // How this mod's own link into the repo that ships it ends.
 const LINKED_AT = "/herdr/mods/agent-settings";
 const OLD_CLI = "This entourage cannot show its settings in Herdr. Run: entourage update";
@@ -68,6 +70,17 @@ const SETTINGS = [
       { is: "queue", label: "queue", set: ["tests", "queue"] },
     ],
   },
+  {
+    key: "billing",
+    name: "Billing",
+    hint: "Which account the agents task new and task build start run on: your Claude subscription, or the Anthropic API key saved with entourage billing key",
+    read: ["billing", "--json"],
+    value: (got) => got?.billing,
+    values: [
+      { is: "subscription", label: "subscription", set: ["billing", "subscription"] },
+      { is: "api", label: "API key", set: ["billing", "api"] },
+    ],
+  },
 ];
 
 // `herdr-app check` draws the mod once, with no entourage to ask. It draws
@@ -82,7 +95,7 @@ const SAMPLE = {
   ],
   models: ["fable", "opus", "sonnet", "haiku"],
   efforts: ["low", "medium", "high", "xhigh", "max"],
-  values: { approval: true, archive: false, tests: "share" },
+  values: { approval: true, archive: false, tests: "share", billing: "subscription" },
 };
 
 function parse(text) {
