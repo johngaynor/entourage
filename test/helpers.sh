@@ -658,32 +658,121 @@ curl_count() { curl_calls | grep -c '' || true; }
 
 # --- GitHub -----------------------------------------------------------------
 
-# A stand-in for `gh`, for tests of the watch on a card's pull requests. It
-# answers `gh pr list` in a worktree from the files the case writes for that
-# worktree's repo, by its folder's name, one answer per check: the repo's Nth
-# call gets $TMP/gh/<repo>/N.json, or the last answer there is, and a repo
-# with no answers gets []. A task's worktrees are all on one branch, so the
-# folder, not the branch, tells them apart. With $TMP/gh/<repo>/N.exit that
-# call fails with that code, as gh does when it cannot reach GitHub, saying
-# what $TMP/gh/<repo>/N.err says, or that it could not connect. Each call goes
-# on a line of gh-calls.log: the repo, then the arguments.
+# A stand-in for `gh`, for tests of the watches on a card's pull requests.
+# It answers from the files the case writes for each repo, by its name, one
+# answer per call that names the repo: the repo's Nth call gets
+# $TMP/gh/<repo>/N.json, or the last answer there is, and a repo with no
+# answers gets []. An answer is a list of pull requests, as `gh pr list`
+# gives them (pr_answer).
+#   gh pr list      in a worktree, for `task watch`, answers for the repo of
+#                   the worktree's folder. A task's worktrees are all on one
+#                   branch, so the folder, not the branch, tells them apart.
+#   gh api graphql  for `task merges`, answers each repository() of the
+#                   query, by the owner, name and branch passed for it with
+#                   -f, from the answers of the repo of that name: its pull
+#                   requests on that branch, or on any branch when they name
+#                   none (pr_on), newest first and as many as the query asks
+#                   for. A call counts once for each repo it names, however
+#                   many times. With $TMP/gh/<repo>/N.missing, GitHub cannot
+#                   find the repo at its Nth call: its part of the answer is
+#                   null, with an error, and gh exits 1 once it has printed
+#                   the answer, as it does.
+# With $TMP/gh/<repo>/N.exit, the repo's Nth call fails with that code, as gh
+# does when it cannot reach GitHub, saying what $TMP/gh/<repo>/N.err says, or
+# that it could not connect; for `gh api graphql`, the whole call fails. Each
+# call goes on a line of gh-calls.log: for `gh pr list` the repo, then the
+# arguments; for `gh api graphql`, graphql, then <owner>/<name>:<branch> for
+# each repository() of the query, in its order.
 stub_gh() {
   mkdir -p "$TMP/gh"
-  cat > "$TMP/bin/gh" <<EOF
-#!/usr/bin/env bash
-repo=\${PWD##*/}
-d="$TMP/gh/\$repo"
-printf '%s %s\n' "\$repo" "\$*" >> "$TMP/gh-calls.log"
-mkdir -p "\$d"
-n=\$(( \$(cat "\$d/count" 2>/dev/null || echo 0) + 1 ))
-echo "\$n" > "\$d/count"
-if [ -f "\$d/\$n.exit" ]; then
-  if [ -f "\$d/\$n.err" ]; then cat "\$d/\$n.err" >&2; else echo "error connecting to api.github.com" >&2; fi
-  exit "\$(cat "\$d/\$n.exit")"
+  { printf '#!/usr/bin/env bash\nTMP=%q\n' "$TMP"; cat <<'EOF'
+# The number of this call that names the repo $1, counted in its folder.
+next_call() {
+  local d=$TMP/gh/$1 n
+  mkdir -p "$d"
+  n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$d/count"
+  echo "$n"
+}
+# Fail as gh does when the case says the repo $1's call $2 fails.
+fail_at() {
+  local d=$TMP/gh/$1
+  [ -f "$d/$2.exit" ] || return 0
+  if [ -f "$d/$2.err" ]; then cat "$d/$2.err" >&2; else echo 'error connecting to api.github.com' >&2; fi
+  exit "$(cat "$d/$2.exit")"
+}
+# The repo $1's answer at its call $2, or [].
+answer_at() {
+  local d=$TMP/gh/$1 n=$2
+  while [ ! -f "$d/$n.json" ] && [ "$n" -gt 1 ]; do n=$((n - 1)); done
+  if [ -f "$d/$n.json" ]; then cat "$d/$n.json"; else echo '[]'; fi
+}
+
+if [ "${1:-} ${2:-}" != 'api graphql' ]; then
+  repo=${PWD##*/}
+  printf '%s %s\n' "$repo" "$*" >> "$TMP/gh-calls.log"
+  n=$(next_call "$repo")
+  fail_at "$repo" "$n"
+  answer_at "$repo" "$n"
+  exit 0
 fi
-while [ ! -f "\$d/\$n.json" ] && [ "\$n" -gt 1 ]; do n=\$((n - 1)); done
-if [ -f "\$d/\$n.json" ]; then cat "\$d/\$n.json"; else echo '[]'; fi
+
+# gh api graphql -f query=<query> -f <variable>=<value>...
+shift 2
+query=''
+while [ $# -gt 0 ]; do
+  [ "$1" = -f ] && [ $# -ge 2 ] || { echo "gh stand-in: cannot read $*" >&2; exit 2; }
+  k=${2%%=*} v=${2#*=}
+  shift 2
+  if [ "$k" = query ]; then query=$v; continue; fi
+  [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "gh stand-in: bad variable $k" >&2; exit 2; }
+  printf -v "var_$k" '%s' "$v"
+done
+first=null order=''
+re='first: ([0-9]+)'
+[[ $query =~ $re ]] && first=${BASH_REMATCH[1]}
+re='orderBy: \{field: CREATED_AT, direction: (ASC|DESC)\}'
+[[ $query =~ $re ]] && order=${BASH_REMATCH[1]}
+re='([A-Za-z0-9_]+): repository\(owner: \$([A-Za-z0-9_]+), name: \$([A-Za-z0-9_]+)\) \{ pullRequests\(headRefName: \$([A-Za-z0-9_]+)'
+aliases=() owners=() names=() branches=() rest=$query
+while [[ $rest =~ $re ]]; do
+  ov=var_${BASH_REMATCH[2]} nv=var_${BASH_REMATCH[3]} bv=var_${BASH_REMATCH[4]}
+  aliases+=("${BASH_REMATCH[1]}") owners+=("${!ov}") names+=("${!nv}") branches+=("${!bv}")
+  rest=${rest#*"${BASH_REMATCH[0]}"}
+done
+log=graphql
+for ((i = 0; i < ${#aliases[@]}; i++)); do log="$log ${owners[i]}/${names[i]}:${branches[i]}"; done
+printf '%s\n' "$log" >> "$TMP/gh-calls.log"
+# Each repo named counts this call once; then any of them may fail it.
+repos=() calls=()
+for name in "${names[@]}"; do
+  case " ${repos[*]-} " in *" $name "*) continue ;; esac
+  repos+=("$name") calls+=("$(next_call "$name")")
+done
+for ((i = 0; i < ${#repos[@]}; i++)); do fail_at "${repos[i]}" "${calls[i]}"; done
+entries=()
+for ((i = 0; i < ${#aliases[@]}; i++)); do
+  for ((j = 0; j < ${#repos[@]}; j++)); do [ "${repos[j]}" != "${names[i]}" ] || n=${calls[j]}; done
+  if [ -f "$TMP/gh/${names[i]}/$n.missing" ]; then
+    entries+=("$(jq -cn --arg a "${aliases[i]}" --arg r "${owners[i]}/${names[i]}" \
+      '{alias: $a, data: null,
+        error: {type: "NOT_FOUND", path: [$a], message: "Could not resolve to a Repository with the name \u0027\($r)\u0027."}}')")
+    continue
+  fi
+  entries+=("$(answer_at "${names[i]}" "$n" |
+    jq -c --arg a "${aliases[i]}" --arg b "${branches[i]}" --arg order "$order" --argjson first "$first" \
+      '{alias: $a, data: {pullRequests: {nodes: (map(select((.headRefName // $b) == $b))
+        | (if $order == "" then . else sort_by(.createdAt) | (if $order == "DESC" then reverse else . end) end)
+        | (if $first == null then . else .[:$first] end)
+        | map({url, state, mergeable: (.mergeable // "MERGEABLE")}))}}}')")
+done
+body=$(printf '%s\n' "${entries[@]}" |
+  jq -cs '{data: (map({(.alias): .data}) | add)} + (map(.error // empty) | if length > 0 then {errors: .} else {} end)')
+printf '%s\n' "$body"
+msg=$(printf '%s' "$body" | jq -r '.errors[0].message // empty')
+[ -z "$msg" ] || { echo "gh: $msg" >&2; exit 1; }
 EOF
+  } > "$TMP/bin/gh"
   chmod +x "$TMP/bin/gh"
 }
 
@@ -721,6 +810,11 @@ gh_refused_at() {
 # answer given: gh_answer_at <repo> <N> <answer>.
 gh_answer_at() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$3" > "$TMP/gh/$1/$2.json"; }
 
+# At the Nth call that names the repo $1, GitHub cannot find it, as for a
+# repo that is not there or that gh's token cannot see: for `gh api graphql`,
+# that repo's part of the answer is null, with an error, and gh exits 1.
+gh_no_repo_at() { mkdir -p "$TMP/gh/$1"; : > "$TMP/gh/$1/$2.missing"; }
+
 # Forget every call to gh and to sleep, and every answer given so far, for a
 # second watch in the same case.
 gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
@@ -732,6 +826,13 @@ pr_answer() {
   jq -cn --arg state "$1" --arg url "$2" --argjson ago "$3" --arg mergeable "${4:-MERGEABLE}" \
     '[{url: $url, state: $state, mergeable: $mergeable, createdAt: ((now | floor) - $ago | todate)}]'
 }
+
+# The answer $2, as pr_answer makes it, on the branch $1 alone: the stand-in
+# answers `gh api graphql` for another branch of the repo without it.
+#   pr_on <branch> <answer>
+pr_on() { printf '%s' "$2" | jq -c --arg b "$1" 'map(. + {headRefName: $b})'; }
+# The answers given, as pr_answer and pr_on make them, as one answer.
+pr_all() { printf '%s\n' "$@" | jq -cs 'add'; }
 
 # Every call made to gh, one line each, and how many there were.
 gh_calls() { cat "$TMP/gh-calls.log" 2>/dev/null; }
