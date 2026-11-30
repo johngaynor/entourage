@@ -63,10 +63,18 @@
 # them, and ends with its verdict on the host, which weighs each reading by
 # the agents' time on the host in it: what to upgrade first, if anything.
 #
-# A share's card, phase and step, a split's, and a test run's card and repo,
-# are the only text the readings hold, and only the values entourage gives
-# them: a card ID, a phase, a step of it, and the name of one of the space's
-# repos.
+# From the same marks, each wait on the model is kept too, as its start and
+# end alone, by the reading it ended in. A wait is slow at over twice the
+# median of every wait kept. When slow waits came while the CPU, memory and
+# disk were all below their limit, `host report` says the network may be the
+# cause, and when they were at least a tenth of the period's waits, and no
+# resource was the one to upgrade, its verdict is that the network was the
+# limit.
+#
+# A share's card, phase and step, a split's, a wait's, and a test run's card
+# and repo, are the only text the readings hold, and only the values
+# entourage gives them: a card ID, a phase, a step of it, and the name of
+# one of the space's repos.
 #
 # Readings go in a SQLite file of their own, not the hand-off store, so that
 # `host off` can delete every one of them and never a hand-off.
@@ -124,6 +132,11 @@ HOST_PRUNE_EVERY=360
 # at: its work, card, phase and step, as its share names it, and the seconds
 # of the reading it was on the host, host_secs, and waiting on the model,
 # model_secs, to the millisecond. The rest of the reading's secs is neither.
+#
+# And one row a wait on the model, written by the reading it ended in: the
+# work of the agent that waited, card, phase and step, as its split names
+# it, and when the wait started and ended, in seconds since 1970, to the
+# millisecond. A wait that started before the reading keeps its real start.
 HOST_TABLE='create table if not exists readings (
   at integer not null, secs integer not null, agents integer not null,
   cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real,
@@ -146,7 +159,10 @@ create table if not exists run_shares (
 create index if not exists run_shares_at on run_shares (at);
 create table if not exists splits (
   at integer not null, card text, phase text, step text, host_secs real, model_secs real);
-create index if not exists splits_at on splits (at);'
+create index if not exists splits_at on splits (at);
+create table if not exists model_waits (
+  card text, phase text, step text, started real not null, ended real not null);
+create index if not exists model_waits_ended on model_waits (ended);'
 # The steps of each phase, as a share names them.
 HOST_WRITE_UP_STEPS='define plan breakdown'
 HOST_BUILD_STEPS='build review pr'
@@ -951,14 +967,16 @@ END {
 }'
 
 # Delete the readings older than HOST_KEEP_DAYS, as of $1, their shares,
-# their splits and their test runs' shares, and the test runs that started
-# before then. And the marks files untouched for HOST_KEEP_DAYS days, by the
-# clock, as their times are: an agent appends to its file as it works.
+# their splits and their test runs' shares, the waits on the model that
+# ended before then, and the test runs that started before then. And the
+# marks files untouched for HOST_KEEP_DAYS days, by the clock, as their
+# times are: an agent appends to its file as it works.
 host_prune() {
   case $1 in '' | *[!0-9]*) return 0 ;; esac
   store "$HOST_DB" "delete from readings where at < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from shares where at < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from splits where at < $1 - $((HOST_KEEP_DAYS * 86400));
+    delete from model_waits where ended < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from run_shares where at < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from test_runs where started < $1 - $((HOST_KEEP_DAYS * 86400));" || true
   [ ! -d "$HOST_MARKS" ] || find "$HOST_MARKS" -type f -mtime +"$HOST_KEEP_DAYS" -exec rm -f {} + 2>/dev/null || true
@@ -1030,6 +1048,14 @@ host_shares() {
 # Before the first mark is the rest too. A time that goes back, as two hooks
 # writing at once can leave, counts as the time before it. A line that is
 # not a known mark and a time is skipped.
+#
+# After it, a line "<start> <end>" for each wait on the model that ended in
+# the reading's seconds, after from and by to, to the millisecond. A wait
+# starts as the agent comes to wait on the model, with a prompt or a post
+# that leaves no tool running, and ends as it stops, with a pre, an ask, a
+# start or a stop. Replayed from the file's start, a wait that began before
+# the reading keeps its real start, and one that spans readings is written
+# once, by the reading it ends in.
 HOST_MARKS_AWK='
 function part(a, b,   lo, hi) {
   lo = a > from ? a : from; hi = b < to ? b : to
@@ -1047,20 +1073,28 @@ $1 == "start" || $1 == "prompt" || $1 == "pre" || $1 == "post" || $1 == "ask" ||
   else if ($1 == "post") { if (count > 0) count--; asking = 0; if (count == 0) onmodel = 1 }
   else if ($1 == "ask") asking = 1
   else { count = 0; asking = 0; onmodel = ($1 == "prompt") }
+  if (count == 0 && onmodel && !asking) { if (!waiting) { waiting = 1; began = t } }
+  else if (waiting) {
+    waiting = 0
+    if (t > from && t <= to) waits = waits sprintf("%.3f %.3f\n", began, t)
+  }
 }
-END { if (seen) part(last, to); printf "%.3f %.3f\n", host + 0, model + 0 }'
+END { if (seen) part(last, to); printf "%.3f %.3f\n%s", host + 0, model + 0, waits }'
 
 # Set HOST_SPLIT_VALUES to the SQL values of the splits of the reading at
 # $1, which covers the $2 seconds before it: one for each terminal, of the
 # lines the recorder's awk printed after the reading, $3, whose agent is
 # open and has a card and a phase, from HOST_TERMS_NOW, and a marks file for
 # them. Its step is its share's, from HOST_WORK. Two terminals of one
-# card's phase share its marks, so the split is given once. It sets them in
-# this shell, not in a subshell.
-HOST_SPLIT_VALUES=''
+# card's phase share its marks, so the split is given once. And
+# HOST_WAIT_VALUES to those of the waits on the model that ended in the
+# reading, each with the work its agent's split names. It sets them in this
+# shell, not in a subshell.
+HOST_SPLIT_VALUES='' HOST_WAIT_VALUES=''
 host_splits() {
   local at=$1 secs=$2 terms=" $HOST_TERMS_NOW" a b rest info space card phase step work file out host model seen=' '
-  HOST_SPLIT_VALUES=''
+  local waits began ended
+  HOST_SPLIT_VALUES='' HOST_WAIT_VALUES=''
   case $at in '' | *[!0-9]*) return 0 ;; esac
   case $secs in '' | 0 | *[!0-9]*) return 0 ;; esac
   while read -r a b rest; do
@@ -1082,6 +1116,13 @@ host_splits() {
     case $HOST_WORK in *" $a="*) work=${HOST_WORK#*" $a="}; work=${work%% *} ;; esac
     step=${work##*,}
     HOST_SPLIT_VALUES="$HOST_SPLIT_VALUES${HOST_SPLIT_VALUES:+, }($at, $(sql_str "$card"), $(sql_str "$phase"), $(sql_str "$step"), $host, $model)"
+    # The awk's lines after the split, a wait each.
+    case $out in *$'\n'*) waits=${out#*$'\n'} ;; *) continue ;; esac
+    while read -r began ended; do
+      case $began in '' | *[!0-9.]*) continue ;; esac
+      case $ended in '' | *[!0-9.]*) continue ;; esac
+      HOST_WAIT_VALUES="$HOST_WAIT_VALUES${HOST_WAIT_VALUES:+, }($(sql_str "$card"), $(sql_str "$phase"), $(sql_str "$step"), $began, $ended)"
+    done <<< "$waits"
   done <<< "$3"
 }
 
@@ -1118,7 +1159,8 @@ host_record() {
     mv -f "$HOST_DIR/sample.next" "$HOST_DIR/sample" 2>/dev/null || true
     # nettop's counts first, then the reading, if there is one, then a line
     # for each terminal's share of it, and each test run's. Each open agent
-    # with marks of its time gets its split of the reading too.
+    # with marks of its time gets its split of the reading too, and its
+    # waits on the model that ended in it.
     HOST_NET=${out%%$'\n'*}
     case $out in *$'\n'*) row=${out#*$'\n'} ;; *) row= ;; esac
     shares=
@@ -1139,6 +1181,7 @@ host_record() {
           ${HOST_SHARE_VALUES:+insert into shares (at, card, phase, step, open, cpu, mem_mb, working) values $HOST_SHARE_VALUES;}
           ${HOST_RUN_VALUES:+insert into run_shares (at, run, cpu, mem_mb) values $HOST_RUN_VALUES;}
           ${HOST_SPLIT_VALUES:+insert into splits (at, card, phase, step, host_secs, model_secs) values $HOST_SPLIT_VALUES;}
+          ${HOST_WAIT_VALUES:+insert into model_waits (card, phase, step, started, ended) values $HOST_WAIT_VALUES;}
           ${gone:+update test_runs set ended = $at, secs = $at - started, cut = 1, cpu_secs = $HOST_CUT_CPU
             where id in ($gone) and ended is null and started < $at - 2;} commit;"; then
         readings=$((readings + 1))
@@ -1166,10 +1209,11 @@ host_day() {
 
 # How the CPU, memory and disk were, over a period: how much of the time it
 # was recorded, and how much of that each was at its limit. Time with no
-# reading is shown as missing, never as idle. It ends with the verdict on
+# reading is shown as missing, never as idle. It ends with whether the
+# network may be the cause of slow waits on the model, and the verdict on
 # the host: what to upgrade first, if anything (host_verdict_sql).
 host_report() {
-  local period=${1:-7d} now start end n first last row works runs working shared splits power
+  local period=${1:-7d} now start end n first last row works runs working shared splits power waits
   [ "$#" -le 1 ] || die "$HOST_USAGE"
   now=$(date +%s)
   case $period in
@@ -1210,10 +1254,11 @@ host_report() {
     return 0
   fi
   # A store the recorder has not opened since the shares, the cores, the
-  # test runs and their shares, the agents working, the splits, and the power
-  # state came has none of them: one digit each, 1 for what it has, and for
-  # the power state how many of its 3 columns it has. The report only reads
-  # the store, so it never adds them, and leaves out what is missing.
+  # test runs and their shares, the agents working, the splits, the power
+  # state and the waits on the model came has none of them: one digit each,
+  # 1 for what it has, and for the power state how many of its 3 columns it
+  # has. The report only reads the store, so it never adds them, and leaves
+  # out what is missing.
   row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
     || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
     || (select count(*) from sqlite_master where type = 'table' and name = 'test_runs')
@@ -1221,15 +1266,17 @@ host_report() {
     || (select count(*) from pragma_table_info('readings') where name = 'working')
     || (select count(*) from pragma_table_info('shares') where name = 'working')
     || (select count(*) from sqlite_master where type = 'table' and name = 'splits')
-    || (select count(*) from pragma_table_info('readings') where name in ('on_battery', 'low_power', 'thermal'));") || row=
-  works=0 runs=0 working=0 shared=0 splits=0 power=0
-  case $row in ?1??????) works=1 ;; esac
-  case $row in ??11????) runs=1 ;; esac
-  case $row in ????1???) working=1 ;; esac
-  case $row in ?1???1??) shared=1 ;; esac
-  case $row in ?1????1?) splits=1 ;; esac
-  case $row in ???????3) power=1 ;; esac
-  case $row in 111?????) row=1 ;; *) row=0 ;; esac
+    || (select count(*) from pragma_table_info('readings') where name in ('on_battery', 'low_power', 'thermal'))
+    || (select count(*) from sqlite_master where type = 'table' and name = 'model_waits');") || row=
+  works=0 runs=0 working=0 shared=0 splits=0 power=0 waits=0
+  case $row in ?1???????) works=1 ;; esac
+  case $row in ??11?????) runs=1 ;; esac
+  case $row in ????1????) working=1 ;; esac
+  case $row in ?1???1???) shared=1 ;; esac
+  case $row in ?1????1??) splits=1 ;; esac
+  case $row in ???????3?) power=1 ;; esac
+  case $row in ????????1) waits=1 ;; esac
+  case $row in 111??????) row=1 ;; *) row=0 ;; esac
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
     die "could not read $HOST_DB"
   store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working")" ||
@@ -1243,7 +1290,7 @@ host_report() {
     say 'No step, phase or test run was recorded in this period.'
   fi
   store "$HOST_DB" "$(host_split_sql "$start" "$end" "$works" "$splits")" || die "could not read $HOST_DB"
-  store "$HOST_DB" "$(host_verdict_sql "$start" "$end" "$splits" "$power")" || die "could not read $HOST_DB"
+  store "$HOST_DB" "$(host_verdict_sql "$start" "$end" "$splits" "$power" "$waits")" || die "could not read $HOST_DB"
 }
 
 # The report's query, for the period from $1 to $2, named $3. A reading
@@ -1554,7 +1601,21 @@ EOF
 }
 
 # The verdict on the host from $1 to $2, from the splits when $3 is 1, and
-# the power state of the readings when $4 is 1: one line, the report's last.
+# the power state of the readings when $4 is 1, and the waits on the model
+# when $5 is 1: the report's last line, after the network line when there
+# is one.
+#
+# A wait on the model is slow when it took over twice the median of every
+# wait in model_waits, so 90 days at most: the wait halfway in order of
+# length, the later of the two for an even count. A slow wait counts for the
+# network when there is a reading over it, and every reading over it, in
+# whole or in part, had the CPU, memory and disk below their limit, as the
+# report counts it. The period's waits are those that ended in it. With any
+# that count, the network line, between blank lines, says the network may
+# be the cause: how many of the period's waits were slow while the host was
+# below its limit, and the median. A store with no waits on the model has
+# none.
+#
 # The agents' time on the host is their splits' seconds on the host, an
 # agent's second each, each split counted for the part of its reading in the
 # period, as the report counts a reading. The verdict is the first of these
@@ -1569,6 +1630,9 @@ EOF
 #     one's time at its limit was on battery, in Low Power Mode or with the
 #     thermal state at serious or critical, and otherwise it is the one to
 #     upgrade first.
+#   - the network was the limit, when the waits that count for it are at
+#     least HOST_VERDICT_PCT% of the period's waits on the model. It gives
+#     that share and the median.
 #   - no upgrade is needed.
 # All but the first say how much of the agents' time on the host each was at
 # its limit. A store with no splits has too little data, and one whose
@@ -1578,12 +1642,16 @@ HOST_VERDICT_STEPS=10
 HOST_VERDICT_SECS=3600
 HOST_VERDICT_PCT=10
 host_verdict_sql() {
-  local s=$1 e=$2 splits power took
+  local s=$1 e=$2 splits power waits took median
   splits='select at, card, step, host_secs from splits'
   [ "${3:-0}" = 1 ] || splits='select null, null, null, null where 0'
   power='coalesce(on_battery = 1 or low_power = 1 or thermal >= 2, 0)'
   [ "${4:-0}" = 1 ] || power=0
+  waits='select ended - started, started, ended from model_waits'
+  [ "${5:-0}" = 1 ] || waits='select null, null, null where 0'
   took=$(sql_took 'cast(round(t.host) as integer)')
+  # A median under a minute is given to a tenth of a second.
+  median="case when m < 59.95 then printf('%.1fs', m) else $(sql_took 'cast(round(m) as integer)') end"
   cat <<EOF
 with
   parts(at, secs, d, cpu, mem, disk, power) as (
@@ -1609,26 +1677,52 @@ with
   named(o, name, lim, pow) as (
     select o, name, lim, pow from res, total t
     where lim > 0 and 100.0 * lim >= $HOST_VERDICT_PCT * t.host order by lim desc, o limit 1),
+  w(d, started, ended) as ($waits),
+  med(m) as (select d from w order by d limit 1 offset (select count(*) / 2 from w)),
+  inp(d, started, ended) as (select d, started, ended from w where ended >= $s and ended < $e),
+  slow(started, ended) as (select i.started, i.ended from inp i, med where i.d > 2 * med.m),
+  span(secs) as (select coalesce(max(secs), 0) from readings),
+  below(n) as (
+    select count(*) from slow, span
+    where exists (select 1 from readings r
+        where r.at > slow.started and r.at < slow.ended + span.secs and r.at - r.secs < slow.ended)
+      and not exists (select 1 from readings r
+        where r.at > slow.started and r.at < slow.ended + span.secs and r.at - r.secs < slow.ended
+          and (coalesce(r.cpu_busy >= 90, 0) or coalesce(r.mem_pressure >= 2, 0) or coalesce(r.disk_free_pct < 10, 0)))),
+  net(n, total, median) as (select b.n, (select count(*) from inp), $median from below b, med),
   lines(k, line) as (
     select 0, ''
     union all
-    select 1, 'Verdict: ' || case
+    select 1, 'The network may be the cause: ' || n || ' of ' || total || case when total = 1 then ' wait' else ' waits' end
+      || ' on the model ' || case when n = 1 then 'was' else 'were' end || ' slow (over twice the median of ' || median
+      || ') while CPU, memory and disk were below their limit.'
+    from net where n > 0
+    union all
+    select 2, '' from net where n > 0
+    union all
+    select 3, 'Verdict: ' || case
       when t.steps < $HOST_VERDICT_STEPS or t.host < $HOST_VERDICT_SECS then
         'too little data yet: ' || t.steps || case when t.steps = 1 then ' step had its' else ' steps had their' end
         || ' time split, with ' || $took || ' of the agents'' time on the host, and a verdict takes at least '
         || '$HOST_VERDICT_STEPS steps and ' || $(sql_took $HOST_VERDICT_SECS) || '.'
-      when f.o is null then
-        'no upgrade is needed: CPU, memory and disk were each at their limit for under $HOST_VERDICT_PCT% of the agents'' '
-        || $took || ' on the host (CPU ' || p.cpu || ', memory ' || p.mem || ', disk ' || p.disk || ').'
-      else
+      when f.o is not null then
         case when 2 * f.pow > f.lim then 'the power state was the limit, not ' || f.name else 'upgrade ' || f.name || ' first' end
         || ': it was at its limit for ' || printf('%.1f%%', 100.0 * f.lim / t.host) || ' of the agents'' ' || $took || ' on the host'
         || case when 2 * f.pow > f.lim then ', ' || printf('%.1f%%', 100.0 * f.pow / f.lim)
           || ' of that on battery, in Low Power Mode or with the thermal state at serious or critical' else '' end
         || ' (' || case f.o when 1 then 'memory ' || p.mem || ', disk ' || p.disk
           when 2 then 'CPU ' || p.cpu || ', disk ' || p.disk else 'CPU ' || p.cpu || ', memory ' || p.mem end || ').'
+      when nt.n > 0 and 100 * nt.n >= $HOST_VERDICT_PCT * nt.total then
+        'the network was the limit: ' || printf('%.1f%%', 100.0 * nt.n / nt.total) || ' of the ' || nt.total
+        || case when nt.total = 1 then ' wait on the model was' else ' waits on the model were' end
+        || ' slow (over twice the median of ' || nt.median || ') while CPU, memory and disk were below their limit,'
+        || ' and each was at its limit for under $HOST_VERDICT_PCT% of the agents'' ' || $took
+        || ' on the host (CPU ' || p.cpu || ', memory ' || p.mem || ', disk ' || p.disk || ').'
+      else
+        'no upgrade is needed: CPU, memory and disk were each at their limit for under $HOST_VERDICT_PCT% of the agents'' '
+        || $took || ' on the host (CPU ' || p.cpu || ', memory ' || p.mem || ', disk ' || p.disk || ').'
       end
-    from total t left join named f on 1 left join pcts p on 1)
+    from total t left join named f on 1 left join pcts p on 1 left join net nt on 1)
 select line from lines order by k;
 EOF
 }

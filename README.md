@@ -803,7 +803,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, where the steps' time went, and what to upgrade first
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -838,7 +838,10 @@ reading splits each agent's time in its step into three: time on the host,
 while its tools run, such as its commands and test runs; waiting on the
 model; and the rest, such as waiting on you. The three add up to the time
 the agent was open. An agent started in another harness, or while recording
-was off, has no split.
+was off, has no split. Each wait on the model is kept too, as its start
+and end and nothing more: from a prompt, or the end of the last tool
+running, to the next tool's start, a permission asked, or the end of the
+turn.
 
 Beside the readings go the test runs. The build phase's skills run every
 test command through `entourage tests run`, whole suite or part, as in
@@ -859,8 +862,8 @@ app's name, command line, file, window title, prompt or reply, and no
 address, host or site reached, or the network's name. The marks hold only
 their words and times, never what a tool was called with or gave back. It
 needs no admin rights, and is never sent off the machine. Readings, test
-runs and marks are kept for 90 days, in `~/.config/entourage/host`, and
-recording uses well under 1% of the CPU.
+runs, marks and waits on the model are kept for 90 days, in
+`~/.config/entourage/host`, and recording uses well under 1% of the CPU.
 
 `host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
 such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
@@ -894,6 +897,16 @@ host, waiting on the model and the rest, then the same for the 10 steps open
 longest, each one card's own, such as LAB-152's build step, and how many
 steps had no split.
 
+Then it says whether the network may be the cause, as a slow wait on the
+model can be the network rather than the host. A wait is slow when it took
+over twice the median of every wait on the model recorded, up to 90 days.
+When waits that ended in the period were slow while CPU, memory and disk
+were all below their limit, in every reading over the wait, it says so:
+`The network may be the cause: 14 of 120 waits on the model were slow (over
+twice the median of 6.2s) while CPU, memory and disk were below their
+limit.` A slow wait with no reading over it does not count. With none, it
+says nothing. It cannot tell a slow network from a slow model.
+
 Last comes the verdict, one line with the numbers behind it, so that money
 goes on what slows the agents' work on the host. It weighs each reading by
 the agents' time on the host in it, the seconds their tools ran, an agent's
@@ -907,7 +920,10 @@ on the host (CPU 8.0%, disk 0.0%)`. When over half of its time at its limit
 was on battery, in Low Power Mode or with the thermal state at serious or
 critical, the verdict is that the power state was the limit, in place of an
 upgrade: plugging in, or letting the machine cool, costs nothing. With none
-at its limit for 10%, no upgrade is needed.
+at its limit for 10%, the network was the limit when at least 10% of the
+period's waits on the model were slow while CPU, memory and disk were below
+their limit, so that no host upgrade is bought that would not have helped.
+Otherwise no upgrade is needed.
 See [herdr/README.md](herdr/README.md#recording-the-host) for what a
 reading holds.
 

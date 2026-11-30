@@ -1051,6 +1051,14 @@ split_at() {
     insert into shares (at, card, phase, step, open, cpu, mem_mb) values ($1, '$2', '$3', nullif('$4', ''), 1, 5, 100);
     insert into splits (at, card, phase, step, host_secs, model_secs) values ($1, '$2', '$3', nullif('$4', ''), $5, $6);" >/dev/null
 }
+# A wait on the model that ended at $1 and took the $2 seconds before it, of
+# the agent on the card $3, the phase $4 and the step $5, or ABC-1's build
+# step.
+#   wait_at <ended> <secs> [<card> <phase> <step>]
+wait_at() {
+  host_sql "insert into model_waits (card, phase, step, started, ended)
+    values ('${3:-ABC-1}', '${4:-build}', '${5:-build}', $1 - $2, $1);" >/dev/null
+}
 
 # --- test runs --------------------------------------------------------------
 

@@ -47,9 +47,11 @@ host_off_stops_the_recorder_and_deletes_every_reading() {
     insert into shares (at, card, phase, step, open, cpu, mem_mb) values (1800000000, 'ABC-1', 'build', 'build', 1, 5, 100);" >/dev/null
   host_test_run ABC-1 api 1800000000 12 4 300 0.1
   split_at 1800000010 ABC-1 build build 2 3
+  wait_at 1800000008 3
   host_marks ABC-1 build pre 1800000001.000 post 1800000003.000
-  [ "$(host_sql 'select count(*) from shares; select count(*) from test_runs; select count(*) from splits;' | tr '\n' ' ')" = '2 1 1 ' ] ||
-    fail "could not store a share, a test run and a split to start from: $(host_sql 'select count(*) from shares; select count(*) from test_runs; select count(*) from splits;')"
+  local counts='select count(*) from shares; select count(*) from test_runs; select count(*) from splits; select count(*) from model_waits;'
+  [ "$(host_sql "$counts" | tr '\n' ' ')" = '2 1 1 1 ' ] ||
+    fail "could not store a share, a test run, a split and a wait on the model to start from: $(host_sql "$counts")"
   # The recorder is live until hc kill has stopped it, which takes one wait.
   printf '%s\n' '{"address":"t3","name":"entourage-host","state":"live"}' > "$TMP/hc-get-entourage-host.json"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nrm -f "%s"\n' "$TMP/sleep-calls.log" "$TMP/hc-get-entourage-host.json" > "$TMP/bin/sleep"
@@ -748,6 +750,34 @@ recorder_starts_a_continued_session_from_the_rest() {
     fail "did not start the continued session from the rest: $(splits_of)"
 }
 
+# Each wait on the model, as started|ended|card|phase|step, to the
+# millisecond, in order of its start, on one line.
+waits_of() {
+  host_sql "select printf('%.3f|%.3f|', started, ended) || card || '|' || phase || '|' || coalesce(step, '-')
+    from model_waits order by started;" | tr '\n' ' ' | sed 's/ $//'
+}
+
+# ABC-2's build agent waits on the model five times over three readings.
+# The first wait ends before the first reading's seconds, so no reading
+# writes it. The second starts before them and ends in the first reading:
+# it keeps its real start. The third starts once the last of two tools side
+# by side has ended, and ends in the second reading, so it spans two. The
+# fourth ends with the turn, and the fifth has not ended by the last
+# reading. Three waits are written, each once, by the reading it ends in,
+# with its card, phase and step. ABC-1's write-up agent has no marks, and no
+# waits.
+recorder_records_each_wait_on_the_model() {
+  host_demo; recording_on
+  split_samples 4
+  host_marks ABC-2 build start 1799999980.000 prompt 1799999981.000 pre 1799999985.000 \
+    post 1799999995.250 pre 1800000003.125 pre 1800000004.000 post 1800000005.000 post 1800000006.500 \
+    pre 1800000014.750 post 1800000016.000 stop 1800000017.000 prompt 1800000025.000
+  record
+  [ "$(host_rows)" = 3 ] || fail "expected 3 readings, got $(host_rows)"
+  [ "$(waits_of)" = '1799999995.250|1800000003.125|ABC-2|build|build 1800000006.500|1800000014.750|ABC-2|build|build 1800000016.000|1800000017.000|ABC-2|build|build' ] ||
+    fail "did not record each wait on the model once, with its real start and end: $(waits_of)"
+}
+
 # --- the network, and power and heat ----------------------------------------
 
 # The cores' ticks of mac_sample's sample $1, for an osascript written again.
@@ -871,8 +901,9 @@ recorder_adds_the_new_columns_to_an_older_store() {
 
 # --- what a reading never holds ---------------------------------------------
 
-# Every value is a number but a share's card, phase and step, and a test
-# run's card and repo, which hold only the values entourage gives them.
+# Every value is a number but the card, phase and step of a share, a split
+# and a wait on the model, and a test run's card and repo, which hold only
+# the values entourage gives them.
 history_names_work_only_by_card_phase_step_and_repo() {
   host_demo; recording_on
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
@@ -909,11 +940,16 @@ history_names_work_only_by_card_phase_step_and_repo() {
     printf '%s\n' '{"prompt":"read SECRET-TOKEN","last_assistant_message":"done with suite","tool_input":{"command":"claude --token=SECRET-TOKEN"},"tool_response":"export hunter2"}' |
       "$REPO/cli/host-mark" "$mark" "$marks" || fail "host-mark $mark exited non-zero"
   done
+  # The hooks mark the time now, before the reading, so a wait on the model
+  # in the reading is marked as they would mark it then.
+  host_marks ABC-2 build prompt 1800000002.000 pre 1800000005.000
   record
   [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
   [ "$(host_sql "select card || '|' || phase || '|' || step from splits;")" = 'ABC-2|build|build' ] ||
     fail "did not split the agent's time: $(host_sql 'select * from splits;')"
-  [ -z "$(grep -Evx '(start|prompt|pre|post|ask|stop) [0-9]+\.[0-9]{3}' "$marks")" ] && [ "$(grep -c '' "$marks")" = 5 ] ||
+  [ "$(host_sql "select card || '|' || phase || '|' || step || '|' || (ended - started) from model_waits;")" = 'ABC-2|build|build|3.0' ] ||
+    fail "did not record the wait on the model: $(host_sql 'select * from model_waits;')"
+  [ -z "$(grep -Evx '(start|prompt|pre|post|ask|stop) [0-9]+\.[0-9]{3}' "$marks")" ] && [ "$(grep -c '' "$marks")" = 7 ] ||
     fail "the marks hold more than a mark and its time: $(cat "$marks")"
   # A test run of ABC-2's, whose command line holds a secret, in the task's
   # worktree of api, on its branch.
@@ -922,12 +958,12 @@ history_names_work_only_by_card_phase_step_and_repo() {
   (cd "$WT" && "$E" tests run "$TMP/suite" 0 --token=hunter2 </dev/null >/dev/null) || fail "tests run exited non-zero"
   [ "$(host_sql 'select card, repo from test_runs;')" = 'ABC-2|api' ] || fail "did not record the test run: $(test_runs)"
   local table types word card phase step
-  for table in readings shares test_runs run_shares splits; do
+  for table in readings shares test_runs run_shares splits model_waits; do
     types=$(host_sql "select group_concat(type, ' ') from pragma_table_info('$table') where name not in ('card', 'phase', 'step', 'repo');")
     [ -n "$types" ] && [ -z "$(printf '%s\n' $types | grep -Evx 'INTEGER|REAL')" ] ||
       fail "a column of $table is not a number: $types"
   done
-  for table in shares splits; do
+  for table in shares splits model_waits; do
     [ "$(host_sql "select group_concat(name || ':' || type, ' ') from pragma_table_info('$table') where type not in ('INTEGER', 'REAL');")" = \
       'card:TEXT phase:TEXT step:TEXT' ] || fail "a column of $table but card, phase and step is not a number: $(host_sql "select * from pragma_table_info('$table');")"
   done
@@ -937,7 +973,8 @@ history_names_work_only_by_card_phase_step_and_repo() {
     [ -z "$card" ] || [[ $card =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || fail "a share's card is not a card ID: $card"
     case $phase in '' | write-up | build) ;; *) fail "a share's phase is not a phase: $phase" ;; esac
     case $step in '' | define | plan | breakdown | build | review | pr) ;; *) fail "a share's step is not a step of a phase: $step" ;; esac
-  done <<< "$(host_sql 'select card, phase, step from shares union all select card, phase, step from splits;')"
+  done <<< "$(host_sql 'select card, phase, step from shares union all select card, phase, step from splits
+    union all select card, phase, step from model_waits;')"
   # t1's label names no card, so its share names no work.
   [ "$(shares_of | tr '\n' ' ')" = '-|-|-|1|5.0|404 ABC-2|build|build|1|5.0|104 ' ] ||
     fail "wrong share for each agent: $(shares_of | tr '\n' ' ')"
@@ -1040,6 +1077,10 @@ recorder_drops_readings_older_than_90_days() {
   host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($((now - 91 * 86400)), 1, 5, 100), ($((now - 89 * 86400)), 2, 5, 100);
     insert into splits (at, card, phase, step, host_secs, model_secs) values
       ($((now - 91 * 86400)), 'ABC-1', 'build', 'build', 2, 3), ($((now - 89 * 86400)), 'ABC-1', 'build', 'review', 2, 3);" >/dev/null
+  # A wait on the model that started over 90 days ago and ended under, is
+  # kept, and one that ended over 90 days ago is not.
+  wait_at $((now - 91 * 86400)) 4 ABC-1 build build
+  wait_at $((now - 90 * 86400 + 2)) 5 ABC-1 build review
   # A marks file untouched for 100 days, and one touched 80 days ago. Their
   # age is by the clock, as the files' times are.
   host_marks ABC-1 build pre 1.000
@@ -1051,6 +1092,8 @@ recorder_drops_readings_older_than_90_days() {
   record
   [ "$(host_sql 'select at || step from splits;')" = "$((now - 89 * 86400))review" ] ||
     fail "kept the wrong splits: $(host_sql 'select * from splits;')"
+  [ "$(host_sql 'select cast(ended as integer) || step from model_waits;')" = "$((now - 90 * 86400 + 2))review" ] ||
+    fail "kept the wrong waits on the model: $(host_sql 'select * from model_waits;')"
   [ "$(cd "$(host_dir)/marks" && find . -type f | sort | tr '\n' ' ')" = './demo/ABC-2.build ' ] ||
     fail "kept the wrong marks files: $(cd "$(host_dir)/marks" && find . -type f)"
   [ "$(host_sql 'select at from readings;')" = "$((now - 89 * 86400))" ] ||
@@ -2138,6 +2181,123 @@ report_says_no_upgrade_is_needed() {
   verdict_is "$out" "$want" 'counted time at the limit when the agents were not on the host'
 }
 
+# --- the network ------------------------------------------------------------
+
+# The line that says the network may be the cause: $1 of the $2 waits on the
+# model in the period were slow, over twice the median of $3.
+network_line() {
+  local waits="$2 waits" were=were
+  [ "$2" != 1 ] || waits='1 wait'
+  [ "$1" != 1 ] || were=was
+  printf 'The network may be the cause: %s of %s on the model %s slow (over twice the median of %s) while CPU, memory and disk were below their limit.\n' \
+    "$1" "$waits" "$were" "$3"
+}
+# The verdict that the network was the limit: $1 of the $2 waits on the
+# model were slow, over twice the median of $3, and CPU, memory and disk
+# were each at their limit for under 10% of the agents' $4 on the host, $5.
+network_verdict() {
+  printf "Verdict: the network was the limit: %s of the %s waits on the model were slow (over twice the median of %s) while CPU, memory and disk were below their limit, and each was at its limit for under 10%% of the agents' %s on the host (%s).\n" \
+    "$1" "$2" "$3" "$4" "$5"
+}
+# Fail when the report $1 says the network may be the cause, saying $2.
+no_network_line() {
+  case $1 in *'The network may be the cause'*) fail "$2: $(printf '%s\n' "$1" | grep 'The network may be the cause')" ;; esac
+}
+
+# 10 readings of 10 seconds, to NOW, each below its limit for CPU, memory
+# and disk. 10 waits on the model of 2 seconds, one of exactly twice that,
+# and three of 5 seconds, all in the readings, and one more of 5 seconds in
+# the period with no reading over it: the median of the 15 is 2 seconds,
+# and the four of 5 are slow, but the one with no reading over it does not
+# count, though it is one of the period's waits. The line comes after where
+# the steps' time went, between blank lines, before the verdict. Then 20
+# waits of 1 second, two hours before, outside the period: the median of
+# every wait is 1 second, and the wait of 4 seconds is slow too.
+report_says_the_network_may_be_the_cause() {
+  report_demo
+  local i out
+  for i in 1 2 3 4 5 6 7 8 9 10; do reading $((NOW - 100 + 10 * i)) 10 50 1 50; done
+  for i in 1 2 3 4 5 6 7 8 9 10; do wait_at $((NOW - 95 + 5 * i)) 2; done
+  wait_at $((NOW - 40)) 4
+  wait_at $((NOW - 30)) 5; wait_at $((NOW - 20)) 5; wait_at $((NOW - 10)) 5
+  wait_at $((NOW - 1000)) 5
+  out=$(report 1h)
+  [ "$(printf '%s\n' "$out" | tail -n 4 | head -n 3)" = "$(printf '\n%s\n' "$(network_line 3 15 2.0s)")" ] ||
+    fail "did not say the network may be the cause, between blank lines before the verdict: $(printf '%s\n' "$out" | tail -n 4)"
+  case $out in *"$SPLIT_HEAD"*'The network may be the cause'*'Verdict: '*) ;;
+    *) fail "the network line is not between where the steps' time went and the verdict: $out" ;; esac
+  for i in $(seq 1 20); do wait_at $((NOW - 7200 + 10 * i)) 1; done
+  out=$(report 1h)
+  has_line "$out" "$(network_line 4 15 1.0s)"
+}
+
+# Readings to NOW, with the CPU at its limit in one, memory in another and
+# the disk in a third. A slow wait in each of those readings, and one that
+# spans a reading below the limit and the one with memory at it, do not
+# count, so the report does not say the network may be the cause. A slow
+# wait that starts as the reading with the CPU at its limit ends counts.
+report_leaves_out_slow_waits_while_at_the_limit() {
+  report_demo
+  local i out
+  for i in 1 2 3 4 5 6 7 8 9 10; do reading $((NOW - 100 + 10 * i)) 10 50 1 50; done
+  host_sql "update readings set cpu_busy = 90 where at = $((NOW - 60));
+    update readings set mem_pressure = 2 where at = $((NOW - 40));
+    update readings set disk_free_pct = 9.9 where at = $((NOW - 20));" >/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do wait_at $((NOW - 3000 + 10 * i)) 2; done
+  wait_at $((NOW - 61)) 5
+  wait_at $((NOW - 48)) 5
+  wait_at $((NOW - 21)) 5
+  out=$(report 1h)
+  no_network_line "$out" 'counted slow waits while the host was at its limit'
+  wait_at $((NOW - 55)) 5
+  out=$(report 1h)
+  has_line "$out" "$(network_line 1 14 2.0s)"
+}
+
+# A wait on the model in each of verdict_readings' readings, from 10
+# seconds into it, of 2 seconds, or of 10 seconds in the readings numbered
+# $1 to $2: of the 100, the median is 2 seconds, and those are slow.
+verdict_waits() {
+  host_sql "delete from model_waits;
+    insert into model_waits (card, phase, step, started, ended)
+      select card, phase, step, at - 90, at - 90 + case when ($NOW - at) / 100 between 100 - $2 and 100 - $1 then 10 else 2 end
+      from splits;" >/dev/null
+}
+
+# CPU, memory and disk each below their limit all through, and 12 of the 100
+# waits on the model slow: the network was the limit. So it was at exactly
+# 10%, and at 9% no upgrade is needed, though the report says the network
+# may be the cause. With memory at its limit for 23% of the agents' time on
+# the host, memory is named first. A store with no waits on the model gives
+# the verdict as it was before them.
+report_says_the_limit_was_the_network() {
+  report_demo
+  verdict_readings
+  verdict_waits 50 61
+  local out none
+  none=$(none_verdict '2h 46m' 'CPU 0.0%, memory 0.0%, disk 0.0%')
+  out=$(report 1d)
+  verdict_is "$out" "$(network_verdict 12.0% 100 2.0s '2h 46m' 'CPU 0.0%, memory 0.0%, disk 0.0%')" 'did not say the limit was the network'
+  has_line "$out" "$(network_line 12 100 2.0s)"
+  verdict_waits 50 59
+  out=$(report 1d)
+  verdict_is "$out" "$(network_verdict 10.0% 100 2.0s '2h 46m' 'CPU 0.0%, memory 0.0%, disk 0.0%')" 'did not say the limit was the network at 10%'
+  verdict_waits 50 58
+  out=$(report 1d)
+  verdict_is "$out" "$none" 'said the limit was the network at 9%'
+  has_line "$out" "$(network_line 9 100 2.0s)"
+  verdict_waits 50 61
+  readings_set 1 23 'mem_pressure = 2'
+  out=$(report 1d)
+  verdict_is "$out" "$(upgrade_verdict memory 23.0% '2h 46m' 'CPU 0.0%, disk 0.0%')" 'did not name memory before the network'
+  has_line "$out" "$(network_line 12 100 2.0s)"
+  readings_set 1 23 'mem_pressure = 1'
+  host_sql 'drop table model_waits;' >/dev/null
+  out=$(report 1d)
+  verdict_is "$out" "$none" 'did not give the verdict as before with a store made before the waits on the model'
+  no_network_line "$out" 'said the network may be the cause with a store made before the waits on the model'
+}
+
 CASES="host_on_makes_the_store_and_wakes_the_recorder host_off_stops_the_recorder_and_deletes_every_reading
 host_on_when_on host_off_when_off host_on_refuses_another_os host_says_whether_recording_is_on
 host_on_leaves_nothing_to_start_with_the_machine
@@ -2152,7 +2312,7 @@ recorder_leaves_out_a_step_outside_the_agents_phase recorder_leaves_out_a_label_
 recorder_counts_the_agents_working_and_waiting recorder_counts_an_agent_with_no_status_as_waiting recorder_asks_hc_no_more_than_before
 recorder_names_the_test_runs_going recorder_counts_the_rest_of_a_run_that_ended
 recorder_splits_each_agents_time recorder_counts_tools_run_side_by_side_once recorder_counts_a_permission_wait_as_the_rest
-recorder_starts_a_continued_session_from_the_rest
+recorder_starts_a_continued_session_from_the_rest recorder_records_each_wait_on_the_model
 recorder_reads_the_network_and_power recorder_reads_a_wired_host recorder_reads_an_offline_host
 recorder_reads_the_host_on_battery_in_low_power_mode_and_hot recorder_adds_the_new_columns_to_an_older_store
 history_names_work_only_by_card_phase_step_and_repo host_mark_reads_nothing_of_the_tool_call
@@ -2170,4 +2330,5 @@ report_says_how_much_of_a_stretch_each_agent_worked
 report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches
 report_splits_where_the_steps_time_went report_says_when_no_step_was_split
 report_says_too_little_data_yet report_ends_with_one_verdict report_names_the_resource_to_upgrade_first
-report_says_the_limit_was_the_power_state report_says_no_upgrade_is_needed"
+report_says_the_limit_was_the_power_state report_says_no_upgrade_is_needed
+report_says_the_network_may_be_the_cause report_leaves_out_slow_waits_while_at_the_limit report_says_the_limit_was_the_network"
