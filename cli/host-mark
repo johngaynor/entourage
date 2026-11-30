@@ -1,0 +1,36 @@
+#!/usr/bin/env perl
+# One mark of an entourage agent's time, for recording the host
+# (cli/lib/host.sh). Claude Code runs it from the hooks that `task new` and
+# `task build` give claude while recording is on (host_hooks):
+#   host-mark <mark> <file>
+# It appends one line to the file, "<mark> <time>", with the time in seconds
+# since 1970, to the millisecond. The marks are start, prompt, pre, post, ask
+# and stop; any other word is not written. It writes only while the file's
+# folder is there, so once `host off` has deleted it nothing is written, and
+# nothing makes it again.
+#
+# It never reads its stdin, where Claude Code gives a hook the prompt, the
+# reply, or what a tool was called with and gave back, so none of it can
+# reach the file. It prints nothing, since what a SessionStart or
+# UserPromptSubmit hook prints goes into the agent's context, and it always
+# exits 0, since a PreToolUse hook that exits 2 stops the tool: Time::HiRes
+# is loaded only in the eval, which lets go of whatever fails.
+use strict;
+use warnings;
+
+open STDERR, '>', '/dev/null';
+open STDOUT, '>', '/dev/null';
+open STDIN, '<', '/dev/null';
+eval {
+  my ($mark, $file) = @ARGV;
+  if (defined $mark && defined $file && $mark =~ /\A(?:start|prompt|pre|post|ask|stop)\z/ &&
+      $file =~ m{\A(.*)/[^/]+\z} && -d $1) {
+    require Time::HiRes;
+    if (open(my $out, '>>', $file)) {
+      printf $out "%s %.3f\n", $mark, Time::HiRes::time();
+      close $out;
+    }
+  }
+  1;
+};
+exit 0;

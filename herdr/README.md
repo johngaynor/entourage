@@ -1402,7 +1402,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, and where the steps' time went
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1411,7 +1411,8 @@ entourage tests run <command>     # run a test command, and record the test run
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
   the folder, every reading with it, each agent's share and the work it
-  names, and the test runs and their shares, included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  names, the test runs and their shares, and the marks of the agents' time
+  and their splits, included. The hand-offs are kept elsewhere, in `entourage.db`, so
   `host off` never touches one. Each says so when recording is already on
   or off.
 - **The recorder** is one terminal in herdr-core, called `entourage-host`,
@@ -1466,6 +1467,64 @@ entourage tests run <command>     # run a test command, and record the test run
   read from the same list of each space's terminals the recorder asks hc
   for before every reading, so it asks hc for nothing more. A tab that
   holds its shell alone is not open, so it is neither, whatever its status.
+- **Each agent's time, split in three.** While recording is on, `task new`
+  and `task build` start `claude` with one more flag, `--settings=`, which
+  holds Claude Code hooks that mark the agent's time, for the first start
+  and for `task build --continue`. Each hook runs
+  `cli/host-mark <mark> <file>`, which appends one line, `<mark> <time>`, to
+  the file, with the time in seconds since 1970, to the millisecond, from
+  `perl`'s `Time::HiRes`. The file is
+  `~/.config/entourage/host/marks/<space>/<card>.<phase>`, one for each
+  card's phase, which every session of that phase appends to; the space's
+  folder is made with the flag. Another harness gets no hooks, and neither
+  does an agent while recording is off or with no `perl`.
+
+  | Mark | Claude Code's hooks | What follows it |
+  |---|---|---|
+  | `start` | `SessionStart`, as the session starts or is continued | The rest, with no tool running |
+  | `prompt` | `UserPromptSubmit` | Waiting on the model, with no tool running |
+  | `pre` | `PreToolUse` | On the host, while one tool or more runs |
+  | `post` | `PostToolUse`, `PostToolUseFailure` | Waiting on the model, once no tool runs |
+  | `ask` | `PermissionRequest` | The rest, until the next tool's end: the human is asked |
+  | `stop` | `Stop`, `StopFailure`, `SessionEnd` | The rest, with no tool running |
+
+  - **`host-mark` holds nothing of the work.** It never reads its stdin,
+    where Claude Code gives a hook the prompt, the reply, or what a tool was
+    called with and gave back, so none of it can reach the file. It prints
+    nothing, since what a `SessionStart` or `UserPromptSubmit` hook prints
+    goes into the agent's context, and it always exits 0, since a
+    `PreToolUse` hook that exits 2 stops the tool. It writes only while the
+    file's folder is there, so after `host off` it writes nothing, and only
+    the six marks above. One run takes about 10 ms.
+  - **The split.** With each reading, for each terminal whose agent is open
+    and has a card and a phase, one `awk` replays that phase's marks file
+    from its start, so the recorder keeps nothing between readings, and
+    splits the seconds the reading covers. Each `pre` raises a count of
+    tools running, and each `post` lowers it, never below 0: while it is
+    above 0, the agent is on the host. At 0, from a `post` or a `prompt`, it
+    waits on the model. An `ask` is the rest until the next tool's end, and
+    `start` and `stop` are the rest. A `prompt`, `start` or `stop` puts the
+    count at 0, so a session ended in the middle of a tool leaves none
+    running. The step is the share's, and the rest is the reading's seconds
+    less the other two, so the three add up to the time the agent was open.
+    An agent with no marks file, as one started in another harness or while
+    recording was off, has no split, nor does a tab that holds its shell
+    alone.
+  - **Known limits.** No hook marks a permission being given, so a tool
+    that asked for one is the rest from the ask to its end. Auto mode's
+    check on a tool call counts as time on the host, and so does all the
+    time a subagent works, which is one tool call of its agent's. A tool
+    whose end is never marked counts as on the host until the next
+    `prompt`, `start` or `stop`.
+
+  Each split is a row of the table `splits`:
+
+  | Column | What it holds |
+  |---|---|
+  | `at` | The `at` of its reading |
+  | `card`, `phase`, `step` | The agent's work, as its share names it |
+  | `host_secs` | The seconds of the reading the agent was on the host, to the millisecond |
+  | `model_secs` | The seconds of the reading it waited on the model, to the millisecond |
 - **Nothing starts with the machine.** There is no launchd agent, login item
   or cron job, and the recorder's terminal has no `--keep`, so nothing brings
   it back after a restart. It starts again with the next agent.
@@ -1613,12 +1672,15 @@ entourage tests run <command>     # run a test command, and record the test run
   such as a label that is not a card ID, is left empty. The space's name and
   the tab's are never kept, and nothing of a test run's command line, its
   folder or its branch: time's file holds numbers, and goes with the run.
+  A marks file holds a mark and a time a line, and nothing of what the
+  agent was given or did; its space and card are only in its path.
 - **Safe on a work computer.** It needs no admin rights and runs no `sudo`,
   `powermetrics` or `wdutil`: the CPU time it asks for is that of your own
   processes alone. It sends nothing off the machine: the network it reads
   is the traffic already there. Readings older than 90 days are deleted,
-  with their shares and their test runs' shares, and the test runs that
-  started then, when the recorder starts and every hour of readings. A reading takes about a quarter of a
+  with their shares, their splits and their test runs' shares, the test
+  runs that started then, and the marks files untouched for 90 days, when
+  the recorder starts and every hour of readings. A reading takes about a quarter of a
   second of CPU, and watching a test run about 20 ms of CPU a second while
   it runs, for one `ps` and the sums, so recording uses well under 1% of the
   CPU, all cores together, and `host report` says how much it used,
@@ -1684,7 +1746,7 @@ Then come the longest stretches when the CPU or the memory was at its limit:
   memory in the period. Disk is not among the stretches: under 10% free is
   not caused by a moment's work.
 
-Last come the steps, the phases and the test runs that used the most:
+Then come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
   period, and **the 10 of each that held the most memory at once**. Each is
@@ -1702,6 +1764,20 @@ Last come the steps, the phases and the test runs that used the most:
 - **With no step, phase or test run in the period**, as when no agent was
   tied to a card, the report says so in place of the lists. With some, a
   list that has none says `none recorded`.
+
+At the end comes where the steps' time went:
+
+- **All agents**: their time on the host, waiting on the model and the
+  rest, from the splits in the period, each reading's split counted for the
+  part of the reading in the period, as the report counts a reading. With
+  it is how long they were open, which the three add up to.
+- **The 10 steps open longest**, each one card's own, such as LAB-152's
+  build step, with the same: how long its agents were open with a split,
+  and its three parts, each to the second.
+- **How many steps had no split**: steps open in the period with no split,
+  as of an agent started in another harness or while recording was off.
+  With no split in the period, or a store made before the splits, the
+  report says no step was split.
 
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
@@ -1742,6 +1818,12 @@ Test runs that used the most CPU time:
 Test runs that held the most memory at once:
   LAB-150 entourage 2026-11-29 14:02 memory 1830 MB, ran 2m 05s
   LAB-149 entourage 2026-11-28 10:41 memory 1795 MB, ran 2m 01s
+
+Where the steps' time went:
+  all agents               open 3h 31m: on the host 1h 02m, waiting on the model 1h 49m, the rest 40m 00s
+  LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
+  LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
+  1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`

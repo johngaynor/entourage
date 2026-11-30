@@ -756,7 +756,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, and where the steps' time went
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -782,6 +782,17 @@ but its turn has ended, it waits on you in its tab, it hit an error, or it
 has reported no status, as herdr-core says. A tab that holds its shell
 alone is neither.
 
+While it is on, `task new` and `task build` also start `claude` with hooks
+that mark the agent's time: when it starts and stops, when it is given a
+prompt, when each of its tools starts and ends, and when one asks for
+permission. Each mark is a word and a time, to the millisecond, in a file
+for its card and phase in `~/.config/entourage/host/marks`. With them each
+reading splits each agent's time in its step into three: time on the host,
+while its tools run, such as its commands and test runs; waiting on the
+model; and the rest, such as waiting on you. The three add up to the time
+the agent was open. An agent started in another harness, or while recording
+was off, has no split.
+
 Beside the readings go the test runs. The build phase's skills run every
 test command through `entourage tests run`, whole suite or part, as in
 `entourage tests run npm test`, in entourage and in every other repo. It
@@ -798,10 +809,11 @@ of its CPU in the next one.
 
 The card, phase, step and repo are the only names the readings hold: no
 app's name, command line, file, window title, prompt or reply, and no
-address, host or site reached, or the network's name. It needs no admin
-rights, and is never sent off the machine. Readings and test runs are kept
-for 90 days, in `~/.config/entourage/host/readings.db`, and recording uses
-well under 1% of the CPU.
+address, host or site reached, or the network's name. The marks hold only
+their words and times, never what a tool was called with or gave back. It
+needs no admin rights, and is never sent off the machine. Readings, test
+runs and marks are kept for 90 days, in `~/.config/entourage/host`, and
+recording uses well under 1% of the CPU.
 
 `host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
 such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
@@ -827,9 +839,13 @@ it says the host was never at its limit for CPU or memory. Disk is not
 among them: a full disk is not caused by a moment's work. Then it lists the
 10 steps and the 10 phases that used the most CPU time in the period, and
 the 10 of each that held the most memory at once, each one card's own, such
-as LAB-150's build step, with how long it ran. Last come the 10 test runs
+as LAB-150's build step, with how long it ran. Then come the 10 test runs
 that used the most CPU time, and the 10 that held the most memory at once,
 each named by its card, its repo and when it started, with how long it ran.
+At the end it says where the steps' time went: the agents' time in all on
+the host, waiting on the model and the rest, then the same for the 10 steps
+open longest, each one card's own, such as LAB-152's build step, and how
+many steps had no split.
 See [herdr/README.md](herdr/README.md#recording-the-host) for what a
 reading holds.
 

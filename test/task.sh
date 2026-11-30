@@ -1411,8 +1411,107 @@ EOF
   start_logged ABC-122 || fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
 }
 
+# --- tasks: marking the agent's time while recording ------------------------
+
+# The hooks of the --settings= argument among the arguments on stdin, one
+# argument a line, a line each, as "<event> <matcher, or -> <type>
+# <command>", in the order given; nothing when there is none.
+hooks_in() {
+  sed -n 's/^--settings=//p' | jq -r '.hooks | to_entries[] | .key as $e | .value[]
+    | (.matcher // "-") as $m | .hooks[] | "\($e) \($m) \(.type) \(.command)"' 2>&1
+}
+# The hooks that mark an agent's time in the marks file $1, as hooks_in
+# prints them.
+want_hooks() {
+  local m="'$REPO/cli/host-mark'" f="'$1'"
+  printf '%s\n' "SessionStart startup|resume command $m start $f" "UserPromptSubmit - command $m prompt $f" \
+    "PreToolUse * command $m pre $f" "PostToolUse * command $m post $f" "PostToolUseFailure * command $m post $f" \
+    "PermissionRequest * command $m ask $f" "Stop - command $m stop $f" "StopFailure - command $m stop $f" \
+    "SessionEnd - command $m stop $f"
+}
+# The marks file of the card $1 of the space demo, in the phase $2.
+marks_file() { printf '%s' "$HOME/.config/entourage/host/marks/demo/$1.$2"; }
+# Each argument the build agent was given, a line each.
+agent_args() {
+  local n
+  for n in $(seq 1 "$(cat "$TMP/agent-argc")"); do agent_arg "$n"; echo; done
+}
+
+# While recording is on, the write-up agent starts with hooks that mark its
+# time in its card's write-up marks file, each running host-mark, in the tab
+# the app opens and in the terminal herdr-core starts. Each hook's command
+# runs as a shell runs it, and writes its mark.
+task_new_marks_the_agents_time_while_recording() {
+  card_demo; host_recording_on
+  local f c
+  f=$(marks_file ABC-122 write-up)
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  [ "$(tab_argv | jq -r '.[]' | hooks_in)" = "$(want_hooks "$f")" ] ||
+    fail "the agent did not start with the hooks: $(diff <(want_hooks "$f") <(tab_argv | jq -r '.[]' | hooks_in))"
+  [ "$(tab_argv | jq -r '.[-2]' | cut -c1-9)" = --effort= ] && [ "$(tab_argv | jq -r '.[-1]' | cut -c1-11)" = --settings= ] ||
+    fail "the hooks are not last, after the profile's flags: $(tab_argv)"
+  [ -d "${f%/*}" ] && [ ! -e "$f" ] || fail "did not make the space's marks folder alone: $(find "$HOME/.config/entourage/host")"
+  while IFS= read -r c; do
+    sh -c "${c#* * command }" </dev/null || fail "the hook failed: $c"
+  done <<< "$(tab_argv | jq -r '.[]' | hooks_in)"
+  [ "$(cut -d' ' -f1 "$f" 2>&1 | tr '\n' ' ')" = 'start prompt pre post post ask stop stop stop ' ] ||
+    fail "the hooks did not write their marks: $(cat "$f" 2>&1)"
+  app_closed
+  : > "$TMP/hc-runs.jsonl"
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  [ "$(head -n 1 "$TMP/hc-runs.jsonl" | jq -r '.[]' | hooks_in)" = "$(want_hooks "$(marks_file ABC-123 write-up)")" ] ||
+    fail "the agent herdr-core started did not have the hooks: $(head -n 1 "$TMP/hc-runs.jsonl")"
+}
+
+# While recording is on, the build agent starts with hooks that mark its
+# time in its card's build marks file, when it starts and when it is
+# continued.
+task_build_marks_the_agents_time_while_recording() {
+  build_demo; stub_core; host_recording_on
+  local f
+  f=$(marks_file ABC-1 build)
+  (cd "$WT" && "$E" task build demo abc-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(agent_args | hooks_in)" = "$(want_hooks "$f")" ] ||
+    fail "the agent did not start with the hooks: $(diff <(want_hooks "$f") <(agent_args | hooks_in))"
+  [ "$(cat "$TMP/agent-argc")" = 7 ] && [ "$(agent_arg 6 | cut -c1-11)" = --settings= ] ||
+    fail "the hooks are not after the profile's flags: $(agent_args)"
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
+  [ "$(agent_args | hooks_in)" = "$(want_hooks "$f")" ] ||
+    fail "the continued agent did not have the hooks: $(agent_args)"
+  [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] || fail "the hooks are not before --continue: $(agent_args)"
+}
+
+# While recording is off, the agent starts with no hooks, and no marks
+# folder is made.
+task_new_adds_no_hooks_while_off() {
+  card_demo
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  case $(tab_argv) in *--settings*) fail "the agent started with hooks: $(tab_argv)" ;; esac
+  [ ! -e "$HOME/.config/entourage/host" ] || fail "made the host folder: $(find "$HOME/.config/entourage/host")"
+  agent_stub claude
+  WT=$P/demo/tasks/abc-1-x/api
+  mkdir -p "$WT"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the build agent did not start"
+  [ -z "$(agent_args | grep -e --settings)" ] || fail "the build agent started with hooks: $(agent_args)"
+}
+
+# Another harness has no Claude Code hooks, so its agent starts with none,
+# and its steps have no split.
+task_build_adds_no_hooks_for_another_harness() {
+  build_demo; stub_core; host_recording_on
+  agent_stub codex
+  (cd "$WT" && ENTOURAGE_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "codex was given flags: $(agent_args)"
+  [ ! -e "$HOME/.config/entourage/host/marks" ] || fail "made a marks folder: $(find "$HOME/.config/entourage/host/marks")"
+}
+
 HOST_WAKE_CASES="task_new_starts_no_recorder_while_off task_new_wakes_the_recorder task_start_wakes_the_recorder
-  task_build_wakes_the_recorder task_new_goes_on_when_the_recorder_cannot_start"
+  task_build_wakes_the_recorder task_new_goes_on_when_the_recorder_cannot_start
+  task_new_marks_the_agents_time_while_recording task_build_marks_the_agents_time_while_recording
+  task_new_adds_no_hooks_while_off task_build_adds_no_hooks_for_another_harness"
 
 # --- tasks: what must survive, and what must not be left half-made ----------
 

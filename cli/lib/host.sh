@@ -50,15 +50,31 @@
 # names the cards' steps and the test runs going in the longest stretches
 # when the CPU or memory was at its limit.
 #
-# A share's card, phase and step, and a test run's card and repo, are the
-# only text the readings hold, and only the values entourage gives them: a
-# card ID, a phase, a step of it, and the name of one of the space's repos.
+# While recording is on, `task new` and `task build` start claude with hooks
+# that mark its agent's time (host_hooks): cli/host-mark appends a word and
+# the time, to the millisecond, to a file for the agent's card and phase, as
+# the session starts and stops, a prompt is given, a tool starts and ends,
+# and a tool asks for permission. It never reads what the hook is given, so
+# a marks file holds no prompt, reply, command, file or tool output. With
+# each reading goes the split of each open agent's seconds, worked out from
+# those marks (host_splits): on the host, while its tools run, and waiting
+# on the model. The rest of the time its agent was open is neither, such as
+# waiting on the human. `host report` says where the steps' time went by
+# them.
+#
+# A share's card, phase and step, a split's, and a test run's card and repo,
+# are the only text the readings hold, and only the values entourage gives
+# them: a card ID, a phase, a step of it, and the name of one of the space's
+# repos.
 #
 # Readings go in a SQLite file of their own, not the hand-off store, so that
 # `host off` can delete every one of them and never a hand-off.
 
 HOST_DIR=$ENT_HOME/host
 HOST_DB=$HOST_DIR/readings.db
+# The marks of the agents' time: a folder for each space, holding a file for
+# each card's phase, as ABC-1.build.
+HOST_MARKS=$HOST_DIR/marks
 # The recorder's terminal in herdr-core. hc lets one live terminal hold a
 # name, so a second wake fails, and there is never more than one recorder.
 HOST_TERMINAL=entourage-host
@@ -102,6 +118,11 @@ HOST_PRUNE_EVERY=360
 # cpu, and the memory they held, mem_mb, as for a terminal's share, which
 # holds them too. The reading after a run ended has the rest of its CPU, and
 # the most memory it held at once, its row's mem_mb.
+#
+# And one row an open agent with marks of its time, for each reading, by its
+# at: its work, card, phase and step, as its share names it, and the seconds
+# of the reading it was on the host, host_secs, and waiting on the model,
+# model_secs, to the millisecond. The rest of the reading's secs is neither.
 HOST_TABLE='create table if not exists readings (
   at integer not null, secs integer not null, agents integer not null,
   cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real,
@@ -121,7 +142,10 @@ create table if not exists test_runs (
 create index if not exists test_runs_started on test_runs (started);
 create table if not exists run_shares (
   at integer not null, run integer not null, cpu real, mem_mb integer);
-create index if not exists run_shares_at on run_shares (at);'
+create index if not exists run_shares_at on run_shares (at);
+create table if not exists splits (
+  at integer not null, card text, phase text, step text, host_secs real, model_secs real);
+create index if not exists splits_at on splits (at);'
 # The steps of each phase, as a share names them.
 HOST_WRITE_UP_STEPS='define plan breakdown'
 HOST_BUILD_STEPS='build review pr'
@@ -266,6 +290,34 @@ host_wake() {
   have_hc || return 0
   hc_cmd run --bg --no-parent --rm --name "$HOST_TERMINAL" --cwd "$HOST_DIR" \
     -- "$REPO/cli/entourage" host record </dev/null >/dev/null 2>&1 || true
+}
+
+# Print the settings, as one line of JSON for claude's --settings=, whose
+# Claude Code hooks mark the time of the agent of the space $1 on the card $2
+# in the phase $3, while recording is on, or fail when it is off or they
+# cannot be given. Each hook runs cli/host-mark with its mark and the card's
+# marks file for that phase, each path quoted for the shell that runs it, and
+# the space's folder of marks is made here, as host-mark makes none. A
+# SessionStart marks a start only as the session starts or is continued: one
+# after /clear or a compaction is no new start.
+host_hooks() {
+  local space=$1 card=$2 phase=$3 dir
+  [ -d "$HOST_DIR" ] || return 1
+  valid_name "$space" && [[ $card =~ $CARD_RE ]] || return 1
+  case $phase in write-up | build) ;; *) return 1 ;; esac
+  command -v jq >/dev/null 2>&1 && command -v perl >/dev/null 2>&1 || return 1
+  dir=$HOST_MARKS/$space
+  mkdir -p "$dir" 2>/dev/null || return 1
+  jq -cn --arg mark "$REPO/cli/host-mark" --arg file "$dir/$card.$phase" '
+    def run($m): [{type: "command", command: "\($mark | @sh) \($m) \($file | @sh)"}];
+    def on($m): [{hooks: run($m)}];
+    def tools($m): [{matcher: "*", hooks: run($m)}];
+    {hooks: {
+      SessionStart: [{matcher: "startup|resume", hooks: run("start")}],
+      UserPromptSubmit: on("prompt"),
+      PreToolUse: tools("pre"), PostToolUse: tools("post"), PostToolUseFailure: tools("post"),
+      PermissionRequest: tools("ask"),
+      Stop: on("stop"), StopFailure: on("stop"), SessionEnd: on("stop")}}'
 }
 
 # --- the recorder -----------------------------------------------------------
@@ -897,14 +949,18 @@ END {
   for (r in sofar) print "counted", r, sprintf("%.3f", sofar[r])
 }'
 
-# Delete the readings older than HOST_KEEP_DAYS, as of $1, their shares and
-# their test runs' shares, and the test runs that started before then.
+# Delete the readings older than HOST_KEEP_DAYS, as of $1, their shares,
+# their splits and their test runs' shares, and the test runs that started
+# before then. And the marks files untouched for HOST_KEEP_DAYS days, by the
+# clock, as their times are: an agent appends to its file as it works.
 host_prune() {
   case $1 in '' | *[!0-9]*) return 0 ;; esac
   store "$HOST_DB" "delete from readings where at < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from shares where at < $1 - $((HOST_KEEP_DAYS * 86400));
+    delete from splits where at < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from run_shares where at < $1 - $((HOST_KEEP_DAYS * 86400));
     delete from test_runs where started < $1 - $((HOST_KEEP_DAYS * 86400));" || true
+  [ ! -d "$HOST_MARKS" ] || find "$HOST_MARKS" -type f -mtime +"$HOST_KEEP_DAYS" -exec rm -f {} + 2>/dev/null || true
 }
 
 # The ids of the test runs in $2 onward, each as host_work lists one,
@@ -959,11 +1015,80 @@ host_shares() {
   [ -z "$cut" ] || HOST_CUT_CPU="case id$cut end"
 }
 
+# One agent's split of a reading, from its marks file on stdin, a mark and
+# its time a line: of the seconds the reading covers, between the awk
+# variables from and to, those it was on the host and those it waited on the
+# model, to the millisecond, as "<host> <model>". It replays the file from
+# its start, so nothing is kept between readings:
+#   pre     raises the count of tools running: on the host while it is above 0
+#   post    lowers it, never below 0, and ends an ask: at 0, on the model
+#   prompt  on the model, with the count at 0
+#   ask     the rest, until the next post: the human is asked for permission
+#   start, stop
+#           the rest, with the count at 0
+# Before the first mark is the rest too. A time that goes back, as two hooks
+# writing at once can leave, counts as the time before it. A line that is
+# not a known mark and a time is skipped.
+HOST_MARKS_AWK='
+function part(a, b,   lo, hi) {
+  lo = a > from ? a : from; hi = b < to ? b : to
+  if (hi <= lo || asking) return
+  if (count > 0) host += hi - lo
+  else if (onmodel) model += hi - lo
+}
+NF != 2 || $2 !~ /^[0-9]+(\.[0-9]+)?$/ { next }
+$1 == "start" || $1 == "prompt" || $1 == "pre" || $1 == "post" || $1 == "ask" || $1 == "stop" {
+  t = $2 + 0
+  if (seen && t < last) t = last
+  if (seen) part(last, t)
+  last = t; seen = 1
+  if ($1 == "pre") count++
+  else if ($1 == "post") { if (count > 0) count--; asking = 0; if (count == 0) onmodel = 1 }
+  else if ($1 == "ask") asking = 1
+  else { count = 0; asking = 0; onmodel = ($1 == "prompt") }
+}
+END { if (seen) part(last, to); printf "%.3f %.3f\n", host + 0, model + 0 }'
+
+# Set HOST_SPLIT_VALUES to the SQL values of the splits of the reading at
+# $1, which covers the $2 seconds before it: one for each terminal, of the
+# lines the recorder's awk printed after the reading, $3, whose agent is
+# open and has a card and a phase, from HOST_TERMS_NOW, and a marks file for
+# them. Its step is its share's, from HOST_WORK. Two terminals of one
+# card's phase share its marks, so the split is given once. It sets them in
+# this shell, not in a subshell.
+HOST_SPLIT_VALUES=''
+host_splits() {
+  local at=$1 secs=$2 terms=" $HOST_TERMS_NOW" a b rest info space card phase step work file out host model seen=' '
+  HOST_SPLIT_VALUES=''
+  case $at in '' | *[!0-9]*) return 0 ;; esac
+  case $secs in '' | 0 | *[!0-9]*) return 0 ;; esac
+  while read -r a b rest; do
+    case $a in '' | *[!0-9]*) continue ;; esac
+    [ "$b" = 1 ] || continue
+    case $terms in *" $a,"*) info=${terms#*" $a,"}; info=${info%% *} ;; *) continue ;; esac
+    IFS=, read -r space card phase <<< "$info"
+    valid_name "$space" && [[ $card =~ $CARD_RE ]] || continue
+    case $phase in write-up | build) ;; *) continue ;; esac
+    file=$HOST_MARKS/$space/$card.$phase
+    [ -f "$file" ] || continue
+    case $seen in *" $file "*) continue ;; esac
+    seen="$seen$file "
+    out=$(LC_ALL=C awk -v from=$((at - secs)) -v to="$at" "$HOST_MARKS_AWK" < "$file" 2>/dev/null) || continue
+    read -r host model <<< "$out"
+    case $host in '' | *[!0-9.]*) continue ;; esac
+    case $model in '' | *[!0-9.]*) continue ;; esac
+    work=
+    case $HOST_WORK in *" $a="*) work=${HOST_WORK#*" $a="}; work=${work%% *} ;; esac
+    step=${work##*,}
+    HOST_SPLIT_VALUES="$HOST_SPLIT_VALUES${HOST_SPLIT_VALUES:+, }($at, $(sql_str "$card"), $(sql_str "$phase"), $(sql_str "$step"), $host, $model)"
+  done <<< "$3"
+}
+
 # The recorder: `host record`, which host_wake starts in its terminal. It
 # takes a reading every HOST_EVERY seconds while an agent is open, and exits
 # once none is, once the host folder has gone, or when hc kill hangs it up.
 host_record() {
-  local ps at out row shares gone types readings=0
+  local ps at out row shares secs gone types readings=0
   [ "$#" -eq 0 ] || die "$HOST_USAGE"
   [ -d "$HOST_DIR" ] || return 0
   # hc may start it without the folders macOS keeps sysctl and ioreg in.
@@ -991,13 +1116,17 @@ host_record() {
       -v selffile="$HOST_DIR/self" -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || out=
     mv -f "$HOST_DIR/sample.next" "$HOST_DIR/sample" 2>/dev/null || true
     # nettop's counts first, then the reading, if there is one, then a line
-    # for each terminal's share of it, and each test run's.
+    # for each terminal's share of it, and each test run's. Each open agent
+    # with marks of its time gets its split of the reading too.
     HOST_NET=${out%%$'\n'*}
     case $out in *$'\n'*) row=${out#*$'\n'} ;; *) row= ;; esac
     shares=
     case $row in *$'\n'*) shares=${row#*$'\n'}; row=${row%%$'\n'*} ;; esac
     if [ -n "$row" ]; then
       host_shares "$at" "$shares"
+      # The reading's secs, its second value, is the window of its splits.
+      secs=${row#*, }
+      host_splits "$at" "${secs%%,*}" "$shares"
       # A test run with no end whose process was not in this sample's ps has
       # gone without finishing its row, as after kill -9: it ended by now,
       # was cut short, and its CPU is what was counted of it. One that
@@ -1008,6 +1137,7 @@ host_record() {
       if store "$HOST_DB" "begin; insert into readings ($HOST_COLUMNS) values ($row);
           ${HOST_SHARE_VALUES:+insert into shares (at, card, phase, step, open, cpu, mem_mb, working) values $HOST_SHARE_VALUES;}
           ${HOST_RUN_VALUES:+insert into run_shares (at, run, cpu, mem_mb) values $HOST_RUN_VALUES;}
+          ${HOST_SPLIT_VALUES:+insert into splits (at, card, phase, step, host_secs, model_secs) values $HOST_SPLIT_VALUES;}
           ${gone:+update test_runs set ended = $at, secs = $at - started, cut = 1, cpu_secs = $HOST_CUT_CPU
             where id in ($gone) and ended is null and started < $at - 2;} commit;"; then
         readings=$((readings + 1))
@@ -1037,7 +1167,7 @@ host_day() {
 # was recorded, and how much of that each was at its limit. Time with no
 # reading is shown as missing, never as idle.
 host_report() {
-  local period=${1:-7d} now start end n first last row works runs working shared
+  local period=${1:-7d} now start end n first last row works runs working shared splits
   [ "$#" -le 1 ] || die "$HOST_USAGE"
   now=$(date +%s)
   case $period in
@@ -1078,21 +1208,23 @@ host_report() {
     return 0
   fi
   # A store the recorder has not opened since the shares, the cores, the
-  # test runs and their shares, and the agents working, came has none of
-  # them: one digit each, 1 for what it has. The report only reads the store,
-  # so it never adds them, and leaves out what is missing.
+  # test runs and their shares, the agents working, and the splits came has
+  # none of them: one digit each, 1 for what it has. The report only reads
+  # the store, so it never adds them, and leaves out what is missing.
   row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
     || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
     || (select count(*) from sqlite_master where type = 'table' and name = 'test_runs')
     || (select count(*) from sqlite_master where type = 'table' and name = 'run_shares')
     || (select count(*) from pragma_table_info('readings') where name = 'working')
-    || (select count(*) from pragma_table_info('shares') where name = 'working');") || row=
-  works=0 runs=0 working=0 shared=0
-  case $row in ?1????) works=1 ;; esac
-  case $row in ??11??) runs=1 ;; esac
-  case $row in ????1?) working=1 ;; esac
-  case $row in ?1???1) shared=1 ;; esac
-  case $row in 111???) row=1 ;; *) row=0 ;; esac
+    || (select count(*) from pragma_table_info('shares') where name = 'working')
+    || (select count(*) from sqlite_master where type = 'table' and name = 'splits');") || row=
+  works=0 runs=0 working=0 shared=0 splits=0
+  case $row in ?1?????) works=1 ;; esac
+  case $row in ??11???) runs=1 ;; esac
+  case $row in ????1??) working=1 ;; esac
+  case $row in ?1???1?) shared=1 ;; esac
+  case $row in ?1????1) splits=1 ;; esac
+  case $row in 111????) row=1 ;; *) row=0 ;; esac
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
     die "could not read $HOST_DB"
   store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working")" ||
@@ -1105,6 +1237,7 @@ host_report() {
     say ''
     say 'No step, phase or test run was recorded in this period.'
   fi
+  store "$HOST_DB" "$(host_split_sql "$start" "$end" "$works" "$splits")" || die "could not read $HOST_DB"
 }
 
 # The report's query, for the period from $1 to $2, named $3. A reading
@@ -1353,6 +1486,64 @@ with
       where yes and not exists (select 1 from ranked r where r.n = h.n)
     union all select n, k, line from ranked where k <= 10)
 select line from lines order by n, k;
+EOF
+}
+
+# Where the steps' time went from $1 to $2, from the shares when $3 is 1 and
+# the splits when $4 is 1: first the agents' time in all on the host,
+# waiting on the model and the rest, over the splits, then the same for the
+# 10 steps open longest with a split, each one card's own, longest first.
+# Each split counts for the part of its reading in the period, as the report
+# counts a reading: its seconds on the host and on the model in that
+# proportion, and the rest is that part less the two. Each line says how
+# long it was open, and its three parts, to the second, which add up to
+# that. Then how many steps were open in the period with no split. With no
+# split, it says no step was split, and why.
+HOST_NO_SPLIT="an agent's time is split only when it starts in Claude Code while recording is on"
+host_split_sql() {
+  local s=$1 e=$2 shares splits line why
+  why=$(sql_str "$HOST_NO_SPLIT")
+  shares='select at, card, step, open from shares'
+  [ "${3:-0}" = 1 ] || shares='select null, null, null, null where 0'
+  splits='select at, card, step, host_secs, model_secs from splits'
+  [ "${4:-0}" = 1 ] || splits='select null, null, null, null, null where 0'
+  line="'  ' || printf('%-24s', name) || ' open ' || $(sql_took d) || ': on the host ' || $(sql_took h)
+    || ', waiting on the model ' || $(sql_took m) || ', the rest ' || $(sql_took r)"
+  cat <<EOF
+with
+  parts(at, secs, d) as (
+    select at, secs, max(0, min(at, $e) - max(at - secs, $s)) from readings
+    where at > $s and at < $e + $HOST_GAP and at - secs < $e and secs > 0),
+  sh(at, card, step, open) as ($shares),
+  x(at, card, step, host, model) as ($splits),
+  sp(card, step, d, host, model) as (
+    select x.card, x.step, p.d, 1.0 * x.host * p.d / p.secs, 1.0 * x.model * p.d / p.secs
+    from parts p join x on x.at = p.at),
+  steps(card, step, d, host, model) as (
+    select card, step, sum(d), sum(host), sum(model) from sp
+    where card is not null and step is not null group by card, step),
+  shown(k, name, d, host, model) as (
+    select 0, 'all agents', d, host, model from (select count(*) n, sum(d) d, sum(host) host, sum(model) model from sp) where n > 0
+    union all
+    select row_number() over (order by d desc, card, step), card || ' ' || step || ' step', d, host, model from steps),
+  timed(k, name, d, h, m, r) as (
+    select k, name, d, cast(round(host) as integer),
+      cast(round(host + model) as integer) - cast(round(host) as integer),
+      max(0, d - cast(round(host + model) as integer))
+    from shown where k <= 10),
+  unsplit(n) as (
+    select count(*) from (
+      select distinct sh.card, sh.step from parts p join sh on sh.at = p.at
+        where sh.open = 1 and sh.card is not null and sh.step is not null
+      except select card, step from steps)),
+  lines(k, line) as (
+    select -2, '' union all select -1, 'Where the steps'' time went:'
+    union all select k, $line from timed
+    union all select 11, '  ' || n || case when n = 1 then ' step' else ' steps' end
+        || ' had no split, as ' || $why from unsplit
+      where n > 0 and exists (select 1 from sp)
+    union all select 0, '  no step was split, as ' || $why where not exists (select 1 from sp))
+select line from lines order by k;
 EOF
 }
 
