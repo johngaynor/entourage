@@ -76,7 +76,8 @@ store_ready() {
     answer text, reason text);'
 }
 
-# Record one hand-off, timed now in UTC:
+# Record one hand-off, timed now in UTC, and print the new row's id, read in
+# the same call so that it is this row's and not another task's:
 #   store_handoff <space> <card> <step> <status> <next> <summary> <flags> <question> <options> <answer> <reason>
 store_handoff() {
   local at values='' v
@@ -84,15 +85,22 @@ store_handoff() {
   for v in "$at" "$@"; do values="$values${values:+, }$(sql_str "$v")"; done
   store "$STORE" "insert into handoffs
     (at, space, card, step, status, next, summary, flags, question, options, answer, reason)
-    values ($values);"
+    values ($values); select last_insert_rowid();"
 }
+
+# A note made one plain line for the store. The log reads a row a line at a
+# time and prints it to a terminal, so each control character in it, such as
+# a newline or an escape from Linear's text, becomes a space.
+plain_note() { printf '%s' "${1//[[:cntrl:]]/ }"; }
 
 # Note that work on a card has begun, so the first step's length can be read
 # from the store. `task new` records a `new` row, which starts a run of the
 # card, with define next. `task start` records a `start` row, with build next:
-# it starts no run, so the write-up and the build are one run of the card.
+# it starts no run, so the write-up and the build are one run of the card. Its
+# flags are the notes it printed that still need the human, so that `task log`
+# shows them under the row; with none, it has no flags.
 # Neither command is ever failed by it: it only says when it could not record.
-#   record_start <space> <card> [start]
+#   record_start <space> <card> [start [<flags>]]
 record_start() {
   local step=new next=define
   [ "${3:-}" != start ] || step=start next=build
@@ -100,7 +108,7 @@ record_start() {
     say "  note      $SQLITE is not installed, so hand-offs are not recorded"
     return 0
   fi
-  { store_ready && store_handoff "$1" "$2" "$step" done "$next" '' '' '' '' '' ''; } ||
+  { store_ready && store_handoff "$1" "$2" "$step" done "$next" '' "$(plain_note "${4:-}")" '' '' '' '' >/dev/null; } ||
     say "  note      could not record the start in $STORE"
 }
 
@@ -201,7 +209,8 @@ task_handoff() {
 
   have_sqlite ||
     die "$SQLITE is not installed, so the hand-off was not recorded. Write the block in your message instead."
-  { store_ready && store_handoff "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason"; } ||
+  local id
+  { store_ready && id=$(store_handoff "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason"); } ||
     die "the hand-off was not recorded: could not write to $STORE. Write the block in your message instead."
   for key in $HANDOFF_KEYS; do
     [ -z "${!key}" ] || printf '%s: %s\n' "$key" "${!key}"
@@ -211,7 +220,10 @@ task_handoff() {
   # stderr, so that stdout is the block as it was recorded.
   #   - The human has approved the card, and its sub-issues exist when it was
   #     sliced: sdlc-breakdown records this only then. The card, and each of
-  #     its sub-issues, moves to its team's first not-started status.
+  #     its sub-issues, moves to its team's first not-started status. Each
+  #     card that was not moved is added to the row's flags too, after any the
+  #     agent gave, so that `task log` shows it under the row once the tab
+  #     that said so has gone.
   #   - Every pull request for the card has merged, so its work is finished.
   #     Whatever records the merge, a human's answer or a watch on the pull
   #     requests, moves the card to its team's first completed status. Then,
@@ -219,7 +231,18 @@ task_handoff() {
   #     card of the space's teams (archive.sh); with it off, Linear is
   #     asked nothing more. A card that is not archived is a note too.
   if [ "$status" = done ] && [ "$step" = breakdown ] && [ "$next" = start ]; then
-    linear_move_note "$card" approved >&2 || true
+    local moves kept=''
+    moves=$(linear_move_note "$card" approved) || true
+    [ -z "$moves" ] || printf '%s\n' "$moves" >&2
+    while IFS= read -r line; do
+      [[ $line =~ $NOT_MOVED_RE ]] || continue
+      kept=${kept:+$kept; }$(plain_note "$line")
+    done <<< "$moves"
+    # The id is this row's, from sqlite3 itself; anything else is not used.
+    case $id in '' | *[!0-9]*) kept='' ;; esac
+    [ -z "$kept" ] ||
+      store "$STORE" "update handoffs set flags = coalesce(flags || '; ', '') || $(sql_str "$kept") where id = $id;" ||
+      printf 'could not add to the hand-off which cards were not moved, so task log does not show them\n' >&2
   elif [ "$status" = done ] && [ "$next" = merged ]; then
     linear_move_note "$card" completed >&2 || true
     linear_archive_note "$name" "$card" >&2 || true

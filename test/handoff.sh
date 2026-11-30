@@ -929,6 +929,38 @@ ABC-123 was not moved in Linear: Linear answered with an error: Invalid scope: `
     fail "did not name each card that was not moved, and why: $(cat "$TMP/err")"
 }
 
+# Each card the approval could not move is kept in its row's flags, after any
+# the agent gave, so task log shows it once the tab that said so has gone. A
+# card that moved is not, the block printed is still the one given, and an
+# approval that moves every card keeps no flags.
+handoff_keeps_the_cards_not_moved_in_the_log() {
+  demo
+  linear_for_moves "$(move_answer ABC-122 Backlog '' "[$(move_card ABC-123 Backlog),$(move_card ABC-124 Backlog)]")" \
+    "$NO_WRITE" "$(moved_answer Todo)" "$NO_WRITE" "$(move_answer ABC-122 Backlog)" "$(moved_answer Todo)"
+  linear_status_at 2 400; linear_status_at 4 400
+  local block="$APPROVE_BLOCK
+flags: The human asked for no slices."
+  out=$(hand "$block" 2>"$TMP/err") || fail "task handoff exited non-zero: $(cat "$TMP/err")"
+  [ "$out" = "$block" ] || fail "did not print the block back as it is: $out"
+  local no='was not moved in Linear: Linear answered with an error: Invalid scope: `write` required'
+  [ "$(cat "$TMP/err")" = "ABC-122 $no
+ABC-123 moved to Todo in Linear (it was Backlog)
+ABC-124 $no" ] || fail "did not say what happened to each card: $(cat "$TMP/err")"
+  local kept="The human asked for no slices.; ABC-122 $no; ABC-124 $no"
+  [ "$(q 'select flags from handoffs')" = "$kept" ] || fail "did not keep the cards not moved: $(q 'select flags from handoffs')"
+  out=$(hand "$APPROVE_BLOCK" 2>"$TMP/err") || fail "task handoff exited non-zero: $(cat "$TMP/err")"
+  [ "$out" = "$APPROVE_BLOCK" ] || fail "did not print the second block back as it is: $out"
+  [ "$(rows)" = 2 ] || fail "expected two rows, got $(rows)"
+  [ "$(q 'select count(*) from handoffs where id = 2 and flags is null')" = 1 ] ||
+    fail "kept flags for an approval that moved every card: $(q 'select flags from handoffs where id = 2')"
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero: $out"
+  printf '%s\n' "$out" | sed -n 2p | grep -Eq '  breakdown  done, then start$' ||
+    fail "the log does not show the approval: $out"
+  [ "$(printf '%s\n' "$out" | sed -n 4p)" = "    flags: $kept" ] ||
+    fail "the log does not show the cards not moved under the approval: $out"
+  [ "$(printf '%s\n' "$out" | grep -c 'flags:')" = 1 ] || fail "the log shows flags for the second approval: $out"
+}
+
 # Only the approval moves the card: asking for it, the human's answer and a
 # breakdown that fails ask Linear nothing.
 handoff_moves_the_card_only_on_approval() {
@@ -1858,6 +1890,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_moves_the_card_and_its_slices_on_approval handoff_moves_no_slice_back_on_approval
   handoff_records_the_approval_when_linear_is_out_of_reach
   handoff_records_the_approval_when_linear_refuses_the_moves handoff_moves_the_card_only_on_approval
+  handoff_keeps_the_cards_not_moved_in_the_log
   handoff_takes_start_only_as_next an_old_setup_row_is_kept
   hand_offs_at_once_are_all_recorded log_reads_a_store_it_cannot_write
   log_shows_how_long_each_step_took log_shows_how_long_each_review_took
