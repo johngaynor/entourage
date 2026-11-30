@@ -163,9 +163,10 @@ readmes_name_one_layout() {
       sed "s#^#${f#"$ROOT"/}: #" >>"$TMP/second-layout"
   done
   [ ! -s "$TMP/second-layout" ] || fail "these passages name a second layout:"$'\n'"$(cat "$TMP/second-layout")"
-  awk '/^## / { on = ($0 == "## Set up a clean machine") } on' "$ROOT/herdr/README.md" | grep -qF '`default`' ||
+  # No pipe: grep -q stops at its match, and under pipefail the cut pipe fails the case.
+  grep -qF '`default`' <<<"$(awk '/^## / { on = ($0 == "## Set up a clean machine") } on' "$ROOT/herdr/README.md")" ||
     fail "herdr/README.md's Set up a clean machine does not name the default layout"
-  awk '/^## / { on = ($0 == "## Setting up a machine") } on' "$ROOT/README.md" | grep -qF '`default`' ||
+  grep -qF '`default`' <<<"$(awk '/^## / { on = ($0 == "## Setting up a machine") } on' "$ROOT/README.md")" ||
     fail "README.md's Setting up a machine does not name the default layout"
 }
 
