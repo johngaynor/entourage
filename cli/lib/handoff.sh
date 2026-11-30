@@ -303,9 +303,13 @@ task_handoff() {
 # slice, the card it was sliced from too, once every one of that card's
 # sub-issues is closed; while any is open, the note names them. Then, with
 # archiving on, archive the card, and every other closed card of the space's
-# teams (archive.sh); with it off, Linear is asked nothing more. It says one
-# line for each thing done or not done. A card that cannot be moved or
-# archived is a note, never a failure, since the merge is recorded by now.
+# teams (archive.sh); with it off, Linear is asked nothing more. A card with
+# a parent or sub-issues is archived with its family, the parent and its
+# slices, once all of them are closed. The moves come first, so the merge of
+# a parent's last open slice finds the family closed, and archives all of it.
+# It says one line for each thing done or not done. A card that cannot be
+# moved or archived is a note, never a failure, since the merge is recorded
+# by now.
 #   merge_linear <space> <card ID, in upper case>
 merge_linear() {
   linear_move_note "$2" completed || true

@@ -539,8 +539,9 @@ in its place, with the same `answered` and `done` rows and the same moves (see
 below). With
 archiving on (see [Archiving merged cards](#archiving-merged-cards)), it then
 archives the card in Linear, and every other done, canceled or duplicate card
-of the space's teams; a card that is not archived is a note naming it and
-why, and the hand-off is recorded either way. When a pull
+of the space's teams, a sliced card with its slices once all of them are
+closed; a card that is not archived is a note naming it and why, and the
+hand-off is recorded either way. When a pull
 request is closed without merging, it records that the same way and asks you
 whether to stop, and the card is not moved. When one is in conflict with its
 default branch, it records that the same way and brings it up to date without
@@ -1155,16 +1156,29 @@ entourage linear archive [on|off|--json]
   `trash`: an archived card still opens by its ID, and can be restored from its
   team's archive. Every page of closed cards is listed before one is archived,
   up to 50 pages of 100; past that, the next merge archives the rest.
-- **A card with a parent or sub-issues is never archived**, whether it is the
-  merged card or another closed one, since archiving a card archives its
-  sub-issues with it. The note names it, and says so.
+- **A sliced card is archived with its slices, once all are closed.** A card
+  with a parent or sub-issues belongs to a family: the parent and its
+  sub-issues. Since archiving a card archives its sub-issues with it, a family
+  is archived only when the parent is closed and is no one's sub-issue, every
+  one of its sub-issues is closed and has none of its own, and it has at most
+  50 of them. Then each slice is archived, and then the parent. The merged
+  card's family is asked about after the merge's moves, so the merge of a
+  parent's last open slice, which closes the parent, archives the whole
+  family. The other closed cards are taken a family at a time: Linear is
+  asked about each family once, in one more question, however many of its
+  cards are listed, and a slice whose parent is open is left without asking.
+  A family that stays has a note for each of its cards listed, saying why,
+  such as `ABC-20 was not archived in Linear: it has 1 of its 2 slices still
+  open (ABC-21)`.
 - **Archiving never stops the merge.** The hand-off is recorded first, and a
   card that is not archived is a note on stderr naming it and why: no Linear
-  key saved, a key without Write permission, Linear out of reach, or a card
-  that is not in a closed status. The first call Linear refuses or cannot
-  answer ends the archiving for that merge, since every card after it would
-  fail the same way, and the next merge goes on with it. A last line says how
-  many other closed cards were archived.
+  key saved, a key without Write permission, Linear out of reach, a card
+  that is not in a closed status, or a family with a card still open. The
+  first call Linear refuses or cannot answer ends the archiving for that
+  merge, naming the card it was on, even part way through a family, since
+  every card after it would fail the same way, and the next merge goes on
+  with it. A last line says how many other closed cards were archived,
+  counting each card of a family.
 - **In a worktree**, `./cli/entourage linear archive`, alone or with `--json`,
   reads as the installed copy does; `on` and `off` are refused.
 
