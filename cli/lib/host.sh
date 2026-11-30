@@ -28,6 +28,15 @@
 # which the recorder only ever reads. `host report` ranks the steps and
 # phases by them.
 #
+# Each reading also counts the agents open as working or waiting, and each
+# share says which its agent was. An agent is working while it takes its
+# turn, as herdr-core's status for its terminal says, and waiting while it is
+# open but its turn has ended, it waits on the human in its tab, it hit an
+# error, or it reports no status. A tab that holds its shell alone is not
+# open, so it is neither. `host report` shows, for each number of agents
+# working, how much of the time the host was at its limit, and from which
+# number the host was the limit.
+#
 # Beside the readings go the test runs: each run of a repo's tests that an
 # agent starts through `entourage tests run` (tests.sh), with its card and
 # repo, when it started, how long it took, the CPU it used and the most
@@ -69,7 +78,8 @@ HOST_PRUNE_EVERY=360
 # And one row a terminal labelled with a space, for each reading, by its at:
 # the share of all cores' time its processes used, cpu, and the memory they
 # held, mem_mb, which add up to the reading's cpu_agents and mem_agents_mb;
-# whether its agent was open, as 1 or 0; and its work. That is the card its
+# whether its agent was open, as 1 or 0; whether it was working, as 1 or 0,
+# in a column HOST_ADDED gives it; and its work. That is the card its
 # entourage.card label names, when it is a card ID; its phase, write-up when
 # its tab is named after that card, as `task new` names it, and build
 # otherwise; and the step that card is in, when it is one of that phase's.
@@ -115,35 +125,42 @@ create index if not exists run_shares_at on run_shares (at);'
 # The steps of each phase, as a share names them.
 HOST_WRITE_UP_STEPS='define plan breakdown'
 HOST_BUILD_STEPS='build review pr'
-# The columns added since, each with its type, one a line. host_table gives
-# them to a store made before them, as to a new one.
-HOST_ADDED='net_in_kb integer
-net_out_kb integer
-net_wifi integer
-net_resent_pct real
-wifi_rssi integer
-wifi_noise integer
-on_battery integer
-low_power integer
-thermal integer
-cores integer'
+# The columns added since, each as its table and its name, with its type, one
+# a line. host_table gives them to a store made before them, as to a new one.
+HOST_ADDED='readings.net_in_kb integer
+readings.net_out_kb integer
+readings.net_wifi integer
+readings.net_resent_pct real
+readings.wifi_rssi integer
+readings.wifi_noise integer
+readings.on_battery integer
+readings.low_power integer
+readings.thermal integer
+readings.cores integer
+readings.working integer
+readings.waiting integer
+shares.working integer'
 # cores is how many cores the reading counted, so that a share of all cores'
 # time can be made CPU time again: share * secs * cores / 100 seconds.
+# working and waiting are how many of the agents open were working and how
+# many were waiting (host_agents), and a share's working is 1 when its agent
+# was working and 0 otherwise. A reading or share made before them has none.
 HOST_COLUMNS='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self,
   cpu_agents, cpu_rest, mem_pressure, mem_used_mb, mem_agents_mb, mem_rest_mb,
   swap_used_mb, swap_ins, swap_outs, compressed_mb,
   disk_read_kb, disk_write_kb, disk_free_pct,
   net_in_kb, net_out_kb, net_wifi, net_resent_pct, wifi_rssi, wifi_noise,
-  on_battery, low_power, thermal, cores'
+  on_battery, low_power, thermal, cores, working, waiting'
 
-# Make the table of readings, and add the HOST_ADDED columns it does not
-# have, all of them in one go.
+# Make the tables, and add the HOST_ADDED columns they do not have, all of
+# them in one go.
 host_table() {
   local have name type sql=
   store "$HOST_DB" "$HOST_TABLE" || return 1
-  have=$(store "$HOST_DB" "select ' ' || group_concat(name, ' ') || ' ' from pragma_table_info('readings');") || return 1
+  have=$(store "$HOST_DB" "select ' ' || (select group_concat('readings.' || name, ' ') from pragma_table_info('readings'))
+    || ' ' || (select group_concat('shares.' || name, ' ') from pragma_table_info('shares')) || ' ';") || return 1
   while read -r name type; do
-    case $have in *" $name "*) ;; *) sql="${sql}alter table readings add column $name $type; " ;; esac
+    case $have in *" $name "*) ;; *) sql="${sql}alter table ${name%%.*} add column ${name#*.} $type; " ;; esac
   done <<< "$HOST_ADDED"
   [ -z "$sql" ] || store "$HOST_DB" "begin; ${sql}commit;"
 }
@@ -384,21 +401,35 @@ function walk(n, p,   i, h, m, j, k) {
 # HOST_ROOTS. A ps line that does not start with three numbers is skipped.
 # HOST_TERMS_NOW is what host_term gave for each terminal listed.
 #
+# The same list from hc gives each terminal's status, which changes from one
+# sample to the next, so it is read every time: HOST_WORKING holds the
+# process of each terminal whose status is working, as " 77 88 ". An open
+# agent is working while it takes its turn, and waiting otherwise: its turn
+# has ended (idle or done), it waits on the human in its tab (blocked), it
+# hit an error, or it has reported no status. hc's list gives the status as
+# a word, and hc get as an object holding it, so either is read. A terminal
+# that is not open, its shell alone, is neither, whatever its status.
+#
 # Before the walk, host_work reads each terminal's work and the test runs,
 # as of $2, the time of this sample. Each process under the job of a test
 # run going, among those under the terminals, is tagged with that run too,
 # the first run that reaches it, so HOST_ROOTS holds each process as
 # "pid:terminal's process", or "pid:terminal's process:run".
 HOST_TERMS_NOW=
+HOST_WORKING=' '
 host_agents() {
-  local d t info out pids=' '
+  local d t status info out pids=' ' working=' '
   HOST_TERMS_NOW=
   for d in "$SPACES"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
+    # Each terminal as "address:status", the status with every character
+    # but a-z taken out, so that neither can split the list.
     for t in $(hc_cmd ls --json --label "entourage.space=${d##*/}" 2>/dev/null |
-        jq -r '.terminals[]? | .address // empty' 2>/dev/null); do
-      case $t in *[!A-Za-z0-9_/-]*) continue ;; esac
+        jq -r '.terminals[]? | select(.address) | "\(.address):\((.status | if type == "object" then .state else . end) // ""
+          | tostring | gsub("[^a-z]"; ""))"' 2>/dev/null); do
+      status=${t##*:} t=${t%:*}
+      case $t in '' | *[!A-Za-z0-9_/-]*) continue ;; esac
       case $HOST_TERMS in
         *" $t="*) info=${HOST_TERMS#*" $t="}; info=${info%% *} ;;
         *)
@@ -407,9 +438,11 @@ host_agents() {
           ;;
       esac
       pids="$pids${info%%,*} "
+      [ "$status" != working ] || working="$working${info%%,*} "
       HOST_TERMS_NOW="$HOST_TERMS_NOW$info "
     done
   done
+  HOST_WORKING=$working
   if [ -n "$HOST_TERMS_NOW" ]; then
     # shellcheck disable=SC2086
     host_work "$2" $HOST_TERMS_NOW
@@ -596,7 +629,11 @@ host_sample() {
 # the one it was under, and their RSS. Each share is rounded, then never
 # below 0, and the agents' CPU and memory are what the shares add up to.
 # After the reading it prints a line for each terminal: its process, 1 when
-# its agent is open and 0 when its shell is alone, its CPU and its memory.
+# its agent is open and 0 when its shell is alone, its CPU, its memory, and
+# 1 when its agent is working and 0 otherwise. working names the processes
+# of the terminals whose status is working, and an agent works when its
+# terminal is one of them and it is open. The reading counts the agents
+# working, and the agents open less those as waiting.
 #
 # roots also tags some of procs with the test run whose job they are under,
 # and each run going, of openruns, gets a share by the same rules, from the
@@ -680,6 +717,8 @@ BEGIN {
       if (m == 3) { runof[g[1]] = g[3]; isrun[g[3]] = 1 }
     }
   }
+  n = split(working, f, " ")
+  for (i = 1; i <= n; i++) isworking[f[i]] = 1
   n = split(openruns, f, " ")
   for (i = 1; i <= n; i++) if (split(f[i], g, ":") == 2) going[g[1]] = 1
   n = split(endruns, f, " ")
@@ -838,15 +877,21 @@ END {
     }
   }
 
-  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
+  nworking = 0
+  for (r in isroot) if ((r in there) && (r in opened) && (r in isworking)) { works[r] = 1; nworking++ }
+  nwaiting = agents - nworking
+  if (nwaiting < 0) nwaiting = 0
+
+  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
     int0(at), int0(secs), int0(agents), dec(busy), dec(sysp), dec(cpu_p), dec(cpu_e), dec(cpu_self),
     dec(cpu_agents), dec(cpu_rest), int0(pressure), int0(used), int0(mem_agents), int0(mem_rest),
     int0(swap), int0(grew("swin")), int0(grew("swout")), int0(compressed),
     int0(rdk == "" ? "" : rdk / 1024), int0(wrk == "" ? "" : wrk / 1024), dec(free),
     int0(nin == "" ? "" : nin / 1024), int0(nout == "" ? "" : nout / 1024), int0(wifi), dec(resent),
-    int0(rssi), int0(noise), int0(batt), int0(lowpower), int0(thermal), int0(cores > 0 ? cores : "")
+    int0(rssi), int0(noise), int0(batt), int0(lowpower), int0(thermal), int0(cores > 0 ? cores : ""),
+    int0(nworking), int0(nwaiting)
   for (r in isroot) if (r in there)
-    print r, (r in opened) ? 1 : 0, dec(cpu_agents == "" ? "" : tcpu[r]), int0(mem_agents == "" ? "" : tmem[r])
+    print r, (r in opened) ? 1 : 0, dec(cpu_agents == "" ? "" : tcpu[r]), int0(mem_agents == "" ? "" : tmem[r]), (r in works) ? 1 : 0
   for (r in isrun) print "run", r, dec(cpuknown ? rcpu[r] : ""), int0(mem_agents == "" ? "" : rmem[r])
   for (r in ended_) if (!(r in given)) print "run", r, dec(restcpu[r]), int0(restmem[r])
   for (r in sofar) print "counted", r, sprintf("%.3f", sofar[r])
@@ -886,9 +931,9 @@ host_gone() {
 # subshell.
 HOST_SHARE_VALUES='' HOST_RUN_VALUES='' HOST_CUT_CPU=NULL
 host_shares() {
-  local at=$1 a b c d work card phase step cut=''
+  local at=$1 a b c d e work card phase step cut=''
   HOST_SHARE_VALUES='' HOST_RUN_VALUES='' HOST_CUT_CPU=NULL
-  while read -r a b c d; do
+  while read -r a b c d e; do
     case $a in
       run)
         # The run, its CPU and its memory.
@@ -902,12 +947,12 @@ host_shares() {
         ;;
       '' | *[!0-9]*) ;;
       *)
-        # A terminal's process, whether its agent is open, its CPU and its
-        # memory.
+        # A terminal's process, whether its agent is open, its CPU, its
+        # memory, and whether its agent is working.
         work=
         case $HOST_WORK in *" $a="*) work=${HOST_WORK#*" $a="}; work=${work%% *} ;; esac
         IFS=, read -r card phase step <<< "$work"
-        HOST_SHARE_VALUES="$HOST_SHARE_VALUES${HOST_SHARE_VALUES:+, }($at, $(sql_str "$card"), $(sql_str "$phase"), $(sql_str "$step"), $b, $c, $d)"
+        HOST_SHARE_VALUES="$HOST_SHARE_VALUES${HOST_SHARE_VALUES:+, }($at, $(sql_str "$card"), $(sql_str "$phase"), $(sql_str "$step"), $b, $c, $d, $e)"
         ;;
     esac
   done <<< "$2"
@@ -940,7 +985,8 @@ host_record() {
     # so it is run here and not in a subshell, which would count only its own.
     times > "$HOST_DIR/self" 2>/dev/null || return 0
     out=$(host_sample "$ps" | LC_ALL=C awk -v pid="$$" -v at="$at" -v agents="$HOST_AGENTS" -v types="$types" \
-      -v procs="$HOST_PROCS" -v roots="$HOST_ROOTS" -v openruns="$HOST_OPEN_RUNS" -v endruns="$HOST_ENDED_RUNS" \
+      -v procs="$HOST_PROCS" -v roots="$HOST_ROOTS" -v working="$HOST_WORKING" \
+      -v openruns="$HOST_OPEN_RUNS" -v endruns="$HOST_ENDED_RUNS" \
       -v gap="$HOST_GAP" -v prevfile="$HOST_DIR/sample" \
       -v selffile="$HOST_DIR/self" -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || out=
     mv -f "$HOST_DIR/sample.next" "$HOST_DIR/sample" 2>/dev/null || true
@@ -960,7 +1006,7 @@ host_record() {
       # shellcheck disable=SC2086
       gone=$(host_gone "$ps" $HOST_OPEN_RUNS) || gone=
       if store "$HOST_DB" "begin; insert into readings ($HOST_COLUMNS) values ($row);
-          ${HOST_SHARE_VALUES:+insert into shares (at, card, phase, step, open, cpu, mem_mb) values $HOST_SHARE_VALUES;}
+          ${HOST_SHARE_VALUES:+insert into shares (at, card, phase, step, open, cpu, mem_mb, working) values $HOST_SHARE_VALUES;}
           ${HOST_RUN_VALUES:+insert into run_shares (at, run, cpu, mem_mb) values $HOST_RUN_VALUES;}
           ${gone:+update test_runs set ended = $at, secs = $at - started, cut = 1, cpu_secs = $HOST_CUT_CPU
             where id in ($gone) and ended is null and started < $at - 2;} commit;"; then
@@ -991,7 +1037,7 @@ host_day() {
 # was recorded, and how much of that each was at its limit. Time with no
 # reading is shown as missing, never as idle.
 host_report() {
-  local period=${1:-7d} now start end n first last row works runs
+  local period=${1:-7d} now start end n first last row works runs working shared
   [ "$#" -le 1 ] || die "$HOST_USAGE"
   now=$(date +%s)
   case $period in
@@ -1032,19 +1078,26 @@ host_report() {
     return 0
   fi
   # A store the recorder has not opened since the shares, the cores, the
-  # test runs and their shares came has none of them: one digit each, 1 for
-  # what it has.
+  # test runs and their shares, and the agents working, came has none of
+  # them: one digit each, 1 for what it has. The report only reads the store,
+  # so it never adds them, and leaves out what is missing.
   row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
     || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
     || (select count(*) from sqlite_master where type = 'table' and name = 'test_runs')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'run_shares');") || row=
-  works=0 runs=0
-  case $row in ?1??) works=1 ;; esac
-  case $row in ??11) runs=1 ;; esac
-  case $row in 111?) row=1 ;; *) row=0 ;; esac
+    || (select count(*) from sqlite_master where type = 'table' and name = 'run_shares')
+    || (select count(*) from pragma_table_info('readings') where name = 'working')
+    || (select count(*) from pragma_table_info('shares') where name = 'working');") || row=
+  works=0 runs=0 working=0 shared=0
+  case $row in ?1????) works=1 ;; esac
+  case $row in ??11??) runs=1 ;; esac
+  case $row in ????1?) working=1 ;; esac
+  case $row in ?1???1) shared=1 ;; esac
+  case $row in 111???) row=1 ;; *) row=0 ;; esac
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
     die "could not read $HOST_DB"
-  store "$HOST_DB" "$(host_peaks_sql "$start" "$end" "$works" "$runs")" ||
+  store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working")" ||
+    die "could not read $HOST_DB"
+  store "$HOST_DB" "$(host_peaks_sql "$start" "$end" "$works" "$runs" "$shared")" ||
     die "could not read $HOST_DB"
   if [ "$row" = 1 ]; then
     store "$HOST_DB" "$(host_ranks_sql "$start" "$end")" || die "could not read $HOST_DB"
@@ -1116,6 +1169,50 @@ select line from lines order by n, k;
 EOF
 }
 
+# The agents working at once, from $1 to $2: for each number of agents
+# working that the readings counted, from none up, how long that many were
+# working, and how much of that time the CPU or the memory was at its limit,
+# as the report counts it. Each reading counts for the part of it in the
+# period. A reading from before the agents working were counted has no
+# count, and nor has any when $3 is not 1, as the store has no column for
+# them yet: it is left out, never counted as none working, and its time is
+# on a line of its own. Last, the fewest working at which the CPU or memory
+# was at its limit for at least a quarter of the time is named as the number
+# from which the host was the limit; or it says there is no such number, or
+# that no reading counted the agents working.
+host_working_sql() {
+  local s=$1 e=$2 working=working
+  [ "${3:-0}" = 1 ] || working=null
+  cat <<EOF
+with
+  parts(n, d, lim) as (
+    select $working, max(0, min(at, $e) - max(at - secs, $s)), coalesce(cpu_busy >= 90 or mem_pressure >= 2, 0)
+    from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e),
+  counts(n, len, lim) as (
+    select n, sum(d), sum(case when lim then d else 0 end) from parts where n is not null group by n),
+  uncounted(len) as (select coalesce(sum(d), 0) from parts where n is null),
+  fewest(n) as (select min(n) from counts where len > 0 and 4 * lim >= len),
+  lines(part, n, line) as (
+    select 0, 0, ''
+    union all select 0, 1, 'Agents working at once:'
+    union all
+    select 1, n, '  ' || printf('%-11s', n || ' working') || ' ' || $(sql_took len) || ', CPU or memory at its limit '
+      || $(sql_took lim) || ', ' || printf('%.1f%%', 100.0 * lim / nullif(len, 0)) || ' of it'
+      from counts
+    union all
+    select 2, 0, '  not counted ' || $(sql_took len) || ', by readings from before the agents working were counted'
+      from uncounted where len > 0
+    union all
+    select 3, 0, case
+      when not exists (select 1 from counts) then '  No reading in this period counted the agents working.'
+      when n is null then '  The host was not the limit at any number of working agents in this period: at each, the CPU or memory was at its limit for under a quarter of the time.'
+      else '  The host was the limit from ' || n || ' working ' || case when n = 1 then 'agent' else 'agents' end
+        || ': the fewest at which the CPU or memory was at its limit for at least a quarter of the time.' end
+      from fewest)
+select line from lines order by part, n;
+EOF
+}
+
 # The longest stretches from $1 to $2 when the CPU or the memory was at its
 # limit, as the report counts it, five at most, longest first. A stretch is
 # readings in a row at the limit, each starting where the one before ended,
@@ -1125,13 +1222,18 @@ EOF
 # phase when its card is in none, from the shares when $3 is 1, then each
 # test run, from their shares when $4 is 1. Each has its share of all cores
 # over the stretch, its share in each reading counted for that reading's
-# part, and the most memory it held in one reading. A share that names no
-# card is left out. With no stretch, it says the host was never at its
-# limit.
+# part, and the most memory it held in one reading. Each card also has how
+# much of the stretch its agent was working: the parts of the readings in
+# which a share of its was working, over the stretch's length. With $5 not 1,
+# the shares have no column for it, and with no share that says, as from
+# before the agents working were told apart, it says it was not read. A
+# share that names no card is left out. With no stretch, it says the host was
+# never at its limit.
 host_peaks_sql() {
   local s=$1 e=$2 shares runs
-  shares='select at, card, phase, step, cpu, mem_mb from shares'
-  [ "${3:-0}" = 1 ] || shares='select null, null, null, null, null, null where 0'
+  shares='select at, card, phase, step, cpu, mem_mb, working from shares'
+  [ "${5:-0}" = 1 ] || shares='select at, card, phase, step, cpu, mem_mb, null from shares'
+  [ "${3:-0}" = 1 ] || shares='select null, null, null, null, null, null, null where 0'
   runs='select r.at, r.run, t.card, t.repo, t.started, r.cpu, r.mem_mb from run_shares r join test_runs t on t.id = r.run'
   [ "${4:-0}" = 1 ] || runs='select null, null, null, null, null, null, null where 0'
   cat <<EOF
@@ -1150,18 +1252,21 @@ with
     select row_number() over (order by len desc, start), n, start, len, cpu, mem from stretches),
   top(k, n, start, len, cpu, mem) as (select k, n, start, len, cpu, mem from ranked where k <= 5),
   parts(k, len, at, d) as (select t.k, t.len, g.at, g.d from top t join grouped g on g.n = t.n),
-  sh(at, card, phase, step, cpu, mem) as ($shares),
+  sh(at, card, phase, step, cpu, mem, working) as ($shares),
   rs(at, run, card, repo, started, cpu, mem) as ($runs),
-  cards(k, len, at, d, name, cpu, mem) as (
-    select p.k, p.len, p.at, p.d, sh.card || ' ' || coalesce(sh.step || ' step', sh.phase || ' phase'), sum(sh.cpu), sum(sh.mem)
+  cards(k, len, at, d, name, cpu, mem, working) as (
+    select p.k, p.len, p.at, p.d, sh.card || ' ' || coalesce(sh.step || ' step', sh.phase || ' phase'), sum(sh.cpu), sum(sh.mem),
+      max(sh.working)
     from parts p join sh on sh.at = p.at
     where sh.card is not null and coalesce(sh.step, sh.phase) is not null
     group by p.k, p.at, sh.card, sh.step, sh.phase),
-  work(k, part, name, cpu, mem) as (
-    select k, 1, name, sum(1.0 * cpu * d) / len, max(mem) from cards group by k, name
+  work(k, part, name, cpu, mem, working) as (
+    select k, 1, name, sum(1.0 * cpu * d) / len, max(mem),
+      case when count(working) > 0 then 100.0 * sum(case when working = 1 then d else 0 end) / len end
+    from cards group by k, name
     union all
     select p.k, 2, rs.card || ' ' || rs.repo || ' test run ' || strftime('%Y-%m-%d %H:%M', rs.started, 'unixepoch', 'localtime'),
-      sum(1.0 * rs.cpu * p.d) / p.len, max(rs.mem)
+      sum(1.0 * rs.cpu * p.d) / p.len, max(rs.mem), null
     from parts p join rs on rs.at = p.at group by p.k, rs.run),
   lines(k, part, o, line) as (
     select -1, 0, 0, ''
@@ -1175,6 +1280,8 @@ with
     select k, part, row_number() over (partition by k, part order by cpu desc, name),
       '    ' || printf('%-44s', name) || ' ' || case when cpu is null then 'CPU not read' else 'CPU ' || printf('%.1f%%', cpu) end
       || ', ' || case when mem is null then 'memory not read' else 'memory ' || mem || ' MB' end
+      || case when part = 2 then '' when working is null then ', working not read'
+        else ', working ' || printf('%.0f%%', working) || ' of it' end
       from work
     union all
     select k, 3, 0, '    no card or test run was going' from top t where not exists (select 1 from work w where w.k = t.k))

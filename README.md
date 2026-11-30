@@ -732,7 +732,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 entourage host on                 # turn recording on
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, what was going then, and what used the most
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, and what used the most
 entourage host off                # turn it off, and delete every reading
 entourage host                    # whether recording is on, and what it has
 entourage tests run <command>     # run a test command, and record the test run
@@ -751,7 +751,12 @@ and memory of entourage's agents, with everything running in their
 terminals, apart from the rest of the machine, which is one number each.
 With it goes each agent's own share of that CPU and memory, the commands it
 started included, named by the card it works on, its phase and the step
-that card is in, as entourage's hand-offs say.
+that card is in, as entourage's hand-offs say. Each reading also counts the
+agents open as working or waiting, and each share says which its agent was.
+An agent is working while it takes its turn, and waiting while it is open
+but its turn has ended, it waits on you in its tab, it hit an error, or it
+has reported no status, as herdr-core says. A tab that holds its shell
+alone is neither.
 
 Beside the readings go the test runs. The build phase's skills run every
 test command through `entourage tests run`, whole suite or part, as in
@@ -780,12 +785,20 @@ and disk it says how much of the recorded time it was at its limit: the CPU
 at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used, watching the test runs included. Then it
+much of the CPU recording used, watching the test runs included. Then, for
+each number of agents working at once, from none up, it says how long that
+many were working and how much of that time the CPU or memory was at its
+limit. It names the fewest working at which that was at least a quarter of
+the time, as the number from which the host was the limit, so you can tell
+how many agents to run at once, or says the host was not the limit at any
+number. Readings from before the agents working were counted are left out
+of these figures, and their time is counted on a line of its own. Then it
 names the 5 longest stretches in the period when the CPU or memory was at
 its limit, longest first: when each started, how long it lasted and which
 of the two was at its limit, then every card going then, with its step, or
 its phase when it was in none, and every test run going then, each with its
-share of all cores over the stretch and the most memory it held. With none,
+share of all cores over the stretch and the most memory it held. Each card
+also says for how much of the stretch its agent was working. With none,
 it says the host was never at its limit for CPU or memory. Disk is not
 among them: a full disk is not caused by a moment's work. Then it lists the
 10 steps and the 10 phases that used the most CPU time in the period, and
