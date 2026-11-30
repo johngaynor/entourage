@@ -62,11 +62,12 @@ Usage:
                                            that on or off (--json for programs)
   entourage tests [share|queue]            say whether the runs of entourage's own tests on this
                                            machine share its processors or go one at a time, or set it
-  entourage host                           say whether this machine's CPU, memory and disk are recorded
-  entourage host on                        record them every 10 seconds while an agent is open
+  entourage host                           say whether how hard this machine works is recorded
+  entourage host on                        record it every 10 seconds while an agent is open
   entourage host off                       stop recording, and delete every reading
-  entourage host report [<period>]         how often each was at its limit: <n>d or <n>h back from now
-                                           (7d when none is given), a day YYYY-MM-DD, or <day>..<day>
+  entourage host report [<period>]         how often CPU, memory and disk were at their limit: <n>d or
+                                           <n>h back from now (7d when none is given), a day YYYY-MM-DD,
+                                           or <day>..<day>
   entourage help
 
 A space groups repos that belong together, with a SPACE.md saying what
@@ -200,9 +201,12 @@ herdr-core called entourage-host, which `hc attach entourage-host` shows. It
 takes a reading every 10 seconds while an agent is open, and stops once none
 is. Nothing starts it with the machine: after a restart it starts again with
 the next agent. A reading is numbers only: CPU (busy, system, and by core
-type where the Mac has them), memory (pressure, used, swap, compressed) and
-disk (read, written, free space on the home folder's disk). It holds no
-app's name, command line, file, window title, prompt or reply, needs no
+type where the Mac has them), memory (pressure, used, swap, compressed),
+disk (read, written, free space on the home folder's disk), network (bytes
+in and out, Wi-Fi or wired, the share of TCP bytes sent again, Wi-Fi signal
+and noise) and power and heat (on battery, Low Power Mode, thermal state).
+It holds no app's name, command line, file, window title, prompt or reply,
+no address, host or site reached, and not the network's name. It needs no
 admin rights, and is never sent off the machine. Readings are kept for 90
 days, in ~/.config/entourage/host/readings.db. `host report` says, for a
 period, how much of it was recorded and how much of that CPU, memory and

@@ -356,6 +356,102 @@ recorder_keeps_the_rest_at_zero_or_more() {
   [ "$(agents_row)" = '100.0|0.0|3000|0' ] || fail "the rest went below 0: $(agents_row)"
 }
 
+# --- the network, and power and heat ----------------------------------------
+
+# The cores' ticks of mac_sample's sample $1, for an osascript written again.
+mac_ticks() { printf '%s %s %s 0\n' $((300 * $1)) $((100 * $1)) $((600 * $1)) $((300 * $1)) $((100 * $1)) $((600 * $1)); }
+# The network, power and heat columns of the reading, in order, as typeof()
+# gives each when $1 is typeof, and as values otherwise.
+net_row() {
+  local c cols=
+  for c in net_in_kb net_out_kb net_wifi net_resent_pct wifi_rssi wifi_noise on_battery low_power thermal; do
+    if [ "${1:-}" = typeof ]; then cols="$cols${cols:+, }typeof($c)"; else cols="$cols${cols:+, }$c"; fi
+  done
+  host_sql "select $cols from readings;"
+}
+
+# Two samples of mac_sample's Mac, on Wi-Fi, whose network counters are
+# known. Its interface took in 5 MB and sent 1 MB. Of the processes nettop
+# lists, Slack sent 400000 bytes, 20000 of them again; curl's count went
+# down, as its connections closed, so its 10000 now are all new; 777 is new,
+# and its name has dots in it; and 888 has exited, so counts no more.
+recorder_reads_the_network_and_power() {
+  host_demo; recording_on
+  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  host_tool 1 netstat "$(netstat_out en0 12 10485760 2097152)"
+  host_tool 2 netstat "$(netstat_out en0 12 15728640 3145728)"
+  host_tool 1 nettop $',bytes_out,re-tx,\nSlack.123456,1000000,1000,\ncurl.555,50000,0,\nssh.888,7000,7000,'
+  host_tool 2 nettop $',bytes_out,re-tx,\nSlack.123456,1400000,21000,\ncurl.555,10000,0,\nHelper.app.777,90000,0,'
+  # The reading holds this sample's signal and heat, not the one before's.
+  host_tool 2 osascript "$(mac_ticks 2)"; wifi_power 2 en0 -61 -92 1 0
+  record
+  [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  # 20000 bytes sent again of 500000 sent.
+  [ "$(net_row)" = '5120|1024|1|4.0|-61|-92|0|0|1' ] || fail "wrong network, power or heat: $(net_row)"
+  grep -qx 'netstat -ibn -I en0' "$TMP/host-calls.log" || fail "netstat was not asked for en0: $(cat "$TMP/host-calls.log")"
+  grep -qx 'nettop -m tcp -P -L 1 -n -x -J bytes_out,re-tx' "$TMP/host-calls.log" ||
+    fail "nettop was not asked for each process's TCP bytes out and sent again: $(cat "$TMP/host-calls.log")"
+  grep -qx 'pmset -g batt' "$TMP/host-calls.log" || fail "pmset was not asked for the power source: $(cat "$TMP/host-calls.log")"
+}
+
+# A wired host's interface in use, en5, is not the Wi-Fi one, en0, though
+# Wi-Fi is joined too, so the reading holds no signal. Its link's line has no
+# address, so netstat's counts are read from the end of the line.
+recorder_reads_a_wired_host() {
+  host_demo; recording_on
+  local n
+  for n in 1 2; do
+    mac_sample "$n" $((1800000000 + 10 * (n - 1)))
+    host_tool "$n" scutil "$(nwi_out en5)"
+    host_tool "$n" netstat "$(netstat_out en5 18 $((2097152 * n)) $((1048576 * n)) nomac)"
+  done
+  host_no_agent 3
+  record
+  [ "$(host_sql 'select net_in_kb, net_out_kb, net_wifi, typeof(wifi_rssi), typeof(wifi_noise), net_resent_pct from readings;')" = \
+    '2048|1024|0|null|null|1.0' ] || fail "wrong reading for a wired host: $(net_row)"
+  grep -qx 'netstat -ibn -I en5' "$TMP/host-calls.log" || fail "netstat was not asked for en5: $(cat "$TMP/host-calls.log")"
+}
+
+# With no interface in use, every network column is empty, and netstat and
+# nettop are not run. Power and heat are still read.
+recorder_reads_an_offline_host() {
+  host_demo; recording_on
+  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  host_tool 1 scutil "$(nwi_out)"; host_tool 2 scutil "$(nwi_out)"
+  record
+  [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
+  [ "$(net_row typeof)" = 'null|null|null|null|null|null|integer|integer|integer' ] ||
+    fail "wrong reading for an offline host: $(net_row typeof)"
+  ! grep -Eq '^(netstat|nettop) ' "$TMP/host-calls.log" || fail "asked for the network's counts: $(cat "$TMP/host-calls.log")"
+}
+
+recorder_reads_the_host_on_battery_in_low_power_mode_and_hot() {
+  host_demo; recording_on
+  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  host_tool 2 pmset "$(pmset_out Battery)"
+  host_tool 2 osascript "$(mac_ticks 2)"; wifi_power 2 en0 -60 -90 3 1
+  record
+  [ "$(host_sql 'select on_battery, low_power, thermal from readings;')" = '1|1|3' ] ||
+    fail "did not read the host on battery, in Low Power Mode and hot: $(net_row)"
+}
+
+# A store made before readings held the network, power and heat gains their
+# columns when the recorder starts, and keeps its readings.
+recorder_adds_the_new_columns_to_an_older_store() {
+  host_demo; recording_on
+  host_sql 'drop table readings;
+    create table readings (at integer not null, secs integer not null, agents integer not null,
+      cpu_busy real, cpu_system real, cpu_p real, cpu_e real, cpu_self real, cpu_agents real, cpu_rest real,
+      mem_pressure integer, mem_used_mb integer, mem_agents_mb integer, mem_rest_mb integer,
+      swap_used_mb integer, swap_ins integer, swap_outs integer, compressed_mb integer,
+      disk_read_kb integer, disk_write_kb integer, disk_free_pct real);
+    insert into readings (at, secs, agents) values (1799999990, 10, 1);' >/dev/null
+  mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
+  record
+  [ "$(host_sql "select group_concat(at || ':' || coalesce(net_wifi, '-') || ':' || coalesce(thermal, '-'), ' ') from (select * from readings order by at);")" = \
+    '1799999990:-:- 1800000010:1:0' ] || fail "did not add the columns and keep the reading: $(host_sql 'select * from readings;')"
+}
+
 # --- what a reading never holds ---------------------------------------------
 
 readings_hold_only_numbers() {
@@ -370,6 +466,13 @@ readings_hold_only_numbers() {
     \"Product Name\" = \"Slack Disk\""
   host_tool 2 df "Filesystem   1024-blocks      Used Available Capacity iused      ifree %iused  Mounted on
 /dev/disk3s1 1000000 1 400000 50% 6917751 4724709840    0%   /Volumes/Slack --token=SECRET-TOKEN"
+  # The network's name, addresses and the hosts and sites reached, beside the
+  # interface in use, each process's bytes and the Wi-Fi signal.
+  host_tool 2 scutil "$(nwi_out en0)
+   network    : CoffeeShopWiFi
+   server     : api.example.com 2603:900a:14f0:b6"
+  host_tool 2 nettop $',bytes_out,re-tx,\ncurl.555,200000,2000,\nSlack.123456,500000,0,\ntcp4 192.168.77.20:52000<->api.example.com:443,40000,0,'
+  printf '%s\n' @wifi 'CoffeeShopWiFi 192.168.77.1 router.home' >> "$TMP/host/2/osascript"
   record
   [ "$(host_rows)" = 1 ] || fail "expected 1 reading, got $(host_rows)"
   local types word
@@ -378,14 +481,26 @@ readings_hold_only_numbers() {
     fail "a column is not a number: $types"
   sqlite3 -init /dev/null "$(host_db)" .dump > "$TMP/dump" 2>&1
   # Slack's pid, 123456, is outside the agents' terminals, so it is neither
-  # written down nor asked about.
-  for word in Slack SECRET-TOKEN claude zsh launchd Volumes 123456; do
+  # written down nor asked about, though nettop lists it with its bytes.
+  for word in Slack SECRET-TOKEN claude zsh launchd Volumes 123456 CoffeeShopWiFi 192.168.77 2603:900a example.com router.home; do
     ! grep -q -- "$word" "$TMP/dump" || fail "a reading holds '$word': $(grep -- "$word" "$TMP/dump")"
     ! grep -rq -- "$word" "$(host_dir)" || fail "the host folder holds '$word': $(grep -rl -- "$word" "$(host_dir)")"
   done
   ! grep -q 123456 "$TMP/osascript-args.log" || fail "osascript was asked about Slack: $(cat "$TMP/osascript-args.log")"
   [ "$(host_sql 'select cpu_agents, mem_agents_mb from readings;')" = '5.0|404' ] ||
     fail "the agents' share is not in the reading: $(host_sql 'select cpu_agents, mem_agents_mb from readings;')"
+  # curl sent 100000 bytes, 1000 of them again, and Slack's 500000 are new.
+  [ "$(host_sql 'select net_wifi, wifi_rssi, net_resent_pct from readings;')" = '1|-60|0.17' ] ||
+    fail "the network is not in the reading: $(net_row)"
+}
+
+# CoreWLAN can say which network the Wi-Fi has joined, but the recorder
+# never asks it.
+recorder_never_asks_for_the_network_name() {
+  local jxa
+  jxa=$(sed -n "/^HOST_JXA='/,/^}'/p" "$REPO/cli/lib/host.sh")
+  case $jxa in *CWWiFiClient*) ;; *) fail "found no JXA that reads the Wi-Fi in cli/lib/host.sh: $jxa" ;; esac
+  ! printf '%s\n' "$jxa" | grep -qi ssid || fail "the JXA asks for the network's name: $(printf '%s\n' "$jxa" | grep -i ssid)"
 }
 
 recorder_runs_no_admin_or_network_command() {
@@ -396,7 +511,7 @@ recorder_runs_no_admin_or_network_command() {
   before=$(outside_host)
   record
   [ "$(host_rows)" = 2 ] || fail "expected 2 readings, got $(host_rows)"
-  for tool in sudo powermetrics curl ssh nc; do
+  for tool in sudo powermetrics wdutil curl ssh nc; do
     [ ! -e "$TMP/$tool-calls.log" ] || fail "ran $tool: $(cat "$TMP/$tool-calls.log")"
   done
   [ "$(outside_host)" = "$before" ] ||
@@ -565,7 +680,10 @@ recorder_keeps_a_reading_when_a_tool_fails recorder_exits_with_no_agent_open rec
 recorder_stops_when_the_folder_goes recorder_stops_on_a_hangup recorder_starts_again_after_the_host_slept
 recorder_keeps_the_agents_apart recorder_counts_a_new_process_under_an_agent recorder_counts_an_exited_process_once
 recorder_stops_counting_a_process_launchd_takes_over recorder_counts_a_tab_that_starts_again_once
-recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_at_zero_or_more readings_hold_only_numbers recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
+recorder_leaves_the_agents_cpu_out_when_osascript_fails recorder_keeps_the_rest_at_zero_or_more
+recorder_reads_the_network_and_power recorder_reads_a_wired_host recorder_reads_an_offline_host
+recorder_reads_the_host_on_battery_in_low_power_mode_and_hot recorder_adds_the_new_columns_to_an_older_store
+readings_hold_only_numbers recorder_never_asks_for_the_network_name recorder_runs_no_admin_or_network_command recorder_drops_readings_older_than_90_days
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
 report_says_what_recording_cost"

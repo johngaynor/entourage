@@ -11,15 +11,16 @@
 # machine: no launchd agent, no login item, and no --keep on its terminal, so
 # after a restart it starts again only with the next agent.
 #
-# A reading is numbers only: CPU, memory and disk from macOS's own tools, run
-# as the human, with no admin rights, and nothing sent off the machine. It
-# holds no app's name, command line, window title, file or prompt. It keeps
-# the CPU and memory of entourage's agents, every process under a terminal
-# labelled with a space, apart from everything else on the host, which is one
-# number each, and the recorder's own CPU apart from both. A process outside
-# those terminals is never written down, not even its pid. Readings go in a
-# SQLite file of their own, not the hand-off store, so that `host off` can
-# delete every one of them and never a hand-off.
+# A reading is numbers only: CPU, memory, disk, network, and power and heat,
+# from macOS's own tools, run as the human, with no admin rights, and nothing
+# sent off the machine. It holds no app's name, command line, window title,
+# file or prompt, and no address, host or site reached, or the network's
+# name. It keeps the CPU and memory of entourage's agents, every process
+# under a terminal labelled with a space, apart from everything else on the
+# host, which is one number each, and the recorder's own CPU apart from both.
+# A process outside those terminals is never written down, not even its pid.
+# Readings go in a SQLite file of their own, not the hand-off store, so that
+# `host off` can delete every one of them and never a hand-off.
 
 HOST_DIR=$ENT_HOME/host
 HOST_DB=$HOST_DIR/readings.db
@@ -46,10 +47,35 @@ HOST_TABLE='create table if not exists readings (
   swap_used_mb integer, swap_ins integer, swap_outs integer, compressed_mb integer,
   disk_read_kb integer, disk_write_kb integer, disk_free_pct real);
 create index if not exists readings_at on readings (at);'
+# The columns added since, each with its type, one a line. host_table gives
+# them to a store made before them, as to a new one.
+HOST_ADDED='net_in_kb integer
+net_out_kb integer
+net_wifi integer
+net_resent_pct real
+wifi_rssi integer
+wifi_noise integer
+on_battery integer
+low_power integer
+thermal integer'
 HOST_COLUMNS='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self,
   cpu_agents, cpu_rest, mem_pressure, mem_used_mb, mem_agents_mb, mem_rest_mb,
   swap_used_mb, swap_ins, swap_outs, compressed_mb,
-  disk_read_kb, disk_write_kb, disk_free_pct'
+  disk_read_kb, disk_write_kb, disk_free_pct,
+  net_in_kb, net_out_kb, net_wifi, net_resent_pct, wifi_rssi, wifi_noise,
+  on_battery, low_power, thermal'
+
+# Make the table of readings, and add the HOST_ADDED columns it does not
+# have, all of them in one go.
+host_table() {
+  local have name type sql=
+  store "$HOST_DB" "$HOST_TABLE" || return 1
+  have=$(store "$HOST_DB" "select ' ' || group_concat(name, ' ') || ' ' from pragma_table_info('readings');") || return 1
+  while read -r name type; do
+    case $have in *" $name "*) ;; *) sql="${sql}alter table readings add column $name $type; " ;; esac
+  done <<< "$HOST_ADDED"
+  [ -z "$sql" ] || store "$HOST_DB" "begin; ${sql}commit;"
+}
 
 HOST_USAGE='usage: entourage host [on|off|report [<period>]] (see: entourage help)'
 HOST_PERIODS='a period is <n>d or <n>h back from now, like 7d or 12h; a day, like 2026-11-29; or two days and every day between, like 2026-11-01..2026-11-29'
@@ -63,7 +89,7 @@ host_show() {
     say "Recording is off: entourage keeps no readings of this machine. Turn it on with: entourage host on"
     return 0
   fi
-  say "Recording is on: a reading of CPU, memory and disk every $HOST_EVERY seconds while an entourage agent is open."
+  say "Recording is on: a reading of CPU, memory, disk, network, and power and heat every $HOST_EVERY seconds while an entourage agent is open."
   if have_sqlite && [ -f "$HOST_DB" ] &&
       row=$(store "$HOST_DB" "select count(*), coalesce(strftime('%Y-%m-%d %H:%M', min(at), 'unixepoch', 'localtime'), ''),
           coalesce(strftime('%Y-%m-%d %H:%M', max(at), 'unixepoch', 'localtime'), '') from readings;"); then
@@ -100,11 +126,11 @@ host_on() {
     die "Herdr's hc is not installed, and the recorder runs in herdr-core. Install Herdr, then run this again:
   $HERDR_INSTALL"
   mkdir -p "$HOST_DIR" && chmod 700 "$HOST_DIR" || die "could not make $HOST_DIR, so recording is still off."
-  store "$HOST_DB" "$HOST_TABLE" || {
+  host_table || {
     rm -rf "$HOST_DIR"
     die "could not make $HOST_DB, so recording is still off."
   }
-  say "Recording is on: a reading of CPU, memory and disk every $HOST_EVERY seconds while an entourage agent is open."
+  say "Recording is on: a reading of CPU, memory, disk, network, and power and heat every $HOST_EVERY seconds while an entourage agent is open."
   say "  readings  $HOST_DB, kept for $HOST_KEEP_DAYS days"
   say "  report    entourage host report [<period>]"
   say "  off       entourage host off, which deletes every reading"
@@ -169,6 +195,13 @@ host_wake() {
 # processes, so it needs no admin rights, and a pid it cannot read, such as
 # one that has exited, gets no line. JXA binds every call, so no compiler or
 # helper is needed.
+#
+# Then a line @wifi, and after it the Wi-Fi interface's name with its signal
+# and noise in dBm, from CoreWLAN, when the Mac has one: "en0 -61 -92". It
+# asks the interface for those three alone, and never for the network it has
+# joined. Last a line @power, and after it the thermal state, 0 nominal to 3
+# critical, and 1 when Low Power Mode is on, from NSProcessInfo: "0 0". Each
+# is left out when it cannot be read, and the rest is not.
 HOST_JXA='function run(argv) {
 ObjC.bindFunction("mach_host_self", ["unsigned int", []]);
 ObjC.bindFunction("host_processor_info", ["int", ["unsigned int", "int", "unsigned int *", "int **", "unsigned int *"]]);
@@ -188,6 +221,16 @@ if ($.mach_timebase_info(tb) == 0 && tb[1] > 0) {
       out.push(p + " " + ([2, 3, 12, 13].reduce(function (t, k) { return t + Number(ru[k]); }, 0) * tb[0] / tb[1] / 1e9).toFixed(3));
   });
 }
+try {
+  ObjC.import("CoreWLAN");
+  var w = $.CWWiFiClient.sharedWiFiClient.interface, wifi = ["@wifi"];
+  if (w && !w.isNil()) wifi.push(ObjC.unwrap(w.interfaceName) + " " + w.rssiValue + " " + w.noiseMeasurement);
+  out = out.concat(wifi);
+} catch (e) {}
+try {
+  var pi = $.NSProcessInfo.processInfo;
+  out.push("@power", pi.thermalState + " " + (pi.isLowPowerModeEnabled ? 1 : 0));
+} catch (e) {}
 return out.join("\n");
 }'
 
@@ -210,6 +253,9 @@ HOST_PIDS=' '
 # host_agents sets them.
 HOST_AGENTS=0
 HOST_PROCS=
+# nettop's counts in the sample before, as the recorder's awk printed them,
+# kept here and never in a file.
+HOST_NET=
 
 # Count the open agents: the terminals labelled with a space, in every space,
 # whose process has a child in ps's list, $1, of each process's pid, ppid and
@@ -264,13 +310,31 @@ host_agents() {
 # split on spaces unquoted. A tool that fails leaves its values out of the
 # reading, and never the rest: with pipefail on, the last tool's failure
 # would fail the whole pipeline into awk.
+#
+# The interface the host's traffic goes by is the first on scutil's
+# "Network interfaces:" line. Its name alone goes on, for netstat's count of
+# its bytes: the addresses scutil prints beside it go nowhere. With none,
+# the host is offline, and netstat and nettop are not run. nettop gives each
+# process's TCP bytes out and bytes sent again, since it started, by its
+# name and pid. Its name is never kept, and its pid and counts are kept in
+# the recorder's memory, HOST_NET, until the next sample: never in a file.
 host_sample() {
+  local nwi iface='' re='Network interfaces: ([A-Za-z0-9]+)'
   # shellcheck disable=SC2086
   echo @cpu; osascript -l JavaScript -e "$HOST_JXA" $HOST_PROCS 2>/dev/null
   echo @vm; vm_stat 2>/dev/null
   echo @sysctl; sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage 2>/dev/null
   echo @io; ioreg -r -c IOBlockStorageDriver -k Statistics -d 1 2>/dev/null
   echo @df; df -k "$HOME" 2>/dev/null
+  nwi=$(scutil --nwi 2>/dev/null) || nwi=
+  if [[ $nwi =~ $re ]]; then iface=${BASH_REMATCH[1]}; fi
+  echo @nwi; [ -z "$iface" ] || printf '%s\n' "$iface"
+  if [ -n "$iface" ]; then
+    echo @netstat; netstat -ibn -I "$iface" 2>/dev/null
+    echo @nettop; nettop -m tcp -P -L 1 -n -x -J bytes_out,re-tx 2>/dev/null
+  fi
+  echo @netwas; printf '%s\n' "$HOST_NET"
+  echo @pmset; pmset -g batt 2>/dev/null
   echo @ps; printf '%s\n' "$1"
   return 0
 }
@@ -299,8 +363,19 @@ host_sample() {
 # time it has ever used. The rest is what was busy or used less the agents
 # and, for the CPU, the recorder. None of the four is ever below 0. A process
 # outside procs counts only in the rest, and is never written down.
+#
+# Its first line, before the reading, is nettop's counts for HOST_NET:
+# "nettop" and a pid,out,again for each process, or nothing when nettop did
+# not answer. The share sent again is what every process's bytes sent again
+# grew by over what its bytes out grew by, since the sample before; a
+# process not there then, or whose counts went down, as when its
+# connections closed, counts all it has now. The network's bytes are its
+# interface's, and only while it is the same one as in the sample before,
+# by its link's number. The signal is the Wi-Fi's only while that is the
+# interface in use. Offline, every network value is NULL.
 HOST_AWK='
 function isnum(v) { return v ~ /^[0-9]+(\.[0-9]+)?$/ }
+function sint(v) { return v ~ /^-?[0-9]+$/ }
 function still(x) { return (x in tnow) && (x in was) && tnow[x] + 0 >= was[x] + 0 }
 function gone(x) { return !(x in there) || ((x in mine) && !still(x)) }
 function took(t,   m, s) { m = t; sub(/m.*/, "", m); s = t; sub(/^[0-9]*m/, "", s); sub(/s$/, "", s); return m * 60 + s }
@@ -331,7 +406,22 @@ BEGIN {
   if (got) now_["self"] = self
   ntypes = split(types, type, " ")
 }
-/^@/ { sect = substr($0, 2); if (sect == "time") gottime = 1; next }
+/^@/ { sect = substr($0, 2); if (sect == "time") gottime = 1; if (sect == "wifi") gotwifi = 1; next }
+sect == "wifi" && wifiname == "" && NF == 3 && $1 ~ /^[A-Za-z0-9]+$/ && sint($2) && sint($3) { wifiname = $1; rssi_ = $2; noise_ = $3 }
+sect == "power" && thermal == "" && NF == 2 && $1 ~ /^[0-3]$/ && $2 ~ /^[01]$/ { thermal = $1; lowpower = $2 }
+sect == "nwi" && iface == "" && NF == 1 && $1 ~ /^[A-Za-z0-9]+$/ { iface = $1 }
+# Bytes in and out are counted from the end, as the address before them can
+# be empty.
+sect == "netstat" && !("netlink" in now_) && $1 == iface && $3 ~ /^<Link#[0-9]+>$/ && NF >= 10 && isnum($(NF - 4)) && isnum($(NF - 1)) {
+  v = $3; gsub(/[^0-9]/, "", v); now_["netlink"] = v; now_["netin"] = $(NF - 4); now_["netout"] = $(NF - 1) }
+sect == "nettop" && /^,bytes_out,re-tx,?$/ { gotnettop = 1 }
+sect == "nettop" && match($0, /\.[0-9]+,[0-9]+,[0-9]+,?$/) {
+  v = substr($0, RSTART + 1); sub(/,$/, "", v); split(v, g, ","); sent[g[1]] = g[2]; again[g[1]] = g[3] }
+sect == "netwas" && $1 == "nettop" {
+  gotnetwas = 1
+  for (i = 2; i <= NF; i++) if (split($i, g, ",") == 3 && isnum(g[1]) && isnum(g[2]) && isnum(g[3])) { wassent[g[1]] = g[2]; wasagain[g[1]] = g[3] }
+}
+sect == "pmset" && !pmset { pmset = 1; if (/Battery Power/) batt = 1; else if (/^Now drawing from /) batt = 0 }
 sect == "cpu" && NF == 4 && isnum($1) && isnum($2) && isnum($3) && isnum($4) {
   b[cores] = $1 + $2 + $4; sy[cores] = $2; t[cores] = $1 + $2 + $3 + $4; cores++ }
 sect == "time" && NF == 2 && ($1 in mine) && isnum($2) { tnow[$1] = $2 }
@@ -353,6 +443,9 @@ sect == "io" {
 # The first percentage is the capacity; one after it is of inodes.
 sect == "df" && size == "" { for (i = 4; i <= NF; i++) if ($i ~ /^[0-9]+%$/ && isnum($(i - 3)) && isnum($(i - 1))) { size = $(i - 3); avail = $(i - 1); break } }
 END {
+  line = gotnettop ? "nettop" : ""
+  if (gotnettop) for (x in sent) line = line " " x "," sent[x] "," again[x]
+  print line
   if (("Swapins" in vm)) now_["swin"] = vm["Swapins"]
   if (("Swapouts" in vm)) now_["swout"] = vm["Swapouts"]
   if (gotrd) now_["rd"] = rd
@@ -411,11 +504,30 @@ END {
   rdk = grew("rd"); wrk = grew("wr")
   free = size > 0 ? 100 * avail / size : ""
 
-  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
+  nin = nout = wifi = resent = rssi = noise = ""
+  if (iface != "") {
+    if (("netlink" in now_) && ("netlink" in prev) && now_["netlink"] + 0 == prev["netlink"] + 0) { nin = grew("netin"); nout = grew("netout") }
+    if (gotwifi) wifi = iface == wifiname ? 1 : 0
+    if (wifi == 1 && rssi_ + 0 < 0) rssi = rssi_
+    if (wifi == 1 && noise_ + 0 < 0) noise = noise_
+    if (gotnettop && gotnetwas) {
+      out = re = 0
+      for (x in sent) {
+        if ((x in wassent) && sent[x] + 0 >= wassent[x] + 0 && again[x] + 0 >= wasagain[x] + 0) { out += sent[x] - wassent[x]; re += again[x] - wasagain[x] }
+        else { out += sent[x]; re += again[x] }
+      }
+      resent = share(re, out)
+      if (resent != "" && resent > 100) resent = 100
+    }
+  }
+
+  printf "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s\n",
     int0(at), int0(secs), int0(agents), dec(busy), dec(sysp), dec(cpu_p), dec(cpu_e), dec(cpu_self),
     dec(cpu_agents), dec(cpu_rest), int0(pressure), int0(used), int0(mem_agents), int0(mem_rest),
     int0(swap), int0(grew("swin")), int0(grew("swout")), int0(compressed),
-    int0(rdk == "" ? "" : rdk / 1024), int0(wrk == "" ? "" : wrk / 1024), dec(free)
+    int0(rdk == "" ? "" : rdk / 1024), int0(wrk == "" ? "" : wrk / 1024), dec(free),
+    int0(nin == "" ? "" : nin / 1024), int0(nout == "" ? "" : nout / 1024), int0(wifi), dec(resent),
+    int0(rssi), int0(noise), int0(batt), int0(lowpower), int0(thermal)
 }'
 
 # Delete the readings older than HOST_KEEP_DAYS, as of $1.
@@ -428,13 +540,13 @@ host_prune() {
 # takes a reading every HOST_EVERY seconds while an agent is open, and exits
 # once none is, once the host folder has gone, or when hc kill hangs it up.
 host_record() {
-  local ps at row types readings=0
+  local ps at out row types readings=0
   [ "$#" -eq 0 ] || die "$HOST_USAGE"
   [ -d "$HOST_DIR" ] || return 0
   # hc may start it without the folders macOS keeps sysctl and ioreg in.
   PATH=$PATH:/usr/sbin:/sbin
   trap 'exit 0' HUP TERM
-  have_sqlite && store "$HOST_DB" "$HOST_TABLE" || return 0
+  have_sqlite && host_table || return 0
   host_prune "$(date +%s)"
   types=$(host_core_types) || types=
   while :; do
@@ -449,10 +561,13 @@ host_record() {
     # The shell's own CPU, and that of every program it has run: a builtin,
     # so it is run here and not in a subshell, which would count only its own.
     times > "$HOST_DIR/self" 2>/dev/null || return 0
-    row=$(host_sample "$ps" | LC_ALL=C awk -v pid="$$" -v at="$at" -v agents="$HOST_AGENTS" -v types="$types" \
+    out=$(host_sample "$ps" | LC_ALL=C awk -v pid="$$" -v at="$at" -v agents="$HOST_AGENTS" -v types="$types" \
       -v procs="$HOST_PROCS" -v gap="$HOST_GAP" -v prevfile="$HOST_DIR/sample" -v selffile="$HOST_DIR/self" \
-      -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || row=
+      -v outfile="$HOST_DIR/sample.next" "$HOST_AWK" 2>/dev/null) || out=
     mv -f "$HOST_DIR/sample.next" "$HOST_DIR/sample" 2>/dev/null || true
+    # nettop's counts first, then the reading, if there is one.
+    HOST_NET=${out%%$'\n'*}
+    case $out in *$'\n'*) row=${out#*$'\n'} ;; *) row= ;; esac
     if [ -n "$row" ] && store "$HOST_DB" "insert into readings ($HOST_COLUMNS) values ($row);"; then
       readings=$((readings + 1))
       [ $((readings % HOST_PRUNE_EVERY)) != 0 ] || host_prune "$at"
