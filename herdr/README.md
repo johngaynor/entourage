@@ -1496,7 +1496,7 @@ turn it on, and works on macOS only.
 entourage host                    # whether recording is on, and what it has
 entourage host on                 # turn recording on
 entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, and where the steps' time went
+entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working, what was going then, what used the most, where the steps' time went, and what to upgrade first
 entourage tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1859,7 +1859,7 @@ Then come the steps, the phases and the test runs that used the most:
   tied to a card, the report says so in place of the lists. With some, a
   list that has none says `none recorded`.
 
-At the end comes where the steps' time went:
+Then comes where the steps' time went:
 
 - **All agents**: their time on the host, waiting on the model and the
   rest, from the splits in the period, each reading's split counted for the
@@ -1872,6 +1872,38 @@ At the end comes where the steps' time went:
   as of an agent started in another harness or while recording was off.
   With no split in the period, or a store made before the splits, the
   report says no step was split.
+
+Last comes the verdict on the host, one line after a blank one, with the
+numbers behind it, so that money goes on what slows the agents' work on the
+host. It is the first of these that holds:
+
+- **Too little data yet**, with fewer than 10 steps with their time split in
+  the period, each one card's own, or under 1 hour of the agents' time on
+  the host. It says how many steps and how long, against the 10 and the
+  hour. With no split in the period, or a store made before the splits,
+  both are none.
+- **The one to upgrade first**: of CPU, memory and disk, the one at its
+  limit, as above, for the most of the agents' time on the host, when that
+  is at least 10% of it; the CPU before memory, and memory before the disk,
+  when two were at their limit as long. The line gives its share of the
+  agents' time on the host, that time, and the other two's shares:
+  `upgrade memory first: it was at its limit for 23.0% of the agents' 6h
+  10m on the host (CPU 8.0%, disk 0.0%)`.
+- **The power state was the limit**, in place of an upgrade, when over half
+  of that one's time at its limit was on battery, in Low Power Mode, or with
+  the thermal state at serious or critical: plugging in, turning Low Power
+  Mode off or letting the machine cool costs nothing. The line gives how
+  much of that time it was, too. At exactly half it is an upgrade. A
+  reading from before the power state was read counts as on power.
+- **No upgrade is needed**, when none of the three was at its limit for 10%
+  of the agents' time on the host, with the three shares.
+
+The agents' time on the host is the seconds their tools ran, from the
+splits, an agent's second each: two agents on the host for a second are two
+seconds of it. A reading counts for the verdict by the agents' time on the
+host in it, each split counted for the part of its reading in the period,
+so time at the limit while the agents waited on the model or on you, or
+with no split, counts for none of it.
 
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
@@ -1918,6 +1950,8 @@ Where the steps' time went:
   LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
   LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
   1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
+
+Verdict: too little data yet: 2 steps had their time split, with 1h 02m of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.
 ```
 
 - **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`

@@ -91,9 +91,9 @@ Usage:
                                            CPU or memory was with each number of agents working, the
                                            work going in the 5 longest stretches when it was, the
                                            steps, phases and test runs that used the most CPU and
-                                           memory, and where the steps' time went: <n>d or <n>h back
-                                           from now (7d when none is given), a day YYYY-MM-DD, or
-                                           <day>..<day>
+                                           memory, where the steps' time went, and a verdict on what
+                                           to upgrade first: <n>d or <n>h back from now (7d when none
+                                           is given), a day YYYY-MM-DD, or <day>..<day>
   entourage help
 
 A space groups repos that belong together, with a SPACE.md saying what
@@ -304,10 +304,20 @@ starts and ends each tool, and asks for permission: a word and a time each,
 in ~/.config/entourage/host/marks, and nothing of what the agent was given
 or did. From them each reading splits each agent's time into time on the
 host, while its tools run, waiting on the model, and the rest, such as
-waiting on you. Last, `host report` says where the steps' time went: the
+waiting on you. Then `host report` says where the steps' time went: the
 agents' time in all on the host, waiting on the model and the rest, the
 same for the 10 steps open longest, and how many steps had no split, as an
 agent started in another harness or while recording was off has none.
+
+Last, `host report` gives its verdict, one line with its numbers. With
+fewer than 10 steps with their time split in the period, or under an hour
+of the agents' time on the host, the time their tools ran, there is too
+little data yet. Otherwise, of CPU, memory and disk, the one at its limit
+for the most of the agents' time on the host, when that is at least 10% of
+it, is the one to upgrade first, unless over half of its time at its limit
+was on battery, in Low Power Mode or with the thermal state at serious or
+critical: then the power state was the limit. With none at 10%, no upgrade
+is needed.
 
 `tests run <command> [<arg>...]` runs a repo's test command, whole suite or
 part, as in `entourage tests run npm test`: its output goes straight
