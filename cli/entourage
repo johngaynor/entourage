@@ -40,8 +40,8 @@ Usage:
                                            its branch in each repo and its folder, and close its tab
   entourage task watch <space> <card> [--once]
                                            watch the card's pull requests on GitHub, checking every minute,
-                                           until every one has merged, or one is closed or in conflict
-                                           (--once: check once)
+                                           until every one has merged, or one is closed or in conflict,
+                                           or GitHub cannot be asked (--once: check once)
   entourage task handoff <space> <card>    record how a step ended: a handoff block on stdin
   entourage task log <space> [<card>] [--json]
                                            list a card's hand-offs and how long each step took,
@@ -177,7 +177,11 @@ default branch), then its URL. It checks every minute, however long the pull
 requests have been open, and ends once every one has merged (exit 0), one is
 closed without merging (exit 3) or one is in conflict (exit 4), a closed one
 first. With --once it checks once, and exits 2 while one is still open. It
-changes nothing.
+ends with 1 at a check where gh is signed out or GitHub refuses its token,
+saying to run gh auth login, with or without --once, and after 10 checks in a
+row that could not ask GitHub about a pull request, saying why the last one
+failed. A check that asks GitHub about every one starts that count again, so
+a short drop in the network does not end it. It changes nothing.
 Once `task start` has opened the build tab, it puts the card's write-up
 session away, and for a sub-issue the session of the card it was sliced
 from: it starts `task close` for it in herdr-core, detached, with no tab.

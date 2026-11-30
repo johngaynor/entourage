@@ -715,6 +715,33 @@ pr_asks_when_a_pull_request_is_closed() {
     fail "sdlc-pr's 'If something goes wrong' row for a closed pull request does not say it runs no task finish"
 }
 
+# A watch that can no longer ask GitHub ends with 1, so the agent hears of
+# it: it hands off needs-human with what the watch said and what would put it
+# right, such as gh auth login, and starts the watch again once the human
+# says it is. --once's 1 is met the same way. Nothing waits on a watch that
+# "keeps saying" it could not ask, since the agent sleeps while it does.
+pr_asks_when_the_watch_cannot_ask_github() {
+  local skill=$REPO/skills/sdlc-pr/SKILL.md wait ended
+  wait=$(pr_wait_section)
+  case $wait in
+    *'in the background'*'ends with 1'*'cannot ask GitHub'*'When it ends:'*) ;;
+    *) fail "sdlc-pr does not say, where it starts the watch, that it ends with 1 when it cannot ask GitHub" ;;
+  esac
+  ended=$(printf '%s\n' "$wait" | awk '/^- \*\*It ends with 1/ { on = 1; print; next } on && /^- \*\*/ { exit } on')
+  [ -n "$ended" ] || { fail "sdlc-pr does not say what to do when the watch ends with 1"; return; }
+  case $ended in *'`needs-human`'*) ;; *) fail "sdlc-pr does not hand off needs-human when the watch ends with 1" ;; esac
+  case $ended in *'gh auth login'*) ;; *) fail "sdlc-pr does not name gh auth login when the watch ends with 1" ;; esac
+  case $ended in *'start the watch again'*) ;; *) fail "sdlc-pr does not start the watch again once the human says it is right" ;; esac
+  case $wait in
+    *'--once'*'With 1,'*'`needs-human`'*) ;;
+    *) fail "sdlc-pr does not hand off needs-human when --once ends with 1" ;;
+  esac
+  grep -qF 'keeps saying it could not ask GitHub' "$skill" &&
+    fail "sdlc-pr still waits on a watch that keeps saying it could not ask GitHub"
+  grep -E '^\| The watch ends with 1' "$skill" | grep -qF 'gh auth login' ||
+    fail "sdlc-pr's 'If something goes wrong' row for a watch that ends with 1 does not name gh auth login"
+}
+
 # The human merges. No agent does, by hand or by auto-merge.
 no_agent_merges_a_pull_request() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md line
@@ -1112,6 +1139,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   no_agent_merges_a_pull_request pr_checks_it_can_push_before_pushing
   pr_makes_a_change_asked_for_in_the_tab
   pr_watches_the_pull_requests pr_records_a_merge_the_watch_sees pr_asks_when_a_pull_request_is_closed
+  pr_asks_when_the_watch_cannot_ask_github
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
   pr_finishes_the_task_after_the_merge pr_says_what_finish_would_lose
   pr_brings_a_conflicting_branch_up_to_date pr_asks_only_when_a_conflict_cannot_be_settled

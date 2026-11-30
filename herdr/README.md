@@ -786,7 +786,12 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   pull request (`merged`, `open`, `closed` or `conflict`, and its URL),
   and ends once every one has merged (exit 0), one is closed without merging
   (exit 3) or one is in conflict with its default branch (exit 4), which the
-  agent then brings up to date. A closed one comes first. It changes nothing, and wakes the agent only when it ends. Telling the agent in
+  agent then brings up to date. A closed one comes first. It ends with 1 when
+  it cannot ask GitHub: at once when `gh` is signed out or GitHub refuses its
+  token, and after 10 checks in a row that could not ask GitHub, though a
+  short drop in the network does not end it. The agent then asks you, as
+  `needs-human`, with what would put it right, such as `gh auth login`, and
+  starts the watch again once you say it is. It changes nothing, and wakes the agent only when it ends. Telling the agent in
   the tab that they have merged makes it check at once, with `--once`, which
   checks once and exits 2 while one is still open. Once it hands off with
   `merged` next, it finishes the task with `task finish`, which closes the
