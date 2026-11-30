@@ -974,6 +974,45 @@ entourage linear archive [on|off|--json]
 - **In a worktree**, `./cli/entourage linear archive`, alone or with `--json`,
   reads as the installed copy does; `on` and `off` are refused.
 
+### Test runs one at a time
+
+The settings file also says how the runs of entourage's own tests on this
+machine, `npm test` in a clone of entourage or a worktree of one, use its
+processors, as `"tests": "share"` or `"queue"` beside `"profiles"`.
+
+```sh
+entourage tests [share|queue]
+```
+
+- **They share until you choose otherwise.** With no `"tests"` in the file,
+  or no file, the runs share, and `install` and `update` never write one.
+  Sharing, runs going at the same time run one case per processor between
+  them, through `test-runs` in `~/.config/entourage`.
+- **`tests` says which is set**, and `tests share` and `tests queue` set it,
+  leaving the profiles and `"archive"` as they are. Anything else is refused,
+  naming both, and the file is left as it was. With no file yet, either makes
+  one that names every profile on the defaults. A `"tests"` that is not
+  `"share"` or `"queue"` makes the file not valid settings, which `tests`,
+  `profile`, `linear archive`, `task new`, `task build` and `entourage status`
+  all say.
+- **With `queue`, a run waits its turn.** A run that starts while another is
+  going prints that it is waiting, and how many runs are ahead of it, again
+  each time that number changes, and starts no case until none that started
+  before it is going. Then it takes the processors as a run that shares does,
+  so that alone it has them all. Runs that wait start in the order they
+  started, and a run with `ENTOURAGE_TEST_JOBS` set waits its turn too, then
+  runs that many cases at a time.
+- **A run stopped part-way lets the next one start.** After Ctrl-C, the run
+  waiting behind it starts at once, though a case the stopped run had going
+  runs to its end and keeps its processor until then. After `kill -9`, the
+  run waiting finds that the one ahead has gone, and starts.
+- **Each run reads the setting as it starts**, with `jq` alone, so a run that
+  is already going, or waiting, keeps to what it started with. A run that
+  does not find `"queue"` there, with no file, no `jq` or a file that is not
+  valid settings, shares.
+- **In a worktree**, `./cli/entourage tests` alone reads as the installed
+  copy does; `share` and `queue` are refused.
+
 ## Recording the host
 
 entourage can keep a record of how hard the host, the machine it runs on,
@@ -1185,8 +1224,8 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
-  `--json`), `task ls`, `task log`, `task watch`, `host` and `host report`.
-  Any other command stops
+  `--json`), `tests` (alone), `task ls`, `task log`, `task watch`, `host` and
+  `host report`. Any other command stops
   before it changes anything, and says to run plain `entourage` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `ENTOURAGE_LIVE=1 ./cli/entourage …`. Plain `entourage` is never

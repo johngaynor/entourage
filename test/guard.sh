@@ -131,6 +131,17 @@ guard_refuses_task_changes() {
   refused task build demo ABC-122
 }
 
+# Setting how the test runs use the processors changes the settings file, so
+# `tests share` and `tests queue` are refused, and so is anything else after
+# it. Only `tests` alone reads.
+tests_is_refused_in_a_worktree() {
+  guard_machine
+  refused tests share
+  refused tests queue
+  refused tests queue --json
+  refused tests nonsense
+}
+
 # The guard lists what may run, so a command it does not know is refused,
 # such as one added after it. `project` is no command, so its ls is not a
 # read either.
@@ -180,6 +191,7 @@ profile ls
 profile ls --json
 linear archive
 linear archive --json
+tests
 task ls demo
 task ls demo --json
 task log demo
@@ -227,6 +239,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'open https://github.com/acme/api/pull/7'$'\n''[exit 2]'*) ;; *) fail "the watch did not show the open pull request: $usual" ;; esac
   case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
+  case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing. Each of those only reads, and no read asks
@@ -425,6 +438,7 @@ guard_quotes_the_command_it_gives() {
 
 CASES="guard_refuses_install_and_update guard_refuses_space_changes
 guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_changes
+tests_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
 guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made

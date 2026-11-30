@@ -303,6 +303,120 @@ linear_archive_needs_jq() {
   refuses_archive 'jq is not installed' on
 }
 
+# --- how test runs use the processors ---------------------------------------
+
+# Whether `entourage tests` says the test runs $1: share or queue.
+tests_says() {
+  local want out
+  case $1 in
+    share) want='Test runs share the processors' ;;
+    queue) want='Test runs go one at a time' ;;
+  esac
+  out=$("$E" tests 2>&1) || { fail "tests exited non-zero: $out"; return; }
+  case $out in "$want:"*) ;; *) fail "tests did not say '$want': $out" ;; esac
+}
+
+# Run `tests` with the arguments given, which it must refuse with a message
+# holding $1, leaving the settings file byte for byte as it was.
+refuses_tests() {
+  local want=$1 before out
+  shift
+  before=$(cksum < "$(settings)")
+  if out=$("$E" tests "$@" 2>&1); then fail "tests $* exited zero: $out"; fi
+  case $out in *"$want"*) ;; *) fail "tests $* did not say $want: $out" ;; esac
+  [ "$(cksum < "$(settings)")" = "$before" ] || fail "tests $* changed the file: $(cat "$(settings)")"
+}
+
+# The runs share with no file, and with the file install makes, which has no
+# "tests" in it; update adds none either.
+tests_share_by_default() {
+  tests_says share
+  [ ! -e "$(settings)" ] || fail "tests made the file"
+  "$E" install >/dev/null
+  tests_says share
+  jq -e 'has("tests") | not' "$(settings)" >/dev/null || fail "install wrote \"tests\": $(cat "$(settings)")"
+  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
+  tests_says share
+  jq -e 'has("tests") | not' "$(settings)" >/dev/null || fail "update wrote \"tests\": $(cat "$(settings)")"
+}
+
+# share and queue set "tests" in the file, and every profile, and "archive",
+# stay as they were.
+tests_share_and_queue_keep_the_rest() {
+  "$E" install >/dev/null
+  "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
+  "$E" linear archive on >/dev/null || fail "could not turn archiving on to start from"
+  local before
+  before=$(jq -c '{profiles, archive}' "$(settings)")
+  out=$("$E" tests queue) || fail "tests queue exited non-zero: $out"
+  case $out in "Test runs go one at a time now"*) ;; *) fail "tests queue did not say the runs go one at a time: $out" ;; esac
+  [ "$(jq -c '.tests' "$(settings)")" = '"queue"' ] || fail "the file does not hold \"tests\": \"queue\": $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive}' "$(settings)")" = "$before" ] || fail "tests queue changed the rest: $(cat "$(settings)")"
+  tests_says queue
+  out=$("$E" tests share) || fail "tests share exited non-zero: $out"
+  case $out in "Test runs share the processors now"*) ;; *) fail "tests share did not say the runs share: $out" ;; esac
+  [ "$(jq -c '.tests' "$(settings)")" = '"share"' ] || fail "the file does not hold \"tests\": \"share\": $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive}' "$(settings)")" = "$before" ] || fail "tests share changed the rest: $(cat "$(settings)")"
+  tests_says share
+  "$E" profile ls >/dev/null || fail "profile ls exited non-zero after the changes"
+  archive_says on
+}
+
+# With no file yet, queue makes one, with every profile on the defaults.
+tests_queue_makes_a_missing_file() {
+  "$E" tests queue >/dev/null || fail "tests queue exited non-zero with no file"
+  [ "$(jq -c '.tests' "$(settings)" 2>&1)" = '"queue"' ] || fail "the file made does not hold \"tests\": \"queue\": $(cat "$(settings)" 2>&1)"
+  [ "$(all_values)" = "$(printf '%s\n' 'build opus xhigh' 'reviewer opus xhigh' 'verifier opus xhigh' 'write-up opus xhigh')" ] ||
+    fail "the file made does not name every profile on the defaults: $(cat "$(settings)" 2>&1)"
+  tests_says queue
+}
+
+# Anything but share or queue, or nothing, is refused, naming both, and the
+# file is left as it was.
+tests_refuses_anything_else() {
+  "$E" install >/dev/null
+  local v
+  for v in Share QUEUE one-at-a-time on true '' 'share queue' --share --json; do refuses_tests 'share or queue' "$v"; done
+  refuses_tests 'usage: entourage tests [share|queue]' share queue
+  refuses_tests 'usage: entourage tests [share|queue]' queue --json
+  "$E" tests queue >/dev/null
+  refuses_tests 'share or queue' yes
+  [ "$(jq -c '.tests' "$(settings)")" = '"queue"' ] || fail "a refusal undid the setting: $(cat "$(settings)")"
+}
+
+# A "tests" that is not share or queue makes the file not valid settings:
+# tests and status say so, and nothing mends it on top.
+tests_says_a_broken_value() {
+  "$E" install >/dev/null
+  local body want
+  while IFS='|' read -r body want; do
+    settings_file "$body"
+    if out=$("$E" tests 2>&1); then fail "tests exited zero with the file '$body': $out"; continue; fi
+    case $out in *"$(settings) is not valid settings: $want"*) ;; *) fail "the file '$body' did not give '$want': $out" ;; esac
+    if out=$("$E" status 2>&1); then fail "status exited zero with the file '$body'"; fi
+    case $out in *"problem    $(settings) is not valid settings: $want"*) ;; *) fail "status did not report '$want': $out" ;; esac
+    refuses_tests "$want" queue
+  done <<'EOF'
+{"tests":"one"}|its "tests" is "one", which is not share or queue
+{"tests":"Queue","profiles":{}}|its "tests" is "Queue", which is not share or queue
+{"tests":true}|its "tests" is true, which is not share or queue
+{"tests":null}|its "tests" is null, which is not share or queue
+EOF
+  settings_file '{"tests":"queue","archive":true,"profiles":{"build":{"effort":"high"}}}'
+  "$E" status >/dev/null || fail "status reported a file with \"tests\": \"queue\""
+  "$E" profile ls >/dev/null || fail "profile ls refused a file with \"tests\": \"queue\""
+  archive_says on
+  tests_says queue
+}
+
+tests_needs_jq() {
+  "$E" install >/dev/null
+  hide_jq
+  out=$("$E" tests 2>&1) && fail "tests exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
+  refuses_tests 'jq is not installed' queue
+}
+
 # --- in Herdr ---------------------------------------------------------------
 
 # The default layout puts the Agent settings button at the right end of the
@@ -351,4 +465,6 @@ CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_e
   linear_archive_is_off_by_default linear_archive_on_and_off_keep_the_profiles
   linear_archive_on_makes_a_missing_file linear_archive_refuses_anything_else
   linear_archive_says_a_broken_value linear_archive_needs_jq
+  tests_share_by_default tests_share_and_queue_keep_the_rest tests_queue_makes_a_missing_file
+  tests_refuses_anything_else tests_says_a_broken_value tests_needs_jq
   layouts_place_agent_settings agent_settings_mod_asks_entourage"
