@@ -2118,10 +2118,11 @@ SLICE_CASES="linear_slices_makes_each_slice_under_the_card linear_slices_makes_o
 
 # --- status and the key -----------------------------------------------------
 
-# A machine with everything linked, so that only the key can make status exit
-# non-zero, and a stand-in for curl, so that a case that saves a key never
-# reaches the real Linear.
+# A machine with everything linked and herdr-core running, so that only the
+# key can make status exit non-zero, and a stand-in for curl, so that a case
+# that saves a key never reaches the real Linear.
 status_machine() {
+  stub_core
   "$E" install >/dev/null || fail "install exited non-zero"
   stub_linear
 }

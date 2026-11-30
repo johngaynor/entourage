@@ -14,8 +14,9 @@ entourage: set up and maintain this machine from the entourage repo
 Usage:
   entourage install            first-time setup: link everything into the tools on this machine
   entourage update [--no-pull] get the latest entourage, link anything new, drop stale links, refresh Herdr
-  entourage status             show what is linked and what is not, and check your spaces and
-                               your Linear key: whose it is, and whether it can change cards
+  entourage status             show whether herdr-core is running and what is linked and what is
+                               not, and check your spaces and your Linear key: whose it is, and
+                               whether it can change cards
   entourage space new <name> [<path>...]    make a space from the template, with the repos at those paths
   entourage space add <name> <path>         add a repo that is already on this machine
   entourage space open <name>               show the space in Herdr
@@ -208,7 +209,10 @@ memory pressure at warning or critical, and under 10% of the home folder's
 disk free. Time with no reading, such as when no agent was open, is shown
 as missing, never as idle. It also says how much of the CPU recording used.
 
-Herdr's folder is ~/.config/herdr-app (HERDR_APP_HOME picks another).
+Herdr's folder is ~/.config/herdr-app (HERDR_APP_HOME picks another), which
+Herdr makes when it is first opened. Until then install and update link the
+skills and profiles, and the mods and layouts wait: open Herdr once, then run
+entourage update. Neither needs the app open.
 Skills are linked into ~/.claude/skills, and agent profiles into
 ~/.claude/agents (CLAUDE_CONFIG_DIR picks another ~/.claude). The harness is
 claude (ENTOURAGE_HARNESS picks another command).

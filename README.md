@@ -36,7 +36,9 @@ With no card, both list the space's cards and where each stands.
 **What a machine needs.** entourage runs on macOS or Linux. It needs:
 
 - [Herdr](https://herdr.dev), with the `herdr-app` and `hc` commands its
-  install brings, opened once and signed in; see
+  install brings. Its app has to be opened once, and signed in, before
+  entourage's panels can be linked into it, but not before
+  `entourage install`; see
   [herdr/README.md](herdr/README.md#set-up-a-clean-machine).
 - [Claude Code](https://claude.com/claude-code), as the `claude` command: the
   harness each agent runs in, unless `ENTOURAGE_HARNESS` names another.
@@ -74,6 +76,22 @@ layout, which holds entourage's panels: the Entourage spaces panel, the Cards
 and Steps panels, the Layout dropdown and the Agents button. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
+
+Neither `install` nor `update` needs the Herdr app open, or even opened
+before. The mods and layouts go in Herdr's folder, `~/.config/herdr-app`,
+which Herdr makes when it is first opened. Until then, both link the skills
+and the profiles and make the settings file, and say that the mods and
+layouts wait: open Herdr once, then run `entourage update`. Once Herdr has
+been opened, they link the mods and layouts whether the app is open or not.
+With it open, they refresh it, so it reads them at once; with it closed, it
+reads them when it starts.
+
+`entourage status` says whether herdr-core, which runs each agent's
+terminal, is running. Not running is in order, since `task new` and
+`task start` start it; Herdr not installed is a problem, which makes `status`
+exit non-zero. The app being closed is in order, and so is Herdr never
+opened: the mods and layouts are then listed as `waiting`. See
+[herdr/README.md](herdr/README.md#keeping-a-machine-up-to-date).
 
 A phase profile is a Claude Code agent definition: the tools a session has.
 When the harness is `claude`, `task new` starts the agent with

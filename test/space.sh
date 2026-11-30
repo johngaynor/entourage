@@ -516,6 +516,7 @@ space_open_unknown_space() {
 }
 
 status_reports_space_problems() {
+  stub_core
   "$E" install >/dev/null
   make_repo "$HOME/code/api"
   "$E" space new demo >/dev/null; "$E" space add demo "$HOME/code/api" >/dev/null
@@ -537,9 +538,11 @@ honors_entourage_home() {
 
 # --- status: what a repo provides -------------------------------------------
 
-# The space "demo" with a filled-in doc and a repo folder for each name given.
+# The space "demo" with a filled-in doc and a repo folder for each name
+# given, on a machine with herdr-core running.
 status_demo() {
   local r
+  stub_core
   "$E" install >/dev/null
   "$E" space new demo >/dev/null
   echo "# demo" > "$P/demo/SPACE.md"
@@ -604,6 +607,7 @@ status_says_once_when_just_is_missing() {
 
 # A stray file in the spaces folder is not a space.
 status_is_quiet_about_just_without_spaces() {
+  stub_core
   "$E" install >/dev/null
   mkdir -p "$P"; : > "$P/.DS_Store"
   out=$("$E" status) || fail "status exited non-zero"

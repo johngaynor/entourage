@@ -16,10 +16,10 @@ is_linkable() {
   esac
 }
 
-# Every (source, destination) pair this repo wants linked, one per line,
-# tab-separated.
-wanted() {
-  local m l s a
+# The mods and layouts, each (source, destination) pair one per line,
+# tab-separated. They go in Herdr's folder.
+herdr_wanted() {
+  local m l
   for m in "$REPO"/herdr/mods/*/; do
     m=${m%/}
     is_linkable "$m" || continue
@@ -29,6 +29,13 @@ wanted() {
     [ -f "$l" ] || continue
     printf '%s\t%s\n' "$l" "$APP_HOME/layouts/${l##*/}"
   done
+}
+
+# Every (source, destination) pair this repo wants linked, one per line,
+# tab-separated. The mods and layouts only once Herdr has been opened.
+wanted() {
+  local s a
+  ! herdr_opened || herdr_wanted
   for s in "$REPO"/skills/*/; do
     s=${s%/}
     is_linkable "$s" || continue
@@ -64,9 +71,10 @@ label() {
 }
 
 # Link what is missing. Never touches a real file or someone else's link.
+# Makes nothing in Herdr's folder before Herdr has made it.
 link_all() {
   local src dst added=0 skipped=0
-  mkdir -p "$APP_HOME/mods" "$APP_HOME/layouts"
+  ! herdr_opened || mkdir -p "$APP_HOME/mods" "$APP_HOME/layouts"
   [ ! -d "$REPO/skills" ] || mkdir -p "$SKILLS_HOME"
   [ ! -d "$REPO/agents" ] || mkdir -p "$AGENTS_HOME"
   while IFS=$'\t' read -r src dst; do
@@ -84,7 +92,9 @@ link_all() {
 
 # Remove links that point into this repo at something it no longer links (a
 # mod, layout, skill or profile that was deleted or renamed upstream). A
-# folder left behind stays in the repo; only its link goes.
+# folder left behind stays in the repo; only its link goes. Before Herdr's
+# first run its folder is not there: its patterns match nothing, which is no
+# link, so only the skills and profiles are looked at.
 prune() {
   local dst target why
   for dst in "$APP_HOME"/mods/* "$APP_HOME"/layouts/* "$SKILLS_HOME"/* "$AGENTS_HOME"/*; do
@@ -105,12 +115,13 @@ prune() {
 }
 
 # Herdr does not notice edits made through a link. Switching to a shipped
-# layout and back makes it re-read our layouts and mods.
+# layout and back makes it re-read our layouts and mods. With the app closed
+# there is nothing to switch: it reads the links when it starts.
 refresh_herdr() {
   local current
   current=$(herdr_app status 2>/dev/null | sed -n 's/.*"layout": *"\([^"]*\)".*/\1/p' | head -n 1) || true
   if [ -z "$current" ]; then
-    say "  Herdr is not running; it will pick everything up when it starts"
+    say "  the Herdr app is not open; it picks everything up when it starts"
     return 0
   fi
   local other=main

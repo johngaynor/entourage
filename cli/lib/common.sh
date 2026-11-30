@@ -63,11 +63,19 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C sed "s/'/'\\\\''/g")";
 # Herdr answers `status` with the layout it shows only while its window is open.
 herdr_running() { herdr_app status 2>/dev/null | grep -q '"layout"'; }
 
+# Only that Herdr is installed: install and update link what they can before
+# its first run, and space open asks the app itself whether it is open.
 require_herdr() {
-  have_herdr || die "Herdr is not installed. Install it, open it once, then run this again:
+  have_herdr || die "Herdr is not installed. Install it, then run this again:
   $HERDR_INSTALL"
-  [ -d "$APP_HOME" ] || die "$APP_HOME does not exist yet. Open Herdr once so it creates its folder, then run this again."
 }
+
+# Herdr makes its folder on its first start, so until it has been opened once
+# there is nowhere to link the mods and layouts.
+herdr_opened() { [ -d "$APP_HOME" ]; }
+
+# What install and update say, once, before Herdr's first run.
+HERDR_WAITS='mods and layouts: Herdr has not been opened yet. Open it once, then run: entourage update'
 
 # Print a string as the inside of a JSON string. Most strings have nothing to
 # escape and are printed as they are, with no program started. For the rest,

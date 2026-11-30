@@ -1,10 +1,21 @@
 # The top-level commands: install, update, status. Sourced by cli/entourage.
 
+# What install and update link, and where. Before Herdr's first run that is
+# the skills and the profiles, and the mods and layouts wait.
+link_line() {
+  if herdr_opened; then
+    say "Linking mods and layouts into $APP_HOME, skills into $SKILLS_HOME, and agent profiles into $AGENTS_HOME"
+  else
+    say "Linking skills into $SKILLS_HOME, and agent profiles into $AGENTS_HOME"
+  fi
+}
+
 cmd_install() {
   require_herdr
   CHANGED=0 SKIPPED=0
-  say "Linking mods and layouts into $APP_HOME, skills into $SKILLS_HOME, and agent profiles into $AGENTS_HOME"
+  link_line
   link_all
+  herdr_opened || say "  waiting  $HERDR_WAITS"
   settings_init
   write_review_profiles
 
@@ -24,8 +35,12 @@ cmd_install() {
     esac
   fi
 
-  say "Refreshing Herdr"
-  refresh_herdr
+  # Before Herdr's first run there is no app to refresh, and nothing linked
+  # for it to read.
+  if herdr_opened; then
+    say "Refreshing Herdr"
+    refresh_herdr
+  fi
   say "Done. Switch Herdr to the default layout: pick it from the Layout dropdown, or press ctrl-shift-l until it shows, as you must from Herdr's own layout, which has no dropdown."
 }
 
@@ -53,12 +68,14 @@ cmd_update() {
   fi
   if is_clone; then after=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo none); fi
 
-  say "Linking mods and layouts into $APP_HOME, skills into $SKILLS_HOME, and agent profiles into $AGENTS_HOME"
+  link_line
   link_all
   prune
+  herdr_opened || say "  waiting  $HERDR_WAITS"
   settings_init
   write_review_profiles
 
+  herdr_opened || return 0
   say "Refreshing Herdr"
   if [ "$before" != "$after" ] || [ "$CHANGED" -gt 0 ] || [ "$pull" = 0 ]; then
     refresh_herdr
@@ -72,8 +89,26 @@ cmd_status() {
   say "Herdr: $APP_HOME"
   say "Skills: $SKILLS_HOME"
   say "Agents: $AGENTS_HOME"
-  have_herdr || say "  Herdr is not installed ($HERDR_INSTALL)"
-  local src dst s problems=0 settings_problems=0 unread=''
+  local src dst s problems=0 herdr_problems=0 settings_problems=0 unread=''
+  # herdr-core runs each agent's terminal, so whether it is running is what
+  # matters, not whether the app's window is open. Not running is in order: task new and
+  # task start start it. herdr-app and hc both come with Herdr, so either one
+  # missing is Herdr not installed.
+  if ! { have_herdr && have_hc; }; then
+    printf '  %-10s %s\n' problem "Herdr is not installed. Install it: $HERDR_INSTALL"
+    herdr_problems=1
+  elif hc_cmd server status --json >/dev/null 2>&1; then
+    printf '  %-10s %s\n' herdr-core running
+  else
+    printf '  %-10s %s\n' herdr-core "not running; entourage starts it when a task needs it"
+  fi
+  # Before Herdr's first run the mods and layouts wait for its folder, which
+  # is in order.
+  if ! herdr_opened; then
+    while IFS=$'\t' read -r src dst; do
+      printf '  %-10s %s\n' waiting "$(label "$dst")"
+    done < <(herdr_wanted)
+  fi
   while IFS=$'\t' read -r src dst; do
     s=$(state_of "$src" "$dst")
     [ "$s" = linked ] || problems=$((problems + 1))
@@ -98,6 +133,7 @@ cmd_status() {
     done
   fi
   [ "$problems" = 0 ] || say "$problems not linked or not up to date. Run: entourage update"
+  herdr_opened || say "Herdr has not been opened yet, so the mods and layouts wait. Open it once, then run: entourage update"
   say "Spaces: $SPACES"
   local space_problems=0
   check_spaces || space_problems=$?
@@ -136,8 +172,8 @@ cmd_status() {
     *) key_out=$(first_sentence "$key_out")
        printf '  %-10s %s\n' note "the key was not checked${key_out:+: $key_out}" ;;
   esac
-  if [ "$problems" -gt 0 ] || [ "$space_problems" -gt 0 ] || [ "$settings_problems" -gt 0 ] ||
-    [ "$key_problems" -gt 0 ]; then
+  if [ "$problems" -gt 0 ] || [ "$herdr_problems" -gt 0 ] || [ "$space_problems" -gt 0 ] ||
+    [ "$settings_problems" -gt 0 ] || [ "$key_problems" -gt 0 ]; then
     [ "$space_problems" = 0 ] || say "$space_problems space problem(s)."
     return 1
   fi

@@ -104,6 +104,7 @@ branch_is_gone() { ! live_git rev-parse -q --verify "refs/heads/$1" >/dev/null |
 # clean main that can fast-forward, it pulls, runs entourage update and
 # entourage status.
 after_merge_removes_a_merged_worktree_and_its_branch() {
+  stub_core
   live_clone
   merged_worktree w1 feat/w1
   after_merge w1
