@@ -71,10 +71,10 @@ being built. Which copy to run for what:
   the real machine, so it runs only the commands that read: `help`, `status`,
   `space ls`, `space team <name>` with no teams, `profile ls`,
   `linear archive` alone or with `--json`, `tests` alone or with `--json`,
-  `approval` alone or with `--json`, `task ls`, `task log`, `task watch`,
-  `host` and `host report`. Any other command stops
-  before it does anything and says so, and the hand-off store is opened
-  read-only.
+  `approval` alone or with `--json`, `billing` alone or with `--json`,
+  `task ls`, `task log`, `task watch`, `host` and `host report`. Any other
+  command stops before it does anything and says so, and the hand-off store
+  is opened read-only.
 - **A test case to try a command that changes the machine.** Each case has a
   throwaway home and stand-ins for Herdr and Linear.
 - **`ENTOURAGE_LIVE=1 ./cli/entourage …` only when the human asks for it.** It

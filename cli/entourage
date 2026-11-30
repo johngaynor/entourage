@@ -78,6 +78,11 @@ Usage:
                                            say whether breakdown asks you to approve each card, or turn
                                            that off, so it approves a card it has no doubt about and
                                            starts it (--json for programs)
+  entourage billing [--json | api | subscription]
+                                           say whether every agent runs on your Claude subscription
+                                           or on an Anthropic API key, or set it (--json for programs)
+  entourage billing key                    save the Anthropic API key the agents run on with billing
+                                           on api
   entourage host                           say whether how hard this machine works is recorded
   entourage host on                        record it every 10 seconds while an agent is open
   entourage host off                       stop recording, and delete every reading
@@ -391,12 +396,32 @@ start now, without asking. A card it has a doubt about still waits for you:
 one it thinks too big, one that looks like several cards, or a sub-issue that
 looks too big to stay one piece. So do the questions define and plan ask
 earlier. Breakdown reads the setting when it gets to the approval.
+The file holds "billing" too, subscription or api: which account every agent
+`task new` and `task build` start runs on. `billing api` and
+`billing subscription` set it, leaving the rest of the file as it is, and
+`billing` says which is set and whether a key is saved. It is the
+subscription with no "billing", and `install` and `update` never write one.
+On the subscription, claude starts without ANTHROPIC_API_KEY and
+ANTHROPIC_AUTH_TOKEN, so it runs on the Claude subscription it is signed in
+to with /login, even when your shell exports either. On api, it runs on the
+Anthropic API key `billing key` saved, which it asks entourage for through an
+apiKeyHelper given with --settings=, so the key is in no argument and in no
+agent's environment; an exported key is still kept from it. `billing key`
+asks for the key, or reads it from stdin, and saves it in the env file as
+`linear key` saves the Linear key; the key is never an argument, and it is not
+checked with Anthropic. On api with no key saved, `task new` and `task build`
+stop before an agent starts. A change reaches the next agent started; one
+already running keeps the account it started on. The profiles' model and
+effort hold either way, and another harness starts as it always has. A Claude
+Code signed in with /login to a Console API key uses that key whatever is set.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/entourage/.env, which
 `linear key` writes for you and only you can read. A variable you export wins
 over its line in the file, unless it is empty; of two lines for a name, the
-last is used. Herdr starts commands without your shell's exports, so what a
+last is used. The Anthropic API key, ANTHROPIC_API_KEY, which `billing key`
+writes there, is read from the file alone: an exported one is never taken
+for it. Herdr starts commands without your shell's exports, so what a
 mod's run of entourage needs has to be in the file. ENTOURAGE_HOME,
 ENTOURAGE_LIVE, ENTOURAGE_SPACE and ENTOURAGE_CARD are the variables the
 file cannot set.
@@ -405,7 +430,8 @@ The copy of entourage in a git worktree of the entourage repo, run as
 ./cli/entourage, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
---json, approval alone or with --json, task ls, task log and task watch. Every other command
+--json, approval alone or with --json, billing alone or with --json, task ls,
+task log and task watch. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 ENTOURAGE_LIVE=1, set for that one run, runs it for real. The installed
 entourage is never stopped, whatever folder it is run from.
@@ -454,6 +480,14 @@ KEY_EXPORTED=${LINEAR_API_KEY:+1}
 # HERDR_APP_HOME and CLAUDE_CONFIG_DIR are exported, so a program entourage
 # starts finds the same folders it does. The Linear key is not: only
 # entourage reads it, and it hands it to curl on stdin.
+# The Anthropic key that `billing key` saves, ANTHROPIC_API_KEY, is read from
+# the file alone, whatever the environment holds, into SAVED_ANTHROPIC_KEY,
+# which is not exported: an ANTHROPIC_API_KEY exported in the shell is the
+# human's own, never the saved one, and only claude's apiKeyHelper is given
+# the saved one, by `billing key --print` (billing.sh). The exported one is
+# left as it is, and `task new` and `task build` keep it from claude.
+unset SAVED_ANTHROPIC_KEY
+SAVED_ANTHROPIC_KEY=''
 load_env() {
   local line name value from_file=' '
   local re='^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$'
@@ -479,16 +513,18 @@ load_env() {
     name=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
     case $name in
       ENTOURAGE_HOME | ENTOURAGE_LIVE | ENTOURAGE_SPACE | ENTOURAGE_CARD) continue ;;
-      ENTOURAGE_* | LINEAR_API_KEY | HERDR_APP_HOME | CLAUDE_CONFIG_DIR) ;;
+      ENTOURAGE_* | LINEAR_API_KEY | ANTHROPIC_API_KEY | HERDR_APP_HOME | CLAUDE_CONFIG_DIR) ;;
       *) continue ;;
     esac
     # A name the file has set already is set again; one that came with the
-    # environment is left as it is.
-    case $from_file in
-      *" $name "*) ;;
-      *) [ -z "${!name:-}" ] || continue ;;
-    esac
-    from_file="$from_file$name "
+    # environment is left as it is. The Anthropic key is the file's alone.
+    if [ "$name" != ANTHROPIC_API_KEY ]; then
+      case $from_file in
+        *" $name "*) ;;
+        *) [ -z "${!name:-}" ] || continue ;;
+      esac
+      from_file="$from_file$name "
+    fi
     # A # after a space starts a comment, in a value with no quotes.
     case $value in
       \"* | \'*) ;;
@@ -506,6 +542,8 @@ load_env() {
       # empty, so that no program entourage starts finds it either way.
       LINEAR_API_KEY=$value
       export -n LINEAR_API_KEY
+    elif [ "$name" = ANTHROPIC_API_KEY ]; then
+      SAVED_ANTHROPIC_KEY=$value
     else
       export "$name=$value"
     fi
@@ -548,7 +586,7 @@ TEMPLATE_MARK='<!-- entourage:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval task finish close watch agents merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing task finish close watch agents merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'entourage: %s is missing; reinstall entourage\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -568,6 +606,7 @@ case ${1:-help} in
   profile) shift; cmd_profile "$@" ;;
   tests) shift; cmd_tests "$@" ;;
   approval) shift; cmd_approval "$@" ;;
+  billing) shift; cmd_billing "$@" ;;
   host) shift; cmd_host "$@" ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;

@@ -110,3 +110,106 @@ json_str() {
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
     awk 'BEGIN { ORS = "" } NR > 1 { print "\\n" } { print }'
 }
+
+# --- entourage's env file ---------------------------------------------------
+#
+# The keys the human saves, Linear's with `linear key` and Anthropic's with
+# `billing key`, are lines of entourage's env file, $ENV_FILE. These are the
+# rules both commands save a key by.
+
+# Print the top folder of the git repo a folder is in, through any links on
+# the way, or fail when it is in none. A folder not made yet is looked for
+# from the nearest folder above it that is, where mkdir -p would make it.
+#   git_repo_around <folder>
+git_repo_around() {
+  local dir=$1
+  while [ ! -d "$dir" ]; do dir=$(dirname "$dir"); done
+  dir=$(cd -P "$dir" 2>/dev/null && pwd) || return 1
+  while [ ! -e "$dir/.git" ]; do
+    [ "$dir" != / ] || return 1
+    dir=$(dirname "$dir")
+  done
+  printf '%s\n' "$dir"
+}
+
+# Stop before a key is asked for when the env file is not one entourage may
+# write a key into, so that nobody pastes one for nothing. $1 is the name of
+# the key's line, which the message tells the human to add by hand.
+#   env_file_writable <name>
+env_file_writable() {
+  local name=$1 repo
+  # A linked env file is often kept in a dotfiles repo. Replacing the link
+  # would cut it loose, and writing through it would put the key in that
+  # repo, so it is left alone, as trust.sh leaves a linked Claude Code file.
+  # (Anything else there that is not a file has stopped cli/entourage already.)
+  [ ! -L "$ENV_FILE" ] ||
+    die "$ENV_FILE is a link, so entourage left it alone and saved no key. Add the line $name=<your key> to the file it links to yourself, or put a plain file in its place and run this again."
+  # The same goes for a plain file in a git repo, where the key could be
+  # committed and pushed. GNU Stow, for one, links a whole folder into a
+  # dotfiles repo when it can, so entourage's folder may lead into one.
+  if repo=$(git_repo_around "$ENT_HOME"); then
+    die "$ENT_HOME is in the git repo at $repo, where a saved key could be committed and pushed, so entourage saved no key. Add the line $name=<your key> to $ENV_FILE yourself if that repo ignores the file, or move $ENT_HOME out of the repo and run this again."
+  fi
+}
+
+# Read a secret into SECRET: asked for without echo when stdin is a
+# terminal, with the prompt $1 on stderr, or else read as the first line of
+# stdin. Spaces and a line ending around it, which a pasted key often brings,
+# are taken off. It is never an argument, so that it stays out of the
+# shell's history and out of ps.
+#   read_secret <prompt>
+SECRET=''
+read_secret() {
+  local tty_was
+  SECRET=''
+  if [ -t 0 ]; then
+    printf '%s' "$1" >&2
+    # read -s turns the terminal's echo off, and Ctrl-C at the prompt would
+    # leave it off. Put the terminal back as it was, then stop as Ctrl-C would
+    # have, so that whatever ran this sees it end the same way.
+    tty_was=$(stty -g 2>/dev/null) || tty_was=
+    trap 'stty "$tty_was" 2>/dev/null || stty echo 2>/dev/null; printf "\n" >&2; trap - INT; kill -INT $$' INT
+    IFS= read -rs SECRET || true
+    trap - INT
+    printf '\n' >&2
+  else
+    IFS= read -r SECRET || true
+  fi
+  SECRET=${SECRET%$'\r'}
+  SECRET=${SECRET#"${SECRET%%[![:space:]]*}"}
+  SECRET=${SECRET%"${SECRET##*[![:space:]]}"}
+}
+
+# Write the line <name>=<value> into the env file, in place of every line
+# the loader in cli/entourage would read as that name, one that starts with
+# the mark some editors put at the start of a file included. The file is the
+# human's too: every other line of it is kept. It is written beside itself
+# and moved into place whole, so a run cut short leaves the old file or the
+# new one, never half of one, and it is made for its owner's eyes only.
+# Fails, leaving the file as it was, when it cannot be written.
+#   env_file_put <name> <value>
+env_file_put() {
+  local name=$1 value=$2 tmp
+  local line=$'^(\357\273\277)?[[:space:]]*(export[[:space:]]+)?'"$name"'[[:space:]]*='
+  mkdir -p "$ENT_HOME" 2>/dev/null || return 1
+  tmp=$ENV_FILE.entourage.$$
+  # grep -a: a file with a NUL or another odd byte in it is still text here.
+  # Without it grep calls the file binary and prints a note in place of its
+  # lines. LC_ALL=C: macOS grep in a UTF-8 locale does not match that mark
+  # in such a file, so its old line would be kept. grep exits 1 when no line
+  # is left, which is fine; 2 is an error, and must not leave a file with
+  # only the new line in it.
+  if (umask 077
+      {
+        if [ -f "$ENV_FILE" ]; then
+          LC_ALL=C grep -a -v -E "$line" "$ENV_FILE"
+          [ "$?" -le 1 ]
+        fi &&
+        printf '%s=%s\n' "$name" "$value"
+      } > "$tmp") 2>/dev/null && mv -f "$tmp" "$ENV_FILE" 2>/dev/null; then
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}

@@ -163,6 +163,24 @@ approval_is_refused_in_a_worktree() {
   refused approval nonsense
 }
 
+# Setting the billing changes the settings file, and saving a key the env
+# file, so `billing api`, `billing subscription` and `billing key` are
+# refused, and so is anything else after it. `billing key --print` changes
+# nothing, but it prints the saved key, so it is refused too. Only `billing`
+# alone, or with --json, reads.
+billing_is_refused_in_a_worktree() {
+  guard_machine
+  refused billing api
+  refused billing subscription
+  refused billing api --json
+  refused billing --json api
+  refused billing key
+  printf '%s\n' sk-ant-api03-Guarded0123 > "$TMP/key"
+  refused billing key < "$TMP/key"
+  refused billing key --print
+  refused billing nonsense
+}
+
 # The guard lists what may run, so a command it does not know is refused,
 # such as one added after it. `project` is no command, so its ls is not a
 # read either.
@@ -216,6 +234,8 @@ tests
 tests --json
 approval
 approval --json
+billing
+billing --json
 task ls demo
 task ls demo --json
 task log demo
@@ -265,6 +285,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
   case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
   case $usual in *'$ entourage approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
+  case $usual in *'$ entourage billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing, and `status` asks herdr-core whether it is
@@ -465,7 +486,7 @@ guard_quotes_the_command_it_gives() {
 
 CASES="guard_refuses_install_and_update guard_refuses_space_changes
 guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_changes
-tests_is_refused_in_a_worktree approval_is_refused_in_a_worktree
+tests_is_refused_in_a_worktree approval_is_refused_in_a_worktree billing_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
 guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made
