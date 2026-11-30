@@ -45,7 +45,9 @@ A hand-off names its step on its `step:` line, as in `step: define`.
 The steps one agent runs. There are two:
 
 - **The write-up phase**: define, plan and breakdown, run by the agent
-  `task new` starts. It ends when the human approves the card.
+  `task new` starts. It ends when the card is approved: by the human, or,
+  with the breakdown approval off, by the setting, on a card breakdown has
+  no doubt about.
 - **The build phase**: build, review and pr, run by the agent `task build`
   starts. It ends when the pull requests have merged.
 

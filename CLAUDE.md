@@ -69,8 +69,9 @@ being built. Which copy to run for what:
 - **`./cli/entourage` to try the change.** It runs the worktree's code against
   the real machine, so it runs only the commands that read: `help`, `status`,
   `space ls`, `space team <name>` with no teams, `profile ls`,
-  `linear archive` alone or with `--json`, `tests` alone, `task ls`,
-  `task log`, `task watch`, `host` and `host report`. Any other command stops
+  `linear archive` alone or with `--json`, `tests` alone, `approval` alone
+  or with `--json`, `task ls`, `task log`, `task watch`, `host` and
+  `host report`. Any other command stops
   before it does anything and says so, and the hand-off store is opened
   read-only.
 - **A test case to try a command that changes the machine.** Each case has a

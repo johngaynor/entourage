@@ -359,8 +359,12 @@ entourage task new <space> <card>
   with the card and space filled in. It tells the agent to start with
   `sdlc-define` and follow each skill's handoff block to the next
   (`sdlc-plan`, then `sdlc-breakdown`), in that one session, and to wait for
-  your approval at the end, then start the build phase unless you hold it. Edit that
-  file to change what the agent is told.
+  your approval at the end, then start the build phase unless you hold it.
+  With the breakdown approval off, it tells the agent that `sdlc-breakdown`
+  approves a card it has no doubt about by itself, and that the agent then
+  runs `task start` as for an approval to start now (see
+  [The breakdown approval](#the-breakdown-approval)). Edit that file to change
+  what the agent is told.
 - **Your approval moves the card.** Once you approve it, and its sub-issues
   exist when it was sliced, the agent records the approval, and recording it
   moves the card in Linear to its team's first not-started status (Todo in
@@ -368,6 +372,9 @@ entourage task new <space> <card>
   team's statuses (see [Hand-offs](#hand-offs)). A card already further
   along, done or canceled stays where it is. When a card cannot be moved, the
   approval is still recorded, and the agent tells you which card, and why.
+  With the breakdown approval off, an approval the setting gave, on a card
+  the agent has no doubt about, moves the card the same way, and its summary
+  says that the setting gave it.
 - **Your approval starts the build phase, unless you hold it.** The approval
   asks whether to start the build phase now. With `approve and start`, or any approval
   that does not hold it back, the agent runs `entourage task start` itself
@@ -384,7 +391,10 @@ entourage task new <space> <card>
   that is fixed. `task log` shows which you chose, in your answer and the
   approval's summary. A started task adds a `start` row under the card it
   started, which for a sliced card is the sub-issue, so it is in that
-  sub-issue's log.
+  sub-issue's log. With the breakdown approval off, the agent asks you
+  nothing on a card it has no doubt about: the setting's approval is one to
+  start now, so it runs `task start` itself. A card it has a doubt about still
+  waits for your answer.
 - **The write-up session is put away once the build phase starts.** The
   approval itself closes nothing. Once `task start` has opened the build tab,
   the write-up agent's session ends when its turn does, and its tab closes
@@ -1131,6 +1141,52 @@ entourage tests [share|queue]
   valid settings, shares.
 - **In a worktree**, `./cli/entourage tests` alone reads as the installed
   copy does; `share` and `queue` are refused.
+
+### The breakdown approval
+
+The settings file also says whether breakdown, the last step of the write-up
+phase, asks you to approve each card, as `"approval": {"breakdown": true}` or
+`false` beside `"profiles"`. It is an object so that a later approval gets a
+key beside `breakdown`.
+
+```sh
+entourage approval [--json | --breakdown on|off]
+```
+
+- **It is on until you turn it off.** With no `"approval"` in the file, or no
+  file, or an `"approval"` that leaves `breakdown` out, it is on, and
+  `install` and `update` never write one. With it on, breakdown asks you to
+  approve the card and waits for your answer, as in
+  [Writing the card up](#writing-the-card-up).
+- **`approval` says whether it is on.** `--json` prints the same as one line
+  for programs, with the file it is kept in:
+  `{"file":"…/settings.json","approval":{"breakdown":true}}`.
+- **`approval --breakdown off` and `approval --breakdown on` set it**, and
+  leave the profiles, `"archive"` and `"tests"` as they are. Anything else is
+  refused, saying what it takes, and the file is left as it was. With no file
+  yet, either makes one that names every profile on the defaults. An
+  `"approval"` that is not an object, that names an approval other than
+  `breakdown`, or whose `breakdown` is not `true` or `false`, makes the file
+  not valid settings, which `approval`, `profile`, `linear archive`, `tests`,
+  `task new`, `task build` and `entourage status` all say.
+- **With it off, breakdown approves a card it has no doubt about.**
+  `sdlc-breakdown` runs `entourage approval --json` when it gets to the
+  approval, so the setting as it is then is the one it goes by, not the one
+  when the card was started. With it off, it writes the Breakdown, makes the
+  sub-issues when the card is sliced, records its `done` hand-off as an
+  approval to start now, whose summary says the setting gave it, and runs
+  `entourage task start` itself, without asking. Recording it moves the card
+  as your approval does.
+- **A doubt still waits for you.** With it off, breakdown still asks, and
+  waits, when it has a doubt to raise: a card it cannot cut that is large, one
+  with more than six slices, which looks like several cards, or a sub-issue
+  that looks too big to stay one piece. The questions define and plan ask
+  earlier in the write-up wait for you too. When breakdown cannot read the
+  setting, such as when the file is not valid settings, it asks you, and
+  says why.
+- **In a worktree**, `./cli/entourage approval`, alone or with `--json`,
+  reads as the installed copy does; `--breakdown on` and `--breakdown off`
+  are refused.
 
 ## Recording the host
 
