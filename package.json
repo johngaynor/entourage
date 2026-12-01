@@ -1,14 +1,14 @@
 {
-  "name": "@johngaynor/entourage",
+  "name": "@johngaynor/ocnus",
   "version": "1.0.0",
   "description": "A software factory: agent skills and the Herdr setup to run them, installed with one command.",
   "license": "MIT",
   "bin": {
-    "entourage": "cli/entourage"
+    "ocnus": "cli/ocnus"
   },
   "files": [
     "agents/",
-    "cli/entourage",
+    "cli/ocnus",
     "cli/host-mark",
     "cli/lib/",
     "herdr/",
@@ -24,6 +24,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/johngaynor/entourage.git"
+    "url": "git+https://github.com/johngaynor/ocnus.git"
   }
 }

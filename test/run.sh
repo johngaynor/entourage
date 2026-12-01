@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for cli/entourage. With no arguments every area runs; name areas to
+# Tests for cli/ocnus. With no arguments every area runs; name areas to
 # run only those:
 #   test/run.sh            everything
 #   test/run.sh task       only test/task.sh
@@ -16,30 +16,30 @@
 # processors: together they run one case per processor. A run alone runs one
 # per processor, and while others are going each takes no more than its fair
 # share, the processors divided by the runs that share them, rounded up.
-# ENTOURAGE_TEST_JOBS is how many cases a run runs at a time instead, however
+# OCNUS_TEST_JOBS is how many cases a run runs at a time instead, however
 # many other runs are going, and its cases count for the others. Set it to 1
 # to run one case at a time.
 #
-# The human can have the runs go one at a time instead, with `entourage tests
-# queue`, which sets "tests": "queue" in settings.json in entourage's own
+# The human can have the runs go one at a time instead, with `ocnus tests
+# queue`, which sets "tests": "queue" in settings.json in ocnus's own
 # folder. Then a run that starts while another is going waits, before it
 # starts any case, until no run that started before it is going, and says
 # that it is waiting and how many runs are ahead of it. Once its turn comes,
 # it takes slots as a run that shares does, so that alone it has every
-# processor. A run that set ENTOURAGE_TEST_JOBS waits its turn too, then runs
+# processor. A run that set OCNUS_TEST_JOBS waits its turn too, then runs
 # that many at a time. The file is read with jq as the run starts, and with
 # no file, no jq, or anything else in "tests", the runs share.
 #
 # The runs share the processors through a pool, the folder test-runs in
-# entourage's own folder ($ENTOURAGE_HOME, or ~/.config/entourage). Each entry
+# ocnus's own folder ($OCNUS_HOME, or ~/.config/ocnus). Each entry
 # is an empty file whose name says whose it is:
 #   runs/<number>.<pid>.<share|jobs|wait>  a run going, numbered in the order
 #                                     the runs started; jobs is a run that set
-#                                     ENTOURAGE_TEST_JOBS, and wait one that is
+#                                     OCNUS_TEST_JOBS, and wait one that is
 #                                     waiting its turn, which takes no share
 #   slots/<number>.<pid>.<run's pid>  a case being run, by the worker <pid>
 # A run that shares takes slots 1 to the number of processors. A run that set
-# ENTOURAGE_TEST_JOBS never waits for a slot: it takes the lowest number free,
+# OCNUS_TEST_JOBS never waits for a slot: it takes the lowest number free,
 # above those if need be. A run stopped part-way, by Ctrl-C or kill -9, starts
 # no more cases, and the run waiting behind it no longer waits for it. The
 # cases it has going keep their slots until they end, and an entry whose
@@ -68,7 +68,7 @@ fi
 
 # --- the pool the test runs on this machine share ---------------------------
 
-POOL=${ENTOURAGE_HOME:-$HOME/.config/entourage}/test-runs
+POOL=${OCNUS_HOME:-$HOME/.config/ocnus}/test-runs
 
 # entry <path>: take the pid and what follows it from the name of an entry in
 # the pool, <number>.<pid>.<more>, into e_pid and e_more, and succeed if that
@@ -108,7 +108,7 @@ claim() {
 
 # take_slot <run's pid> <processors>: take a slot to run a case in. A run that
 # shares waits until fewer slots are held than there are processors, and its
-# own are fewer than its fair share. A run that set ENTOURAGE_TEST_JOBS passes
+# own are fewer than its fair share. A run that set OCNUS_TEST_JOBS passes
 # 0, and takes the lowest number free at once. Fails, having taken none, once
 # the run has gone. While it waits it starts no process but sleep, and rm for
 # an entry whose process has gone.
@@ -177,12 +177,12 @@ for area in "$@"; do
 done
 
 # JOBS is how many workers xargs keeps going. CPUS is how many processors the
-# run shares with the others, or 0 for a run that set ENTOURAGE_TEST_JOBS.
-JOBS=${ENTOURAGE_TEST_JOBS:-}
+# run shares with the others, or 0 for a run that set OCNUS_TEST_JOBS.
+JOBS=${OCNUS_TEST_JOBS:-}
 if [ -n "$JOBS" ]; then
   case $JOBS in
     *[!0-9]* | 0*)
-      echo "ENTOURAGE_TEST_JOBS is how many cases run at a time: a whole number, 1 or more (it is '$JOBS')" >&2
+      echo "OCNUS_TEST_JOBS is how many cases run at a time: a whole number, 1 or more (it is '$JOBS')" >&2
       exit 2
       ;;
   esac
@@ -193,11 +193,11 @@ else
   JOBS=$CPUS MODE=share
 fi
 
-# QUEUE is 1 when the runs go one at a time: "tests" in entourage's settings
-# file is "queue". The file is read with jq alone, not with cli/entourage,
+# QUEUE is 1 when the runs go one at a time: "tests" in ocnus's settings
+# file is "queue". The file is read with jq alone, not with cli/ocnus,
 # whose copy in a worktree would load the env file and the guard for this one
 # value.
-SETTINGS=${ENTOURAGE_HOME:-$HOME/.config/entourage}/settings.json
+SETTINGS=${OCNUS_HOME:-$HOME/.config/ocnus}/settings.json
 QUEUE=0
 if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1 &&
   [ "$(jq -r 'if type == "object" then .tests else empty end | strings' "$SETTINGS" 2>/dev/null)" = queue ]; then
@@ -277,7 +277,7 @@ ahead() {
 # One at a time, wait for this run's turn, saying so each time the number of
 # runs ahead of it changes. While it waits it starts no process but sleep,
 # and rm for an entry whose process has gone. Then its entry is one that
-# shares, or that set ENTOURAGE_TEST_JOBS, as a run's is that does not wait.
+# shares, or that set OCNUS_TEST_JOBS, as a run's is that does not wait.
 if [ "$QUEUE" = 1 ] && [ -n "$ENTRY" ]; then
   said=
   while ahead; [ "$AHEAD" -gt 0 ]; do

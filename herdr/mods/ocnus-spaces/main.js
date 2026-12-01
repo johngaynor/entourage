@@ -1,9 +1,9 @@
-// Every entourage space in the config, open or not. Herdr knows a space only
-// while it is open there, with a tab, so the list comes from the entourage
+// Every ocnus space in the config, open or not. Herdr knows a space only
+// while it is open there, with a tab, so the list comes from the ocnus
 // command, which owns where spaces live and what counts as one. Click a space
 // to show it; one that is not open in Herdr is opened by the command.
 //
-// The mod is entourage-spaces, since spaces is Herdr's own list, a mod Herdr
+// The mod is ocnus-spaces, since spaces is Herdr's own list, a mod Herdr
 // ships. One mod, two faces: the list a layout places, and the New space
 // dialog (the same mod again, with props { create: true }). The + above the
 // list asks for a repo's folder with the system's picker, then opens the
@@ -20,9 +20,9 @@ const TIMEOUT_MS = 10000;
 const ROW = 30;
 const RAIL_CELL = 32;
 // How this mod's own link into the repo that ships it ends.
-const LINKED_AT = "/herdr/mods/entourage-spaces";
-const EMPTY = "No entourage spaces yet. Make one with the + above.";
-const OLD_CLI = "This entourage is too old for the Entourage spaces panel. Run: entourage update";
+const LINKED_AT = "/herdr/mods/ocnus-spaces";
+const EMPTY = "No ocnus spaces yet. Make one with the + above.";
+const OLD_CLI = "This ocnus is too old for the Ocnus spaces panel. Run: ocnus update";
 
 // `herdr-app check` draws the mod once, with nothing listed and no space open,
 // which would draw one line of text and none of the rows. It is given these
@@ -49,7 +49,7 @@ function find(node, id) {
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
 // The listing, or null when the output is not the JSON this mod reads: an
-// older entourage prints the plain list whatever the option, or lists the
+// older ocnus prints the plain list whatever the option, or lists the
 // spaces under another key.
 function parse(text) {
   try {
@@ -61,7 +61,7 @@ function parse(text) {
 }
 
 // What a failed command said, without the name it starts its errors with.
-const said = (r) => (r.stderr || r.stdout).trim().replace(/^entourage: /, "");
+const said = (r) => (r.stderr || r.stdout).trim().replace(/^ocnus: /, "");
 
 // A picked folder without the slash a picker may end it with.
 const tidy = (path) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
@@ -71,13 +71,13 @@ const tilde = (path) => (path.startsWith(`${home()}/`) ? `~${path.slice(home().l
 // suggestion: the command decides what a space may be called.
 const suggest = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
-export default class EntourageSpaces extends View {
+export default class OcnusSpaces extends View {
   init(_props, cx) {
-    this.listed = null; // the spaces entourage lists, null until it first answers
+    this.listed = null; // the spaces ocnus lists, null until it first answers
     this.error = null;
     this.busy = false;
     this.opening = null; // the space a click is opening in Herdr
-    this.cmd = "entourage"; // the one on PATH, until that cannot start
+    this.cmd = "ocnus"; // the one on PATH, until that cannot start
     this.picking = false; // the system's folder picker is up
     if (props()?.create) return this.initForm(cx);
     if (checking()) return;
@@ -94,7 +94,7 @@ export default class EntourageSpaces extends View {
   }
 
   // The dialog. props: { create: true, folder: the first repo, cmd: the
-  // entourage command the list found, overlay }.
+  // ocnus command the list found, overlay }.
   initForm(cx) {
     const p = props() ?? {};
     if (p.cmd) this.cmd = p.cmd;
@@ -115,21 +115,21 @@ export default class EntourageSpaces extends View {
     cx.timer.after(600, () => this.input.focus());
   }
 
-  // Runs the entourage command. With `fallback`, a command that cannot run is
+  // Runs the ocnus command. With `fallback`, a command that cannot run is
   // tried again as the copy this mod is linked from (Herdr may have been
   // started without the user's PATH). Only the listing asks for that: it is
   // safe to run twice, and it has answered before there is a row to click. An
   // open never does, because its failure may be a timeout with the first run
   // still making the space.
-  async entourage(args, { fallback = false } = {}) {
+  async ocnus(args, { fallback = false } = {}) {
     try {
       return await exec(this.cmd, args, { timeout: TIMEOUT_MS });
     } catch (e) {
-      if (!fallback || this.cmd !== "entourage") throw e;
-      const link = await exec("readlink", [`${appHome()}/mods/entourage-spaces`]);
+      if (!fallback || this.cmd !== "ocnus") throw e;
+      const link = await exec("readlink", [`${appHome()}/mods/ocnus-spaces`]);
       const at = link.stdout.trim();
       if (link.code !== 0 || !at.endsWith(LINKED_AT)) throw e;
-      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/entourage`;
+      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/ocnus`;
       return exec(this.cmd, args, { timeout: TIMEOUT_MS });
     }
   }
@@ -140,19 +140,19 @@ export default class EntourageSpaces extends View {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await this.entourage(["space", "ls", "--json"], { fallback: true });
+        const r = await this.ocnus(["space", "ls", "--json"], { fallback: true });
         const list = r.code === 0 ? parse(r.stdout) : null;
         if (list) this.listed = list;
-        this.error = list ? null : r.code === 0 ? OLD_CLI : said(r) || "entourage space ls failed";
+        this.error = list ? null : r.code === 0 ? OLD_CLI : said(r) || "ocnus space ls failed";
       } catch (e) {
-        this.error = `Could not run entourage: ${e?.message ?? e}`;
+        this.error = `Could not run ocnus: ${e?.message ?? e}`;
       }
       this.busy = false;
       cx.notify();
     });
   }
 
-  // `s`: a space entourage listed. `open`: the space Herdr has open for it,
+  // `s`: a space ocnus listed. `open`: the space Herdr has open for it,
   // or null.
   pick(s, open, cx) {
     if (open) {
@@ -166,7 +166,7 @@ export default class EntourageSpaces extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["space", "open", s.name]);
+        const r = await this.ocnus(["space", "open", s.name]);
         if (r.code !== 0) failed = said(r);
       } catch (e) {
         failed = String(e?.message ?? e);
@@ -192,7 +192,7 @@ export default class EntourageSpaces extends View {
       this.picking = false;
       if (folder) {
         openOverlay({
-          mod: "entourage-spaces", kind: "dialog", modal: true, width: 480,
+          mod: "ocnus-spaces", kind: "dialog", modal: true, width: 480,
           props: { create: true, folder, cmd: this.cmd },
         });
       }
@@ -255,7 +255,7 @@ export default class EntourageSpaces extends View {
       .child(h_flex().h(31).flex_none().pl(16).pr(10).items_center().justify_between()
         .text_size(11.5).text_color(t.dim)
         .when(collapsed, (el) => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, (el) => el.child("Entourage spaces"))
+        .when(!collapsed, (el) => el.child("Ocnus spaces"))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center()
           .rounded(6).text_size(15).tooltip("New space")
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -301,10 +301,10 @@ export default class EntourageSpaces extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["space", "new", name, ...this.repos]);
-        if (r.code !== 0) failed = said(r) || "entourage space new failed";
+        const r = await this.ocnus(["space", "new", name, ...this.repos]);
+        if (r.code !== 0) failed = said(r) || "ocnus space new failed";
       } catch (e) {
-        failed = `Could not run entourage: ${e?.message ?? e}`;
+        failed = `Could not run ocnus: ${e?.message ?? e}`;
       }
       if (failed !== null) {
         this.working = false;
@@ -314,12 +314,12 @@ export default class EntourageSpaces extends View {
       }
       // Tell the list. With no list showing there is nobody to tell, and that
       // must not stop the space from opening.
-      try { run("entourage-spaces.refresh"); } catch {}
+      try { run("ocnus-spaces.refresh"); } catch {}
       // The space is made, so one that will not open in Herdr is not this
       // dialog's to keep asking about: say so and leave it in the list.
       let unopened = null;
       try {
-        const r = await this.entourage(["space", "open", name]);
+        const r = await this.ocnus(["space", "open", name]);
         if (r.code !== 0) unopened = said(r);
       } catch (e) {
         unopened = String(e?.message ?? e);

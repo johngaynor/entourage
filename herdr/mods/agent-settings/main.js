@@ -1,16 +1,16 @@
-// Entourage's settings: a cog at the right end of the tab bar, and the popup
+// Ocnus's settings: a cog at the right end of the tab bar, and the popup
 // it opens, which shows them and changes them. One mod, two faces: the popup
 // is the same mod again, with props { menu: true }.
 //
-// The popup shows the model and effort each of entourage's agent profiles
+// The popup shows the model and effort each of ocnus's agent profiles
 // runs on, then the breakdown approval, archiving, how the test runs use the
 // processors and which account the agents run on. What the profiles are,
 // what each is set to, and which models and efforts there are to choose
-// from, are the entourage command's to say: `entourage profile ls --json`. A
-// change is made with `entourage profile set <profile> <model|effort>
+// from, are the ocnus command's to say: `ocnus profile ls --json`. A
+// change is made with `ocnus profile set <profile> <model|effort>
 // <value>`, which refuses a value it does not take. Each of the other four is
 // read with its own command's --json and set with that command, as SETTINGS
-// lists. This mod draws what entourage answers and holds no rules of its
+// lists. This mod draws what ocnus answers and holds no rules of its
 // own: it reads no file, so it and the command cannot disagree.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -19,7 +19,7 @@ import { exec, theme, props, openOverlay, closeOverlay, checking, appHome } from
 const TIMEOUT_MS = 10000;
 const ROW = 28;
 const DIVIDER = 9; // the line between the profiles and the settings, with its margins
-const ERROR_LINE = 36; // one line of what entourage said, with its margin and padding
+const ERROR_LINE = 36; // one line of what ocnus said, with its margin and padding
 const WIDTH = 330;
 // Tall enough to show the header, the four profiles, the divider and the
 // four settings without scrolling, with one line of error below them: nine
@@ -31,7 +31,7 @@ const HEIGHT = 9 * ROW + DIVIDER + 9 * 1 + ERROR_LINE + 2 * 4;
 const SWITCH = 168;
 // How this mod's own link into the repo that ships it ends.
 const LINKED_AT = "/herdr/mods/agent-settings";
-const OLD_CLI = "This entourage cannot show its settings in Herdr. Run: entourage update";
+const OLD_CLI = "This ocnus cannot show its settings in Herdr. Run: ocnus update";
 
 // The settings below the profiles. Each is read with its command's --json,
 // and value() takes what it is set to from that JSON. A setting has two
@@ -62,7 +62,7 @@ const SETTINGS = [
   {
     key: "tests",
     name: "Test runs",
-    hint: "Whether the runs of entourage's own tests on this machine share its processors, or go one at a time",
+    hint: "Whether the runs of ocnus's own tests on this machine share its processors, or go one at a time",
     read: ["tests", "--json"],
     value: (got) => got?.tests,
     values: [
@@ -73,7 +73,7 @@ const SETTINGS = [
   {
     key: "billing",
     name: "Billing",
-    hint: "Which account the agents task new and task build start run on: your Claude subscription, or the Anthropic API key saved with entourage billing key",
+    hint: "Which account the agents task new and task build start run on: your Claude subscription, or the Anthropic API key saved with ocnus billing key",
     read: ["billing", "--json"],
     value: (got) => got?.billing,
     values: [
@@ -83,15 +83,15 @@ const SETTINGS = [
   },
 ];
 
-// `herdr-app check` draws the mod once, with no entourage to ask. It draws
+// `herdr-app check` draws the mod once, with no ocnus to ask. It draws
 // the button, the popup's list, its choices and the settings from these
 // instead.
 const SAMPLE = {
   profiles: [
     { name: "write-up", model: "opus", effort: "xhigh", for: "task new" },
     { name: "build", model: "sonnet", effort: "high", for: "task build" },
-    { name: "reviewer", model: "claude-opus-5-5", effort: "xhigh", for: "the entourage-reviewer subagent" },
-    { name: "verifier", model: "opus", effort: "max", for: "the entourage-verifier subagent" },
+    { name: "reviewer", model: "claude-opus-5-5", effort: "xhigh", for: "the ocnus-reviewer subagent" },
+    { name: "verifier", model: "opus", effort: "max", for: "the ocnus-verifier subagent" },
   ],
   models: ["fable", "opus", "sonnet", "haiku"],
   efforts: ["low", "medium", "high", "xhigh", "max"],
@@ -107,8 +107,8 @@ function parse(text) {
 }
 
 // What a failed command said, without the name it starts its errors with.
-const said = (r) => (r.stderr || r.stdout).trim().replace(/^entourage: /, "");
-// An entourage from before `profile`, or `approval`, answers with its help
+const said = (r) => (r.stderr || r.stdout).trim().replace(/^ocnus: /, "");
+// An ocnus from before `profile`, or `approval`, answers with its help
 // text, not JSON, and one from before `tests --json` refuses the --json.
 const failure = (r, what) => {
   const text = said(r);
@@ -116,7 +116,7 @@ const failure = (r, what) => {
     ? OLD_CLI : text || `${what} failed`;
 };
 
-// The choices for a profile's model or effort: entourage's list, and for a
+// The choices for a profile's model or effort: ocnus's list, and for a
 // model the profile's own when it is a full name the list does not have.
 function choices(list, profile, field) {
   if (field === "effort") return list.efforts ?? [];
@@ -127,31 +127,31 @@ function choices(list, profile, field) {
 
 export default class AgentSettings extends View {
   init(_props, cx) {
-    this.cmd = "entourage"; // the one on PATH, until that cannot start
+    this.cmd = "ocnus"; // the one on PATH, until that cannot start
     this.list = null; // what `profile ls --json` answered
     this.values = {}; // what each setting is set to, by its key; none when its read failed
-    this.error = null; // what went wrong last, in entourage's words
+    this.error = null; // what went wrong last, in ocnus's words
     this.picking = null; // { profile, field } whose choices are shown
     this.busy = false; // a read or a change is running
     if (checking() || !props()?.menu) return;
     this.refresh(cx);
   }
 
-  // Runs the entourage command. One that cannot start is tried again as the
+  // Runs the ocnus command. One that cannot start is tried again as the
   // copy this mod is linked from: Herdr may have been started without the
   // user's PATH, so the first run never happened. The reads run side by side,
   // so each goes by the command it tried, not by this.cmd, which another may
   // have changed since.
-  async entourage(args) {
+  async ocnus(args) {
     const tried = this.cmd;
     try {
       return await exec(tried, args, { timeout: TIMEOUT_MS });
     } catch (e) {
-      if (tried !== "entourage") throw e;
+      if (tried !== "ocnus") throw e;
       const link = await exec("readlink", [`${appHome()}/mods/agent-settings`]);
       const at = link.stdout.trim();
       if (link.code !== 0 || !at.endsWith(LINKED_AT)) throw e;
-      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/entourage`;
+      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/ocnus`;
       return exec(this.cmd, args, { timeout: TIMEOUT_MS });
     }
   }
@@ -171,15 +171,15 @@ export default class AgentSettings extends View {
   }
 
   // Runs one read, and answers { got }, what take() finds in the JSON it
-  // printed, or { error }, in entourage's words.
+  // printed, or { error }, in ocnus's words.
   async ask(args, take) {
     try {
-      const r = await this.entourage(args);
+      const r = await this.ocnus(args);
       const got = r.code === 0 ? take(parse(r.stdout)) : undefined;
       if (got !== undefined) return { got };
-      return { error: r.code === 0 ? OLD_CLI : failure(r, `entourage ${args.join(" ")}`) };
+      return { error: r.code === 0 ? OLD_CLI : failure(r, `ocnus ${args.join(" ")}`) };
     } catch (e) {
-      return { error: `Could not run entourage: ${e?.message ?? e}` };
+      return { error: `Could not run ocnus: ${e?.message ?? e}` };
     }
   }
 
@@ -193,7 +193,7 @@ export default class AgentSettings extends View {
     });
   }
 
-  // Sets one value with entourage, then reads the profiles and the settings
+  // Sets one value with ocnus, then reads the profiles and the settings
   // again, so what is shown is what the file now holds.
   set(profile, field, value, cx) {
     this.picking = null;
@@ -206,10 +206,10 @@ export default class AgentSettings extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["profile", "set", profile.name, field, value]);
-        if (r.code !== 0) failed = failure(r, "entourage profile set");
+        const r = await this.ocnus(["profile", "set", profile.name, field, value]);
+        if (r.code !== 0) failed = failure(r, "ocnus profile set");
       } catch (e) {
-        failed = `Could not run entourage: ${e?.message ?? e}`;
+        failed = `Could not run ocnus: ${e?.message ?? e}`;
       }
       const unread = await this.read();
       this.error = failed ?? unread;
@@ -228,10 +228,10 @@ export default class AgentSettings extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(to.set);
-        if (r.code !== 0) failed = failure(r, `entourage ${to.set.join(" ")}`);
+        const r = await this.ocnus(to.set);
+        if (r.code !== 0) failed = failure(r, `ocnus ${to.set.join(" ")}`);
       } catch (e) {
-        failed = `Could not run entourage: ${e?.message ?? e}`;
+        failed = `Could not run ocnus: ${e?.message ?? e}`;
       }
       const unread = await this.read();
       this.error = failed ?? unread;
@@ -246,7 +246,7 @@ export default class AgentSettings extends View {
       // The last is a read going on, with the tests setting unread.
       const { tests: _unread, ...some } = SAMPLE.values;
       return v_flex().size_full().child(div().h(42).child(this.button()))
-        .child(this.menu({ list: SAMPLE, values: SAMPLE.values, error: "A sample of what entourage says when it refuses.\nAnd a second thing it said.", picking: null, busy: false }, "rows"))
+        .child(this.menu({ list: SAMPLE, values: SAMPLE.values, error: "A sample of what ocnus says when it refuses.\nAnd a second thing it said.", picking: null, busy: false }, "rows"))
         .child(this.menu({ list: SAMPLE, values: SAMPLE.values, error: null, picking: { profile: "reviewer", field: "model" }, busy: true }, "pick"))
         .child(this.menu({ list: SAMPLE, values: some, error: null, picking: null, busy: true }, "busy"));
     }
@@ -260,8 +260,8 @@ export default class AgentSettings extends View {
     const t = theme();
     return h_flex().size_full().px(10).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
       .child(h_flex().id("agent-settings").h(26).px(8).gap(6).flex_none().items_center().rounded(6)
-        .text_size(12).text_color(t.muted).tooltip("Open entourage's settings")
-        .accessibility_label("Open entourage's settings")
+        .text_size(12).text_color(t.muted).tooltip("Open ocnus's settings")
+        .accessibility_label("Open ocnus's settings")
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => openOverlay({
           mod: "agent-settings", kind: "popup", width: WIDTH, height: HEIGHT, props: { menu: true },
@@ -278,7 +278,7 @@ export default class AgentSettings extends View {
     const t = theme();
     const profiles = s.list?.profiles ?? [];
     const picked = s.picking && profiles.find((p) => p.name === s.picking.profile);
-    const title = picked ? `${picked.name}: ${s.picking.field}` : "Entourage settings";
+    const title = picked ? `${picked.name}: ${s.picking.field}` : "Ocnus settings";
     const header = h_flex().h(ROW).flex_none().px(8).gap(8).items_center()
       .when(Boolean(picked), (el) => el.child(div().id(`${key}-back`).flex_none().px(4).rounded(4)
         .text_color(t.muted).cursor_pointer().hover((h) => h.bg(t.hover).text_color(t.foreground))
@@ -333,7 +333,7 @@ export default class AgentSettings extends View {
 
   // A setting's row: its name, which says what it does on hover, and its two
   // values side by side, the one it is set to marked. A click on the other
-  // sets it. With no value, when entourage could not read it, neither is
+  // sets it. With no value, when ocnus could not read it, neither is
   // marked and neither can be clicked.
   settingRow(setting, current, busy, key, t) {
     const known = current !== undefined;

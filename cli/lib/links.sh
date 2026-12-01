@@ -1,7 +1,7 @@
 # Linking mods and layouts into Herdr, and skills and agent profiles into
-# Claude Code. Sourced by cli/entourage.
+# Claude Code. Sourced by cli/ocnus.
 
-# Whether a path in the repo is still something entourage links: a mod
+# Whether a path in the repo is still something ocnus links: a mod
 # folder while it holds a mod.json, a skill folder while it holds a SKILL.md,
 # and anything else, such as a layout or a profile, while it is there. On a
 # clone, git leaves a removed mod's folder behind when it still holds the
@@ -60,7 +60,7 @@ state_of() {
 }
 
 # A short name for a destination: mods/cpu, layouts/default.json,
-# skills/sdlc-plan, agents/entourage-build.md.
+# skills/sdlc-plan, agents/ocnus-build.md.
 label() {
   local dst=$1
   case $dst in

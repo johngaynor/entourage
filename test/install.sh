@@ -6,7 +6,7 @@ install_links_everything() {
   is_link_to "$APP/mods/layout-switch" "$REPO/herdr/mods/layout-switch" || fail "layout-switch not linked"
   is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "default layout not linked"
   is_link_to "$APP/layouts/test.json" "$REPO/herdr/layouts/test.json" || fail "test layout not linked"
-  is_link_to "$HOME/.local/bin/entourage" "$REPO/cli/entourage" || fail "entourage not linked onto PATH"
+  is_link_to "$HOME/.local/bin/ocnus" "$REPO/cli/ocnus" || fail "ocnus not linked onto PATH"
 }
 
 install_is_repeatable() {
@@ -18,7 +18,7 @@ install_is_repeatable() {
 works_through_the_path_link() {
   stub_core
   "$E" install >/dev/null
-  "$HOME/.local/bin/entourage" status >/dev/null || fail "status through the PATH link failed"
+  "$HOME/.local/bin/ocnus" status >/dev/null || fail "status through the PATH link failed"
 }
 
 # What is new in the repo since install is linked by update: a mod, a skill
@@ -73,14 +73,14 @@ status_does_not_call_a_mod_without_mod_json_linked() {
   case $out in *"linked     mods/cpu"*) ;; *) fail "status does not call the cpu mod linked: $out" ;; esac
 }
 
-# The mod that lists the spaces was called projects, and is entourage-spaces
+# The mod that lists the spaces was called projects, and is ocnus-spaces
 # now: Herdr ships a mod of its own called spaces, its sidebar list, as a real
 # folder. On a machine set up before, an update drops the link to the old
 # folder, links the new one, and leaves Herdr's spaces mod as it is.
-update_swaps_the_projects_mod_for_entourage_spaces() {
+update_swaps_the_projects_mod_for_ocnus_spaces() {
   [ ! -e "$ROOT/herdr/mods/projects" ] || fail "herdr/mods/projects is still in the repo"
-  [ -f "$ROOT/herdr/mods/entourage-spaces/main.js" ] || { fail "there is no herdr/mods/entourage-spaces/main.js"; return; }
-  cp -R "$ROOT/herdr/mods/entourage-spaces" "$REPO/herdr/mods/entourage-spaces"
+  [ -f "$ROOT/herdr/mods/ocnus-spaces/main.js" ] || { fail "there is no herdr/mods/ocnus-spaces/main.js"; return; }
+  cp -R "$ROOT/herdr/mods/ocnus-spaces" "$REPO/herdr/mods/ocnus-spaces"
   # The link the old mod left, into a folder of the repo that is gone.
   ln -s "$REPO/herdr/mods/projects" "$APP/mods/projects"
   rm -rf "$APP/mods/spaces"; mkdir "$APP/mods/spaces"
@@ -88,28 +88,28 @@ update_swaps_the_projects_mod_for_entourage_spaces() {
   out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
   [ ! -L "$APP/mods/projects" ] && [ ! -e "$APP/mods/projects" ] || fail "the projects mod's link is still there"
   case $out in *"removed  mods/projects"*) ;; *) fail "update did not say it removed the projects mod: $out" ;; esac
-  is_link_to "$APP/mods/entourage-spaces" "$REPO/herdr/mods/entourage-spaces" || fail "entourage-spaces is not linked"
+  is_link_to "$APP/mods/ocnus-spaces" "$REPO/herdr/mods/ocnus-spaces" || fail "ocnus-spaces is not linked"
   [ -d "$APP/mods/spaces" ] && [ ! -L "$APP/mods/spaces" ] || fail "Herdr's spaces mod is not a real folder any more"
   [ "$(ls "$APP/mods/spaces" | tr '\n' ' ')" = "main.js mod.json " ] || fail "Herdr's spaces mod holds: $(ls "$APP/mods/spaces")"
   [ "$(cat "$APP/mods/spaces/main.js")" = herdr ] || fail "Herdr's spaces mod was changed"
   case $out in *mods/spaces*) fail "update did something with Herdr's spaces mod: $out" ;; esac
 }
 
-# The default layout holds entourage's panels: the Entourage spaces panel in
+# The default layout holds ocnus's panels: the Ocnus spaces panel in
 # the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
 # only a layout places it; the Layout dropdown, Cards, Steps and CPU in the
 # sidebar; and the settings button at the end of the tab bar, with only the
 # names mod, which draws nothing, after it.
-default_layout_places_entourages_panels() {
+default_layout_places_ocnus_panels() {
   local layout=$ROOT/herdr/layouts/default.json
   jq -e '
     def nodes: ., (.children[]? | nodes);
-    [nodes | select(.content.mod? == "entourage-spaces")] as $ours
-    | ($ours | length) == 1 and $ours[0].id == "entourage-spaces" and $ours[0].type == "block"
+    [nodes | select(.content.mod? == "ocnus-spaces")] as $ours
+    | ($ours | length) == 1 and $ours[0].id == "ocnus-spaces" and $ours[0].type == "block"
       and ([nodes | select(.content.mod? == "projects" or .content.mod? == "spaces")] | length) == 0
-      and ([nodes | select(.id == "sidebar") | .. | objects | select(.content.mod? == "entourage-spaces")] | length) == 1' \
+      and ([nodes | select(.id == "sidebar") | .. | objects | select(.content.mod? == "ocnus-spaces")] | length) == 1' \
     "$layout" >/dev/null ||
-    fail "default.json does not place entourage-spaces in the sidebar, once and with no projects or spaces mod"
+    fail "default.json does not place ocnus-spaces in the sidebar, once and with no projects or spaces mod"
   local mod
   for mod in layout-switch cards steps cpu; do
     jq -e --arg mod "$mod" '
@@ -122,11 +122,11 @@ default_layout_places_entourages_panels() {
       and ([$top[0].children[].content.mod?] == ["tabs", "agent-settings", "names"])' \
     "$layout" >/dev/null ||
     fail "default.json's tab bar is not Herdr's tabs, the settings button, then the names mod"
-  jq -e '.place == "none" and .title == "Entourage spaces"' "$ROOT/herdr/mods/entourage-spaces/mod.json" >/dev/null 2>&1 ||
-    fail "herdr/mods/entourage-spaces/mod.json is not titled Entourage spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/entourage-spaces/mod.json" 2>&1)"
+  jq -e '.place == "none" and .title == "Ocnus spaces"' "$ROOT/herdr/mods/ocnus-spaces/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/ocnus-spaces/mod.json is not titled Ocnus spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/ocnus-spaces/mod.json" 2>&1)"
 }
 
-# entourage has one layout, default. The package ships herdr/ whole, so what
+# ocnus has one layout, default. The package ships herdr/ whole, so what
 # the repo holds is what the package holds, and install links it alone.
 the_repo_ships_one_layout() {
   [ "$(ls -A "$ROOT/herdr/layouts")" = default.json ] ||
@@ -165,7 +165,7 @@ readmes_name_one_layout() {
   : >"$TMP/second-layout"
   for f in "$ROOT/README.md" "$ROOT/herdr/README.md"; do
     tr '\n' ' ' <"$f" |
-      grep -o -i -E '.{0,30}(test\.json|`test` +layout|both +(of +entourage.s +)?layouts|our +layouts).{0,30}' |
+      grep -o -i -E '.{0,30}(test\.json|`test` +layout|both +(of +ocnus.s +)?layouts|our +layouts).{0,30}' |
       sed "s#^#${f#"$ROOT"/}: #" >>"$TMP/second-layout"
   done
   [ ! -s "$TMP/second-layout" ] || fail "these passages name a second layout:"$'\n'"$(cat "$TMP/second-layout")"
@@ -219,7 +219,7 @@ update_refreshes_herdr() {
   grep -q 'layout.switch {"name":"test"}' "$TMP/herdr-calls.log" || fail "did not switch back to the shown layout"
 }
 
-# --- update wakes entourage's watch on the merges ---------------------------
+# --- update wakes ocnus's watch on the merges ---------------------------
 
 # The block an agent records once its pull requests are open.
 PR_WAITS='step: pr
@@ -227,7 +227,7 @@ status: needs-human
 question: Merge https://github.com/acme/api/pull/7.
 options: merged | stop here'
 # Record a block for a card of demo, with no hc on PATH, so that nothing is
-# woken: as on a machine where the card waited before entourage's watch was
+# woken: as on a machine where the card waited before ocnus's watch was
 # there.
 record_unwoken() {
   local hc=$TMP/bin/hc
@@ -238,9 +238,9 @@ record_unwoken() {
 # The calls to hc that started a terminal.
 hc_starts() { hc_calls | grep '^run ' || true; }
 
-# A card that waited on its merge before entourage's watch was there, with
+# A card that waited on its merge before ocnus's watch was there, with
 # nothing ever woken for it: update wakes the watch, in herdr-core, with no
-# labels and no --keep, running `entourage task merges` with update's PATH.
+# labels and no --keep, running `ocnus task merges` with update's PATH.
 update_wakes_the_merges_watch() {
   "$E" install >/dev/null
   "$E" space new demo >/dev/null
@@ -248,12 +248,12 @@ update_wakes_the_merges_watch() {
   stub_core
   out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero: $out"
   [ "$(hc_starts | grep -c '')" = 1 ] || fail "did not start one terminal: $(hc_calls)"
-  [ "$(hc_run_opts)" = "$(jq -cn --arg home "$HOME/.config/entourage" \
-    '["--bg", "--no-parent", "--rm", "--name", "entourage-merges", "--cwd", $home]')" ] ||
+  [ "$(hc_run_opts)" = "$(jq -cn --arg home "$HOME/.config/ocnus" \
+    '["--bg", "--no-parent", "--rm", "--name", "ocnus-merges", "--cwd", $home]')" ] ||
     fail "did not start the watch as it should: $(hc_run_opts)"
-  [ "$(hc_run_argv)" = "$(jq -cn --arg path "PATH=$PATH" --arg e "$REPO/cli/entourage" '["/usr/bin/env", $path, $e, "task", "merges"]')" ] ||
+  [ "$(hc_run_argv)" = "$(jq -cn --arg path "PATH=$PATH" --arg e "$REPO/cli/ocnus" '["/usr/bin/env", $path, $e, "task", "merges"]')" ] ||
     fail "the watch does not run task merges: $(hc_run_argv)"
-  case $out in *entourage-merges*) fail "update said something of the watch: $out" ;; esac
+  case $out in *ocnus-merges*) fail "update said something of the watch: $out" ;; esac
 }
 
 # update never starts herdr-core to wake the watch, and wakes nothing while no
@@ -283,15 +283,15 @@ options: yes | no'
   ! hc_calls | grep -q '^server start' || fail "started herdr-core: $(hc_calls)"
 }
 
-# --- the launchd agent that wakes entourage's watch ---------------------------
+# --- the launchd agent that wakes ocnus's watch ---------------------------
 
 # The launchd agent's label, and the file install and update write for it.
-LAUNCHD_LABEL=com.johngaynor.entourage.merges
+LAUNCHD_LABEL=com.johngaynor.ocnus.merges
 launchd_plist() { printf '%s' "$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"; }
 # The service launchctl knows it as, in the user's own domain.
 launchd_service() { printf 'gui/%s/%s' "$(id -u)" "$LAUNCHD_LABEL"; }
 # The line after <key>$1</key> in the plist, with its tags and the tabs
-# before it taken off: the key's value, as entourage writes the file, a tag
+# before it taken off: the key's value, as ocnus writes the file, a tag
 # a line.
 launchd_value() {
   grep -A1 -xF "$(printf '\t')<key>$1</key>" "$(launchd_plist)" | tail -n 1 |
@@ -316,8 +316,8 @@ launchd_run() {
   local argv=() line env=(HOME="$HOME" PATH="$(launchd_env PATH)") home
   [ -f "$(launchd_plist)" ] || { echo "there is no plist to run"; return 1; }
   while IFS= read -r line; do argv+=("$line"); done < <(launchd_argv)
-  home=$(launchd_env ENTOURAGE_HOME)
-  [ -z "$home" ] || env+=(ENTOURAGE_HOME="$home")
+  home=$(launchd_env OCNUS_HOME)
+  [ -z "$home" ] || env+=(OCNUS_HOME="$home")
   env -i "${env[@]}" "${argv[@]}" </dev/null 2>&1
 }
 # Fail unless the plist is one launchd reads, where macOS's plutil is there
@@ -328,10 +328,10 @@ launchd_lint() {
     fail "$1: the plist is not one launchd reads: $(/usr/bin/plutil -lint "$(launchd_plist)" 2>&1)"
 }
 
-# install writes the launchd agent that wakes entourage's watch on the
+# install writes the launchd agent that wakes ocnus's watch on the
 # merges: launchd runs it once it is loaded and every minute after, with the
-# PATH install ran with, which has hc and gh, and with no ENTOURAGE_HOME when
-# none is set. It runs `entourage task merges --wake` through sh, naming its
+# PATH install ran with, which has hc and gh, and with no OCNUS_HOME when
+# none is set. It runs `ocnus task merges --wake` through sh, naming its
 # own plist and service, so that it can remove itself. install loads it into
 # the user's own domain. A second install leaves it as it is, loaded.
 install_writes_the_launchd_agent() {
@@ -345,15 +345,15 @@ install_writes_the_launchd_agent() {
     fail "launchd does not run it once loaded: $(cat "$plist")"
   [ "$(launchd_value StartInterval)" = 60 ] || fail "launchd does not run it every minute: $(cat "$plist")"
   [ "$(launchd_env PATH)" = "$PATH" ] || fail "the agent's PATH is '$(launchd_env PATH)', not install's: $PATH"
-  [ -z "$(launchd_env ENTOURAGE_HOME)" ] || fail "gave the agent an ENTOURAGE_HOME that was not set: $(launchd_env ENTOURAGE_HOME)"
+  [ -z "$(launchd_env OCNUS_HOME)" ] || fail "gave the agent an OCNUS_HOME that was not set: $(launchd_env OCNUS_HOME)"
   local want
   want="/bin/sh
 -c
 $(launchd_argv | sed -n 3p)
-$REPO/cli/entourage
+$REPO/cli/ocnus
 $plist
 $(launchd_service)"
-  [ "$(launchd_argv)" = "$want" ] || fail "the agent does not run sh with entourage, its plist and its service: $(launchd_argv)"
+  [ "$(launchd_argv)" = "$want" ] || fail "the agent does not run sh with ocnus, its plist and its service: $(launchd_argv)"
   case $(launchd_argv | sed -n 3p) in
     *'exec "$0" task merges --wake'*) ;;
     *) fail "the agent does not run task merges --wake: $(launchd_argv | sed -n 3p)" ;;
@@ -372,11 +372,11 @@ bootstrap gui/$(id -u) $plist" ] || fail "did not load the agent into the user's
 }
 
 # update loads the agent again only when what it would write has changed:
-# here the PATH, and an ENTOURAGE_HOME that is set. It boots the old one out
+# here the PATH, and an OCNUS_HOME that is set. It boots the old one out
 # first, since launchd keeps what it loaded. An agent booted out by hand,
 # its plist unchanged, is loaded again with nothing booted out.
 update_reloads_a_changed_launchd_agent() {
-  local plist more=$TMP/more home=$TMP/elsewhere/entourage
+  local plist more=$TMP/more home=$TMP/elsewhere/ocnus
   plist=$(launchd_plist)
   "$E" install >/dev/null || fail "install exited non-zero"
   : > "$TMP/launchctl-calls.log"
@@ -386,18 +386,18 @@ update_reloads_a_changed_launchd_agent() {
 
   mkdir -p "$more" "$home"
   : > "$TMP/launchctl-calls.log"
-  out=$(PATH=$more:$PATH ENTOURAGE_HOME=$home "$E" update --no-pull) || fail "update with a new PATH exited non-zero: $out"
+  out=$(PATH=$more:$PATH OCNUS_HOME=$home "$E" update --no-pull) || fail "update with a new PATH exited non-zero: $out"
   [ "$(launchctl_calls)" = "print $(launchd_service)
 bootout $(launchd_service)
 bootstrap gui/$(id -u) $plist" ] || fail "did not boot out the old agent, then load the new one: $(launchctl_calls)"
   [ "$(launchd_env PATH)" = "$more:$PATH" ] || fail "the agent's PATH is not update's: $(launchd_env PATH)"
-  [ "$(launchd_env ENTOURAGE_HOME)" = "$home" ] || fail "the agent's ENTOURAGE_HOME is not update's: $(launchd_env ENTOURAGE_HOME)"
+  [ "$(launchd_env OCNUS_HOME)" = "$home" ] || fail "the agent's OCNUS_HOME is not update's: $(launchd_env OCNUS_HOME)"
   launchd_lint "update"
   case $out in *"  reloaded $plist (it had changed)"*) ;; *) fail "update did not say it reloaded the agent: $out" ;; esac
 
   rm -f "$TMP/launchctl-print"
   : > "$TMP/launchctl-calls.log"
-  out=$(PATH=$more:$PATH ENTOURAGE_HOME=$home "$E" update --no-pull) || fail "update with the agent booted out exited non-zero: $out"
+  out=$(PATH=$more:$PATH OCNUS_HOME=$home "$E" update --no-pull) || fail "update with the agent booted out exited non-zero: $out"
   [ "$(launchctl_calls)" = "print $(launchd_service)
 bootstrap gui/$(id -u) $plist" ] || fail "did not load the booted out agent, and only that: $(launchctl_calls)"
   case $out in *"  loaded   $plist"*) ;; *) fail "update did not say it loaded the agent: $out" ;; esac
@@ -405,17 +405,17 @@ bootstrap gui/$(id -u) $plist" ] || fail "did not load the booted out agent, and
   # launchctl refuses to load it: update says so, and does not stop.
   rm -f "$TMP/launchctl-print"
   : > "$TMP/launchctl-fails"
-  out=$(PATH=$more:$PATH ENTOURAGE_HOME=$home "$E" update --no-pull) || fail "update exited non-zero when launchctl refused: $out"
-  case $out in *"  problem  launchctl could not load $plist (Bootstrap failed: 5: Input/output error), so entourage's watch on the merges does not come back after a restart on its own. Run: entourage update"*) ;;
+  out=$(PATH=$more:$PATH OCNUS_HOME=$home "$E" update --no-pull) || fail "update exited non-zero when launchctl refused: $out"
+  case $out in *"  problem  launchctl could not load $plist (Bootstrap failed: 5: Input/output error), so ocnus's watch on the merges does not come back after a restart on its own. Run: ocnus update"*) ;;
     *) fail "update did not say launchctl refused: $out" ;; esac
 }
 
 # The agent's command, run as launchd runs it, wakes the watch while
-# entourage is there: with a card waiting on its merge and herdr-core
-# running, it starts entourage-merges, with the plist's PATH. Once the
-# entourage it names is gone, as after `npm uninstall`, it removes its plist
+# ocnus is there: with a card waiting on its merge and herdr-core
+# running, it starts ocnus-merges, with the plist's PATH. Once the
+# ocnus it names is gone, as after `npm uninstall`, it removes its plist
 # and boots itself out of launchd, and wakes nothing.
-launchd_agent_removes_itself_once_entourage_is_gone() {
+launchd_agent_removes_itself_once_ocnus_is_gone() {
   local plist
   plist=$(launchd_plist)
   "$E" install >/dev/null || fail "install exited non-zero"
@@ -425,25 +425,25 @@ launchd_agent_removes_itself_once_entourage_is_gone() {
   : > "$TMP/launchctl-calls.log"
   out=$(launchd_run) || fail "the agent's command exited non-zero: $out"
   [ "$(hc_starts | grep -c '')" = 1 ] || fail "the agent did not start the watch: $(hc_calls) $out"
-  [ "$(hc_run_argv)" = "$(jq -cn --arg path "PATH=$PATH" --arg e "$REPO/cli/entourage" '["/usr/bin/env", $path, $e, "task", "merges"]')" ] ||
+  [ "$(hc_run_argv)" = "$(jq -cn --arg path "PATH=$PATH" --arg e "$REPO/cli/ocnus" '["/usr/bin/env", $path, $e, "task", "merges"]')" ] ||
     fail "the watch the agent started does not run task merges with its PATH: $(hc_run_argv)"
-  [ -f "$plist" ] || fail "the agent removed its plist with entourage there"
-  [ -z "$(launchctl_calls)" ] || fail "the agent called launchctl with entourage there: $(launchctl_calls)"
+  [ -f "$plist" ] || fail "the agent removed its plist with ocnus there"
+  [ -z "$(launchctl_calls)" ] || fail "the agent called launchctl with ocnus there: $(launchctl_calls)"
 
-  rm "$REPO/cli/entourage"
+  rm "$REPO/cli/ocnus"
   : > "$TMP/hc-calls.log"
-  out=$(launchd_run) || fail "the agent's command exited non-zero with entourage gone: $out"
-  [ ! -e "$plist" ] || fail "the agent left its plist with entourage gone"
+  out=$(launchd_run) || fail "the agent's command exited non-zero with ocnus gone: $out"
+  [ ! -e "$plist" ] || fail "the agent left its plist with ocnus gone"
   [ "$(launchctl_calls)" = "bootout $(launchd_service)" ] || fail "the agent did not boot itself out: $(launchctl_calls)"
-  [ -z "$(hc_starts)" ] || fail "the agent woke something with entourage gone: $(hc_calls)"
+  [ -z "$(hc_starts)" ] || fail "the agent woke something with ocnus gone: $(hc_calls)"
 }
 
 # A machine with no launchctl, as one that is not a Mac, has no launchd:
-# install and update write no agent, and say that entourage's watch does not
+# install and update write no agent, and say that ocnus's watch does not
 # come back after a restart on its own.
 install_without_launchctl_says_so() {
   hide_cmd launchctl
-  local said="  skipped  launchctl is not on this machine, so entourage's watch on the merges does not come back after a restart on its own"
+  local said="  skipped  launchctl is not on this machine, so ocnus's watch on the merges does not come back after a restart on its own"
   out=$("$E" install) || fail "install exited non-zero: $out"
   [ ! -e "$(launchd_plist)" ] || fail "install wrote the agent with no launchctl"
   case $out in *"$said"*) ;; *) fail "install did not say why it wrote no agent: $out" ;; esac
@@ -463,7 +463,7 @@ fails_without_herdr() {
 # Herdr makes its folder on its first start. Before that, install and update
 # set up everything else, say once that the mods and layouts wait, and make
 # nothing in Herdr's folder, which the app would then find made already.
-HERDR_WAITS='  waiting  mods and layouts: Herdr has not been opened yet. Open it once, then run: entourage update'
+HERDR_WAITS='  waiting  mods and layouts: Herdr has not been opened yet. Open it once, then run: ocnus update'
 
 # Fail unless what install or update printed, $2, is what it says and does
 # before Herdr's first run. $1 names the command.
@@ -473,8 +473,8 @@ set_up_before_herdr() {
   for s in sdlc-define sdlc-build sdlc-pr; do
     is_link_to "$SK/$s" "$REPO/skills/$s" || fail "$1 did not link $s"
   done
-  is_link_to "$AG/entourage-build.md" "$REPO/agents/entourage-build.md" || fail "$1 did not link the build profile"
-  is_link_to "$AG/entourage-write-up.md" "$REPO/agents/entourage-write-up.md" || fail "$1 did not link the write-up profile"
+  is_link_to "$AG/ocnus-build.md" "$REPO/agents/ocnus-build.md" || fail "$1 did not link the build profile"
+  is_link_to "$AG/ocnus-write-up.md" "$REPO/agents/ocnus-write-up.md" || fail "$1 did not link the write-up profile"
   settings_are_the_defaults
   [ "$(printf '%s\n' "$2" | grep -cxF "$HERDR_WAITS")" = 1 ] || fail "$1 did not say once that the mods and layouts wait: $2"
   case $2 in *"mods/"* | *"layouts/"*) fail "$1 named a mod or a layout: $2" ;; esac
@@ -525,7 +525,7 @@ install_links_mods_with_the_app_closed() {
 # --- status: Herdr and herdr-core -------------------------------------------
 
 # herdr-core runs each agent's terminal, so status asks it whether it is
-# running. Not running is in order, since entourage starts it when a task
+# running. Not running is in order, since ocnus starts it when a task
 # needs it.
 status_says_herdr_core_is_running() {
   stub_core
@@ -541,7 +541,7 @@ status_says_herdr_core_is_not_running() {
   "$E" install >/dev/null
   : > "$TMP/core-stopped"
   out=$("$E" status) || fail "status exited non-zero with herdr-core not running: $out"
-  printf '%s\n' "$out" | grep -qx '  herdr-core not running; entourage starts it when a task needs it' ||
+  printf '%s\n' "$out" | grep -qx '  herdr-core not running; ocnus starts it when a task needs it' ||
     fail "status did not say herdr-core is not running: $out"
   case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order: $out" ;; esac
   [ -e "$TMP/core-stopped" ] && ! grep -q 'server start' "$TMP/hc-calls.log" || fail "status started herdr-core: $(hc_calls)"
@@ -589,7 +589,7 @@ status_in_order_before_herdr_first_run() {
   out=$("$E" status) || fail "status exited non-zero before Herdr's first run: $out"
   case $out in *"  waiting    mods/cpu"*"  waiting    layouts/default.json"*) ;;
     *) fail "status did not list the mods and layouts as waiting: $out" ;; esac
-  case $out in *"Herdr has not been opened yet, so the mods and layouts wait. Open it once, then run: entourage update"*) ;;
+  case $out in *"Herdr has not been opened yet, so the mods and layouts wait. Open it once, then run: ocnus update"*) ;;
     *) fail "status did not say why they wait: $out" ;; esac
   case $out in *"missing    mods/"* | *"not linked or not up to date"*) fail "status counted a waiting mod as a problem: $out" ;; esac
   printf '%s\n' "$out" | grep -qx '  herdr-core running' || fail "status did not say herdr-core is running: $out"
@@ -597,7 +597,7 @@ status_in_order_before_herdr_first_run() {
   [ ! -e "$APP" ] || fail "status made Herdr's folder"
 }
 
-# --- status: entourage's watch on the merges --------------------------------
+# --- status: ocnus's watch on the merges --------------------------------
 
 # A machine set up, with herdr-core running and the space demo, and the cards
 # given waiting on their merge, recorded with nothing woken. What status asks
@@ -624,14 +624,14 @@ status_started_nothing() {
   ! launchctl_calls | grep -q '^bootstrap' || fail "$1: status loaded the launchd agent: $(launchctl_calls)"
 }
 
-# status shows entourage's watch on the merges, under a heading of its own,
+# status shows ocnus's watch on the merges, under a heading of its own,
 # and never starts it: running, with when its last pass began and how many
 # cards wait on their merge, or not running with no card waiting. Either one
 # is in order.
 status_shows_the_merges_watch() {
   watch_machine
   out=$("$E" status 2>&1) || fail "status exited non-zero with no card waiting: $out"
-  case $out in *"Watch on the merges: entourage-merges, in herdr-core"*) ;; *) fail "status has no heading for the watch: $out" ;; esac
+  case $out in *"Watch on the merges: ocnus-merges, in herdr-core"*) ;; *) fail "status has no heading for the watch: $out" ;; esac
   [ "$(watch_line "$out")" = '  watch      not running; no card waits on its merge, so nothing needs it' ] ||
     fail "did not say the watch is not running and that nothing needs it: $out"
   case $out in *"Everything is in order."*) ;; *) fail "status did not say everything is in order with no card waiting: $out" ;; esac
@@ -656,7 +656,7 @@ answer: stop here'
 }
 
 # While cards wait on their merge, the watch not running is a problem, and
-# status exits non-zero naming entourage update, which wakes it: with no pass
+# status exits non-zero naming ocnus update, which wakes it: with no pass
 # begun, or the last one begun more than 3 minutes ago. One begun 2 minutes
 # ago is in order. With herdr-core stopped, the line says to start it first,
 # since an update never starts it. A last pass that found gh signed out is a
@@ -665,15 +665,15 @@ answer: stop here'
 status_says_when_the_merges_watch_is_a_problem() {
   watch_machine ABC-1 ABC-2
   out=$("$E" status 2>&1) && fail "status exited zero with no watch and 2 cards waiting: $out"
-  [ "$(watch_line "$out")" = '  problem    the watch is not running, and 2 cards wait on their merge. Run: entourage update' ] ||
-    fail "did not say the watch is not running, naming entourage update: $out"
+  [ "$(watch_line "$out")" = '  problem    the watch is not running, and 2 cards wait on their merge. Run: ocnus update' ] ||
+    fail "did not say the watch is not running, naming ocnus update: $out"
   case $out in *"Everything is in order."*) fail "status said everything is in order with no watch: $out" ;; esac
   status_started_nothing 'no pass begun'
 
   merges_alive 240
   out=$("$E" status 2>&1) && fail "status exited zero with the last pass begun 4 minutes ago: $out"
-  watch_line "$out" | grep -Eqx '  problem    the watch has not begun a pass for 4m 0[0-2]s, and 2 cards wait on their merge. Run: entourage update' ||
-    fail "did not say the watch has not begun a pass for 4 minutes, naming entourage update: $out"
+  watch_line "$out" | grep -Eqx '  problem    the watch has not begun a pass for 4m 0[0-2]s, and 2 cards wait on their merge. Run: ocnus update' ||
+    fail "did not say the watch has not begun a pass for 4 minutes, naming ocnus update: $out"
 
   merges_alive 120
   out=$("$E" status 2>&1) || fail "status exited non-zero with the last pass begun 2 minutes ago: $out"
@@ -683,8 +683,8 @@ status_says_when_the_merges_watch_is_a_problem() {
   : > "$TMP/core-stopped"
   : > "$TMP/hc-calls.log"
   out=$("$E" status 2>&1) && fail "status exited zero with herdr-core stopped and 2 cards waiting: $out"
-  [ "$(watch_line "$out")" = '  problem    the watch is not running, and 2 cards wait on their merge. It runs in herdr-core, which is not running, and an update never starts it. Start it with: hc server start, then run: entourage update' ] ||
-    fail "did not say to start herdr-core, then run entourage update: $out"
+  [ "$(watch_line "$out")" = '  problem    the watch is not running, and 2 cards wait on their merge. It runs in herdr-core, which is not running, and an update never starts it. Start it with: hc server start, then run: ocnus update' ] ||
+    fail "did not say to start herdr-core, then run ocnus update: $out"
   status_started_nothing 'herdr-core stopped'
   rm "$TMP/core-stopped"
 
@@ -720,7 +720,7 @@ answer: stop here'
 # status shows the launchd agent that brings the watch back after a restart:
 # written, when its plist is what update would write, with the PATH the
 # plist has, whatever PATH status runs with. Missing, or changed in any other
-# way, it is a problem naming entourage update. With no launchctl, the
+# way, it is a problem naming ocnus update. With no launchctl, the
 # machine has no launchd, which a note says. status never loads it.
 status_says_a_missing_launchd_agent_is_a_problem() {
   local plist
@@ -733,13 +733,13 @@ status_says_a_missing_launchd_agent_is_a_problem() {
 
   sed 's/<integer>60</<integer>300</' "$plist" > "$TMP/plist" && mv "$TMP/plist" "$plist"
   out=$("$E" status 2>&1) && fail "status exited zero with the launchd agent changed: $out"
-  [ "$(launchd_line "$out")" = "  problem    the launchd agent that brings the watch back after a restart is out of date: $plist. Run: entourage update" ] ||
-    fail "did not say the launchd agent is out of date, naming entourage update: $out"
+  [ "$(launchd_line "$out")" = "  problem    the launchd agent that brings the watch back after a restart is out of date: $plist. Run: ocnus update" ] ||
+    fail "did not say the launchd agent is out of date, naming ocnus update: $out"
 
   rm "$plist"
   out=$("$E" status 2>&1) && fail "status exited zero with the launchd agent missing: $out"
-  [ "$(launchd_line "$out")" = "  problem    the launchd agent that brings the watch back after a restart is missing: $plist. Run: entourage update" ] ||
-    fail "did not say the launchd agent is missing, naming entourage update: $out"
+  [ "$(launchd_line "$out")" = "  problem    the launchd agent that brings the watch back after a restart is missing: $plist. Run: ocnus update" ] ||
+    fail "did not say the launchd agent is missing, naming ocnus update: $out"
   status_started_nothing 'the launchd agent missing'
   [ ! -e "$plist" ] || fail "status wrote the launchd agent"
 
@@ -758,16 +758,16 @@ npm_install_skips_path_link() {
   rmdir "$REPO/.git"
   "$E" install >/dev/null || fail "install exited non-zero"
   is_link_to "$APP/mods/cpu" "$REPO/herdr/mods/cpu" || fail "cpu mod not linked"
-  [ ! -e "$HOME/.local/bin/entourage" ] || fail "linked itself onto PATH in an npm install"
+  [ ! -e "$HOME/.local/bin/ocnus" ] || fail "linked itself onto PATH in an npm install"
 }
 
 # An npm install updates through npm, then hands over to the new copy.
 npm_install_updates_through_npm() {
   rmdir "$REPO/.git"
-  stub npm; stub entourage
+  stub npm; stub ocnus
   "$E" update >/dev/null || fail "update exited non-zero"
-  grep -q 'install -g @johngaynor/entourage' "$TMP/npm-calls.log" 2>/dev/null || fail "did not reinstall through npm"
-  grep -q 'update --no-pull' "$TMP/entourage-calls.log" 2>/dev/null || fail "did not hand over to the new copy"
+  grep -q 'install -g @johngaynor/ocnus' "$TMP/npm-calls.log" 2>/dev/null || fail "did not reinstall through npm"
+  grep -q 'update --no-pull' "$TMP/ocnus-calls.log" 2>/dev/null || fail "did not hand over to the new copy"
 }
 
 npm_update_failure_changes_nothing() {
@@ -845,16 +845,16 @@ honors_claude_config_dir() {
   "$E" install >/dev/null || fail "install exited non-zero"
   is_link_to "$CLAUDE_CONFIG_DIR/skills/sdlc-define" "$REPO/skills/sdlc-define" || fail "did not link into CLAUDE_CONFIG_DIR"
   [ ! -e "$SK/sdlc-define" ] || fail "linked into the default folder too"
-  is_link_to "$CLAUDE_CONFIG_DIR/agents/entourage-build.md" "$REPO/agents/entourage-build.md" ||
+  is_link_to "$CLAUDE_CONFIG_DIR/agents/ocnus-build.md" "$REPO/agents/ocnus-build.md" ||
     fail "did not link the profiles into CLAUDE_CONFIG_DIR"
-  [ ! -e "$HOME/.claude/agents/entourage-build.md" ] || fail "linked a profile into the default folder too"
+  [ ! -e "$HOME/.claude/agents/ocnus-build.md" ] || fail "linked a profile into the default folder too"
 }
 
 # --- agent profiles ---------------------------------------------------------
 
 install_links_the_profiles() {
   "$E" install >/dev/null || fail "install exited non-zero"
-  for a in entourage-write-up.md entourage-build.md; do
+  for a in ocnus-write-up.md ocnus-build.md; do
     is_link_to "$AG/$a" "$REPO/agents/$a" || fail "$a not linked into $AG"
     [ -f "$AG/$a" ] || fail "$a cannot be read through the link"
   done
@@ -865,21 +865,21 @@ install_links_the_profiles() {
 status_lists_the_profiles() {
   stub_core
   out=$("$E" status) && fail "status exited zero with no profiles linked"
-  case $out in *"missing    agents/entourage-write-up.md"*) ;; *) fail "status did not report the missing profile: $out" ;; esac
+  case $out in *"missing    agents/ocnus-write-up.md"*) ;; *) fail "status did not report the missing profile: $out" ;; esac
   case $out in *"Agents: $HOME/.claude/agents"*) ;; *) fail "status did not say where profiles are linked: $out" ;; esac
   "$E" install >/dev/null
   out=$("$E" status) || fail "status exited non-zero after install"
-  case $out in *"linked     agents/entourage-build.md"*) ;; *) fail "status did not list the linked profile: $out" ;; esac
+  case $out in *"linked     agents/ocnus-build.md"*) ;; *) fail "status did not list the linked profile: $out" ;; esac
   case $out in *linear-mcp*) fail "status lists linear-mcp.json: $out" ;; esac
 }
 
 update_removes_a_stale_profile_link() {
   "$E" install >/dev/null
-  rm "$REPO/agents/entourage-build.md"
+  rm "$REPO/agents/ocnus-build.md"
   out=$("$E" update --no-pull) || fail "update exited non-zero"
-  [ ! -L "$AG/entourage-build.md" ] || fail "stale profile link left behind"
-  [ -L "$AG/entourage-write-up.md" ] || fail "a live profile link was removed"
-  case $out in *"removed  agents/entourage-build.md"*) ;; *) fail "did not say the stale link was removed: $out" ;; esac
+  [ ! -L "$AG/ocnus-build.md" ] || fail "stale profile link left behind"
+  [ -L "$AG/ocnus-write-up.md" ] || fail "a live profile link was removed"
+  case $out in *"removed  agents/ocnus-build.md"*) ;; *) fail "did not say the stale link was removed: $out" ;; esac
 }
 
 someone_elses_agents_are_left_alone() {
@@ -888,14 +888,14 @@ someone_elses_agents_are_left_alone() {
   echo theirs > "$TMP/elsewhere/theirs.md"
   ln -s "$TMP/elsewhere/theirs.md" "$AG/theirs.md"
   ln -s "$TMP/elsewhere/gone.md" "$AG/dangling.md"
-  echo mine > "$AG/entourage-build.md"
+  echo mine > "$AG/ocnus-build.md"
   out=$("$E" install) || fail "install exited non-zero"
   "$E" update --no-pull >/dev/null
   [ "$(cat "$AG/mine.md")" = mine ] || fail "someone's own agent was changed"
   [ -L "$AG/theirs.md" ] || fail "someone else's agent link was removed"
   [ -L "$AG/dangling.md" ] || fail "someone else's dangling agent link was removed"
-  [ "$(cat "$AG/entourage-build.md")" = mine ] || fail "a real agent file was replaced"
-  case $out in *"agents/entourage-build.md (a real file is in the way"*) ;; *) fail "no warning about the real agent file: $out" ;; esac
+  [ "$(cat "$AG/ocnus-build.md")" = mine ] || fail "a real agent file was replaced"
+  case $out in *"agents/ocnus-build.md (a real file is in the way"*) ;; *) fail "no warning about the real agent file: $out" ;; esac
 }
 
 # --- the settings file ------------------------------------------------------
@@ -903,7 +903,7 @@ someone_elses_agents_are_left_alone() {
 # Fail unless the settings file gives every profile Opus at xhigh, and names
 # no other profile.
 settings_are_the_defaults() {
-  local f=$HOME/.config/entourage/settings.json p
+  local f=$HOME/.config/ocnus/settings.json p
   [ -f "$f" ] || { fail "there is no $f"; return; }
   [ "$(jq -r '.profiles | keys | join(" ")' "$f" 2>&1)" = "build reviewer verifier write-up" ] ||
     fail "the file does not name the four profiles: $(cat "$f")"
@@ -914,23 +914,23 @@ settings_are_the_defaults() {
 }
 
 install_makes_the_settings_file() {
-  [ ! -e "$HOME/.config/entourage/settings.json" ] || fail "the case started with a settings file"
+  [ ! -e "$HOME/.config/ocnus/settings.json" ] || fail "the case started with a settings file"
   out=$("$E" install) || fail "install exited non-zero: $out"
   settings_are_the_defaults
-  case $out in *"made     $HOME/.config/entourage/settings.json"*) ;; *) fail "did not say it made the file: $out" ;; esac
+  case $out in *"made     $HOME/.config/ocnus/settings.json"*) ;; *) fail "did not say it made the file: $out" ;; esac
 }
 
 update_makes_a_missing_settings_file() {
   "$E" install >/dev/null
-  rm "$HOME/.config/entourage/settings.json"
+  rm "$HOME/.config/ocnus/settings.json"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
   settings_are_the_defaults
 }
 
 # A file that is there is the human's, even one that is not valid settings.
 install_and_update_leave_the_settings_file_alone() {
-  local f=$HOME/.config/entourage/settings.json before body
-  mkdir -p "$HOME/.config/entourage"
+  local f=$HOME/.config/ocnus/settings.json before body
+  mkdir -p "$HOME/.config/ocnus"
   for body in '{ "profiles" : {"build": {"effort":"high"}},
 "mine": 1 }' 'not json at all'; do
     printf '%s' "$body" > "$f"
@@ -952,30 +952,30 @@ body() { awk 'h >= 2 { print; next } $0 == "---" { h++ }' "$1"; }
 # folder: the source in the repo, with the model and effort the settings file
 # names for it, and a mark naming the source.
 install_writes_the_review_profiles() {
-  mkdir -p "$HOME/.config/entourage"
-  echo '{"profiles":{"reviewer":{"model":"sonnet","effort":"high"}}}' > "$HOME/.config/entourage/settings.json"
+  mkdir -p "$HOME/.config/ocnus"
+  echo '{"profiles":{"reviewer":{"model":"sonnet","effort":"high"}}}' > "$HOME/.config/ocnus/settings.json"
   out=$("$E" install) || fail "install exited non-zero: $out"
   local spec p model effort src dst fm
   for spec in reviewer:sonnet:high verifier:opus:xhigh; do
     IFS=: read -r p model effort <<< "$spec"
-    src=$REPO/.claude/profiles/entourage-$p.md dst=$AG/entourage-$p.md
-    [ -f "$dst" ] && [ ! -L "$dst" ] || { fail "entourage-$p.md was not written into $AG"; continue; }
-    [ "$(body "$dst")" = "$(body "$src")" ] || fail "entourage-$p.md does not have its source's instructions"
-    [ -n "$(body "$dst")" ] || fail "entourage-$p.md has no instructions"
+    src=$REPO/.claude/profiles/ocnus-$p.md dst=$AG/ocnus-$p.md
+    [ -f "$dst" ] && [ ! -L "$dst" ] || { fail "ocnus-$p.md was not written into $AG"; continue; }
+    [ "$(body "$dst")" = "$(body "$src")" ] || fail "ocnus-$p.md does not have its source's instructions"
+    [ -n "$(body "$dst")" ] || fail "ocnus-$p.md has no instructions"
     fm=$(front "$dst")
-    printf '%s\n' "$fm" | grep -qx "model: $model" || fail "entourage-$p.md is not on $model: $fm"
-    printf '%s\n' "$fm" | grep -qx "effort: $effort" || fail "entourage-$p.md is not at $effort: $fm"
-    printf '%s\n' "$fm" | grep -qxF "# Written by entourage from $src" || fail "entourage-$p.md does not name its source: $fm"
+    printf '%s\n' "$fm" | grep -qx "model: $model" || fail "ocnus-$p.md is not on $model: $fm"
+    printf '%s\n' "$fm" | grep -qx "effort: $effort" || fail "ocnus-$p.md is not at $effort: $fm"
+    printf '%s\n' "$fm" | grep -qxF "# Written by ocnus from $src" || fail "ocnus-$p.md does not name its source: $fm"
     [ "$(printf '%s\n' "$fm" | grep -v -e '^model: ' -e '^effort: ' -e '^#')" = "$(front "$src")" ] ||
-      fail "entourage-$p.md does not keep its source's frontmatter: $fm"
+      fail "ocnus-$p.md does not keep its source's frontmatter: $fm"
     [ "$(printf '%s\n' "$fm" | grep -A1 '^tools:' | tail -n 1)" = "model: $model" ] || fail "the model does not come after the tools: $fm"
-    case $out in *"wrote    agents/entourage-$p.md ($model, $effort effort)"*) ;; *) fail "did not say it wrote entourage-$p.md: $out" ;; esac
+    case $out in *"wrote    agents/ocnus-$p.md ($model, $effort effort)"*) ;; *) fail "did not say it wrote ocnus-$p.md: $out" ;; esac
   done
-  # A person's own reviewer has the plain names; entourage takes neither.
+  # A person's own reviewer has the plain names; ocnus takes neither.
   [ ! -e "$AG/reviewer.md" ] && [ ! -e "$AG/verifier.md" ] || fail "wrote reviewer.md or verifier.md"
   "$E" install >/dev/null || fail "a second install exited non-zero"
   out=$("$E" install) || fail "a third install exited non-zero"
-  case $out in *"entourage-reviewer"*) fail "a second install wrote the reviewer again: $out" ;; esac
+  case $out in *"ocnus-reviewer"*) fail "a second install wrote the reviewer again: $out" ;; esac
 }
 
 # A review subagent is stale when the settings or its source have changed
@@ -983,75 +983,75 @@ install_writes_the_review_profiles() {
 update_rewrites_a_stale_review_profile() {
   stub_core
   "$E" install >/dev/null
-  local f=$HOME/.config/entourage/settings.json
+  local f=$HOME/.config/ocnus/settings.json
   jq '.profiles.reviewer.effort = "high"' "$f" > "$f.new" && mv "$f.new" "$f"
   out=$("$E" status) && fail "status exited zero with a stale reviewer"
-  case $out in *"stale      agents/entourage-reviewer.md"*"written    agents/entourage-verifier.md"*) ;; *) fail "status did not show the reviewer stale: $out" ;; esac
+  case $out in *"stale      agents/ocnus-reviewer.md"*"written    agents/ocnus-verifier.md"*) ;; *) fail "status did not show the reviewer stale: $out" ;; esac
   out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
-  grep -qx 'effort: high' "$AG/entourage-reviewer.md" || fail "the reviewer was not written at high: $(cat "$AG/entourage-reviewer.md")"
-  case $out in *"wrote    agents/entourage-reviewer.md (opus, high effort)"*) ;; *) fail "did not say it wrote the reviewer: $out" ;; esac
-  case $out in *"entourage-verifier"*) fail "wrote the verifier, which was not stale: $out" ;; esac
+  grep -qx 'effort: high' "$AG/ocnus-reviewer.md" || fail "the reviewer was not written at high: $(cat "$AG/ocnus-reviewer.md")"
+  case $out in *"wrote    agents/ocnus-reviewer.md (opus, high effort)"*) ;; *) fail "did not say it wrote the reviewer: $out" ;; esac
+  case $out in *"ocnus-verifier"*) fail "wrote the verifier, which was not stale: $out" ;; esac
   "$E" status >/dev/null || fail "status exited non-zero after update"
-  echo "One more rule." >> "$REPO/.claude/profiles/entourage-verifier.md"
+  echo "One more rule." >> "$REPO/.claude/profiles/ocnus-verifier.md"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
-  [ "$(tail -n 1 "$AG/entourage-verifier.md")" = "One more rule." ] || fail "the verifier was not written again from its changed source"
+  [ "$(tail -n 1 "$AG/ocnus-verifier.md")" = "One more rule." ] || fail "the verifier was not written again from its changed source"
 }
 
-# A file entourage did not write is someone's own, and is never changed:
+# A file ocnus did not write is someone's own, and is never changed:
 # one with no mark, or a link.
 a_persons_reviewer_file_is_left_alone() {
   stub_core
   mkdir -p "$AG" "$TMP/elsewhere"
-  printf -- '---\nname: entourage-reviewer\nmodel: haiku\n---\nmine\n' > "$AG/entourage-reviewer.md"
+  printf -- '---\nname: ocnus-reviewer\nmodel: haiku\n---\nmine\n' > "$AG/ocnus-reviewer.md"
   echo theirs > "$TMP/elsewhere/verifier.md"
-  ln -s "$TMP/elsewhere/verifier.md" "$AG/entourage-verifier.md"
+  ln -s "$TMP/elsewhere/verifier.md" "$AG/ocnus-verifier.md"
   echo mine > "$AG/reviewer.md"
   local before
   before=$(machine_snapshot | grep '/\.claude/agents/')
   out=$("$E" install) || fail "install exited non-zero: $out"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
   "$E" profile set reviewer effort low >/dev/null || fail "profile set exited non-zero"
-  [ "$(machine_snapshot | grep '/\.claude/agents/' | grep -v 'entourage-build\|entourage-write-up')" = "$before" ] ||
+  [ "$(machine_snapshot | grep '/\.claude/agents/' | grep -v 'ocnus-build\|ocnus-write-up')" = "$before" ] ||
     fail "a person's file was changed: $(machine_snapshot | grep '/\.claude/agents/')"
-  case $out in *"skipped  agents/entourage-reviewer.md (a file of your own is there"*) ;; *) fail "did not say the reviewer was skipped: $out" ;; esac
-  case $out in *"skipped  agents/entourage-verifier.md (a file of your own is there"*) ;; *) fail "did not say the verifier was skipped: $out" ;; esac
+  case $out in *"skipped  agents/ocnus-reviewer.md (a file of your own is there"*) ;; *) fail "did not say the reviewer was skipped: $out" ;; esac
+  case $out in *"skipped  agents/ocnus-verifier.md (a file of your own is there"*) ;; *) fail "did not say the verifier was skipped: $out" ;; esac
   out=$("$E" status) && fail "status exited zero with the review subagents skipped"
-  case $out in *"skipped    agents/entourage-reviewer.md"*) ;; *) fail "status did not show the reviewer skipped: $out" ;; esac
+  case $out in *"skipped    agents/ocnus-reviewer.md"*) ;; *) fail "status did not show the reviewer skipped: $out" ;; esac
 }
 
-# Only a clone works on entourage, so an npm install writes neither, and
+# Only a clone works on ocnus, so an npm install writes neither, and
 # status does not list them.
 npm_install_writes_no_review_profiles() {
   stub_core
   rmdir "$REPO/.git"
   out=$("$E" install) || fail "install exited non-zero: $out"
-  [ ! -e "$AG/entourage-reviewer.md" ] && [ ! -e "$AG/entourage-verifier.md" ] || fail "an npm install wrote a review subagent"
+  [ ! -e "$AG/ocnus-reviewer.md" ] && [ ! -e "$AG/ocnus-verifier.md" ] || fail "an npm install wrote a review subagent"
   out=$("$E" status) || fail "status exited non-zero: $out"
-  case $out in *entourage-reviewer* | *entourage-verifier*) fail "status lists the review subagents: $out" ;; esac
+  case $out in *ocnus-reviewer* | *ocnus-verifier*) fail "status lists the review subagents: $out" ;; esac
   "$E" profile set reviewer model sonnet >/dev/null || fail "profile set exited non-zero"
-  [ ! -e "$AG/entourage-reviewer.md" ] || fail "profile set wrote the reviewer on an npm install"
+  [ ! -e "$AG/ocnus-reviewer.md" ] || fail "profile set wrote the reviewer on an npm install"
 }
 
 status_lists_the_review_profiles() {
   stub_core
   out=$("$E" status) && fail "status exited zero with nothing written"
-  case $out in *"missing    agents/entourage-reviewer.md"*"missing    agents/entourage-verifier.md"*) ;; *) fail "status did not list them as missing: $out" ;; esac
+  case $out in *"missing    agents/ocnus-reviewer.md"*"missing    agents/ocnus-verifier.md"*) ;; *) fail "status did not list them as missing: $out" ;; esac
   "$E" install >/dev/null
   out=$("$E" status) || fail "status exited non-zero after install: $out"
-  case $out in *"written    agents/entourage-reviewer.md"*"written    agents/entourage-verifier.md"*) ;; *) fail "status did not list them as written: $out" ;; esac
+  case $out in *"written    agents/ocnus-reviewer.md"*"written    agents/ocnus-verifier.md"*) ;; *) fail "status did not list them as written: $out" ;; esac
 }
 
-# One entourage wrote from a source that has left the repo is removed. One
+# One ocnus wrote from a source that has left the repo is removed. One
 # written from another clone is that clone's, and is left.
 update_removes_a_review_profile_whose_source_is_gone() {
   "$E" install >/dev/null
-  printf -- '---\nname: entourage-other\n# Written by entourage from %s\n---\n' "$TMP/other/.claude/profiles/entourage-other.md" > "$AG/entourage-other.md"
-  rm "$REPO/.claude/profiles/entourage-verifier.md"
+  printf -- '---\nname: ocnus-other\n# Written by ocnus from %s\n---\n' "$TMP/other/.claude/profiles/ocnus-other.md" > "$AG/ocnus-other.md"
+  rm "$REPO/.claude/profiles/ocnus-verifier.md"
   out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
-  [ ! -e "$AG/entourage-verifier.md" ] || fail "the verifier was left behind"
-  [ -f "$AG/entourage-reviewer.md" ] || fail "the reviewer was removed"
-  [ -f "$AG/entourage-other.md" ] || fail "another clone's file was removed"
-  case $out in *"removed  agents/entourage-verifier.md (no longer in the repo)"*) ;; *) fail "did not say the verifier was removed: $out" ;; esac
+  [ ! -e "$AG/ocnus-verifier.md" ] || fail "the verifier was left behind"
+  [ -f "$AG/ocnus-reviewer.md" ] || fail "the reviewer was removed"
+  [ -f "$AG/ocnus-other.md" ] || fail "another clone's file was removed"
+  case $out in *"removed  agents/ocnus-verifier.md (no longer in the repo)"*) ;; *) fail "did not say the verifier was removed: $out" ;; esac
 }
 
 # A file that is not valid settings stops task new and task build, so status
@@ -1061,9 +1061,9 @@ status_says_the_settings_file_is_not_valid() {
   rmdir "$REPO/.git"
   "$E" install >/dev/null
   "$E" status >/dev/null || fail "status exited non-zero with valid settings"
-  echo '{"profiles":{"build":{"effort":"extreme"}}}' > "$HOME/.config/entourage/settings.json"
+  echo '{"profiles":{"build":{"effort":"extreme"}}}' > "$HOME/.config/ocnus/settings.json"
   out=$("$E" status) && fail "status exited zero with a broken settings file: $out"
-  case $out in *"problem    $HOME/.config/entourage/settings.json is not valid settings: the effort of build is \"extreme\""*) ;;
+  case $out in *"problem    $HOME/.config/ocnus/settings.json is not valid settings: the effort of build is \"extreme\""*) ;;
     *) fail "status did not say what is wrong with the file: $out" ;; esac
 }
 
@@ -1083,7 +1083,7 @@ status_said() {
 # problem. With a settings file it cannot read, which is a problem of its
 # own, it says nothing of billing.
 status_shows_billing() {
-  local settings=$HOME/.config/entourage/settings.json env=$HOME/.config/entourage/.env
+  local settings=$HOME/.config/ocnus/settings.json env=$HOME/.config/ocnus/.env
   local on_sub='  mode       subscription: every agent task new and task build start runs on the Claude subscription Claude Code is signed in to'
   local on_api='  mode       api: every agent task new and task build start runs on an Anthropic API key'
   local saved="  key        an Anthropic API key is saved in $env"
@@ -1121,7 +1121,7 @@ status_shows_billing() {
 # starts, so status lists it as a problem, saying how to save one, and exits
 # non-zero. A key exported in the shell is not a saved key.
 status_says_api_without_a_key_is_a_problem() {
-  local problem='  problem    no Anthropic API key is saved, so task new and task build stop before an agent starts. Save one with: entourage billing key, or go back to the subscription with: entourage billing subscription'
+  local problem='  problem    no Anthropic API key is saved, so task new and task build stop before an agent starts. Save one with: ocnus billing key, or go back to the subscription with: ocnus billing subscription'
   stub_core
   "$E" install >/dev/null
   "$E" billing api >/dev/null 2>&1 || fail "could not set billing to api"
@@ -1140,7 +1140,7 @@ status_says_api_without_a_key_is_a_problem() {
 CASES="install_links_everything install_is_repeatable works_through_the_path_link
   update_links_what_is_new update_removes_stale_links
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
-  update_swaps_the_projects_mod_for_entourage_spaces default_layout_places_entourages_panels
+  update_swaps_the_projects_mod_for_ocnus_spaces default_layout_places_ocnus_panels
   the_repo_ships_one_layout install_says_to_pick_default readmes_name_one_layout
   default_layout_places_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr
@@ -1169,4 +1169,4 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   status_shows_billing status_says_api_without_a_key_is_a_problem
   update_wakes_the_merges_watch update_wakes_nothing_while_no_card_waits
   install_writes_the_launchd_agent update_reloads_a_changed_launchd_agent
-  launchd_agent_removes_itself_once_entourage_is_gone install_without_launchctl_says_so"
+  launchd_agent_removes_itself_once_ocnus_is_gone install_without_launchctl_says_so"

@@ -1,6 +1,6 @@
 ---
 name: sdlc-build
-description: Build an approved Linear card in the task that `entourage task start` made for it, by reading the card's Plan, making the change in the task's worktree, installing what its tests need and running them, and committing on the task's branch, then recording how the build step ended. Use this once a card is approved and its task started, whenever asked to build, implement or code a card in that task, even if the request only says "build ABC-123". It pushes nothing and opens no pull request.
+description: Build an approved Linear card in the task that `ocnus task start` made for it, by reading the card's Plan, making the change in the task's worktree, installing what its tests need and running them, and committing on the task's branch, then recording how the build step ended. Use this once a card is approved and its task started, whenever asked to build, implement or code a card in that task, even if the request only says "build ABC-123". It pushes nothing and opens no pull request.
 ---
 
 # Build a card
@@ -14,10 +14,10 @@ The build step ends with commits on the task's branch. Push nothing and open no 
 ## Before you change anything
 
 1. Get the card. If you weren't given a card ID, ask for one.
-2. Read the card with `entourage linear read <card ID>`: the original description, the Specification, the Plan, the Breakdown, the Review if there is one, and the comments.
+2. Read the card with `ocnus linear read <card ID>`: the original description, the Specification, the Plan, the Breakdown, the Review if there is one, and the comments.
 3. If the card has no Plan, plan hasn't run, and the card was not approved to build. Change nothing, and hand off as `failed`, saying so.
 4. If the Breakdown cut the card into several slices, each slice is a sub-issue with a Plan of its own. Build the sub-issue, not this card. Change nothing, and hand off as `failed`, naming the sub-issue that comes first.
-5. Check where you are. The work goes in the task's worktrees, which `entourage task start` made under the space's `tasks/` folder, one for each repo, all on the task's branch. Run `git branch --show-current` in each one. The branch has to name this card, as in `feat/abc-122-short-name`. If you are in a repo's own checkout, on its default branch, or on a branch for another card, change nothing and hand off as `failed`, saying where you are.
+5. Check where you are. The work goes in the task's worktrees, which `ocnus task start` made under the space's `tasks/` folder, one for each repo, all on the task's branch. Run `git branch --show-current` in each one. The branch has to name this card, as in `feat/abc-122-short-name`. If you are in a repo's own checkout, on its default branch, or on a branch for another card, change nothing and hand off as `failed`, saying where you are.
 6. Run `git status` in each worktree. A new task's worktree has no changes. If one has changes that aren't yours, don't touch them: ask the human what to do with them.
 7. If the card has a Review with items not met, this is a later round: the `sdlc-review` skill checked an earlier round and sent it back. Build only what those items need, on top of the commits already there, and leave the items it found met as they are. A test that fails for one of those items is the work, not a reason to ask.
 
@@ -30,7 +30,7 @@ Read the guidance in each worktree you will change: its `CLAUDE.md`, `AGENTS.md`
 - **How commits are written.** The form of a commit message, and anything a commit must never contain.
 - **Rules for a change like this one.** A file that must not be edited by hand, a list that a new file must be added to, a version that only a release changes.
 
-`entourage task start` installs nothing for now, so a new worktree may have none of what its tests need. If it lacks something, install what the tests need the way the repo's docs say. Install only: start no app, dev server or database. Install into the worktree, as its dependencies are: a tool installed on the machine itself, such as with `brew` or a global `npm install`, is for the human, so ask. Read a command before you run it: if the docs' way of making a checkout ready also starts something, run only the part that installs. If the docs don't say how to install what is missing, ask the human rather than guess. If the tests need something you may not start yourself, such as a database or Docker, ask the human, saying what.
+`ocnus task start` installs nothing for now, so a new worktree may have none of what its tests need. If it lacks something, install what the tests need the way the repo's docs say. Install only: start no app, dev server or database. Install into the worktree, as its dependencies are: a tool installed on the machine itself, such as with `brew` or a global `npm install`, is for the human, so ask. Read a command before you run it: if the docs' way of making a checkout ready also starts something, run only the part that installs. If the docs don't say how to install what is missing, ask the human rather than guess. If the tests need something you may not start yourself, such as a database or Docker, ask the human, saying what.
 
 Don't run the whole test suite yet. Section 3 runs it once your change is done, and a test that fails then is checked on the default branch there, which tells one you broke from one that was broken already.
 
@@ -42,7 +42,7 @@ Work through the Done when items in order, one at a time. In a later round, work
 2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
 3. Run the test again and see it pass.
 
-Run every test command through `entourage tests run`, whole suite or part, as in `entourage tests run npm test -- orders`. It runs the command as it is, with its output, its input and its exit code, and while the host is recorded it records the test run as this card's, so that `entourage host report` can say which test runs loaded the host. Give it the command and its arguments, not a line for a shell: what saves or pipes the output goes after them, as in `entourage tests run npm test > <file> 2>&1`, and a `cd` goes before it.
+Run every test command through `ocnus tests run`, whole suite or part, as in `ocnus tests run npm test -- orders`. It runs the command as it is, with its output, its input and its exit code, and while the host is recorded it records the test run as this card's, so that `ocnus host report` can say which test runs loaded the host. Give it the command and its arguments, not a line for a shell: what saves or pipes the output goes after them, as in `ocnus tests run npm test > <file> 2>&1`, and a `cd` goes before it.
 
 Each path in Changes starts with the repo's name, and that repo's worktree is the folder of the same name in the task. A task with one repo is its worktree.
 
@@ -56,7 +56,7 @@ The build step changes nothing on the card. The hand-off records how it ended.
 
 ## 3. Run the tests
 
-When every Done when item has its change, run the repo's whole test suite, in every worktree you changed. It is the build step's first whole run. Run it through `entourage tests run`, as section 2 says, as in `entourage tests run npm test`. The build step is done only when the tests pass, but for any test the human let stand, as below. Run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it.
+When every Done when item has its change, run the repo's whole test suite, in every worktree you changed. It is the build step's first whole run. Run it through `ocnus tests run`, as section 2 says, as in `ocnus tests run npm test`. The build step is done only when the tests pass, but for any test the human let stand, as below. Run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it.
 
 If a test fails, find out why and fix it. Change a test only when the Plan changes what that test checks. A test made to pass by weakening it is a failure you have hidden from the human.
 
@@ -65,7 +65,7 @@ When a test fails that your change doesn't explain, find out whether it fails on
 1. Make a folder for it with `mktemp -d`, and note the folder it prints.
 2. Find the default branch's commit that the task's branch holds, with `git merge-base HEAD origin/<default branch>`. `git symbolic-ref --short refs/remotes/origin/HEAD` names the default branch, as `origin/<branch>`. A repo with no `origin` uses its own default branch, such as `main`. The commit is the one the task started from, or, after a conflict merge, the one the merge took in.
 3. Make the throwaway worktree with `git worktree add --detach <the folder> <that commit>`. Where the repo has submodules, run `git submodule update --init` in it. Copy into it any file the human put in the task's worktree for the tests, such as an ignored `.env.test`.
-4. Install there what the tests need, as section 1 says, and run only the part of the suite that holds the test, or the whole suite where the repo can't run less, through `entourage tests run` there too.
+4. Install there what the tests need, as section 1 says, and run only the part of the suite that holds the test, or the whole suite where the repo can't run less, through `ocnus tests run` there too.
 5. Remove it with `git worktree remove <the folder>`, naming the folder `mktemp -d` printed, never the task's worktree. Don't add `--force`: if git refuses, leave the folder, and say so in `flags`.
 
 If it fails there the same way, with the same error, it was broken before this card. Ask the human whether to build on top of it, in a handoff block with `status: needs-human`, and don't fix it as part of this card. If it passes there, your change broke it: fix it. If it fails there for another reason, such as a missing module or setting, the throwaway is not set up as the task's worktree is: set it up and run it again, and if you can't, ask the human, giving both errors.
@@ -90,7 +90,7 @@ Commit on the task's branch, in each worktree you changed, by the repo's own rul
 When the commits are made and the tests pass, record the hand-off. The build step is not finished until it is recorded:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: build
 status: done
 next: review
@@ -107,10 +107,10 @@ In a later round, say in `summary` what was done for each item the Review found 
 
 Every step of the lifecycle ends the same way, so whoever is driving it, a person or a script, can tell how the step ended without reading the whole session.
 
-Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `entourage task handoff` with the block on stdin, one value per line:
+Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `ocnus task handoff` with the block on stdin, one value per line:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: <this step>
 status: <done, needs-human or failed>
 next: <the step that follows>
@@ -123,7 +123,7 @@ reason: <what went wrong, and what you already tried>
 EOF
 ```
 
-`<space>` is the entourage space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
+`<space>` is the ocnus space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
 
 | Status | Use it when | Lines |
 |---|---|---|
@@ -132,7 +132,7 @@ EOF
 | `answered` | The human has replied to a `needs-human` hand-off | `step`, `status`, `answer` |
 | `failed` | Something is missing or went wrong, and this skill tells you to stop or doesn't cover it | `step`, `status`, `reason` |
 
-- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an entourage space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
+- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an ocnus space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
 - **When you stop for the human, end your message with the block the command printed.** At a `needs-human` stop, open your message with a brief: the one the `brief` skill gives, with the question as what is happening now. The brief goes above the block. Between them, or above the block at any other stop, goes only what the human needs and can't read on the card: a section you could not write there, or the summary they approve from.
 - **Wherever this skill says to ask, tell or stop, use the block.** An ask is `needs-human`. Something to tell goes in `flags`. A stop because something is missing or went wrong is `failed`.
 - **`needs-human` is a pause, not an ending.** Wait for the answer. When it comes, record it before anything else, as a hand-off with `status: answered` and what they said in a few words. That is how the time spent waiting on them is told from your own work. Then carry on with this step. The step is over only at `done` or `failed`.
@@ -146,7 +146,7 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Hand off as `failed`. Don't build from memory of the card or from its title |
-| `entourage linear read` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card with the Linear tools instead, and say so in `flags` when you hand off |
+| `ocnus linear read` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card with the Linear tools instead, and say so in `flags` when you hand off |
 | A repo the Plan changes has no worktree in the task | Ask the human. The task may have been started with targets that left it out |
 | A path in the Plan doesn't exist | Find the real one. If there isn't one, and the file isn't marked as new, ask the human |
 | The worktree lacks what the tests need, and the repo's docs don't say how to install it | Ask the human what to install. Don't guess |
@@ -172,7 +172,7 @@ If something fails that isn't on this list, stop and tell the human what happene
 **The hand-off at the end**
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: build
 status: done
 next: review

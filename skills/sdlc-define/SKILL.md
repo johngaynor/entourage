@@ -14,7 +14,7 @@ Define says what and why. How it will be built belongs to plan, and whether it i
 ## Before you write anything
 
 1. Get the card. If you weren't given a card ID, ask for one.
-2. Read the card with `entourage linear read <card ID>`: title, description, labels and comments.
+2. Read the card with `ocnus linear read <card ID>`: title, description, labels and comments.
 3. If the card already has a Specification section, don't write a second one. If the human has asked for it to be revised, revise it in place, with `--replace` (see section 4). Otherwise tell the human and ask whether they want it revised, and if they don't, hand off as `done` without changing it.
 4. Read the space's `SPACE.md`, or its `PROJECT.md` on a machine set up before (the space's `CLAUDE.md` links to whichever it has), and look at only enough of the product, docs and code to use the right names and to know what exists today. Stop there. Working out the approach is plan's job, and doing it now tends to leak files and design into the Specification.
 
@@ -33,10 +33,10 @@ Every card gets exactly one type. The types come from Conventional Branch, becau
 - Set it as the card's label in the `Type` label group, which allows one per card, with this command:
 
   ```
-  entourage linear type <card ID> <type>
+  ocnus linear type <card ID> <type>
   ```
 
-  It takes any other type off the card and keeps the card's other labels. The name is lowercase and exact, because `entourage task start` uses it as the branch prefix: `<type>/<card-id>-<short-name>`, for example `feat/abc-122-export-orders`.
+  It takes any other type off the card and keeps the card's other labels. The name is lowercase and exact, because `ocnus task start` uses it as the branch prefix: `<type>/<card-id>-<short-name>`, for example `feat/abc-122-export-orders`.
 - If the work is really two types, such as a fix plus an unrelated clean-up, this card keeps its main change. Tell the human about the other part and ask whether they want a second card for it. Don't create that card yourself.
 
 The type is a label only. Don't write it into the card's text.
@@ -93,7 +93,7 @@ Ask one question at a time, in a handoff block with `status: needs-human`. Put y
 Write it with this command, the section's body on stdin:
 
 ```
-entourage linear section <card ID> Specification <<'EOF'
+ocnus linear section <card ID> Specification <<'EOF'
 **Why:** …
 
 **Done when:**
@@ -111,7 +111,7 @@ The command adds the heading and the folding, puts the section below the descrip
 When the Specification is on the card and you have read it back, record the hand-off. Define is not finished until it is recorded:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: define
 status: done
 next: plan
@@ -126,10 +126,10 @@ Put your own words in place of each hint in angle brackets, and leave the `flags
 
 Every step of the lifecycle ends the same way, so whoever is driving it, a person or a script, can tell how the step ended without reading the whole session.
 
-Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `entourage task handoff` with the block on stdin, one value per line:
+Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `ocnus task handoff` with the block on stdin, one value per line:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: <this step>
 status: <done, needs-human or failed>
 next: <the step that follows>
@@ -142,7 +142,7 @@ reason: <what went wrong, and what you already tried>
 EOF
 ```
 
-`<space>` is the entourage space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
+`<space>` is the ocnus space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
 
 | Status | Use it when | Lines |
 |---|---|---|
@@ -151,7 +151,7 @@ EOF
 | `answered` | The human has replied to a `needs-human` hand-off | `step`, `status`, `answer` |
 | `failed` | Something is missing or went wrong, and this skill tells you to stop or doesn't cover it | `step`, `status`, `reason` |
 
-- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an entourage space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
+- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an ocnus space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
 - **When you stop for the human, end your message with the block the command printed.** At a `needs-human` stop, open your message with a brief: the one the `brief` skill gives, with the question as what is happening now. The brief goes above the block. Between them, or above the block at any other stop, goes only what the human needs and can't read on the card: a section you could not write there, or the summary they approve from.
 - **Wherever this skill says to ask, tell or stop, use the block.** An ask is `needs-human`. Something to tell goes in `flags`. A stop because something is missing or went wrong is `failed`.
 - **`needs-human` is a pause, not an ending.** Wait for the answer. When it comes, record it before anything else, as a hand-off with `status: answered` and what they said in a few words. That is how the time spent waiting on them is told from your own work. Then carry on with this step. The step is over only at `done` or `failed`.
@@ -165,12 +165,12 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Stop and say so. Show the finished section in the session so the work isn't lost. Don't save it somewhere else and report the step as done |
-| `entourage linear` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card, set the type and write the section with the Linear tools instead, in the same form, with the heading `>>> ## Specification` and a closing `>>>`. Say so in `flags` |
-| `entourage linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Specification, the first try got through |
-| `entourage linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
+| `ocnus linear` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card, set the type and write the section with the Linear tools instead, in the same form, with the heading `>>> ## Specification` and a closing `>>>`. Say so in `flags` |
+| `ocnus linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Specification, the first try got through |
+| `ocnus linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
 | The collapsed section shows as plain `>>>` text | Leave the content as it is and tell the human. Don't keep reformatting it |
-| `entourage linear type` says the label it needs doesn't exist | Don't create it. Finish the Specification, and tell the human which label is missing |
-| The card carries more than one type label | `entourage linear type` leaves only the one you give it |
+| `ocnus linear type` says the label it needs doesn't exist | Don't create it. Finish the Specification, and tell the human which label is missing |
+| The card carries more than one type label | `ocnus linear type` leaves only the one you give it |
 
 If something fails that isn't on this list, stop and tell the human what happened. Don't work around it.
 
@@ -181,12 +181,12 @@ If something fails that isn't on this list, stop and tell the human what happene
 > **Export orders as CSV**
 > Managers keep asking for the raw order list so they can work on it in a spreadsheet. Let them download it.
 
-**Type:** `feat`, set as the label with `entourage linear type ABC-122 feat`.
+**Type:** `feat`, set as the label with `ocnus linear type ABC-122 feat`.
 
 **Written to the card**
 
 ```
-entourage linear section ABC-122 Specification <<'EOF'
+ocnus linear section ABC-122 Specification <<'EOF'
 **Why:** A manager can download the order list as a CSV, so they can analyse it in their own spreadsheet.
 
 **Done when:**

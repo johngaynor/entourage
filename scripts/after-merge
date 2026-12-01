@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# after-merge: clean up in one call once a pull request on entourage merges.
+# after-merge: clean up in one call once a pull request on ocnus merges.
 #
 #   scripts/after-merge <name>
 #
 # <name> is a worktree's folder under .claude/worktrees/, where a Claude Code
 # session works. Run it from the live checkout, the clone that this machine's
-# entourage command and Herdr's links run from, once the session has left the
-# worktree. It is only for working on entourage from a clone, and is not
+# ocnus command and Herdr's links run from, once the session has left the
+# worktree. It is only for working on ocnus from a clone, and is not
 # shipped: scripts/ is not in package.json's files. The task worktrees that
-# `entourage task start` makes are not its business.
+# `ocnus task start` makes are not its business.
 #
 # It checks everything before it changes anything, and changes nothing when a
 # check fails:
@@ -19,9 +19,9 @@
 #     `git worktree remove` would delete without a word.
 # Then, when the live checkout is on main, has no changes to tracked files and
 # can fast-forward to origin/main, it runs the checkout's own
-# `cli/entourage update`, which pulls. Otherwise it says why and leaves the
+# `cli/ocnus update`, which pulls. Otherwise it says why and leaves the
 # checkout as it was. It removes the worktree, deletes its branch with
-# `git branch -d`, and runs `cli/entourage status` when it ran update. When
+# `git branch -d`, and runs `cli/ocnus status` when it ran update. When
 # git keeps the branch, it says why and leaves it.
 #
 # It never merges, and never forces anything.
@@ -129,8 +129,8 @@ elif ! git -C "$live" merge-base --is-ancestor main refs/remotes/origin/main; th
 else
   # update pulls, fast-forward only, and refreshes Herdr when that changed
   # anything. Pulling here first would leave it nothing to see.
-  say "== entourage update =="
-  if "$live/cli/entourage" update; then updated=1; else update_failed=1; fi
+  say "== ocnus update =="
+  if "$live/cli/ocnus" update; then updated=1; else update_failed=1; fi
   say
 fi
 
@@ -152,10 +152,10 @@ else
 fi
 
 if [ "$update_failed" = 1 ]; then
-  die "entourage update failed (above), so the live checkout may not be up to date, and entourage status was not run."
+  die "ocnus update failed (above), so the live checkout may not be up to date, and ocnus status was not run."
 fi
 if [ "$updated" = 1 ]; then
   say
-  say "== entourage status =="
-  "$live/cli/entourage" status || true
+  say "== ocnus status =="
+  "$live/cli/ocnus" status || true
 fi

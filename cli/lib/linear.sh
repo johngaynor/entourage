@@ -1,17 +1,17 @@
-# Linear: the one place entourage talks to Linear. Sourced by cli/entourage.
+# Linear: the one place ocnus talks to Linear. Sourced by cli/ocnus.
 
 # Cards live in Linear. An agent reaches them through its own Linear tools.
-# entourage reaches them here, with a Linear API key the human saves once, so
+# ocnus reaches them here, with a Linear API key the human saves once, so
 # that listing cards needs no agent and a Linear step goes the same way on
 # every run.
 #
 # Linear is asked through its GraphQL API with curl, and its answers are read
-# with jq. The rest of entourage needs neither, so a command here says which
+# with jq. The rest of ocnus needs neither, so a command here says which
 # one is missing.
 
 LINEAR_URL=https://api.linear.app/graphql
-# The key is one of entourage's variables, LINEAR_API_KEY. It comes from the
-# environment, or from entourage's env file ($ENV_FILE), which cli/entourage
+# The key is one of ocnus's variables, LINEAR_API_KEY. It comes from the
+# environment, or from ocnus's env file ($ENV_FILE), which cli/ocnus
 # has read by now and `linear key` writes.
 #
 # What a key is made of. Linear's are lin_api_ and then letters and digits. A
@@ -23,7 +23,7 @@ LINEAR_WAIT=20
 # Where the human makes a key.
 KEY_PLACE='Linear, under Settings, Account, Security & access, Personal API keys'
 # What is said of a LINEAR_API_KEY that does not hold a key at all.
-NOT_A_KEY="LINEAR_API_KEY does not hold a Linear API key. Check your environment and $ENV_FILE, or save a new key with: entourage linear key"
+NOT_A_KEY="LINEAR_API_KEY does not hold a Linear API key. Check your environment and $ENV_FILE, or save a new key with: ocnus linear key"
 # How linear_ask exits when Linear rejects the key, so that `status` can tell
 # it from Linear out of reach. It exits 1, as die does, for everything else.
 KEY_REJECTED=2
@@ -33,7 +33,7 @@ linear_tools() {
   local tool
   for tool in curl jq; do
     command -v "$tool" >/dev/null 2>&1 ||
-      die "$tool is not installed, and entourage needs it to ask Linear anything. Install it, then run this again."
+      die "$tool is not installed, and ocnus needs it to ask Linear anything. Install it, then run this again."
   done
 }
 
@@ -101,21 +101,21 @@ linear_ask() {
     die "something between this machine and Linear answered for it, with HTTP status $status. Check the network, then run this again."
   [ "$status" = 200 ] || die "Linear answered with HTTP status $status and no result. Try again in a minute."
   printf '%s' "$out" | jq -ce '.data // empty' 2>/dev/null ||
-    die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it."
+    die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it."
 }
 
 # Stop as die does, saying Linear rejected the key, with the exit code that
 # says so.
 key_rejected() {
-  printf 'entourage: Linear rejected the key. Make a new one in %s, then save it with: entourage linear key\n' "$KEY_PLACE" >&2
+  printf 'ocnus: Linear rejected the key. Make a new one in %s, then save it with: ocnus linear key\n' "$KEY_PLACE" >&2
   exit "$KEY_REJECTED"
 }
 
-# Print the key entourage has been given, or stop and say how to save one.
+# Print the key ocnus has been given, or stop and say how to save one.
 linear_saved_key() {
   local key=${LINEAR_API_KEY:-}
   [ -n "$key" ] ||
-    die "no Linear key is saved, so entourage cannot read Linear. Make one in $KEY_PLACE, then save it with: entourage linear key"
+    die "no Linear key is saved, so ocnus cannot read Linear. Make one in $KEY_PLACE, then save it with: ocnus linear key"
   [[ $key =~ $KEY_RE ]] || die "$NOT_A_KEY"
   printf '%s' "$key"
 }
@@ -169,7 +169,7 @@ WRITE_QUERY='mutation { issueUpdate(id: "00000000-0000-0000-0000-000000000000", 
 
 # What is said of a key that can read cards but not change them, by `status`
 # as a problem and by `linear key` once it has saved such a key.
-NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section, linear slices and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: entourage linear key"
+NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section, linear slices and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: ocnus linear key"
 
 # How Linear's answer to WRITE_QUERY reads, as one word and what follows it:
 #   cannot  a refusal: an error of type or code forbidden, or one whose
@@ -307,14 +307,14 @@ linear_open_cards() {
   while :; do
     asked=$((asked + 1))
     [ "$asked" -le "$LINEAR_PAGES" ] ||
-      die "Linear still had more cards after $LINEAR_PAGES pages of $LINEAR_PAGE, which is more than entourage lists."
+      die "Linear still had more cards after $LINEAR_PAGES pages of $LINEAR_PAGE, which is more than ocnus lists."
     vars=$(jq -cn --argjson teams "$teams" --argjson types "$OPEN_TYPES" --argjson first "$LINEAR_PAGE" \
       --arg after "$after" \
       '{teams: $teams, types: $types, first: $first, after: (if $after == "" then null else $after end)}')
     data=$(linear_ask "$key" "$LIST_QUERY" "$vars") || exit 1
     pages+=$data$'\n'
     more=$(printf '%s' "$data" | jq -r '.issues.pageInfo.hasNextPage == true' 2>/dev/null) ||
-      die "Linear's answer was not one entourage can read."
+      die "Linear's answer was not one ocnus can read."
     [ "$more" = true ] || break
     # Listing what came so far would pass a part of the list for the whole.
     after=$(printf '%s' "$data" | jq -r '.issues.pageInfo.endCursor | strings' 2>/dev/null) || after=
@@ -325,10 +325,10 @@ linear_open_cards() {
   # more than a command's arguments may hold.
   list=$(printf '%s' "$pages" |
     jq -cs --arg space "$space" --argjson teams "$teams" --argjson types "$OPEN_TYPES" "$LIST_SHAPE" 2>/dev/null) ||
-    die "Linear's answer was not one entourage can read."
+    die "Linear's answer was not one ocnus can read."
   missing=$(printf '%s' "$list" | jq -r '.missing | join(", ")')
   [ -z "$missing" ] ||
-    die "Linear has no team with the key $missing that the saved key can see. See the space's teams with: entourage space team $space"
+    die "Linear has no team with the key $missing that the saved key can see. See the space's teams with: ocnus space team $space"
   printf '%s' "$list" | jq -c 'del(.missing)'
 }
 
@@ -371,7 +371,7 @@ linear_card() {
   data=$(linear_ask "$key" "$CARD_QUERY" "$vars") || exit 1
   found=$(printf '%s' "$data" | jq -c --arg group "$TYPE_GROUP" "$CARD_SHAPE" 2>/dev/null) || found=
   case $found in
-    '') die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    '') die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
     '"none"') die "Linear has no card $card that the saved key can see. Check the ID, then run this again." ;;
   esac
   printf '%s\n' "$found"
@@ -409,18 +409,18 @@ linear_card_known() {
   case $found in
     '"none"') return 1 ;;
     '{'*) printf '%s\n' "$found" ;;
-    *) printf "Linear's answer was not one entourage can read\n" >&2; return 3 ;;
+    *) printf "Linear's answer was not one ocnus can read\n" >&2; return 3 ;;
   esac
 }
 
-# Save the human's Linear API key as LINEAR_API_KEY in entourage's env file,
+# Save the human's Linear API key as LINEAR_API_KEY in ocnus's env file,
 # once Linear has said whose it is, and say when the key cannot change cards
 # or that could not be checked. The key is asked for or read from stdin,
 # never taken as an argument, so that it stays out of the shell's history.
 linear_key() {
   local key data who writes writes_rc=0
   [ "$#" -eq 0 ] ||
-    die "usage: entourage linear key (it asks for the key, or reads it from stdin; the key is never an argument)"
+    die "usage: ocnus linear key (it asks for the key, or reads it from stdin; the key is never an argument)"
   # Before the key is asked for, so nobody pastes one for nothing.
   env_file_writable LINEAR_API_KEY
   linear_tools
@@ -559,11 +559,11 @@ READ_TEXT=$PLAIN_DEF'
 # type is the card's label in the Type group, or null; parent and project, the
 # card's Linear project, are null for a card with none. When it fails it
 # prints nothing on stdout.
-#   entourage linear read <card> [--json]
+#   ocnus linear read <card> [--json]
 linear_read() {
   local card=${1:-} json=0 key vars data shape more=''
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] ||
-    die "usage: entourage linear read <card> [--json], like: entourage linear read ABC-122"
+    die "usage: ocnus linear read <card> [--json], like: ocnus linear read ABC-122"
   case ${2:-} in
     --json) json=1 ;;
     '') ;;
@@ -584,10 +584,10 @@ linear_read() {
     '{"more":"comments"}') more="$READ_COMMENTS comments" ;;
     '{"more":"sub-issues"}') more="$READ_SUBS sub-issues" ;;
     '{"more":"labels"}') more="$READ_LABELS labels" ;;
-    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
   [ -z "$more" ] ||
-    die "$card has more than $more, more than entourage reads, so it printed none of the card: what it read would pass for the whole. Read the card in Linear, or with an agent's Linear tools."
+    die "$card has more than $more, more than ocnus reads, so it printed none of the card: what it read would pass for the whole. Read the card in Linear, or with an agent's Linear tools."
   if [ "$json" = 1 ]; then
     printf '%s' "$shape" | jq -c '.card'
   else
@@ -634,10 +634,10 @@ TYPE_QUERY='query($team: String!, $number: Float!, $type: String!, $group: Strin
 # Set a card's type: its one label in the Type group. The label is the card's
 # team's, or the workspace's when the team has none. Any other label of the
 # group comes off; the card's other labels are never sent, so they stay.
-#   entourage linear type <card> <feat|fix|chore>
+#   ocnus linear type <card> <feat|fix|chore>
 linear_type() {
   local card=${1:-} type=${2:-} key vars data plan add remove was saved lost
-  [ "$#" -eq 2 ] || die "usage: entourage linear type <card> <feat|fix|chore>, like: entourage linear type ABC-122 feat"
+  [ "$#" -eq 2 ] || die "usage: ocnus linear type <card> <feat|fix|chore>, like: ocnus linear type ABC-122 feat"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   in_list "$type" "$CARD_TYPES" ||
@@ -667,8 +667,8 @@ linear_type() {
   case $(printf '%s' "$plan" | jq -r '.state' 2>/dev/null) in
     ok) ;;
     none) die "Linear has no card $card that the saved key can see. Check the ID, then run this again." ;;
-    nolabel) die "team ${card%-*} has no label '$type' in a label group called $TYPE_GROUP, and nor does the workspace, so the type was not set. entourage makes no labels: make the $TYPE_GROUP group and its labels ($CARD_TYPES) in Linear, then run this again." ;;
-    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    nolabel) die "team ${card%-*} has no label '$type' in a label group called $TYPE_GROUP, and nor does the workspace, so the type was not set. ocnus makes no labels: make the $TYPE_GROUP group and its labels ($CARD_TYPES) in Linear, then run this again." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
   add=$(printf '%s' "$plan" | jq -c '.add')
   remove=$(printf '%s' "$plan" | jq -c '.remove')
@@ -717,7 +717,7 @@ SECTION_QUERY='query($team: String!, $number: Float!) {
 # $replace: "true" or "false". Linear's own copy of a description can end its
 # lines with \r and its sections with blank lines, so both are allowed for.
 #   - A line inside a fenced code block is the card's text, never a section:
-#     a card about entourage itself may show these forms as examples.
+#     a card about ocnus itself may show these forms as examples.
 #   - An open section ends at the next heading of level 1 or 2, or the next
 #     fold. A folded one ends at its closing line, and only there: a folded
 #     section that meets another fold before it is closed cannot be told
@@ -788,11 +788,11 @@ SECTION_BODY_CHECK=$SECTION_FORMS'
 # the heading and the folding are added here. The whole description is sent
 # back, then what Linear saved is read: the text above the section must be as
 # it was, and the section there once.
-#   entourage linear section <card> <Specification|Plan|Breakdown|Review> [--replace]
+#   ocnus linear section <card> <Specification|Plan|Breakdown|Review> [--replace]
 linear_section() {
   local card=${1:-} name=${2:-} replace=false open=false body key vars data id placed new before check
   [ "$#" -ge 2 ] && [ "$#" -le 3 ] ||
-    die "usage: entourage linear section <card> <$(printf '%s' "$CARD_SECTIONS" | tr ' ' '|')> [--replace], with the section's body on stdin"
+    die "usage: ocnus linear section <card> <$(printf '%s' "$CARD_SECTIONS" | tr ' ' '|')> [--replace], with the section's body on stdin"
   case ${3:-} in
     --replace) replace=true ;;
     '') ;;
@@ -801,9 +801,9 @@ linear_section() {
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   in_list "$name" "$CARD_SECTIONS" ||
-    die "'$name' is not a section entourage writes. The sections are: $CARD_SECTIONS."
+    die "'$name' is not a section ocnus writes. The sections are: $CARD_SECTIONS."
   [ "$name" != Breakdown ] || open=true
-  [ ! -t 0 ] || die "give the section's body on stdin, like: entourage linear section $card $name <<'EOF'"
+  [ ! -t 0 ] || die "give the section's body on stdin, like: ocnus linear section $card $name <<'EOF'"
   # jq reads the body, so it is checked for before the body is.
   linear_tools
   body=$(cat)
@@ -830,16 +830,16 @@ linear_section() {
   case $(printf '%s' "$data" | jq -r 'if (.issues.nodes | type) != "array" then "unreadable" elif (.issues.nodes | length) == 0 then "none" else "ok" end' 2>/dev/null) in
     ok) ;;
     none) die "Linear has no card $card that the saved key can see. Check the ID, then run this again." ;;
-    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
   id=$(printf '%s' "$data" | jq -r '.issues.nodes[0].id')
   placed=$(printf '%s' "$data" | jq -c --arg name "$name" --arg open "$open" --arg replace "$replace" \
     --argjson body "$body" '.issues.nodes[0].description | '"$SECTION_PLACE" 2>&1) || {
     case $placed in
       *there*) die "$card already has a $name. To put this one in its place, run it again with --replace." ;;
-      *twice*) die "$card has two sections called $name, so entourage cannot tell which to change. Make it one in Linear, then run this again." ;;
-      *missing*) die "$card has no $name that entourage can read, so there is none to replace. Look at the card in Linear: a $name written in another form needs putting right by hand." ;;
-      *open*) die "$card's $name is not closed before the next folded section, so entourage cannot tell where it ends. Close it in Linear, then run this again." ;;
+      *twice*) die "$card has two sections called $name, so ocnus cannot tell which to change. Make it one in Linear, then run this again." ;;
+      *missing*) die "$card has no $name that ocnus can read, so there is none to replace. Look at the card in Linear: a $name written in another form needs putting right by hand." ;;
+      *open*) die "$card's $name is not closed before the next folded section, so ocnus cannot tell where it ends. Close it in Linear, then run this again." ;;
       *) die "could not place the $name in $card's description." ;;
     esac
   }
@@ -979,14 +979,14 @@ slices_stopped() {
 # sub-issue is left alone, and named. Each slice and blocker made is read back
 # before the next is made. It prints one line for each slice:
 #   Slice <n> of <total>: <ID> <name> (made, blocked by <ID>)
-#   entourage linear slices <card>
+#   ocnus linear slices <card>
 linear_slices() {
   local card=${1:-} given slices vars key data plan bad total i n slice name id ident how prev='' prev_ident='' made check
   [ "$#" -eq 1 ] ||
-    die "usage: entourage linear slices <card>, with the slices on stdin: a line '<n>. <name>' for each, and its description indented below it"
+    die "usage: ocnus linear slices <card>, with the slices on stdin: a line '<n>. <name>' for each, and its description indented below it"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
-  [ ! -t 0 ] || die "give the slices on stdin, like: entourage linear slices $card <<'EOF'"
+  [ ! -t 0 ] || die "give the slices on stdin, like: ocnus linear slices $card <<'EOF'"
   # jq reads the slices, so it is checked for before they are.
   linear_tools
   given=$(cat | jq -Rsc "$SLICES_READ" 2>/dev/null) || given=
@@ -1013,11 +1013,11 @@ linear_slices() {
     ok) ;;
     none) die "Linear has no card $card that the saved key can see. Check the ID, then run this again." ;;
     sub) die "$card is itself a sub-issue, of $(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .parent | plain'), and slices go one level deep. Nothing was made." ;;
-    more) die "$card has more than $READ_SUBS sub-issues, more than entourage reads, so it cannot tell which slices are there already. Nothing was made." ;;
-    notype) die "$card has no type, and its slices take the card's. Set it with: entourage linear type $card <$(printf '%s' "$CARD_TYPES" | tr ' ' '|')>, then run this again. Nothing was made." ;;
-    types) die "$card has more than one type ($(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .types | plain')), and its slices take the card's. Set the one with: entourage linear type $card <$(printf '%s' "$CARD_TYPES" | tr ' ' '|')>, then run this again. Nothing was made." ;;
-    twice) die "$card has two sub-issues titled '$(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .name | plain')', $(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .ids | plain'), so entourage cannot tell which is the slice. Make it one in Linear, then run this again. Nothing was made." ;;
-    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    more) die "$card has more than $READ_SUBS sub-issues, more than ocnus reads, so it cannot tell which slices are there already. Nothing was made." ;;
+    notype) die "$card has no type, and its slices take the card's. Set it with: ocnus linear type $card <$(printf '%s' "$CARD_TYPES" | tr ' ' '|')>, then run this again. Nothing was made." ;;
+    types) die "$card has more than one type ($(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .types | plain')), and its slices take the card's. Set the one with: ocnus linear type $card <$(printf '%s' "$CARD_TYPES" | tr ' ' '|')>, then run this again. Nothing was made." ;;
+    twice) die "$card has two sub-issues titled '$(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .name | plain')', $(printf '%s' "$plan" | jq -r "$PLAIN_DEF"' .ids | plain'), so ocnus cannot tell which is the slice. Make it one in Linear, then run this again. Nothing was made." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
   for ((i = 0; i < total; i++)); do
     n=$((i + 1))
@@ -1085,7 +1085,7 @@ linear_slices() {
 
 # --- moving a card ----------------------------------------------------------
 #
-# entourage moves a card at four points: the hand-off that records the
+# ocnus moves a card at four points: the hand-off that records the
 # human's approval moves it, and each of its sub-issues, to its team's first
 # not-started status; `task start` moves it to its team's first started
 # status; `sdlc-pr` runs `linear move <card> review` once every pull request
@@ -1220,7 +1220,7 @@ move_plans() {
   case $plans in
     '['*) printf '%s\n' "$plans" ;;
     '"none"') die "Linear has no card $card that the saved key can see." ;;
-    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
 }
 
@@ -1245,9 +1245,9 @@ move_by_plan() {
         (.open | length) as $n
         | "\(.now): \($n) of its \(.total) slices \(if $n == 1 then "is" else "are" end) still open (\(.open | join(", ")))"')"
       return ;;
-    unread) die "it has more than $READ_SUBS sub-issues, more than entourage reads" ;;
+    unread) die "it has more than $READ_SUBS sub-issues, more than ocnus reads" ;;
     notarget) die "team ${card%-*} has no $kind status in Linear." ;;
-    *) die "Linear's answer was not one entourage can read. Something between this machine and Linear may be answering for it." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
   key=$(linear_saved_key) || exit 1
   data=$(linear_update "$key" "$(printf '%s' "$plan" | jq -r '.id')" \
@@ -1278,7 +1278,7 @@ NOT_MOVED_RE='^([A-Z][A-Z0-9]*-[0-9]+) was not moved in Linear(: (.*))?$'
 linear_move() {
   local card=$1 to=$2 plans each out id role plan failed=0 card_failed=0
   if ! plans=$(move_plans "$card" "$to" 2>&1); then
-    out=${plans#entourage: }
+    out=${plans#ocnus: }
     say "$card was not moved in Linear${out:+: ${out//$'\n'/ }}"
     return 1
   fi
@@ -1287,7 +1287,7 @@ linear_move() {
   each=$(printf '%s' "$plans" |
     jq -r '.[] | .card + " " + (if .parent == true then "parent" else "card" end) + " " + (.plan | tojson)' 2>/dev/null) || each=
   if [ -z "$each" ]; then
-    say "$card was not moved in Linear: Linear's answer was not one entourage can read"
+    say "$card was not moved in Linear: Linear's answer was not one ocnus can read"
     return 1
   fi
   while read -r id role plan; do
@@ -1298,7 +1298,7 @@ linear_move() {
     elif out=$(move_by_plan "$id" "$plan" "$to" 2>&1); then
       say "$out"
     else
-      out=${out#entourage: }
+      out=${out#ocnus: }
       say "$id was not moved in Linear${out:+: ${out//$'\n'/ }}"
       failed=1
       [ "$role" = parent ] || [ "$id" != "$card" ] || card_failed=1
@@ -1307,12 +1307,12 @@ linear_move() {
   return "$failed"
 }
 
-# The first sentence of a message from die, on one line, with no "entourage: "
+# The first sentence of a message from die, on one line, with no "ocnus: "
 # before it. The rest of such a message is often advice for a command that
 # stops, such as to run it again, which is wrong for a step that goes on.
 first_sentence() {
   local why=$1
-  why=${why#entourage: }; why=${why%%$'\n'*}; why=${why%%. *}; why=${why%.}
+  why=${why#ocnus: }; why=${why%%$'\n'*}; why=${why%%. *}; why=${why%.}
   printf '%s' "$why"
 }
 
@@ -1350,11 +1350,11 @@ MOVE_WORDS='approved started review done'
 # was not moved, and why. A card that is there already, further on or closed
 # stays where it is, and so does a parent with slices still open, and that is
 # not a failure.
-#   entourage linear move <card> <approved|started|review|done>
+#   ocnus linear move <card> <approved|started|review|done>
 linear_move_cmd() {
   local card=${1:-} word=${2:-} to out line
   [ "$#" -eq 2 ] ||
-    die "usage: entourage linear move <card> <$(printf '%s' "$MOVE_WORDS" | tr ' ' '|')>, like: entourage linear move ABC-122 review"
+    die "usage: ocnus linear move <card> <$(printf '%s' "$MOVE_WORDS" | tr ' ' '|')>, like: ocnus linear move ABC-122 review"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   in_list "$word" "$MOVE_WORDS" ||
@@ -1368,7 +1368,7 @@ linear_move_cmd() {
   # What happened to each card is said, a card that was not moved as an
   # error, and then the command stops.
   while IFS= read -r line; do
-    if [[ $line =~ $NOT_MOVED_RE ]]; then printf 'entourage: %s\n' "$line" >&2
+    if [[ $line =~ $NOT_MOVED_RE ]]; then printf 'ocnus: %s\n' "$line" >&2
     else say "$line"
     fi
   done <<< "$out"
@@ -1384,6 +1384,6 @@ cmd_linear() {
     move) shift; linear_move_cmd "$@" ;;
     read) shift; linear_read "$@" ;;
     archive) shift; linear_archive_cmd "$@" ;;
-    *) die "usage: entourage linear key, or: entourage linear read <card> [--json], or: entourage linear type <card> <feat|fix|chore>, or: entourage linear section <card> <Specification|Plan|Breakdown|Review> [--replace], or: entourage linear slices <card>, or: entourage linear move <card> <approved|started|review|done>, or: entourage linear archive [on|off|--json] (see: entourage help)" ;;
+    *) die "usage: ocnus linear key, or: ocnus linear read <card> [--json], or: ocnus linear type <card> <feat|fix|chore>, or: ocnus linear section <card> <Specification|Plan|Breakdown|Review> [--replace], or: ocnus linear slices <card>, or: ocnus linear move <card> <approved|started|review|done>, or: ocnus linear archive [on|off|--json] (see: ocnus help)" ;;
   esac
 }

@@ -25,7 +25,7 @@ record() {
   "$E" host record >"$TMP/out" 2>&1 || fail "host record exited non-zero: $(cat "$TMP/out")"
 }
 # What the machine holds, leaving out the host folder.
-outside_host() { machine_snapshot | grep -v ' \./\.config/entourage/host' || true; }
+outside_host() { machine_snapshot | grep -v ' \./\.config/ocnus/host' || true; }
 
 # --- on and off -------------------------------------------------------------
 
@@ -35,9 +35,9 @@ host_on_makes_the_store_and_wakes_the_recorder() {
   out=$("$E" host on 2>&1) || fail "host on exited non-zero: $out"
   [ -d "$(host_dir)" ] || fail "made no host folder"
   [ "$(host_rows)" = 0 ] || fail "made no table of readings: $(host_rows)"
-  [ "$(recorder_runs)" = "run --bg --no-parent --rm --name entourage-host --cwd $(host_dir) -- $REPO/cli/entourage host record" ] ||
+  [ "$(recorder_runs)" = "run --bg --no-parent --rm --name ocnus-host --cwd $(host_dir) -- $REPO/cli/ocnus host record" ] ||
     fail "did not wake the recorder once: $(hc_calls)"
-  case $out in *"Recording is on"*"entourage host off"*) ;; *) fail "did not say recording is on, and how to turn it off: $out" ;; esac
+  case $out in *"Recording is on"*"ocnus host off"*) ;; *) fail "did not say recording is on, and how to turn it off: $out" ;; esac
 }
 
 host_off_stops_the_recorder_and_deletes_every_reading() {
@@ -53,11 +53,11 @@ host_off_stops_the_recorder_and_deletes_every_reading() {
   [ "$(host_sql "$counts" | tr '\n' ' ')" = '2 1 1 1 ' ] ||
     fail "could not store a share, a test run, a split and a wait on the model to start from: $(host_sql "$counts")"
   # The recorder is live until hc kill has stopped it, which takes one wait.
-  printf '%s\n' '{"address":"t3","name":"entourage-host","state":"live"}' > "$TMP/hc-get-entourage-host.json"
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nrm -f "%s"\n' "$TMP/sleep-calls.log" "$TMP/hc-get-entourage-host.json" > "$TMP/bin/sleep"
+  printf '%s\n' '{"address":"t3","name":"ocnus-host","state":"live"}' > "$TMP/hc-get-ocnus-host.json"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nrm -f "%s"\n' "$TMP/sleep-calls.log" "$TMP/hc-get-ocnus-host.json" > "$TMP/bin/sleep"
   local out
   out=$("$E" host off 2>&1) || fail "host off exited non-zero: $out"
-  [ "$(hc_calls | head -n 2 | tr '\n' '|')" = 'kill entourage-host|get entourage-host --json|' ] ||
+  [ "$(hc_calls | head -n 2 | tr '\n' '|')" = 'kill ocnus-host|get ocnus-host --json|' ] ||
     fail "did not stop the recorder, then look whether it had stopped: $(hc_calls)"
   [ "$(sleeps)" = 0.2 ] || fail "did not wait once for the recorder to stop: $(sleeps)"
   [ ! -e "$(host_dir)" ] || fail "left the host folder: $(ls -A "$(host_dir)")"
@@ -101,12 +101,12 @@ host_says_whether_recording_is_on() {
   host_demo
   local out
   out=$("$E" host 2>&1) || fail "host exited non-zero: $out"
-  case $out in "Recording is off"*"entourage host on") ;; *) fail "did not say it is off: $out" ;; esac
+  case $out in "Recording is off"*"ocnus host on") ;; *) fail "did not say it is off: $out" ;; esac
   recording_on
   out=$("$E" host 2>&1) || fail "host exited non-zero: $out"
   case $out in "Recording is on"*"readings  none yet"*"recorder  not running"*) ;; *) fail "did not say it is on, with no readings: $out" ;; esac
   host_sql "insert into readings (at, secs, agents) values (1800000000, 10, 1), (1800000010, 10, 1);" >/dev/null
-  printf '%s\n' '{"address":"t3","name":"entourage-host","state":"live"}' > "$TMP/hc-get-entourage-host.json"
+  printf '%s\n' '{"address":"t3","name":"ocnus-host","state":"live"}' > "$TMP/hc-get-ocnus-host.json"
   out=$(TZ=UTC "$E" host 2>&1) || fail "host exited non-zero: $out"
   case $out in *"readings  2, from 2027-01-15 08:00 to 2027-01-15 08:00"*"recorder  running"*) ;; *) fail "did not say what it has: $out" ;; esac
 }
@@ -237,7 +237,7 @@ recorder_starts_again_after_the_host_slept() {
     fail "a reading covers the gap, or none came after it: $(host_sql 'select * from readings;')"
 }
 
-# --- entourage's agents apart from the rest ---------------------------------
+# --- ocnus's agents apart from the rest ---------------------------------
 
 # Two samples of mac_sample's Mac, 10 seconds apart, whose two cores are 40%
 # busy, with 2438.25 MB of memory used, and the agent of t1 open: its shell
@@ -254,7 +254,7 @@ agents_demo() {
 agents_row() { host_sql 'select cpu_agents, cpu_rest, mem_agents_mb, mem_rest_mb from readings;'; }
 
 # The agent's shell, its harness and a test run under the harness are
-# entourage's. launchd, the terminals' server and Slack are not, so they
+# ocnus's. launchd, the terminals' server and Slack are not, so they
 # count only in the rest, and the recorder's own CPU is in neither.
 recorder_keeps_the_agents_apart() {
   local ps=$'    1     0  20480\n   60     1  30720\n   77    60   4096\n  500    77 409600\n  600   500 110592\n123456     1 921600'
@@ -323,7 +323,7 @@ recorder_counts_a_tab_that_starts_again_once() {
     $'    1     0  20480\n   77     1   4096\n  500    77 409600\n   88     1   4096\n  800    88 102400'
   local n
   for n in 1 2; do
-    printf '%s\n' '{"terminals":[{"address":"t1","state":"live","labels":{"entourage.space":"demo"}},{"address":"t2","state":"live","labels":{"entourage.space":"demo"}}]}' \
+    printf '%s\n' '{"terminals":[{"address":"t1","state":"live","labels":{"ocnus.space":"demo"}},{"address":"t2","state":"live","labels":{"ocnus.space":"demo"}}]}' \
       > "$TMP/host/$n/hc-ls.json"
   done
   cp "$TMP/host/1/hc-ls.json" "$TMP/hc-ls.json"
@@ -378,7 +378,7 @@ work_sample() {
 # a hand-off recorded for another card makes first:
 #   handoff_row <card> <step> <status> [<next>]
 handoff_row() {
-  local db=$HOME/.config/entourage/entourage.db
+  local db=$HOME/.config/ocnus/ocnus.db
   [ -f "$db" ] || "$E" task handoff demo ZZZ-9 <<< "$BLOCK" >/dev/null || fail "could not make the store"
   sqlite3 -init /dev/null "$db" "insert into handoffs (at, space, card, step, status, next)
     values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'demo', '$1', '$2', '$3', nullif('${4:-}', ''));" ||
@@ -476,7 +476,7 @@ recorder_leaves_out_a_step_outside_the_agents_phase() {
   [ "$(shares_add_up)" = 1 ] || fail "the shares do not add up to the agents' totals: $(agents_row)"
 }
 
-# A card label that is not a card ID, as entourage gives none, ties the
+# A card label that is not a card ID, as ocnus gives none, ties the
 # agent to no card, so to no phase or step; its share is kept, so that the
 # shares still add up. A lower-case one is a card's, in its usual form.
 recorder_leaves_out_a_label_that_is_not_a_card() {
@@ -569,8 +569,8 @@ recorder_asks_hc_no_more_than_before() {
   record
   [ "$(working_rows | tr '\n' ' ')" = '3|2|1 3|2|1 ' ] || fail "wrong agents working and waiting: $(working_rows | tr '\n' ' ')"
   want=$(printf '%s\n' 'get t1 --json' 'get t2 --json' 'get t3 --json' \
-    'ls --json --label entourage.space=demo' 'ls --json --label entourage.space=demo' \
-    'ls --json --label entourage.space=demo' 'ls --json --label entourage.space=demo')
+    'ls --json --label ocnus.space=demo' 'ls --json --label ocnus.space=demo' \
+    'ls --json --label ocnus.space=demo' 'ls --json --label ocnus.space=demo')
   [ "$(hc_calls | sort)" = "$want" ] || fail "asked hc more than before: $(diff <(printf '%s\n' "$want") <(hc_calls | sort))"
 }
 
@@ -903,7 +903,7 @@ recorder_adds_the_new_columns_to_an_older_store() {
 
 # Every value is a number but the card, phase and step of a share, a split
 # and a wait on the model, and a test run's card and repo, which hold only
-# the values entourage gives them.
+# the values ocnus gives them.
 history_names_work_only_by_card_phase_step_and_repo() {
   host_demo; recording_on
   mac_sample 1 1800000000; mac_sample 2 1800000010; host_no_agent 3
@@ -913,7 +913,7 @@ history_names_work_only_by_card_phase_step_and_repo() {
   # The agent's terminal, t1, has a card label that holds a quote and a
   # space, and a second agent, t2, is on its card's build step, in a tab named
   # after its task.
-  printf '%s\n' '{"address":"t1","pid":77,"state":"live","labels":{"entourage.space":"demo","entourage.card":"EVIL'"'"' ONE","entourage.tab":"EVIL'"'"' ONE"}}' \
+  printf '%s\n' '{"address":"t1","pid":77,"state":"live","labels":{"ocnus.space":"demo","ocnus.card":"EVIL'"'"' ONE","ocnus.tab":"EVIL'"'"' ONE"}}' \
     > "$TMP/hc-get-t1.json"
   handoff_row ABC-2 start done build
   host_terminal 1 t2 ABC-2 abc-2-export '88 1 4096' '800 88 102400'
@@ -934,7 +934,7 @@ history_names_work_only_by_card_phase_step_and_repo() {
   # The marks of ABC-2's agent's time, as its hooks write them, each hook
   # given a prompt, a reply and what a tool was called with, as Claude Code
   # gives them.
-  local mark marks=$HOME/.config/entourage/host/marks/demo/ABC-2.build
+  local mark marks=$HOME/.config/ocnus/host/marks/demo/ABC-2.build
   mkdir -p "${marks%/*}"
   for mark in start prompt pre post stop; do
     printf '%s\n' '{"prompt":"read SECRET-TOKEN","last_assistant_message":"done with suite","tool_input":{"command":"claude --token=SECRET-TOKEN"},"tool_response":"export hunter2"}' |
@@ -1003,7 +1003,7 @@ history_names_work_only_by_card_phase_step_and_repo() {
 # hook that exits 2 stops the tool. A mark it does not know is not written,
 # and once the folder has gone, as after `host off`, it writes nothing.
 host_mark_reads_nothing_of_the_tool_call() {
-  local dir=$HOME/.config/entourage/host/marks/demo f out code=0 before after
+  local dir=$HOME/.config/ocnus/host/marks/demo f out code=0 before after
   f=$dir/ABC-1.build
   mkdir -p "$dir"
   before=$(/bin/date +%s)
@@ -1022,10 +1022,10 @@ host_mark_reads_nothing_of_the_tool_call() {
     [ -z "$out" ] || fail "printed something: $out"
   done
   [ "$(cut -d' ' -f1 "$f" | tr '\n' ' ')" = 'pre post ask ' ] || fail "wrong marks: $(cat "$f")"
-  rm -rf "$HOME/.config/entourage/host"
+  rm -rf "$HOME/.config/ocnus/host"
   out=$("$REPO/cli/host-mark" stop "$f" </dev/null 2>&1) || fail "exited non-zero once the folder had gone: $out"
   [ -z "$out" ] || fail "printed something once the folder had gone: $out"
-  [ ! -e "$HOME/.config/entourage/host" ] || fail "wrote once the folder had gone: $(find "$HOME/.config/entourage/host")"
+  [ ! -e "$HOME/.config/ocnus/host" ] || fail "wrote once the folder had gone: $(find "$HOME/.config/ocnus/host")"
 }
 
 # CoreWLAN can say which network the Wi-Fi has joined, but the recorder
@@ -1127,7 +1127,7 @@ run_repo() {
   WT=$P/demo/tasks/abc-2-x/api
   mkdir -p "${WT%/*}"
   git -C "$API" worktree add -q -b feat/abc-2-x "$WT" main
-  export ENTOURAGE_SPACE=demo ENTOURAGE_CARD=ABC-2
+  export OCNUS_SPACE=demo OCNUS_CARD=ABC-2
   cat > "$TMP/suite" <<'EOF'
 #!/usr/bin/env bash
 line=
@@ -1264,20 +1264,20 @@ tests_run_runs_the_command_alone_while_recording_is_off() {
 run_outside() {
   cd "$WT" || return 99
   case $1 in
-    'no card') unset ENTOURAGE_CARD ;;
-    'no space') unset ENTOURAGE_SPACE ;;
-    'not a card') export ENTOURAGE_CARD='ABC 2' ;;
-    'no such space') export ENTOURAGE_SPACE=nope ;;
+    'no card') unset OCNUS_CARD ;;
+    'no space') unset OCNUS_SPACE ;;
+    'not a card') export OCNUS_CARD='ABC 2' ;;
+    'no such space') export OCNUS_SPACE=nope ;;
     'outside a repo') cd "$TMP/elsewhere" || return 99 ;;
     "another space's repo") cd "$TMP/other" || return 99 ;;
     'the env file')
-      unset ENTOURAGE_SPACE ENTOURAGE_CARD
-      printf 'ENTOURAGE_SPACE=demo\nENTOURAGE_CARD=ABC-2\n' > "$(env_file)" ;;
+      unset OCNUS_SPACE OCNUS_CARD
+      printf 'OCNUS_SPACE=demo\nOCNUS_CARD=ABC-2\n' > "$(env_file)" ;;
   esac
   printf 'in\n' | "$E" tests run "$TMP/suite" 5 out
 }
 
-# With no card, a card or space entourage would not give, or a folder that is
+# With no card, a card or space ocnus would not give, or a folder that is
 # not in one of the space's repos, the command runs as it is, and nothing is
 # recorded. The env file cannot name the card and space either.
 tests_run_records_nothing_outside_a_task() {
@@ -1470,7 +1470,7 @@ report_when_recording_is_off_says_so() {
   host_tool 1 date "$NOW"
   local out
   out=$(report)
-  case $out in "Recording is off, so there are no readings"*"entourage host on") ;; *) fail "did not say recording is off: $out" ;; esac
+  case $out in "Recording is off, so there are no readings"*"ocnus host on") ;; *) fail "did not say recording is off: $out" ;; esac
   [ ! -e "$(host_dir)" ] || fail "made the host folder"
 }
 
@@ -2244,7 +2244,7 @@ report_ends_with_one_verdict() {
   reading $((NOW - 300)) 10 95 2 50
   share_at $((NOW - 200)) ABC-1 build build 20 500
   split_at $((NOW - 100)) ABC-2 build review 4 5
-  host_test_run ABC-1 entourage $((NOW - 250)) 60 30 500
+  host_test_run ABC-1 ocnus $((NOW - 250)) 60 30 500
   local out
   out=$(report 1h)
   verdict_is "$out" "$(little_verdict 1 4s)" 'the report does not end with its verdict'

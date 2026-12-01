@@ -27,12 +27,12 @@ Write each line in plain words, for someone who knows the work but has been away
 
 ## Where each part comes from
 
-### In a session entourage started for a card
+### In a session ocnus started for a card
 
-The session's first message names a Linear card and an entourage space, and has you record each hand-off for them. After a long run your memory of how it started may be gone, but the card, its log and its commits are not. So read them again for each brief, rather than going from memory:
+The session's first message names a Linear card and an ocnus space, and has you record each hand-off for them. After a long run your memory of how it started may be gone, but the card, its log and its commits are not. So read them again for each brief, rather than going from memory:
 
-- **Task:** `entourage linear read <card>` gives the card's ask, in its title and its original description above the Specification, and, on lines of their own at the top, its parent card and its Linear project. Name the card, what it asks for, and its parent card and Linear project when it has them. When `entourage linear read` can't read the card, because no Linear key is saved or Linear rejected the key, read it with the Linear tools.
-- **So far:** `entourage task log <space> <card>` gives each step recorded so far and how it ended. Once the task has started, the commits on the task's branch give what the build phase has made: `git log --oneline origin/<default branch>..HEAD` in each of the task's worktrees. What you say has happened agrees with both. Name the steps that are done and what came of them, not every row.
+- **Task:** `ocnus linear read <card>` gives the card's ask, in its title and its original description above the Specification, and, on lines of their own at the top, its parent card and its Linear project. Name the card, what it asks for, and its parent card and Linear project when it has them. When `ocnus linear read` can't read the card, because no Linear key is saved or Linear rejected the key, read it with the Linear tools.
+- **So far:** `ocnus task log <space> <card>` gives each step recorded so far and how it ended. Once the task has started, the commits on the task's branch give what the build phase has made: `git log --oneline origin/<default branch>..HEAD` in each of the task's worktrees. What you say has happened agrees with both. Name the steps that are done and what came of them, not every row.
 - **Now:** this comes from you: the step you are in and what you are doing in it, or the question you are waiting on.
 
 ### In any other session
@@ -43,7 +43,7 @@ The session's first message names a Linear card and an entourage space, and has 
 
 ## A brief records nothing
 
-A brief is not a hand-off, and not an answer. Never run `entourage task handoff` for one: not for the brief, and not for the word "brief". So `entourage task log` and the Steps panel read after a brief as they did before it, and a card that was waiting on the human still shows it is waiting. Write nothing on the card for it either.
+A brief is not a hand-off, and not an answer. Never run `ocnus task handoff` for one: not for the brief, and not for the word "brief". So `ocnus task log` and the Steps panel read after a brief as they did before it, and a card that was waiting on the human still shows it is waiting. Write nothing on the card for it either.
 
 ## After a brief
 

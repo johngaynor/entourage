@@ -1,5 +1,5 @@
 # Archiving closed cards in Linear, when the human turns it on. Sourced by
-# cli/entourage.
+# cli/ocnus.
 
 # Linear's free plan stops making cards once 250 are not archived, and a card
 # that is done stays in its team's lists until Linear's own auto-archive takes
@@ -23,14 +23,14 @@ TAKES_ARCHIVE='on or off, or nothing to say whether archiving is on (--json for 
 
 # --- the setting ------------------------------------------------------------
 
-# entourage linear archive [on|off] [--json]: say whether archiving is on, or
+# ocnus linear archive [on|off] [--json]: say whether archiving is on, or
 # turn it on or off. --json prints it as one line for programs, with the file
 # it is kept in, for a Herdr mod. on and off write "archive" into the
 # settings file as profile_set writes a profile: everything is checked before
 # the file is touched, and the new file is checked before it takes the old
 # one's place, so a refusal or a failure leaves the file as it was.
 linear_archive_cmd() {
-  local usage="usage: entourage linear archive [on|off|--json]: it takes $TAKES_ARCHIVE"
+  local usage="usage: ocnus linear archive [on|off|--json]: it takes $TAKES_ARCHIVE"
   case $# in
     0) archive_show plain ;;
     1)
@@ -38,7 +38,7 @@ linear_archive_cmd() {
         --json) archive_show json ;;
         on) archive_set true ;;
         off) archive_set false ;;
-        *) die "'$1' is not on or off. entourage linear archive takes $TAKES_ARCHIVE." ;;
+        *) die "'$1' is not on or off. ocnus linear archive takes $TAKES_ARCHIVE." ;;
       esac
       ;;
     *) die "$usage" ;;
@@ -53,10 +53,10 @@ archive_show() {
     printf '{"file":"%s","archive":%s}\n' "$(json_str "$SETTINGS")" "$SET_ARCHIVE"
   elif [ "$SET_ARCHIVE" = true ]; then
     say "Archiving is on: recording a card's merge archives it in Linear, and every other closed card of the space's teams. A sliced card is archived with its slices, once all of them are closed."
-    say "Turn it off with: entourage linear archive off"
+    say "Turn it off with: ocnus linear archive off"
   else
     say "Archiving is off: a merged card stays in Done in Linear."
-    say "Turn it on with: entourage linear archive on"
+    say "Turn it on with: ocnus linear archive on"
   fi
 }
 
@@ -67,7 +67,7 @@ archive_set() {
   need_jq
   settings_check
   mkdir -p "${SETTINGS%/*}"
-  tmp=$SETTINGS.entourage.$$
+  tmp=$SETTINGS.ocnus.$$
   if { if [ -e "$SETTINGS" ]; then cat "$SETTINGS"; else settings_default; fi; } |
       jq --argjson on "$want" '.archive = $on' > "$tmp" 2>/dev/null &&
     [ "$(SETTINGS=$tmp; settings_load && printf '%s' "$SET_ARCHIVE")" = "$want" ] &&
@@ -185,7 +185,7 @@ FAMILY_PLAN='
     | [$subs[] | select(.closed | not) | .card] as $open
     | if (closed | not) then {why: "is in \((.state.name // .state.type) | tostring | plain), which is not closed"}
       elif .parent != null then {why: "is itself a sub-issue of \((.parent.identifier // "another card") | tostring | plain)"}
-      elif .children.pageInfo.hasNextPage then {why: "has more than '$FAMILY_SUBS' sub-issues, more than entourage reads"}
+      elif .children.pageInfo.hasNextPage then {why: "has more than '$FAMILY_SUBS' sub-issues, more than ocnus reads"}
       elif ($open | length) > 0
         then {why: "has \($open | length) of its \($subs | length) slices still open (\($open | join(", ")))"}
       elif any($subs[]; .deep)
@@ -218,7 +218,7 @@ archive_card_plan() {
   case $plan in
     '{'*) printf '%s\n' "$plan" ;;
     '"none"') die "Linear has no card $card that the saved key can see." ;;
-    *) die "Linear's answer was not one entourage can read." ;;
+    *) die "Linear's answer was not one ocnus can read." ;;
   esac
 }
 
@@ -232,7 +232,7 @@ family_plan() {
   plan=$(printf '%s' "$data" | jq -c "$FAMILY_PLAN" 2>/dev/null) || plan=
   case $plan in
     '{'*) printf '%s\n' "$plan" ;;
-    *) die "Linear's answer was not one entourage can read." ;;
+    *) die "Linear's answer was not one ocnus can read." ;;
   esac
 }
 
@@ -271,7 +271,7 @@ archive_closed_cards() {
     data=$(linear_ask "$key" "$CLOSED_QUERY" "$vars") || exit 1
     pages+=$data$'\n'
     more=$(printf '%s' "$data" | jq -r '.issues.pageInfo.hasNextPage == true' 2>/dev/null) ||
-      die "Linear's answer was not one entourage can read."
+      die "Linear's answer was not one ocnus can read."
     [ "$more" = true ] || break
     after=$(printf '%s' "$data" | jq -r '.issues.pageInfo.endCursor | strings' 2>/dev/null) || after=
     [ -n "$after" ] ||
@@ -293,7 +293,7 @@ archive_closed_cards() {
              else .at[$c.family] = (.units | length) | .units += [{family: $c.family, cards: [$c.card]}]
              end)
          | .units)}' 2>/dev/null) ||
-    die "Linear's answer was not one entourage can read."
+    die "Linear's answer was not one ocnus can read."
   printf '%s\n' "$list"
 }
 

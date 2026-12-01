@@ -36,10 +36,10 @@
           "type": "column",
           "children": [
             {
-              "id": "entourage-spaces",
+              "id": "ocnus-spaces",
               "type": "block",
               "content": {
-                "mod": "entourage-spaces"
+                "mod": "ocnus-spaces"
               },
               "size": {
                 "weight": 1

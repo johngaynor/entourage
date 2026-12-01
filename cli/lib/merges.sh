@@ -1,10 +1,10 @@
-# entourage's watch on the merges: the one watch on the pull requests of
-# every card that waits on its merge. Sourced by cli/entourage.
+# ocnus's watch on the merges: the one watch on the pull requests of
+# every card that waits on its merge. Sourced by cli/ocnus.
 #
 # Once a card's pull requests are open, its agent hands off pr needs-human
-# and runs no watch of its own (sdlc-pr). entourage's watch sees what happens
+# and runs no watch of its own (sdlc-pr). ocnus's watch sees what happens
 # to them instead, whatever the agent is doing: one terminal in herdr-core,
-# named entourage-merges, running `entourage task merges`. Like the host
+# named ocnus-merges, running `ocnus task merges`. Like the host
 # recorder (host.sh) and `task close` (close.sh), its terminal has no labels,
 # so the Herdr app does not show it and the recorder does not count it as an
 # agent; no parent, so it outlives the tab that woke it; and --rm, so it is
@@ -58,11 +58,11 @@
 #
 # After a pass it sleeps MERGES_PAUSE, a minute, then runs itself again with
 # exec, so that each pass runs the code the machine has then, even after
-# `entourage update`. It exits once no card waits. --once makes one pass.
+# `ocnus update`. It exits once no card waits. --once makes one pass.
 #
 # `task handoff` wakes it once it has recorded a pr needs-human, and `task
 # new`, `task start` and `task build` wake it next to the host recorder, as
-# `entourage update` does, for the cards that were waiting before (merges_wake).
+# `ocnus update` does, for the cards that were waiting before (merges_wake).
 # The launchd agent that install and update write wakes it every minute too,
 # with `task merges --wake`, so it is back within a minute of herdr-core
 # starting after a restart, however herdr-core was started, and one that died
@@ -71,7 +71,7 @@
 #
 # What it saw is left for `task log`, which says when nothing can see a
 # card's pull requests (merges_seen, read by card_agent in agents.sh), and
-# for `entourage status`, which says whether the watch runs (merges_status).
+# for `ocnus status`, which says whether the watch runs (merges_status).
 # As a pass begins it writes the time to merges/.alive, and after each card's
 # turn it writes merges/<space>/<card>: on one line, the time, then what it
 # saw (merges_saw). A pass whose call to GitHub failed as a whole writes
@@ -82,11 +82,11 @@
 # each time. .alive and .gh start with a dot, so that neither is ever a
 # space's folder.
 
-MERGES_TERMINAL=entourage-merges
-MERGES_USAGE='usage: entourage task merges [--once | --wake]'
+MERGES_TERMINAL=ocnus-merges
+MERGES_USAGE='usage: ocnus task merges [--once | --wake]'
 # The human's answer that the watch records once every pull request of a
 # card has merged: the merge is theirs.
-MERGES_ANSWER="merged on GitHub, seen by entourage's watch"
+MERGES_ANSWER="merged on GitHub, seen by ocnus's watch"
 # How long to sleep after a pass before the next, in seconds: a minute,
 # however long the pull requests have been open, so that a merge is seen
 # within a minute of it. The launchd agent wakes the watch as often. That is
@@ -129,38 +129,38 @@ task_worktrees() {
   }
 }
 
-# Start entourage's watch on the merges while a card waits on its merge,
+# Start ocnus's watch on the merges while a card waits on its merge,
 # unless it runs already. Nothing waits on it: it starts in the background,
 # and a wake that fails, as a second one does since the name is taken, is
 # ignored. It never starts herdr-core: with herdr-core not running, nothing is
 # woken. The watch gets the PATH of what woke it, which found gh, since
 # herdr-core may start it with a PATH that has none, and the same
-# ENTOURAGE_HOME, so that it reads the same store.
+# OCNUS_HOME, so that it reads the same store.
 merges_wake() {
   have_hc && have_sqlite || return 0
   [ -n "$(merges_waiting 2>/dev/null)" ] || return 0
   hc_cmd server status --json >/dev/null 2>&1 || return 0
   local env=(PATH="$PATH")
-  [ -z "${ENTOURAGE_HOME:-}" ] || env+=(ENTOURAGE_HOME="$ENTOURAGE_HOME")
+  [ -z "${OCNUS_HOME:-}" ] || env+=(OCNUS_HOME="$OCNUS_HOME")
   hc_cmd run --bg --no-parent --rm --name "$MERGES_TERMINAL" --cwd "$ENT_HOME" \
-    -- /usr/bin/env "${env[@]}" "$REPO/cli/entourage" task merges </dev/null >/dev/null 2>&1 || true
+    -- /usr/bin/env "${env[@]}" "$REPO/cli/ocnus" task merges </dev/null >/dev/null 2>&1 || true
 }
 
 # --- the launchd agent that wakes the watch ---------------------------------
 #
 # After a restart nothing in Herdr starts the watch again, and herdr-core may
-# be started by the Herdr app, from the phone or by an entourage command, with
+# be started by the Herdr app, from the phone or by an ocnus command, with
 # or without the app open. So launchd, macOS's own, wakes it: install and
 # update write a launchd agent into the user's LaunchAgents folder and load
 # it into the user's own domain, gui/<uid>. launchd runs it once it is
 # loaded, as at login, and every MERGES_PAUSE, a minute, after that. It runs
-# `entourage task merges --wake` (merges_wake), which starts the watch only
+# `ocnus task merges --wake` (merges_wake), which starts the watch only
 # while a card waits on its merge and herdr-core runs, so the watch is back
 # within a minute of herdr-core starting. It never starts herdr-core.
-MERGES_LABEL=com.johngaynor.entourage.merges
+MERGES_LABEL=com.johngaynor.ocnus.merges
 MERGES_PLIST=$HOME/Library/LaunchAgents/$MERGES_LABEL.plist
-# What launchd runs, with /bin/sh: the entourage that wrote it is $0, the
-# plist $1 and its service $2. Once that entourage is gone, as after `npm
+# What launchd runs, with /bin/sh: the ocnus that wrote it is $0, the
+# plist $1 and its service $2. Once that ocnus is gone, as after `npm
 # uninstall`, the launchd agent removes its plist and boots itself out of
 # launchd, so that no uninstall command is needed. They are arguments, never
 # part of the line, so that nothing in a path is read by sh.
@@ -187,7 +187,7 @@ plist_path() {
 
 # The launchd agent's plist, for its service: gui/<uid>/<label>. It gives
 # the launchd agent the PATH of the run that writes it, since launchd's own
-# has no gh or hc, or the PATH given, and ENTOURAGE_HOME when it is set, so
+# has no gh or hc, or the PATH given, and OCNUS_HOME when it is set, so
 # that a wake reads the same store; merges_wake hands that PATH to the watch.
 # A tag a line, indented with tabs.
 #   merges_plist <service> [<PATH>]
@@ -198,13 +198,13 @@ merges_plist() {
     '<plist version="1.0">' '<dict>'
   printf '\t<key>Label</key>\n\t<string>%s</string>\n' "$MERGES_LABEL"
   printf '\t<key>ProgramArguments</key>\n\t<array>\n'
-  for a in /bin/sh -c "$MERGES_SH" "$REPO/cli/entourage" "$MERGES_PLIST" "$1"; do
+  for a in /bin/sh -c "$MERGES_SH" "$REPO/cli/ocnus" "$MERGES_PLIST" "$1"; do
     printf '\t\t<string>%s</string>\n' "$(plist_str "$a")"
   done
   printf '\t</array>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n'
   printf '\t\t<key>PATH</key>\n\t\t<string>%s</string>\n' "$(plist_str "${2-$PATH}")"
-  [ -z "${ENTOURAGE_HOME:-}" ] ||
-    printf '\t\t<key>ENTOURAGE_HOME</key>\n\t\t<string>%s</string>\n' "$(plist_str "$ENTOURAGE_HOME")"
+  [ -z "${OCNUS_HOME:-}" ] ||
+    printf '\t\t<key>OCNUS_HOME</key>\n\t\t<string>%s</string>\n' "$(plist_str "$OCNUS_HOME")"
   printf '\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n'
   printf '\t<key>StartInterval</key>\n\t<integer>%s</integer>\n' "$MERGES_PAUSE"
   printf '%s\n' '</dict>' '</plist>'
@@ -239,9 +239,9 @@ merges_launchd() {
     fi
     return 0
   fi
-  say "Loading the launchd agent that wakes entourage's watch on the merges after a restart"
+  say "Loading the launchd agent that wakes ocnus's watch on the merges after a restart"
   command -v launchctl >/dev/null 2>&1 || {
-    say "  skipped  launchctl is not on this machine, so entourage's watch on the merges does not come back after a restart on its own"
+    say "  skipped  launchctl is not on this machine, so ocnus's watch on the merges does not come back after a restart on its own"
     return 0
   }
   uid=$(id -u) && service=gui/$uid/$MERGES_LABEL
@@ -255,10 +255,10 @@ merges_launchd() {
   if [ "$changed" = 1 ]; then
     # Written beside itself and moved into place whole, so that launchd
     # never reads half of one.
-    tmp=$MERGES_PLIST.entourage.$$
+    tmp=$MERGES_PLIST.ocnus.$$
     if ! { mkdir -p "${MERGES_PLIST%/*}" && printf '%s\n' "$text" > "$tmp" && mv -f "$tmp" "$MERGES_PLIST"; } 2>/dev/null; then
       rm -f "$tmp" 2>/dev/null || true
-      say "  problem  could not write $MERGES_PLIST, so entourage's watch on the merges does not come back after a restart on its own"
+      say "  problem  could not write $MERGES_PLIST, so ocnus's watch on the merges does not come back after a restart on its own"
       return 0
     fi
     [ "$loaded" = 0 ] || launchctl bootout "$service" >/dev/null 2>&1 || true
@@ -270,7 +270,7 @@ merges_launchd() {
   else
     why=$(printf '%s' "$why" | tr -s '\n' ' ')
     why=${why% }
-    say "  problem  launchctl could not load $MERGES_PLIST${why:+ ($why)}, so entourage's watch on the merges does not come back after a restart on its own. Run: entourage update"
+    say "  problem  launchctl could not load $MERGES_PLIST${why:+ ($why)}, so ocnus's watch on the merges does not come back after a restart on its own. Run: ocnus update"
   fi
 }
 
@@ -318,7 +318,7 @@ merge_finish() {
   # name die puts before its last line.
   while IFS= read -r line; do
     line=${line#"${line%%[![:space:]]*}"}
-    line=${line#entourage: }
+    line=${line#ocnus: }
     [ -z "$line" ] || FINISH_LEFT=${FINISH_LEFT:+$FINISH_LEFT; }$line
   done <<< "$out"
   [ -n "$FINISH_LEFT" ] || FINISH_LEFT="task finish stopped (exit $rc) without saying why"
@@ -340,7 +340,7 @@ merge_record() {
   local space=$1 card=$2 urls=$3 at s c summary id notes line kept=''
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   s=$(sql_str "$space") c=$(sql_str "$card")
-  summary="Merged on GitHub: ${urls// /, }. Recorded by entourage's watch."
+  summary="Merged on GitHub: ${urls// /, }. Recorded by ocnus's watch."
   # -bail: a statement that fails ends the run, so that the transaction is
   # rolled back rather than going on without it.
   id=$(store -bail "$STORE" "begin immediate;
@@ -372,7 +372,7 @@ merge_record() {
     say "could not add to the merge what still needs the human, so task log does not show it: $kept"
 }
 
-# What entourage's watch woke a card's agent for, a line each: closed or
+# What ocnus's watch woke a card's agent for, a line each: closed or
 # conflict, then the pull request's URL. A state already there wakes nothing.
 # A line is dropped once its pull request shows another state, so that a new
 # conflict after it was brought up to date wakes the agent again. The file
@@ -457,7 +457,7 @@ merges_saw() {
 merges_write() {
   local f=$ENT_HOME/merges/$1
   mkdir -p "${f%/*}" && printf '%s\n' "$2" > "$f.new" && mv -f "$f.new" "$f" ||
-    say "could not write $f, so task log and status may not say what entourage's watch saw"
+    say "could not write $f, so task log and status may not say what ocnus's watch saw"
 }
 
 # A pull request's URL as its repo and number: acme/api#7. Anything else is
@@ -478,19 +478,19 @@ pull_name() {
 MERGES_NOW='' MERGES_CORE=''
 
 # What can see the pull requests of a card whose latest hand-off is pr
-# needs-human, for `task log` (card_agent), from what entourage's watch left
+# needs-human, for `task log` (card_agent), from what ocnus's watch left
 # (merges_tidy) and what runs. It reads and changes nothing else. MERGES_SEEN
 # is:
-#   ''                 entourage's watch is watching them, or nothing is
+#   ''                 ocnus's watch is watching them, or nothing is
 #                      known: it ran a pass within MERGES_FRESH seconds and
 #                      saw them open, merged or none, or has not seen the
 #                      card in that time
-#   closed, conflict   entourage's watch is running and, within MERGES_FRESH
+#   closed, conflict   ocnus's watch is running and, within MERGES_FRESH
 #                      seconds, saw one closed without merging or in
 #                      conflict: MERGES_PULLS are their URLs, a space between
 #   unwatched          nothing can watch them: MERGES_WHY says why. Herdr's
 #                      hc is not installed, herdr-core is not running,
-#                      entourage's watch has not begun a pass within
+#                      ocnus's watch has not begun a pass within
 #                      MERGES_FRESH seconds, or GitHub could not be asked, as
 #                      its last pass saw
 # Whether an agent runs to be woken is card_agent's to say.
@@ -510,7 +510,7 @@ merges_seen() {
   # A file that is not there leaves the time empty, which is not fresh.
   at=''
   { read -r at < "$ENT_HOME/merges/.alive"; } 2>/dev/null || true
-  merges_fresh "$at" || { MERGES_WHY="entourage's watch not running"; return 0; }
+  merges_fresh "$at" || { MERGES_WHY="ocnus's watch not running"; return 0; }
   MERGES_SEEN=''
   at='' what='' rest=''
   { read -r at what rest < "$ENT_HOME/merges/$space/$card"; } 2>/dev/null || true
@@ -530,7 +530,7 @@ merges_fresh() {
   [ $((MERGES_NOW - $1)) -lt "$MERGES_FRESH" ]
 }
 
-# What `entourage status` says of entourage's watch on the merges, under a
+# What `ocnus status` says of ocnus's watch on the merges, under a
 # heading of its own, as status prints its lines: one for the watch, one for
 # what its last pass found of gh when that needs saying, and last one for the
 # launchd agent that brings the watch back after a restart (merges_launchd
@@ -541,7 +541,7 @@ merges_fresh() {
 #   running      it began a pass within MERGES_FRESH seconds, and herdr-core
 #                runs: how long ago, and how many cards wait on their merge
 #   not running  with no card waiting on its merge, which is in order
-#   a problem    with cards waiting, and neither: entourage update wakes it,
+#   a problem    with cards waiting, and neither: ocnus update wakes it,
 #                once herdr-core runs, which an update never starts
 # While cards wait, a last pass within MERGES_FRESH seconds that found gh
 # needing a sign-in is a problem, and one that could not ask GitHub for
@@ -572,14 +572,14 @@ merges_status() {
   else
     problems=$((problems + 1))
     case $core in
-      down) line="the watch is not running, and $cards. It runs in herdr-core, which is not running, and an update never starts it. Start it with: hc server start, then run: entourage update" ;;
-      none) line="the watch is not running, and $cards. It runs in herdr-core, and Herdr is not installed. Install it, then run: entourage update" ;;
+      down) line="the watch is not running, and $cards. It runs in herdr-core, which is not running, and an update never starts it. Start it with: hc server start, then run: ocnus update" ;;
+      none) line="the watch is not running, and $cards. It runs in herdr-core, and Herdr is not installed. Install it, then run: ocnus update" ;;
       *)
         case $at in
-          '' | *[!0-9]*) line="the watch is not running, and $cards. Run: entourage update" ;;
+          '' | *[!0-9]*) line="the watch is not running, and $cards. Run: ocnus update" ;;
           *)
             took_text $((MERGES_NOW - at))
-            line="the watch has not begun a pass for $TOOK, and $cards. Run: entourage update"
+            line="the watch has not begun a pass for $TOOK, and $cards. Run: ocnus update"
             ;;
         esac
         ;;
@@ -604,11 +604,11 @@ merges_status() {
     none) printf '  %-10s %s\n' note "launchctl is not on this machine, so the watch does not come back after a restart on its own" ;;
     missing)
       problems=$((problems + 1))
-      printf '  %-10s %s\n' problem "the launchd agent that brings the watch back after a restart is missing: $MERGES_PLIST. Run: entourage update"
+      printf '  %-10s %s\n' problem "the launchd agent that brings the watch back after a restart is missing: $MERGES_PLIST. Run: ocnus update"
       ;;
     *)
       problems=$((problems + 1))
-      printf '  %-10s %s\n' problem "the launchd agent that brings the watch back after a restart is out of date: $MERGES_PLIST. Run: entourage update"
+      printf '  %-10s %s\n' problem "the launchd agent that brings the watch back after a restart is out of date: $MERGES_PLIST. Run: ocnus update"
       ;;
   esac
   return "$problems"
@@ -685,13 +685,13 @@ merge_wake_agent() {
     *) return 0 ;;
   esac
   if [ "$want" = closed ]; then
-    msg="entourage-merges: $target was closed without merging. Ask the human whether to stop, as sdlc-pr says."
+    msg="ocnus-merges: $target was closed without merging. Ask the human whether to stop, as sdlc-pr says."
   else
-    msg="entourage-merges: $target is in conflict with its default branch. Bring it up to date, as sdlc-pr says."
+    msg="ocnus-merges: $target is in conflict with its default branch. Bring it up to date, as sdlc-pr says."
   fi
   text=$msg how="told in $t"
   [ "$AGENT_SEEN" != none ] || {
-    text="entourage task build $space $card --continue $(sh_quote "$msg")"
+    text="ocnus task build $space $card --continue $(sh_quote "$msg")"
     how="started again in $t with claude --continue"
   }
   if ! hc_cmd send "$t" "$text" >/dev/null 2>&1; then
@@ -728,7 +728,7 @@ merges_pulls() {
         CHECK_FAILED=$((CHECK_FAILED + 1))
         [ -n "$CHECK_WHY" ] || CHECK_WHY=$rest
         [ "$GITHUB_SIGN_IN" = 0 ] || CHECK_SIGN_IN=1
-        printf 'entourage: could not ask GitHub for the pull request of %s. Trying again at the next pass.\n' "$rest" >&2
+        printf 'ocnus: could not ask GitHub for the pull request of %s. Trying again at the next pass.\n' "$rest" >&2
         ;;
     esac
   done < "$1"
@@ -769,7 +769,7 @@ merges_check() {
   merge_record "$space" "$card" "$urls"
 }
 
-# entourage's watch on the merges: `task merges`, which merges_wake starts in
+# ocnus's watch on the merges: `task merges`, which merges_wake starts in
 # its terminal. A pass asks GitHub about the pull requests of every card that
 # waits on its merge, in one call (github_pulls), then checks each card in
 # turn; then it sleeps a minute and runs itself again, until no card waits.
@@ -791,7 +791,7 @@ task_merges() {
   trap 'exit 0' HUP TERM
 
   local waiting
-  waiting=$(merges_waiting) || die "could not read the hand-offs in $STORE. It may not be entourage's store."
+  waiting=$(merges_waiting) || die "could not read the hand-offs in $STORE. It may not be ocnus's store."
   merges_tidy "$waiting"
   [ -n "$waiting" ] || return 0
   merges_write .alive "$(date +%s)"
@@ -824,7 +824,7 @@ task_merges() {
   if [ -s "$scratch/branches" ]; then
     github_pulls "$scratch" < "$scratch/branches" > "$scratch/pulls"
     [ "$GITHUB_SIGN_IN" = 0 ] ||
-      say "entourage: gh needs signing in to GitHub: it is signed out, or GitHub refused its token, so no card's pull requests can be seen. Sign in with: gh auth login" >&2
+      say "ocnus: gh needs signing in to GitHub: it is signed out, or GitHub refused its token, so no card's pull requests can be seen. Sign in with: gh auth login" >&2
   fi
   # What the call found of gh, for status: left while a call fails as a
   # whole, and gone once one works or none is made.
@@ -849,5 +849,5 @@ task_merges() {
   trap - EXIT
   [ "$once" = 0 ] || return 0
   sleep "$MERGES_PAUSE" || exit 0
-  exec "$REPO/cli/entourage" task merges
+  exec "$REPO/cli/ocnus" task merges
 }

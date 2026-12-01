@@ -1,5 +1,5 @@
 # Finishing a task: once its work has merged, remove what `task start` made
-# for it. Sourced by cli/entourage.
+# for it. Sourced by cli/ocnus.
 
 # `task finish` removes a task's worktrees, its branch in each repo and its
 # folder, then closes its tab, or with the Herdr app closed ends the task's
@@ -188,7 +188,7 @@ end_task_terminals() {
     say "  tab       not closed: jq is not installed, so the tab's terminals could not be found. Close the tab $tab yourself."
     return 0
   fi
-  if ! out=$(hc_cmd ls --json --label "entourage.space=$name" --label "entourage.tab=$tab" 2>&1); then
+  if ! out=$(hc_cmd ls --json --label "ocnus.space=$name" --label "ocnus.tab=$tab" 2>&1); then
     out=$(printf '%s' "$out" | tr -s '\n' ' ')
     say "  tab       not closed: herdr-core could not list the tab's terminals${out:+ (${out% })}. Close the tab $tab yourself."
     return 0
@@ -214,9 +214,9 @@ task_finish() {
   local name=${1:-} card=${2:-} dir tdir task
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
-    die "which card? Usage: entourage task finish $name <card>, like: entourage task finish $name ABC-122"
+    die "which card? Usage: ocnus task finish $name <card>, like: ocnus task finish $name ABC-122"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
-  [ "$#" -le 2 ] || die "usage: entourage task finish <space> <card>"
+  [ "$#" -le 2 ] || die "usage: ocnus task finish <space> <card>"
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   tdir=$(task_folder "$dir" "$card") || exit 1
   task=${tdir##*/}

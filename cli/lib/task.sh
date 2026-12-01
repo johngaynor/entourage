@@ -1,5 +1,5 @@
 # Tasks: a card an agent writes up, then a worktree of each repo on one
-# branch. Sourced by cli/entourage.
+# branch. Sourced by cli/ocnus.
 
 # A task is one piece of work in a space, usually a Linear card. Two
 # commands make it, in this order:
@@ -10,7 +10,7 @@
 #               the card, unless they hold it; then they run it.
 # The agent runs `task handoff` as each step ends, and `task log` shows what
 # it recorded. Both are in handoff.sh. While the pull requests wait on the
-# human, `task merges`, entourage's watch on the merges, watches them on
+# human, `task merges`, ocnus's watch on the merges, watches them on
 # GitHub; it is in merges.sh. Once the work has merged, it records the merge
 # and runs `task finish`, which removes the task; that is in finish.sh.
 
@@ -27,16 +27,16 @@ BUILD_SKILLS='sdlc-build sdlc-review sdlc-pr'
 # The build agent's first message. {card} and {space} are filled in.
 BUILD_PROMPT=$REPO/prompts/task-build.md
 # The harness a task's agent runs in: one word, a command on PATH. claude
-# unless ENTOURAGE_HARNESS names another.
-HARNESS=${ENTOURAGE_HARNESS:-claude}
+# unless OCNUS_HARNESS names another.
+HARNESS=${OCNUS_HARNESS:-claude}
 # The profiles claude starts with: Claude Code agent definitions in agents/,
 # linked into Claude Code's agents folder. Each gives the session only the
 # tools its steps use. The write-up's is for `task new`, the build's for
 # `task build`, whose one session also reviews the build. Each runs on the
 # model and effort the settings file names for it, under the name after it
 # (settings.sh).
-CARD_PROFILE=entourage-write-up CARD_SETTINGS=write-up
-BUILD_PROFILE=entourage-build BUILD_SETTINGS=build
+CARD_PROFILE=ocnus-write-up CARD_SETTINGS=write-up
+BUILD_PROFILE=ocnus-build BUILD_SETTINGS=build
 # The MCP servers a profile's session has, and no others: Linear's own, under
 # the name the profiles' tools are given with.
 PROFILE_MCP=$REPO/agents/linear-mcp.json
@@ -59,7 +59,7 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # can be exported in the terminal `task build` runs in, or by the human's
 # shell profile, which the login shell around `task new`'s argv reads before
 # it runs the argv. So env drops them as claude starts: unsetting them in
-# entourage's own shell would not reach `task new`'s agent.
+# ocnus's own shell would not reach `task new`'s agent.
 # CLAUDE_CODE_OAUTH_TOKEN is a subscription token and is left as it is.
 # Another harness gets no words, and starts as it always has.
 #
@@ -78,7 +78,7 @@ profile_args() {
   PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
-    die "the $profile agent profile is not in $AGENTS_HOME, so the agent could not start with it. Run: entourage update"
+    die "the $profile agent profile is not in $AGENTS_HOME, so the agent could not start with it. Run: ocnus update"
   settings_check
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
@@ -110,14 +110,14 @@ check_card() {
   esac
 }
 
-# The labels entourage puts on an agent's terminal in herdr-core, whichever way
+# The labels ocnus puts on an agent's terminal in herdr-core, whichever way
 # it was opened, so that the terminal can be found by them with the Herdr app
 # open or not: the space, the card, and the name of the card's tab. They go in
 # AGENT_LABELS.
 #   agent_labels <space> <card> <tab name>
 AGENT_LABELS=()
 agent_labels() {
-  AGENT_LABELS=("entourage.space=$1" "entourage.card=$2" "entourage.tab=$3")
+  AGENT_LABELS=("ocnus.space=$1" "ocnus.card=$2" "ocnus.tab=$3")
 }
 
 # Say a note that still needs the human, and keep it in START_NOTES. `task
@@ -149,7 +149,7 @@ herdr_space_of() {
 space_herdr_id() {
   local name=$1 dir=$2 t id
   if command -v jq >/dev/null 2>&1; then
-    for t in $(hc_cmd ls --json --label "entourage.space=$name" 2>/dev/null |
+    for t in $(hc_cmd ls --json --label "ocnus.space=$name" 2>/dev/null |
         jq -r '.terminals[]? | .address // empty' 2>/dev/null); do
       if id=$(herdr_space_of "$t"); then printf '%s\n' "$id"; return 0; fi
     done
@@ -181,8 +181,8 @@ json_value() {
 #
 # While the app answers, the app opens the tab, as it always has: show_space
 # selects or makes the space, tab.new opens the tab there, and hc puts
-# entourage's labels on the terminal tab.new names. While it does not,
-# herdr-core starts the terminal itself, with entourage's labels and Herdr's
+# ocnus's labels on the terminal tab.new names. While it does not,
+# herdr-core starts the terminal itself, with ocnus's labels and Herdr's
 # own two, herdr.space and herdr.tab, which make the app show it as a tab of
 # that space once it is opened (see Herdr's AGENTS.md). Its command is the
 # wrapper Herdr's tab.new puts around an argv, as `hc get` shows for a tab the
@@ -246,18 +246,18 @@ task_new() {
   local name=${1:-} card=${2:-} dir skill prompt
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
-    die "which card? Usage: entourage task new $name <card>, like: entourage task new $name ABC-122"
+    die "which card? Usage: ocnus task new $name <card>, like: ocnus task new $name ABC-122"
   [[ $card =~ $CARD_RE ]] ||
-    die "'$card' is not a card ID like ABC-122. Give the card's ID: once it is written up, entourage task start $name <card> names its branch."
+    die "'$card' is not a card ID like ABC-122. Give the card's ID: once it is written up, ocnus task start $name <card> names its branch."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   # The agent runs in a herdr-core terminal, with the Herdr app open or not,
   # so herdr-core has to be running before anything is opened.
   core_ready
   command -v "$HARNESS" >/dev/null 2>&1 ||
-    die "'$HARNESS' is not on your PATH, so there is no harness to start the agent in. Install it, or set ENTOURAGE_HARNESS to the one you use."
+    die "'$HARNESS' is not on your PATH, so there is no harness to start the agent in. Install it, or set OCNUS_HARNESS to the one you use."
   for skill in $CARD_SKILLS; do
     [ -f "$SKILLS_HOME/$skill/SKILL.md" ] ||
-      die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: entourage update"
+      die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: ocnus update"
   done
   profile_args "$CARD_PROFILE" "$CARD_SETTINGS" "$name" "$card" write-up
   [ -f "$CARD_PROMPT" ] || die "the agent's first message is missing from $CARD_PROMPT"
@@ -275,7 +275,7 @@ task_new() {
     "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
   # An agent is open now, so recording, when it is on, starts (host.sh), and
-  # entourage's watch on the merges, while a card waits on one (merges.sh).
+  # ocnus's watch on the merges, while a card waits on one (merges.sh).
   host_wake
   merges_wake
   if [ "$AGENT_IN_APP" = 1 ]; then
@@ -341,7 +341,7 @@ card_branch() {
   BRANCH='' BRANCH_NOTES=() CARD_PARENT=''
   if [ -z "$given_type" ]; then
     [ -n "${LINEAR_API_KEY:-}" ] ||
-      die "no Linear key is saved, so entourage cannot read $card's type and title in Linear. Save a key with entourage linear key (make one in $KEY_PLACE), or give the type and title: entourage task start $name $card --type <type> --title '<title>'"
+      die "no Linear key is saved, so ocnus cannot read $card's type and title in Linear. Save a key with ocnus linear key (make one in $KEY_PLACE), or give the type and title: ocnus task start $name $card --type <type> --title '<title>'"
     found=$(linear_card "$card") || exit 1
   else
     # Only 0 prints anything on stdout, and only 3 on stderr, so the two
@@ -362,7 +362,7 @@ card_branch() {
   if [ -n "$found" ]; then
     type=$(printf '%s' "$found" | jq -r '.type // empty')
     [ -n "$type" ] ||
-      die "$card has no type in Linear, so its branch cannot be named. Write the card up first: entourage task new $name $card"
+      die "$card has no type in Linear, so its branch cannot be named. Write the card up first: ocnus task new $name $card"
     title=$(printf '%s' "$found" | jq -r '.title')
     # Only a card ID: it is looked for among the space's tabs.
     parent=$(printf '%s' "$found" | jq -r '.parent // empty')
@@ -423,7 +423,7 @@ task_undo() {
   rm -f "$tdir/CLAUDE.md" "$tdir/AGENTS.md"
   rmdir "$tdir" 2>/dev/null || true
   rmdir "${tdir%/*}" 2>/dev/null || true
-  [ ! -e "$tdir" ] || printf 'entourage: could not remove everything in %s\n' "$tdir" >&2
+  [ ! -e "$tdir" ] || printf 'ocnus: could not remove everything in %s\n' "$tdir" >&2
 }
 
 # The commands that get a new task ready to work in, for the line its tab
@@ -432,7 +432,7 @@ task_undo() {
 # the repos they run for in SETUP_READY. Nothing in this step can fail the
 # task: by now it exists.
 #
-# Setup is off unless ENTOURAGE_SETUP is 1, while the local environment each
+# Setup is off unless OCNUS_SETUP is 1, while the local environment each
 # task gets is still being worked out: a recipe that starts a whole stack
 # should not run for every task in the meantime.
 #   $1 the task's folder   $2... the task's repos
@@ -442,8 +442,8 @@ setup_line() {
   shift
   count=$#
   SETUP_LINE='' SETUP_READY=()
-  if [ "${ENTOURAGE_SETUP:-}" != 1 ]; then
-    say "  setup     not run: it is off for now (ENTOURAGE_SETUP=1 turns it on)"
+  if [ "${OCNUS_SETUP:-}" != 1 ]; then
+    say "  setup     not run: it is off for now (OCNUS_SETUP=1 turns it on)"
     return 0
   fi
   if ! have_just; then
@@ -475,7 +475,7 @@ setup_line() {
 
 # Say when Claude Code will ask whether to trust a task's tab. A worktree takes
 # the trust of its repo's own checkout, never of a folder above it, and
-# entourage never answers for a repo (see trust.sh), so this only reads.
+# ocnus never answers for a repo (see trust.sh), so this only reads.
 #   $1 the repo whose worktree the tab is in
 repo_trust_note() {
   local repo name=${1##*/}
@@ -507,7 +507,7 @@ valid_group() {
 TARGET_REPOS=() TARGET_GROUPS=() TASK_GROUPS=()
 
 # Read targets of the form <repo>[:<group>[,<group>...]] into TARGET_REPOS and
-# TARGET_GROUPS, or stop. entourage checks a group's shape only: what a group
+# TARGET_GROUPS, or stop. ocnus checks a group's shape only: what a group
 # means, and whether it exists, is the repo's business.
 #   $1 the space   $2... the space's repos, then --, then the targets
 parse_targets() {
@@ -553,11 +553,11 @@ task_start() {
   local name=${1:-} card=${2:-} dir branch task usage given_type='' given_title='' typed=0 titled=0 note
   local targets=()
   dir=$(space_dir "$name")
-  usage="entourage task start $name <card> $START_ARGS"
+  usage="ocnus task start $name <card> $START_ARGS"
   [ -n "$card" ] ||
-    die "which card? Usage: $usage, like: entourage task start $name ABC-122"
+    die "which card? Usage: $usage, like: ocnus task start $name ABC-122"
   case $card in
-    */*) die "task start takes the card now, not a branch, and names the branch from the card's type and title in Linear. Give the card's ID, like: entourage task start $name ABC-122" ;;
+    */*) die "task start takes the card now, not a branch, and names the branch from the card's type and title in Linear. Give the card's ID, like: ocnus task start $name ABC-122" ;;
   esac
   [[ $card =~ $CARD_RE ]] ||
     die "'$card' is not a card ID like ABC-122. Usage: $usage"
@@ -596,7 +596,7 @@ task_start() {
   local all=() repos=() bases=() repo base i tdir
   while IFS= read -r repo; do all+=("$repo"); done < <(space_repos "$dir")
   [ "${#all[@]}" -gt 0 ] ||
-    die "space '$name' has no repos. Add one with: entourage space add $name <path>"
+    die "space '$name' has no repos. Add one with: ocnus space add $name <path>"
   # The task's repos are the ones its targets name, or every repo when there
   # are no targets, always in the order of the space's repos file.
   parse_targets "$name" "${all[@]}" -- ${targets[@]+"${targets[@]}"}
@@ -615,7 +615,7 @@ task_start() {
     done
   done
   for repo in "${repos[@]}"; do
-    is_repo "$repo" || die "$repo is missing or is not a git repo (see: entourage status)"
+    is_repo "$repo" || die "$repo is missing or is not a git repo (see: ocnus status)"
   done
   # Linear names the branch, or the type and title given when Linear cannot,
   # once everything here has been checked.
@@ -677,12 +677,12 @@ task_start() {
   local folder=$tdir build line ready
   [ "${#repos[@]}" -gt 1 ] || folder=$tdir/${repos[0]##*/}
   # The tab's command is one line: the setup commands, if there are any, then
-  # `entourage task build`, which starts the agent on the card. /bin/sh runs
+  # `ocnus task build`, which starts the agent on the card. /bin/sh runs
   # it in the tab, so nothing is typed into a shell, `task start` returns at
   # once, setup is on screen where the work will happen, and the agent cannot
   # start before setup has finished.
   setup_line "$tdir" "${repos[@]}"
-  build="entourage task build $name $card"
+  build="ocnus task build $name $card"
   line=${SETUP_LINE:+$SETUP_LINE && }$build
   # The write-up sessions to put away once the build tab is open (close.sh):
   # the card's own, and for a sub-issue its parent's, whose tab it was written
@@ -739,16 +739,16 @@ task_start() {
 # has stopped.
 #
 # With --continue and a message, it continues claude's last session in this
-# folder instead, with that message: entourage's watch on the merges types
+# folder instead, with that message: ocnus's watch on the merges types
 # it into the tab's shell to wake an agent that has exited (merges.sh). The
 # session comes back with the build profile, model and effort, which a bare
 # `claude --continue` would not give it. Only claude has --continue.
-TASK_BUILD_USAGE='usage: entourage task build <space> <card> [--continue <message>]'
+TASK_BUILD_USAGE='usage: ocnus task build <space> <card> [--continue <message>]'
 task_build() {
   local name=${1:-} card=${2:-} dir here low skill prompt again=''
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
-    die "which card? Usage: entourage task build $name <card>, like: entourage task build $name ABC-122"
+    die "which card? Usage: ocnus task build $name <card>, like: ocnus task build $name ABC-122"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
   case ${3-} in
     --continue)
@@ -767,13 +767,13 @@ task_build() {
   here=$(pwd -P)
   case $here/ in
     "$dir/tasks/$low/"* | "$dir/tasks/$low-"*/*) ;;
-    *) die "run this in $card's task, the folder task start made for it in $dir/tasks. To make it: entourage task start $name $card" ;;
+    *) die "run this in $card's task, the folder task start made for it in $dir/tasks. To make it: ocnus task start $name $card" ;;
   esac
   command -v "$HARNESS" >/dev/null 2>&1 ||
-    die "'$HARNESS' is not on your PATH, so there is no harness to start the agent in. Install it, or set ENTOURAGE_HARNESS to the one you use."
+    die "'$HARNESS' is not on your PATH, so there is no harness to start the agent in. Install it, or set OCNUS_HARNESS to the one you use."
   for skill in $BUILD_SKILLS; do
     [ -f "$SKILLS_HOME/$skill/SKILL.md" ] ||
-      die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: entourage update"
+      die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: ocnus update"
   done
   profile_args "$BUILD_PROFILE" "$BUILD_SETTINGS" "$name" "$card" build
   if [ -z "$again" ]; then
@@ -782,12 +782,12 @@ task_build() {
   fi
   # The agent is about to start in this tab, so recording, when it is on,
   # starts too, as it does when the build agent is started again here, and
-  # so does entourage's watch on the merges, while a card waits on one.
+  # so does ocnus's watch on the merges, while a card waits on one.
   host_wake
   merges_wake
   # Every command the agent runs is named its space and card, so that
-  # `entourage tests run` records its test runs as this card's (tests.sh).
-  export ENTOURAGE_SPACE=$name ENTOURAGE_CARD=$card
+  # `ocnus tests run` records its test runs as this card's (tests.sh).
+  export OCNUS_SPACE=$name OCNUS_CARD=$card
   # The first message goes last, after the profile's flags, and so does the
   # message a session continued with, after --continue. Either way claude
   # starts through env's words, without the variables that would put it on
@@ -809,13 +809,13 @@ task_ls() {
     '') ;;
     *) die "unknown option for task ls: $2" ;;
   esac
-  [ "$#" -le 2 ] || die "usage: entourage task ls <space> [--json]"
+  [ "$#" -le 2 ] || die "usage: ocnus task ls <space> [--json]"
   # Read first, so that a bad line in the teams file stops it with its own
   # message, not one saying there is no team.
   keys=$(space_teams "$dir") || exit 1
   while IFS= read -r team; do [ -z "$team" ] || teams+=("$team"); done <<< "$keys"
   [ "${#teams[@]}" -gt 0 ] ||
-    die "space '$name' has no Linear team, so there are no cards to list. Set it with: entourage space team $name <team key>, like: entourage space team $name ABC"
+    die "space '$name' has no Linear team, so there are no cards to list. Set it with: ocnus space team $name <team key>, like: ocnus space team $name ABC"
   list=$(linear_open_cards "$name" "${teams[@]}") || exit 1
   if [ "$json" = 1 ]; then
     printf '%s\n' "$list"
@@ -842,6 +842,6 @@ cmd_task() {
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: entourage task ls <space> [--json], or: entourage task new <space> <card>, or: entourage task start <space> <card> $START_ARGS, or: entourage task build <space> <card> [--continue <message>], or: entourage task close <space> <card>, or: entourage task finish <space> <card>, or: entourage task merges [--once | --wake], or: entourage task handoff <space> <card>, or: entourage task log <space> [<card>] [--json] (see: entourage help)" ;;
+    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json] (see: ocnus help)" ;;
   esac
 }

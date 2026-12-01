@@ -1,4 +1,4 @@
-# Tests for what entourage asks of Linear. Sourced by test/run.sh. No case
+# Tests for what ocnus asks of Linear. Sourced by test/run.sh. No case
 # reaches Linear: a stand-in curl answers from canned files (stub_linear, in
 # helpers.sh).
 
@@ -27,8 +27,8 @@ linear_key_keeps_the_env_file_private() {
 # A file that was there before, readable by others, is closed to them too.
 linear_key_closes_an_env_file_others_could_read() {
   stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$HOME/.config/entourage"
-  echo 'ENTOURAGE_HARNESS=codex' > "$(env_file)"; chmod 644 "$(env_file)"
+  mkdir -p "$HOME/.config/ocnus"
+  echo 'OCNUS_HARNESS=codex' > "$(env_file)"; chmod 644 "$(env_file)"
   printf '%s\n' "$KEY" | "$E" linear key >/dev/null
   case $(ls -l "$(env_file)" 2>&1) in
     -rw-------*) ;;
@@ -61,14 +61,14 @@ linear_key_gives_curl_the_key_on_stdin() {
 # The file is the human's: their other lines stay, and the key has one line.
 linear_key_replaces_the_old_key_and_keeps_the_other_lines() {
   stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$HOME/.config/entourage"
-  printf '%s\n' '# mine' 'LINEAR_API_KEY=lin_api_old' 'ENTOURAGE_HARNESS=codex' > "$(env_file)"
+  mkdir -p "$HOME/.config/ocnus"
+  printf '%s\n' '# mine' 'LINEAR_API_KEY=lin_api_old' 'OCNUS_HARNESS=codex' > "$(env_file)"
   printf '%s\n' "$KEY" | "$E" linear key >/dev/null || fail "linear key exited non-zero"
-  want=$(printf '%s\n' '# mine' 'ENTOURAGE_HARNESS=codex' "LINEAR_API_KEY=$KEY")
+  want=$(printf '%s\n' '# mine' 'OCNUS_HARNESS=codex' "LINEAR_API_KEY=$KEY")
   [ "$(cat "$(env_file)" 2>&1)" = "$want" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
 }
 
-# A key exported in the shell is the one entourage uses, so saving another
+# A key exported in the shell is the one ocnus uses, so saving another
 # would change nothing. Say so, or the human is left wondering.
 linear_key_says_when_an_exported_key_is_used_instead() {
   stub_linear; linear_answers "$VIEWER"
@@ -134,12 +134,12 @@ linear_commands_say_which_tool_is_missing() {
 # so it is left alone, as Claude Code's own file is.
 linear_key_leaves_a_linked_env_file_alone() {
   stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$HOME/.config/entourage" "$TMP/dotfiles"
-  echo 'ENTOURAGE_HARNESS=codex' > "$TMP/dotfiles/env"
+  mkdir -p "$HOME/.config/ocnus" "$TMP/dotfiles"
+  echo 'OCNUS_HARNESS=codex' > "$TMP/dotfiles/env"
   ln -s "$TMP/dotfiles/env" "$(env_file)"
   out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) && fail "exited zero for a linked env file"
   is_link_to "$(env_file)" "$TMP/dotfiles/env" || fail "the link was replaced"
-  [ "$(cat "$TMP/dotfiles/env")" = 'ENTOURAGE_HARNESS=codex' ] ||
+  [ "$(cat "$TMP/dotfiles/env")" = 'OCNUS_HARNESS=codex' ] ||
     fail "the file it links to holds: $(cat "$TMP/dotfiles/env")"
   case $out in *link*) ;; *) fail "did not say the env file is a link: $out" ;; esac
   case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
@@ -150,11 +150,11 @@ linear_key_leaves_a_linked_env_file_alone() {
 linear_key_says_when_the_env_file_cannot_be_written() {
   stub_linear; linear_answers "$VIEWER"
   saved_key lin_api_old
-  chmod 500 "$HOME/.config/entourage"
+  chmod 500 "$HOME/.config/ocnus"
   # As root the folder can still be written, so there is nothing to test.
-  if [ -w "$HOME/.config/entourage" ]; then chmod 700 "$HOME/.config/entourage"; return; fi
+  if [ -w "$HOME/.config/ocnus" ]; then chmod 700 "$HOME/.config/ocnus"; return; fi
   out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) && fail "exited zero with an env file it could not write"
-  chmod 700 "$HOME/.config/entourage"
+  chmod 700 "$HOME/.config/ocnus"
   case $out in *"could not write"*) ;; *) fail "did not say the file could not be written: $out" ;; esac
   case $out in *Saved*) fail "said the key was saved: $out" ;; esac
   case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
@@ -165,10 +165,10 @@ linear_key_says_when_the_env_file_cannot_be_written() {
 # linear key leaves one key line, whichever way the old one was written.
 linear_key_replaces_a_key_line_written_with_spaces() {
   stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$HOME/.config/entourage"
-  printf '%s\n' 'LINEAR_API_KEY = lin_api_old' 'ENTOURAGE_HARNESS=codex' > "$(env_file)"
+  mkdir -p "$HOME/.config/ocnus"
+  printf '%s\n' 'LINEAR_API_KEY = lin_api_old' 'OCNUS_HARNESS=codex' > "$(env_file)"
   printf '%s\n' "$KEY" | "$E" linear key >/dev/null 2>&1 || fail "linear key exited non-zero"
-  want=$(printf '%s\n' 'ENTOURAGE_HARNESS=codex' "LINEAR_API_KEY=$KEY")
+  want=$(printf '%s\n' 'OCNUS_HARNESS=codex' "LINEAR_API_KEY=$KEY")
   [ "$(cat "$(env_file)" 2>&1)" = "$want" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
 }
 
@@ -179,13 +179,13 @@ linear_key_replaces_a_key_line_written_with_spaces() {
 # of the file's other lines may be lost for that, nor the note written in.
 linear_key_replaces_a_key_line_that_starts_with_a_bom() {
   stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$HOME/.config/entourage"
+  mkdir -p "$HOME/.config/ocnus"
   for locale in C C.UTF-8; do
-    printf '\357\273\277LINEAR_API_KEY=lin_api_old\n# a\000b\nENTOURAGE_HARNESS=codex\n' > "$(env_file)"
+    printf '\357\273\277LINEAR_API_KEY=lin_api_old\n# a\000b\nOCNUS_HARNESS=codex\n' > "$(env_file)"
     printf '%s\n' "$KEY" | LC_ALL=$locale "$E" linear key >/dev/null 2>&1 ||
       fail "linear key exited non-zero in the $locale locale"
     ! grep -a -q lin_api_old "$(env_file)" || fail "kept the old key in the $locale locale: $(cat -v "$(env_file)")"
-    grep -a -q -x 'ENTOURAGE_HARNESS=codex' "$(env_file)" || fail "lost a line in the $locale locale: $(cat -v "$(env_file)")"
+    grep -a -q -x 'OCNUS_HARNESS=codex' "$(env_file)" || fail "lost a line in the $locale locale: $(cat -v "$(env_file)")"
     ! grep -a -q 'Binary file' "$(env_file)" ||
       fail "wrote grep's note into the file in the $locale locale: $(cat -v "$(env_file)")"
     [ "$(key_in_file)" = "$KEY" ] || fail "in the $locale locale the env file holds: $(cat -v "$(env_file)")"
@@ -197,30 +197,30 @@ linear_key_replaces_a_key_line_that_starts_with_a_bom() {
 # key written there could be committed and pushed, so none is written.
 linear_key_keeps_the_key_out_of_a_git_repo() {
   stub_linear; linear_answers "$VIEWER"
-  mkdir -p "$TMP/dotfiles/entourage"
+  mkdir -p "$TMP/dotfiles/ocnus"
   git init -q -b main "$TMP/dotfiles"
-  echo 'ENTOURAGE_HARNESS=codex' > "$TMP/dotfiles/entourage/.env"
-  ln -s "$TMP/dotfiles/entourage" "$HOME/.config/entourage"
+  echo 'OCNUS_HARNESS=codex' > "$TMP/dotfiles/ocnus/.env"
+  ln -s "$TMP/dotfiles/ocnus" "$HOME/.config/ocnus"
   out=$(printf '%s\n' "$KEY" | "$E" linear key 2>&1) && fail "exited zero for a folder in a git repo"
-  [ "$(cat "$TMP/dotfiles/entourage/.env")" = 'ENTOURAGE_HARNESS=codex' ] ||
-    fail "the file in the repo holds: $(cat "$TMP/dotfiles/entourage/.env")"
+  [ "$(cat "$TMP/dotfiles/ocnus/.env")" = 'OCNUS_HARNESS=codex' ] ||
+    fail "the file in the repo holds: $(cat "$TMP/dotfiles/ocnus/.env")"
   case $out in *"$TMP/dotfiles"*) ;; *) fail "did not name the repo: $out" ;; esac
   case $out in *"LINEAR_API_KEY=<your key>"*) ;; *) fail "did not say how to add the line by hand: $out" ;; esac
   case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
 }
 
-# entourage's folder may not be made yet. Made inside a linked folder, it
+# ocnus's folder may not be made yet. Made inside a linked folder, it
 # would be in the repo that folder is in.
 linear_key_keeps_the_key_out_of_a_git_repo_it_would_make_its_folder_in() {
   stub_linear; linear_answers "$VIEWER"
   mkdir -p "$TMP/dotfiles/config"
   git init -q -b main "$TMP/dotfiles"
   ln -s "$TMP/dotfiles/config" "$HOME/dots"
-  out=$(printf '%s\n' "$KEY" | ENTOURAGE_HOME=$HOME/dots/entourage "$E" linear key 2>&1) &&
+  out=$(printf '%s\n' "$KEY" | OCNUS_HOME=$HOME/dots/ocnus "$E" linear key 2>&1) &&
     fail "exited zero for a folder it would make in a git repo"
-  [ ! -e "$TMP/dotfiles/config/entourage" ] ||
-    fail "made the folder in the repo: $(ls -A "$TMP/dotfiles/config/entourage")"
+  [ ! -e "$TMP/dotfiles/config/ocnus" ] ||
+    fail "made the folder in the repo: $(ls -A "$TMP/dotfiles/config/ocnus")"
   case $out in *"$TMP/dotfiles"*) ;; *) fail "did not name the repo: $out" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
 }
@@ -391,7 +391,7 @@ task_ls_fetches_every_page() {
 task_ls_without_a_key_says_how_to_save_one() {
   listed_demo; rm "$(env_file)"
   out=$("$E" task ls demo 2>&1) && fail "exited zero with no key saved"
-  case $out in *"entourage linear key"*) ;; *) fail "did not say how to save a key: $out" ;; esac
+  case $out in *"ocnus linear key"*) ;; *) fail "did not say how to save a key: $out" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
 }
 
@@ -412,7 +412,7 @@ task_ls_when_linear_is_out_of_reach_says_so() {
 task_ls_without_a_team_says_how_to_set_it() {
   listed_demo; rm "$P/demo/teams"
   out=$("$E" task ls demo 2>&1) && fail "exited zero for a space with no team"
-  case $out in *"entourage space team demo "*) ;; *) fail "did not say how to set the team: $out" ;; esac
+  case $out in *"ocnus space team demo "*) ;; *) fail "did not say how to set the team: $out" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no team to ask about: $(curl_calls)"
 }
 
@@ -502,7 +502,7 @@ task_ls_does_not_blame_the_key_for_an_empty_403_with_an_old_jq() {
 }
 
 # curl reads ~/.curlrc unless its first argument says not to, and a line there
-# such as --fail or --include changes what entourage reads back. The stand-in
+# such as --fail or --include changes what ocnus reads back. The stand-in
 # cannot show curl's own behaviour, so this checks the argument it needs.
 task_ls_keeps_curl_from_reading_the_humans_curlrc() {
   listed_demo; linear_answers "$ONE_TEAM"
@@ -685,7 +685,7 @@ task_start_finds_no_type_outside_the_type_group() {
 task_start_says_when_linears_answer_cannot_be_read() {
   card_asked '{"data":{"issues":null}}'
   "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" && fail "exited zero on an answer it cannot read"
-  grep -q 'not one entourage can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
+  grep -q 'not one ocnus can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
   if grep -q 'has no card' "$TMP/err"; then fail "said Linear has no such card: $(cat "$TMP/err")"; fi
 }
 
@@ -700,7 +700,7 @@ CARD_LOOKUP_CASES="task_start_asks_linear_for_the_card_by_team_and_number
   task_start_takes_the_type_from_the_type_group task_start_finds_no_type_outside_the_type_group
   task_start_says_when_linears_answer_cannot_be_read task_start_says_when_linear_rejects_the_key"
 
-# --- where the key comes from: entourage's env file, or the environment -----
+# --- where the key comes from: ocnus's env file, or the environment -----
 
 # A key exported in the shell works with no file at all.
 task_ls_takes_the_key_from_the_environment() {
@@ -731,39 +731,39 @@ env_file_takes_the_ways_people_write_a_line() {
 # The file is read, never run.
 env_file_is_never_run() {
   listed_demo; linear_answers "$ONE_TEAM"
-  printf '%s\n' "LINEAR_API_KEY=$KEY" "touch $TMP/ran-a-line" "ENTOURAGE_X=\$(touch $TMP/ran-a-value)" > "$(env_file)"
+  printf '%s\n' "LINEAR_API_KEY=$KEY" "touch $TMP/ran-a-line" "OCNUS_X=\$(touch $TMP/ran-a-value)" > "$(env_file)"
   "$E" task ls demo >/dev/null 2>&1 || fail "task ls exited non-zero"
   [ ! -e "$TMP/ran-a-line" ] || fail "ran a line of the env file"
   [ ! -e "$TMP/ran-a-value" ] || fail "ran a value in the env file"
 }
 
-# Only the variables entourage reads are taken from the file: a line for
+# Only the variables ocnus reads are taken from the file: a line for
 # anything else is skipped. The Linear key from the file is not passed on to
-# the programs entourage starts: it reaches curl on stdin and nowhere else.
-# ENTOURAGE_HOME is not taken at all, since it says where the file is.
-env_file_keeps_its_lines_from_the_programs_entourage_starts() {
+# the programs ocnus starts: it reaches curl on stdin and nowhere else.
+# OCNUS_HOME is not taken at all, since it says where the file is.
+env_file_keeps_its_lines_from_the_programs_ocnus_starts() {
   listed_demo; linear_answers "$ONE_TEAM"
   cat > "$TMP/bin/curl" <<EOF
 #!/usr/bin/env bash
 cat >> "$TMP/curl-stdin.log"
-printf '%s' "\${NOT_ENTOURAGES:-unset} \${ENTOURAGE_HOME:-unset} \${LINEAR_API_KEY:+set}" > "$TMP/seen-by-curl"
+printf '%s' "\${NOT_OCNUS:-unset} \${OCNUS_HOME:-unset} \${LINEAR_API_KEY:+set}" > "$TMP/seen-by-curl"
 cat "$TMP/linear/1.json"
 printf '\n200'
 EOF
-  printf '%s\n' "LINEAR_API_KEY=$KEY" 'NOT_ENTOURAGES=leaked' "ENTOURAGE_HOME=$TMP/elsewhere" > "$(env_file)"
+  printf '%s\n' "LINEAR_API_KEY=$KEY" 'NOT_OCNUS=leaked' "OCNUS_HOME=$TMP/elsewhere" > "$(env_file)"
   "$E" task ls demo >/dev/null 2>&1 || fail "task ls exited non-zero"
   [ "$(key_given_to_curl)" = "$KEY" ] || fail "curl was given the key: $(key_given_to_curl)"
   [ "$(cat "$TMP/seen-by-curl" 2>&1)" = "unset unset " ] ||
-    fail "curl saw NOT_ENTOURAGES, ENTOURAGE_HOME and LINEAR_API_KEY as: $(cat "$TMP/seen-by-curl" 2>&1)"
+    fail "curl saw NOT_OCNUS, OCNUS_HOME and LINEAR_API_KEY as: $(cat "$TMP/seen-by-curl" 2>&1)"
 }
 
-# ENTOURAGE_HOME says where the file is, so the file cannot move it.
-env_file_cannot_move_entourages_folder() {
-  mkdir -p "$HOME/.config/entourage"
-  echo "ENTOURAGE_HOME=$TMP/elsewhere" > "$(env_file)"
+# OCNUS_HOME says where the file is, so the file cannot move it.
+env_file_cannot_move_ocnus_folder() {
+  mkdir -p "$HOME/.config/ocnus"
+  echo "OCNUS_HOME=$TMP/elsewhere" > "$(env_file)"
   "$E" space new demo >/dev/null || fail "space new exited non-zero"
   [ -d "$P/demo" ] || fail "the space was not made in the usual folder"
-  [ ! -e "$TMP/elsewhere" ] || fail "the env file moved entourage's folder"
+  [ ! -e "$TMP/elsewhere" ] || fail "the env file moved ocnus's folder"
 }
 
 # A line added at the end of the file, by hand, is the one that counts.
@@ -797,7 +797,7 @@ env_file_value_that_is_only_a_comment_is_empty() {
   case $out in *"no Linear key is saved"*) ;; *) fail "did not say no key is saved: $out" ;; esac
 }
 
-# An env file entourage cannot read stops it, in a sentence. Going on without
+# An env file ocnus cannot read stops it, in a sentence. Going on without
 # the file would lose its settings, and linear key would write it anew with
 # only the key in it.
 env_file_that_cannot_be_read_says_so() {
@@ -864,7 +864,7 @@ linear_type_leaves_a_card_that_has_the_type_already() {
   [ "$(curl_count)" = 1 ] || fail "changed a card that needed no change: $(curl_calls)"
 }
 
-# entourage creates nothing in Linear: a missing label is the human's to make.
+# ocnus creates nothing in Linear: a missing label is the human's to make.
 linear_type_refuses_a_team_without_the_label() {
   saved_key; stub_linear
   linear_answers '{"data":{"issues":{"nodes":[{"id":"uuid-122","identifier":"ABC-122","labels":{"nodes":[]}}]},"issueLabels":{"nodes":[{"id":"xyz-feat","name":"feat","team":{"key":"XYZ"}}]}}}'
@@ -1561,7 +1561,7 @@ linear_read_refuses_a_card_linear_does_not_have() {
   case $out in *"Linear has no card ABC-999"*) ;; *) fail "did not say Linear has no such card: $out" ;; esac
 }
 
-# An answer with no card in a form entourage knows is not one it prints.
+# An answer with no card in a form ocnus knows is not one it prints.
 linear_read_refuses_an_answer_it_cannot_read() {
   saved_key; stub_linear
   for answer in '{"data":{"issues":null}}' "$(read_answer '.comments.nodes = null')" "$(read_answer '.state = null')" \
@@ -1570,7 +1570,7 @@ linear_read_refuses_an_answer_it_cannot_read() {
     linear_answers "$answer"
     out=$("$E" linear read ABC-122 2>"$TMP/err") && fail "exited zero on the answer: $answer"
     [ -z "$out" ] || fail "printed on the answer $answer: $out"
-    grep -q 'not one entourage can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
+    grep -q 'not one ocnus can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
   done
 }
 
@@ -1626,7 +1626,7 @@ linear_read_without_a_key_says_how_to_save_one() {
   stub_linear; linear_answers "$(read_answer)"
   out=$("$E" linear read ABC-122 --json 2>"$TMP/err") && fail "exited zero with no key saved"
   [ -z "$out" ] || fail "printed on stdout: $out"
-  case $(cat "$TMP/err") in *"no Linear key is saved"*"entourage linear key"*) ;; *) fail "did not say how to save a key: $(cat "$TMP/err")" ;; esac
+  case $(cat "$TMP/err") in *"no Linear key is saved"*"ocnus linear key"*) ;; *) fail "did not say how to save a key: $(cat "$TMP/err")" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
 }
 
@@ -1832,12 +1832,12 @@ linear_move_leaves_the_parent_of_a_slice_it_could_not_move() {
   out=$("$E" linear move ABC-122 done 2>"$TMP/err") && fail "exited zero when the slice was not moved"
   [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
   ! changes_sent | grep -qF 'id-ABC-100' || fail "tried to move the parent: $(changes_sent)"
-  [ "$(cat "$TMP/err")" = 'entourage: ABC-122 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required
-entourage: ABC-100 was not moved in Linear: its slice ABC-122 was not moved' ] ||
+  [ "$(cat "$TMP/err")" = 'ocnus: ABC-122 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required
+ocnus: ABC-100 was not moved in Linear: its slice ABC-122 was not moved' ] ||
     fail "did not say why neither was moved: $(cat "$TMP/err")"
 }
 
-# entourage reads up to 50 of a parent's sub-issues. One with more is not
+# ocnus reads up to 50 of a parent's sub-issues. One with more is not
 # moved, since one it did not read may be open.
 linear_move_leaves_a_parent_with_more_slices_than_it_reads() {
   saved_key; stub_linear
@@ -1846,7 +1846,7 @@ linear_move_leaves_a_parent_with_more_slices_than_it_reads() {
   out=$("$E" linear move ABC-122 done 2>"$TMP/err") && fail "exited zero when the parent was not moved"
   [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
   [ "$out" = 'ABC-122 moved to Done in Linear (it was In Review)' ] || fail "did not say the slice moved: $out"
-  [ "$(cat "$TMP/err")" = 'entourage: ABC-100 was not moved in Linear: it has more than 50 sub-issues, more than entourage reads' ] ||
+  [ "$(cat "$TMP/err")" = 'ocnus: ABC-100 was not moved in Linear: it has more than 50 sub-issues, more than ocnus reads' ] ||
     fail "did not say why the parent was not moved: $(cat "$TMP/err")"
 }
 
@@ -1884,7 +1884,7 @@ linear_move_fails_when_a_slice_cannot_be_moved() {
   linear_status_at 3 400
   out=$("$E" linear move ABC-122 approved 2>"$TMP/err") && fail "exited zero when a sub-issue was not moved"
   [ "$out" = 'ABC-122 moved to Todo in Linear (it was Backlog)' ] || fail "did not say the card moved: $out"
-  [ "$(cat "$TMP/err")" = 'entourage: ABC-123 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required' ] ||
+  [ "$(cat "$TMP/err")" = 'ocnus: ABC-123 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required' ] ||
     fail "did not say the sub-issue was not moved, and why: $(cat "$TMP/err")"
 }
 
@@ -2191,7 +2191,7 @@ linear_slices_refuses_a_card_with_no_type() {
   saved_key; stub_linear
   linear_answers "$(slices_answer '')"
   out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero for a card with no type"
-  case $out in *"ABC-122 has no type"*"entourage linear type ABC-122"*"Nothing was made"*) ;; *) fail "did not say the card has no type: $out" ;; esac
+  case $out in *"ABC-122 has no type"*"ocnus linear type ABC-122"*"Nothing was made"*) ;; *) fail "did not say the card has no type: $out" ;; esac
   [ "$(curl_count)" = 1 ] || fail "made something: $(curl_calls)"
   fresh_answers "$(slices_answer feat '' '.labels.nodes += [{id: "abc-fix", name: "fix", parent: {name: "Type"}}]')"
   out=$(printf '%s\n' "$SLICES" | "$E" linear slices ABC-122 2>&1) && fail "exited zero for a card with two types"
@@ -2277,7 +2277,7 @@ status_notes_when_no_key_is_saved() {
     '  note       no Linear key is saved'*) ;;
     *) fail "did not note that no key is saved: $out" ;;
   esac
-  for want in 'task ls' 'the Cards panel' 'task start' 'entourage linear key'; do
+  for want in 'task ls' 'the Cards panel' 'task start' 'ocnus linear key'; do
     case $(key_line "$out") in *"$want"*) ;; *) fail "the note does not name $want: $(key_line "$out")" ;; esac
   done
   case $out in *"Linear key: $(env_file)"*) ;; *) fail "did not say where the key is saved: $out" ;; esac
@@ -2295,7 +2295,7 @@ status_says_a_rejected_key_is_a_problem() {
   linear_answers "$REJECTED"; linear_status 401
   out=$("$E" status 2>&1) && fail "status exited zero for a 401: $out"
   case $(key_line "$out") in
-    '  problem    Linear rejected the key. Make a new one in '*', then save it with: entourage linear key') ;;
+    '  problem    Linear rejected the key. Make a new one in '*', then save it with: ocnus linear key') ;;
     *) fail "did not list the rejected key as a problem: $out" ;;
   esac
   case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
@@ -2304,7 +2304,7 @@ status_says_a_rejected_key_is_a_problem() {
   linear_answers "$REJECTED_WITH_KEY"; linear_status 400
   out=$("$E" status 2>&1) && fail "status exited zero for Linear's authentication error: $out"
   case $(key_line "$out") in
-    '  problem    Linear rejected the key.'*'entourage linear key') ;;
+    '  problem    Linear rejected the key.'*'ocnus linear key') ;;
     *) fail "did not list the rejected key as a problem: $out" ;;
   esac
   case $out in *"$KEY"*) fail "printed the key Linear's error held: $out" ;; esac
@@ -2315,7 +2315,7 @@ status_says_a_key_that_is_not_a_key_is_a_problem() {
   status_machine
   out=$(LINEAR_API_KEY='two words' "$E" status 2>&1) && fail "status exited zero for a key that is not one: $out"
   case $(key_line "$out") in
-    '  problem    LINEAR_API_KEY does not hold a Linear API key.'*'entourage linear key') ;;
+    '  problem    LINEAR_API_KEY does not hold a Linear API key.'*'ocnus linear key') ;;
     *) fail "did not list the key as a problem: $out" ;;
   esac
   case $out in *"Linear key: LINEAR_API_KEY, exported in your environment"*) ;; *) fail "did not say the key is exported: $out" ;; esac
@@ -2382,7 +2382,7 @@ status_notes_when_the_key_cannot_be_checked() {
   linear_answers '{"data":{"viewer":null}}'
   status_key_not_checked "Linear's answer did not say whose key it is"
   # No jq. Only the key needs it once the settings file is gone.
-  rm "$HOME/.config/entourage/settings.json"
+  rm "$HOME/.config/ocnus/settings.json"
   hide_cmd jq
   status_key_not_checked 'jq is not installed'
   # No curl.
@@ -2418,7 +2418,7 @@ status_says_a_key_that_cannot_write_is_a_problem() {
     out=$("$E" status 2>&1) && fail "status exited zero for a key that cannot write ($status): $out"
     [ "$(key_line "$out")" = '  works      the key of Ada Lovelace' ] || fail "did not say the key works ($status): $out"
     case $(write_line "$out") in
-      '  problem    The key can read cards but not change them'*'Write permission'*', then save it with: entourage linear key') ;;
+      '  problem    The key can read cards but not change them'*'Write permission'*', then save it with: ocnus linear key') ;;
       *) fail "did not list a key that cannot write as a problem ($status): $out" ;;
     esac
     case $out in *rejected*) fail "said Linear rejected the key ($status): $out" ;; esac
@@ -2527,7 +2527,7 @@ linear_key_saves_a_key_that_cannot_write_and_says_so() {
   want="Saved the Linear key of Ada Lovelace in $(env_file)"
   [ "$(printf '%s\n' "$out" | head -n 1)" = "$want" ] || fail "did not say first that it saved the key: $out"
   case $(printf '%s\n' "$out" | sed -n 2p) in
-    '  note      The key can read cards but not change them'*'Write permission'*', then save it with: entourage linear key') ;;
+    '  note      The key can read cards but not change them'*'Write permission'*', then save it with: ocnus linear key') ;;
     *) fail "did not say the key cannot change cards: $out" ;;
   esac
   case $out in *"$KEY"*) fail "printed the key: $out" ;; esac
@@ -2560,7 +2560,7 @@ KEY_WRITE_CASES="status_says_a_key_that_cannot_write_is_a_problem status_says_th
   linear_key_notes_when_it_cannot_tell_whether_the_key_can_write"
 
 # The same for anything there that is not a file, such as a folder: skipping
-# it would hide that the settings are not where entourage reads them.
+# it would hide that the settings are not where ocnus reads them.
 env_file_that_is_not_a_file_says_so() {
   mkdir -p "$(env_file)"
   out=$("$E" help 2>&1) && fail "exited zero with a folder where the env file should be"
@@ -2573,7 +2573,7 @@ CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $READ_CASES $MOVE_CASES $STA
   linear_key_replaces_the_old_key_and_keeps_the_other_lines linear_key_says_when_an_exported_key_is_used_instead
   task_ls_takes_the_key_from_the_environment
   env_file_takes_the_ways_people_write_a_line env_file_is_never_run
-  env_file_keeps_its_lines_from_the_programs_entourage_starts env_file_cannot_move_entourages_folder
+  env_file_keeps_its_lines_from_the_programs_ocnus_starts env_file_cannot_move_ocnus_folder
   env_file_takes_the_last_line_for_a_name env_file_lines_never_beat_an_exported_key
   env_file_is_used_when_the_exported_key_is_empty
   env_file_value_that_is_only_a_comment_is_empty

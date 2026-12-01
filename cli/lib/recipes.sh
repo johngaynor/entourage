@@ -1,5 +1,5 @@
 # What a repo provides: recipes in a justfile at its root (https://just.systems).
-# entourage knows recipes by name only, never what they do. This file is the
+# ocnus knows recipes by name only, never what they do. This file is the
 # only place that runs `just`.
 
 have_just() { command -v just >/dev/null 2>&1; }

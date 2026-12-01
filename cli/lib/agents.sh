@@ -1,7 +1,7 @@
 # The agent on each card's current step, as Herdr sees it: waiting on a
 # person in its tab, hit an error, stopped without handing off, or not
 # running. `task log` reads it each time it runs and stores none of it, with
-# the Herdr app open or closed. Sourced by cli/entourage.
+# the Herdr app open or closed. Sourced by cli/ocnus.
 #
 # A card's agent is the one running its current phase. That is the write-up
 # phase, in the tab `task new` names after the card, until the work starts,
@@ -10,10 +10,10 @@
 # found by its name among the space's tabs, which come from two places:
 #   - herdr-core, which runs every terminal whether or not the app is open.
 #     Each live terminal labelled with the space is in the tab its
-#     entourage.tab label names, as `task new` and `task start` label it.
+#     ocnus.tab label names, as `task new` and `task start` label it.
 #   - The app, while it answers: its tabs in the Herdr space whose folder is
 #     the space's, as `task finish` finds the task's tab. This is how a tab
-#     opened before entourage labelled its terminals is still found.
+#     opened before ocnus labelled its terminals is still found.
 # A tab of the same name in both is one tab, and a terminal listed both ways
 # counts once in it.
 #
@@ -42,13 +42,13 @@
 #   - While a card's pull requests wait on the human (its latest hand-off is
 #     pr needs-human), what can see them shows (merges_seen in merges.sh),
 #     unless its agent is blocked or hit an error:
-#       - closed or conflict: entourage's watch is running and saw one closed
+#       - closed or conflict: ocnus's watch is running and saw one closed
 #         without merging or in conflict, and no agent runs to be woken for
 #         it: the tab is closed, or its own shell is in the foreground.
 #       - unwatched: nothing can watch them: hc is not installed, herdr-core
-#         is not running, entourage's watch is not running, or gh could not
+#         is not running, ocnus's watch is not running, or gh could not
 #         ask GitHub. That holds whatever the agent in the tab is doing.
-#     Otherwise, with entourage's watch watching, the card shows as it does
+#     Otherwise, with ocnus's watch watching, the card shows as it does
 #     with no agent state.
 #   - No card gets an agent state when jq is missing. None but those whose
 #     pull requests wait on the human get one when hc is missing, or when
@@ -66,7 +66,7 @@ AGENTS_ON=0
 AGENT_TABS=''
 
 # Read the space's tabs: herdr-core's live terminals labelled with the space,
-# each in the tab its entourage.tab label names, and the app's tabs in the
+# each in the tab its ocnus.tab label names, and the app's tabs in the
 # space's folder while it answers. Each tab is one line, and each terminal
 # counts once in it.
 #   agents_read <space> <the space's folder>
@@ -80,7 +80,7 @@ agents_read() {
   # terminal hc cannot answer for has ended since it was listed. Each answer
   # goes on one line, as a string in JSON holds no newline, so that one jq
   # reads them all and passes over one it cannot read.
-  if out=$(hc_cmd ls --json --label "entourage.space=$name" 2>/dev/null) &&
+  if out=$(hc_cmd ls --json --label "ocnus.space=$name" 2>/dev/null) &&
     terms=$(printf '%s' "$out" |
       jq -r '.terminals[]? | select((.state // "live") == "live") | .address | strings' 2>/dev/null); then
     got=1
@@ -89,11 +89,11 @@ agents_read() {
       gets="$gets{\"t\":\"$(json_str "$t")\",\"hc\":${out//$'\n'/ }}"$'\n'
     done
     [ -z "$gets" ] || core=$(printf '%s' "$gets" | jq -nrR '
-      inputs | fromjson? | [(.hc.labels? | objects | .["entourage.tab"] | strings), .t]
+      inputs | fromjson? | [(.hc.labels? | objects | .["ocnus.tab"] | strings), .t]
       | select(length == 2) | join("\u001f")' 2>/dev/null) || core=''
   fi
 
-  # The app's tabs, for a tab opened before entourage labelled its terminals.
+  # The app's tabs, for a tab opened before ocnus labelled its terminals.
   if herdr_running && out=$(herdr_app ls 2>/dev/null) && [ -n "$out" ] &&
     app=$(printf '%s' "$out" | jq -r --arg dir "$dir" '
       .spaces[]? | select(.folder == $dir) | .tabs[]? | select(.name | type == "string")
@@ -150,7 +150,7 @@ took_text() {
 # AGENT_KIND is the kind of a blocked one, and AGENT_MS when the status last
 # changed, in milliseconds, or empty. It sets these rather than printing them,
 # which would take a subshell, and starts no program when no tab is open.
-# `task log` reads it for each card (card_agent), and entourage's watch on
+# `task log` reads it for each card (card_agent), and ocnus's watch on
 # the merges for each card whose pull requests have merged (merges.sh).
 #   card_seen <card> <the card in lower case> <step>
 AGENT_SEEN=closed AGENT_KIND='' AGENT_MS='' AGENT_TAB=''
@@ -262,7 +262,7 @@ card_agent() {
 
   # What can see the pull requests. One closed or in conflict counts only
   # with no agent running to wake: the tab closed, or its own shell in the
-  # foreground. An agent idle there is entourage's watch to wake.
+  # foreground. An agent idle there is ocnus's watch to wake.
   local pulls=() u names=''
   if [ -z "$state" ] && [ "$waits" = 1 ]; then
     merges_seen "$space" "$card"
@@ -323,7 +323,7 @@ card_agent() {
 # are read here, once. AGENT_NOW is the last such agent's label and how long
 # it has been so, as the list shows them, for the `now:` line of the log of
 # one card. Nothing is worked out without jq, which reads hc's answers, as
-# entourage's watch on the merges needs it to run.
+# ocnus's watch on the merges needs it to run.
 #   agents_table <view> <space> <the space's folder>
 AGENTS_SQL='agents (card, agent) as (select null, null where 0)'
 AGENT_NOW=''

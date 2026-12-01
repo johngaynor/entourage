@@ -37,7 +37,7 @@ handoff_block_names_every_status() {
 each_skill_hands_off_as_itself() {
   local s
   for s in $CARD_SKILL_NAMES; do
-    grep -A1 -F "entourage task handoff <space> <card ID> <<'EOF'" "$REPO/skills/$s/SKILL.md" |
+    grep -A1 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$REPO/skills/$s/SKILL.md" |
       grep -qx "step: ${s#sdlc-}" ||
       fail "$s does not show the command for handing off with step: ${s#sdlc-}"
   done
@@ -47,8 +47,8 @@ each_skill_hands_off_as_itself() {
 # starts the work after approval is the card's, not a branch put together.
 task_new_prompt_gives_task_start_the_card() {
   local prompt=$REPO/prompts/task-new.md
-  grep -qF 'entourage task start {space} {card}' "$prompt" ||
-    fail "the task-new prompt does not give: entourage task start {space} {card}"
+  grep -qF 'ocnus task start {space} {card}' "$prompt" ||
+    fail "the task-new prompt does not give: ocnus task start {space} {card}"
   ! grep -q '<type>/' "$prompt" ||
     fail "the task-new prompt still has the agent put a branch together"
 }
@@ -60,11 +60,11 @@ task_new_prompt_follows_the_block() {
   done
 }
 
-# The step after breakdown is `entourage task start`, and it has one name:
+# The step after breakdown is `ocnus task start`, and it has one name:
 # start, the word its own row in the log uses. Breakdown hands on to it.
 breakdown_hands_on_to_start() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md
-  grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'next: start' ||
+  grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'next: start' ||
     fail "sdlc-breakdown does not show its done hand-off with next: start"
 }
 
@@ -82,10 +82,10 @@ approval_starts_the_build_unless_held() {
   section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
   [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
   for want in 'the first sub-issue in order that is not already started, done or canceled' \
-      'start later:** give them the command, `entourage task start <space> <ID>`, and run nothing' \
+      'start later:** give them the command, `ocnus task start <space> <ID>`, and run nothing' \
       'start now:** run that command yourself, once, after the hand-off above is recorded' \
       'every `agent` and `note` line' "If it stops, don't run it again." \
-      'it says `made the task at <folder>`' 'run `entourage task build <space> <ID>` there'; do
+      'it says `made the task at <folder>`' 'run `ocnus task build <space> <ID>` there'; do
     case $section in *"$want"*) ;; *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;; esac
   done
   ! grep -qF 'which the human runs' "$skill" || fail "sdlc-breakdown still says the human always runs task start"
@@ -123,9 +123,9 @@ breakdown_gives_the_type_and_title_without_a_key() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md prompt=$REPO/prompts/task-new.md section want
   section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
   [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
-  for want in "entourage task start <space> <ID> --type <type> --title '<title>'" \
+  for want in "ocnus task start <space> <ID> --type <type> --title '<title>'" \
       'no Linear key is saved' 'Linear rejected the key' 'first sub-issue' "'\\''" \
-      'whether you run it or give it' 'the plain `entourage task start <space> <ID>`'; do
+      'whether you run it or give it' 'the plain `ocnus task start <space> <ID>`'; do
     case $section in
       *"$want"*) ;;
       *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;;
@@ -175,7 +175,7 @@ section_says() {
   done
 }
 
-# Breakdown reads the breakdown approval with `entourage approval --json`
+# Breakdown reads the breakdown approval with `ocnus approval --json`
 # when it gets to the approval. With it on, which is what nothing set gives,
 # or when the setting cannot be read, it asks the human the approval's
 # question and waits, as it always has.
@@ -183,7 +183,7 @@ breakdown_asks_while_the_approval_is_on() {
   local section
   section=$(breakdown_section '### Ask the human to approve')
   section_says 'Ask the human to approve' "$section" \
-    'First read the breakdown approval, with `entourage approval --json`.' \
+    'First read the breakdown approval, with `ocnus approval --json`.' \
     '`{"file":"…/settings.json","approval":{"breakdown":true}}`' \
     '**`"breakdown": true`**: ask the human, as below.' \
     'With nothing set, no setting in the file or no file, it is `true`.' \
@@ -213,7 +213,7 @@ breakdown_approves_by_the_setting_when_it_is_off() {
     'next: start'
   section_says 'Start the build phase' "$(breakdown_section '### Start the build phase')" \
     'An approval by the setting is one to start now.'
-  for want in 'entourage approval --breakdown off' 'approves a card it has no doubt about by itself' \
+  for want in 'ocnus approval --breakdown off' 'approves a card it has no doubt about by itself' \
       'When the setting approved the card, run it yourself, as for an approval to start now.'; do
     grep -qF -- "$want" "$prompt" || fail "the task-new prompt does not say: $want"
   done
@@ -231,7 +231,7 @@ breakdown_hands_off_the_settings_approval() {
   section_says 'Hand off' "$section" \
     'approved: setting' \
     'When the setting approved the card, start the summary with' \
-    'and end the block with the line `approved: setting`, so that `entourage task log` shows that the setting approved the card, not the human' \
+    'and end the block with the line `approved: setting`, so that `ocnus task log` shows that the setting approved the card, not the human' \
     "The human's approval never has that line" \
     "refuses the line while the breakdown approval is on, or while the settings file can't be read, and records nothing" \
     'Then ask the human, as in Ask the human to approve above'
@@ -257,7 +257,7 @@ breakdown_still_asks_a_doubt_with_the_approval_off() {
     grep -qF -- "$want" "$skill" || fail "sdlc-breakdown no longer says: $want"
   done
   for s in sdlc-define sdlc-plan; do
-    ! grep -qiE 'entourage approval|breakdown approval' "$REPO/skills/$s/SKILL.md" ||
+    ! grep -qiE 'ocnus approval|breakdown approval' "$REPO/skills/$s/SKILL.md" ||
       fail "$s mentions the breakdown approval, which is breakdown's alone"
   done
 }
@@ -270,7 +270,7 @@ task_build_prompt_drives_build_and_review() {
   for want in 'Start with the sdlc-build skill' '`review` is the sdlc-review skill' \
       '`build` is the sdlc-build skill' '`pr` is the sdlc-pr skill' 'next: merged' \
       '`done`' '`needs-human`' '`failed`' \
-      '{card}' '{space}' 'entourage task handoff {space} {card}' 'record my answer'; do
+      '{card}' '{space}' 'ocnus task handoff {space} {card}' 'record my answer'; do
     grep -qF -- "$want" "$prompt" || fail "the task-build prompt does not mention $want"
   done
 }
@@ -306,16 +306,16 @@ a_done_block_is_written_before_the_next_step() {
 handoffs_are_recorded_with_the_command() {
   local s
   case $(handoff_section sdlc-define) in
-    *"entourage task handoff <space> <card ID> <<'EOF'"*) ;;
+    *"ocnus task handoff <space> <card ID> <<'EOF'"*) ;;
     *) fail "the handoff block section does not show the command to run" ;;
   esac
   # The quotes in <<'EOF' are what stop the shell running backticks and $()
   # in a value. Every place a skill shows the command has to keep them.
   for s in $CARD_SKILL_NAMES; do
-    ! grep -F 'entourage task handoff <' "$REPO/skills/$s/SKILL.md" | grep -qv "<<'EOF'\$" ||
+    ! grep -F 'ocnus task handoff <' "$REPO/skills/$s/SKILL.md" | grep -qv "<<'EOF'\$" ||
       fail "$s shows the command without the quoted <<'EOF'"
   done
-  grep -qF 'entourage task handoff {space} {card}' "$REPO/prompts/task-new.md" ||
+  grep -qF 'ocnus task handoff {space} {card}' "$REPO/prompts/task-new.md" ||
     fail "the task-new prompt does not name the command, with the space and card filled in"
 }
 
@@ -342,7 +342,7 @@ build_pushes_nothing() {
 # A build is done only when the tests pass, and review comes after it.
 build_is_done_only_when_the_tests_pass() {
   local skill=$REPO/skills/sdlc-build/SKILL.md
-  grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'next: review' ||
+  grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'next: review' ||
     fail "sdlc-build does not show its done hand-off with next: review"
   grep -qF 'only when the tests pass' "$skill" ||
     fail "sdlc-build does not say it is done only when the tests pass"
@@ -400,30 +400,30 @@ build_runs_the_whole_suite_once_its_change_is_done() {
 }
 
 # Every test command the build phase runs, whole suite or part, goes through
-# `entourage tests run`, so that the host's history has each test run as
+# `ocnus tests run`, so that the host's history has each test run as
 # the card's: the build step's runs as it builds, its whole run and the check
 # on the default branch, the review step's run, and the pr step's run after a
 # change asked for in the tab and after a conflict merge.
-build_phase_runs_its_tests_through_entourage() {
+build_phase_runs_its_tests_through_ocnus() {
   local section want
   section=$(build_section 2)
-  for want in 'Run every test command through `entourage tests run`, whole suite or part, as in `entourage tests run npm test -- orders`.' \
+  for want in 'Run every test command through `ocnus tests run`, whole suite or part, as in `ocnus tests run npm test -- orders`.' \
       'It runs the command as it is' 'not a line for a shell'; do
     case $section in *"$want"*) ;; *) fail "sdlc-build's section 2 does not say: $want" ;; esac
   done
   section=$(build_section 3)
-  for want in 'Run it through `entourage tests run`, as section 2 says, as in `entourage tests run npm test`.' \
-      'run only the part of the suite that holds the test, or the whole suite where the repo can'"'"'t run less, through `entourage tests run` there too'; do
+  for want in 'Run it through `ocnus tests run`, as section 2 says, as in `ocnus tests run npm test`.' \
+      'run only the part of the suite that holds the test, or the whole suite where the repo can'"'"'t run less, through `ocnus tests run` there too'; do
     case $section in *"$want"*) ;; *) fail "sdlc-build's section 3 does not say: $want" ;; esac
   done
   section=$(awk '/^## / { if (on) exit } /^## 2\. Run the tests/ { on = 1 } on' "$REPO/skills/sdlc-review/SKILL.md")
-  want='Run it through `entourage tests run`, as the build step does, as in `entourage tests run npm test`'
+  want='Run it through `ocnus tests run`, as the build step does, as in `ocnus tests run npm test`'
   case $section in *"$want"*) ;; *) fail "sdlc-review's section 2 does not say: $want" ;; esac
   section=$(awk '/^## / { if (on) exit } /^## 6\. / { on = 1 } on' "$REPO/skills/sdlc-pr/SKILL.md")
-  want='Run the repo'"'"'s whole test suite, once, through `entourage tests run` as the build step does'
+  want='Run the repo'"'"'s whole test suite, once, through `ocnus tests run` as the build step does'
   case $section in *"$want"*) ;; *) fail "sdlc-pr's section 6 does not say: $want" ;; esac
   section=$(awk '/^## / { if (on) exit } /^## 8\. / { on = 1 } on' "$REPO/skills/sdlc-pr/SKILL.md")
-  want='Run the repo'"'"'s whole test suite through `entourage tests run`, as section 6 does.'
+  want='Run the repo'"'"'s whole test suite through `ocnus tests run`, as section 6 does.'
   case $section in *"$want"*) ;; *) fail "sdlc-pr's section 8 does not say: $want" ;; esac
 }
 
@@ -481,7 +481,7 @@ a_test_the_human_let_stand_does_not_stop_the_work() {
   grep -qF '| Tests the human did not let stand still fail after you have tried what you can |' \
     "$REPO/skills/sdlc-build/SKILL.md" || fail "sdlc-build's table still fails the work for a test the human let stand"
   for want in 'A failing test is work that goes back to the build step, but for a test the human let stand.' \
-      'entourage task log <space> <card ID>' 'it sends nothing back'; do
+      'ocnus task log <space> <card ID>' 'it sends nothing back'; do
     case $review in *"$want"*) ;; *) fail "sdlc-review's section 2 does not say: $want" ;; esac
   done
   for want in 'or it says a test fails that the human did not let stand, the work has not passed' \
@@ -505,7 +505,7 @@ build_stops_on_a_card_with_no_plan() {
   esac
 }
 
-# The card skills write to Linear through entourage: each shows the command
+# The card skills write to Linear through ocnus: each shows the command
 # for its own section, and define and breakdown the one for the type.
 each_skill_writes_its_section_with_the_command() {
   local s section
@@ -515,16 +515,16 @@ each_skill_writes_its_section_with_the_command() {
       sdlc-plan) section=Plan ;;
       sdlc-breakdown) section=Breakdown ;;
     esac
-    grep -qF "entourage linear section <card ID> $section <<'EOF'" "$REPO/skills/$s/SKILL.md" ||
+    grep -qF "ocnus linear section <card ID> $section <<'EOF'" "$REPO/skills/$s/SKILL.md" ||
       fail "$s does not show the command that writes its $section"
   done
-  grep -qF 'entourage linear type <card ID> <type>' "$REPO/skills/sdlc-define/SKILL.md" ||
+  grep -qF 'ocnus linear type <card ID> <type>' "$REPO/skills/sdlc-define/SKILL.md" ||
     fail "sdlc-define does not show the command that sets the card's type"
   # The slices are made, each with the card's type, by one command; each
   # slice's sections then go on it, by its own ID.
-  grep -qF "entourage linear slices <card ID> <<'EOF'" "$REPO/skills/sdlc-breakdown/SKILL.md" ||
+  grep -qF "ocnus linear slices <card ID> <<'EOF'" "$REPO/skills/sdlc-breakdown/SKILL.md" ||
     fail "sdlc-breakdown does not show the command that makes the slices"
-  grep -qF 'entourage linear section <sub-issue ID>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
+  grep -qF 'ocnus linear section <sub-issue ID>' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
     fail "sdlc-breakdown does not show the command that writes a sub-issue's sections"
 }
 
@@ -555,7 +555,7 @@ each_skill_revises_its_section_with_replace() {
   done
   grep -F '| Change the breakdown |' "$REPO/skills/sdlc-breakdown/SKILL.md" | grep -q -- '--replace' ||
     fail "sdlc-breakdown's change of the breakdown does not use --replace"
-  grep -qF 'entourage linear section <card ID> Breakdown --replace' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
+  grep -qF 'ocnus linear section <card ID> Breakdown --replace' "$REPO/skills/sdlc-breakdown/SKILL.md" ||
     fail "sdlc-breakdown does not replace the parent's Breakdown to add the sub-issue IDs"
 }
 
@@ -565,7 +565,7 @@ each_skill_revises_its_section_with_replace() {
 each_skill_falls_back_without_a_key() {
   local s row
   for s in $CARD_SKILL_NAMES; do
-    row=$(grep -E '^\| `entourage linear( read)?` says no Linear key is saved' "$REPO/skills/$s/SKILL.md")
+    row=$(grep -E '^\| `ocnus linear( read)?` says no Linear key is saved' "$REPO/skills/$s/SKILL.md")
     [ -n "$row" ] || { fail "$s does not say what to do when no Linear key is saved"; continue; }
     case $row in *'Linear rejected the key'*) ;; *) fail "$s does not say what to do when Linear rejects the key: $row" ;; esac
     case $row in *'Read the card'*'Linear tools'*) ;; *) fail "$s does not read the card with the Linear tools then: $row" ;; esac
@@ -573,28 +573,28 @@ each_skill_falls_back_without_a_key() {
   done
   # The steps that write the card up write with the Linear tools then too.
   for s in sdlc-define sdlc-plan sdlc-breakdown; do
-    grep -qF '`entourage linear` says no Linear key is saved' "$REPO/skills/$s/SKILL.md" ||
+    grep -qF '`ocnus linear` says no Linear key is saved' "$REPO/skills/$s/SKILL.md" ||
       fail "$s does not write with the Linear tools when no Linear key is saved"
   done
   # So does the review step, its Review, and when Linear refuses the write
   # too, as it does a key without Write permission (test/linear.sh).
-  row=$(grep -E '^\| `entourage linear` says no Linear key is saved' "$REPO/skills/sdlc-review/SKILL.md")
+  row=$(grep -E '^\| `ocnus linear` says no Linear key is saved' "$REPO/skills/sdlc-review/SKILL.md")
   case $row in
     *'write the Review'*'Linear tools'* | *'Linear tools'*'write the Review'*) ;;
-    *) fail "sdlc-review does not write the Review with the Linear tools when entourage cannot: $row" ;;
+    *) fail "sdlc-review does not write the Review with the Linear tools when ocnus cannot: $row" ;;
   esac
   case $row in *'Linear answered with an error'*) ;; *) fail "sdlc-review does not fall back when Linear answers the write with an error: $row" ;; esac
   case $row in *'`>>> ## Review`'*'closing `>>>`'*) ;; *) fail "sdlc-review does not say what form to write the Review in then: $row" ;; esac
   # So does sdlc-breakdown, its slices.
-  row=$(grep -E '^\| `entourage linear` says no Linear key is saved' "$REPO/skills/sdlc-breakdown/SKILL.md")
+  row=$(grep -E '^\| `ocnus linear` says no Linear key is saved' "$REPO/skills/sdlc-breakdown/SKILL.md")
   case $row in
     *'make the slices'*'Linear tools'* | *'Linear tools'*'make the slices'*) ;;
-    *) fail "sdlc-breakdown does not make the slices with the Linear tools when entourage cannot: $row" ;;
+    *) fail "sdlc-breakdown does not make the slices with the Linear tools when ocnus cannot: $row" ;;
   esac
   case $row in *'Linear answered with an error'*) ;; *) fail "sdlc-breakdown does not fall back when Linear answers the write with an error: $row" ;; esac
 }
 
-# The Linear tools are for when entourage cannot read or write the card, and
+# The Linear tools are for when ocnus cannot read or write the card, and
 # for other reads, such as a related card. So in a skill only a row of its
 # "If something goes wrong" table names them, and in a phase profile only the
 # sentence that says what else they are for. A profile's lines are joined, so
@@ -613,10 +613,10 @@ no_skill_names_the_linear_tools_but_for_the_fallback() {
     # The frontmatter lists the tools by name, as Claude Code needs them.
     text=$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$f" | tr '\n' ' ')
     case $text in
-      *'Use the Linear tools when entourage cannot read'*', and for other reads, such as a related card.'*) ;;
+      *'Use the Linear tools when ocnus cannot read'*', and for other reads, such as a related card.'*) ;;
       *) fail "${f##*/} does not say what the Linear tools are for" ;;
     esac
-    text=$(printf '%s' "$text" | sed 's/Use the Linear tools when entourage cannot read [^.]*, and for other reads, such as a related card\.//')
+    text=$(printf '%s' "$text" | sed 's/Use the Linear tools when ocnus cannot read [^.]*, and for other reads, such as a related card\.//')
     case $(printf '%s' "$text" | tr '[:upper:]' '[:lower:]') in
       *'linear tools'* | *mcp__linear*) fail "${f##*/} names the Linear tools outside the sentence on what they are for" ;;
     esac
@@ -624,18 +624,18 @@ no_skill_names_the_linear_tools_but_for_the_fallback() {
 }
 
 # Every card skill and both of the factory's profiles read the card through
-# entourage, and none says to read it with the Linear tools, which are for
-# when entourage cannot. Lines are joined, so a sentence a line break splits
+# ocnus, and none says to read it with the Linear tools, which are for
+# when ocnus cannot. Lines are joined, so a sentence a line break splits
 # is still found.
-each_skill_reads_the_card_through_entourage() {
+each_skill_reads_the_card_through_ocnus() {
   local s f text
   for s in $CARD_SKILL_NAMES; do
     f=$REPO/skills/$s/SKILL.md
-    grep -qF 'Read the card with `entourage linear read <card ID>`' "$f" ||
-      fail "$s does not read the card with entourage linear read"
+    grep -qF 'Read the card with `ocnus linear read <card ID>`' "$f" ||
+      fail "$s does not read the card with ocnus linear read"
   done
   for f in $(factory_profiles); do
-    grep -qF 'entourage linear read' "$f" || fail "${f##*/} does not read the card with entourage linear read"
+    grep -qF 'ocnus linear read' "$f" || fail "${f##*/} does not read the card with ocnus linear read"
   done
   for f in $(factory_profiles) $(for s in $CARD_SKILL_NAMES; do printf '%s\n' "$REPO/skills/$s/SKILL.md"; done); do
     text=$(tr '\n' ' ' < "$f")
@@ -697,7 +697,7 @@ review_runs_the_suite_unless_this_session_saw_it_pass() {
 review_sends_what_is_not_met_back_to_build() {
   local skill=$REPO/skills/sdlc-review/SKILL.md next
   for next in pr build; do
-    grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx "next: $next" ||
+    grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx "next: $next" ||
       fail "sdlc-review does not show its done hand-off with next: $next"
   done
 }
@@ -709,9 +709,9 @@ review_asks_the_human_after_one_send_back() {
   local skill=$REPO/skills/sdlc-review/SKILL.md
   grep -qF 'already shows a hand-off from the review step with `next: build`' "$skill" ||
     fail "sdlc-review does not look in the log for a hand-off from the review step that sent the work back"
-  grep -qF 'entourage task log <space> <card ID>' "$skill" ||
+  grep -qF 'ocnus task log <space> <card ID>' "$skill" ||
     fail "sdlc-review does not say how to read the card's log"
-  grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'status: needs-human' ||
+  grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$skill" | grep -qx 'status: needs-human' ||
     fail "sdlc-review does not show the needs-human hand-off it makes after a send-back"
 }
 
@@ -719,9 +719,9 @@ review_asks_the_human_after_one_send_back() {
 # the pull request after it, can read it from a fresh session.
 review_writes_what_it_found_on_the_card() {
   local skill=$REPO/skills/sdlc-review/SKILL.md
-  grep -qF "entourage linear section <card ID> Review <<'EOF'" "$skill" ||
+  grep -qF "ocnus linear section <card ID> Review <<'EOF'" "$skill" ||
     fail "sdlc-review does not show the command that writes its Review"
-  grep -qF "entourage linear section <card ID> Review --replace <<'EOF'" "$skill" ||
+  grep -qF "ocnus linear section <card ID> Review --replace <<'EOF'" "$skill" ||
     fail "sdlc-review does not revise its Review with --replace on a later round"
   grep -qF 'after the Breakdown' "$skill" || fail "sdlc-review does not say where the Review goes"
   grep -qF 'revise it in place' "$skill" || fail "sdlc-review does not revise its Review on a later round"
@@ -776,10 +776,10 @@ pr_wait_section() {
 }
 
 # While the pull requests wait, the agent runs no watch of its own:
-# entourage's watch on the merges is the only one. The wait hands off
-# needs-human with the links, saying that entourage's watch records the
+# ocnus's watch on the merges is the only one. The wait hands off
+# needs-human with the links, saying that ocnus's watch records the
 # merge, and runs nothing in the background. Told "merged", the agent records
-# the answer, hands off needs-human again, saying entourage's watch records
+# the answer, hands off needs-human again, saying ocnus's watch records
 # the merge within a minute, and does nothing more: it checks nothing on
 # GitHub, records no merge and runs no `task finish`. Nothing in the skill
 # names `task watch`, which is gone.
@@ -787,13 +787,13 @@ pr_waits_without_a_watch_of_its_own() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md wait merged
   wait=$(pr_wait_section)
   [ -n "$wait" ] || { fail "sdlc-pr has no section that waits for the merge"; return; }
-  printf '%s\n' "$wait" | grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" |
+  printf '%s\n' "$wait" | grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" |
     grep -qx 'status: needs-human' || fail "sdlc-pr does not show its needs-human hand-off with the links"
-  printf '%s\n' "$wait" | grep -E '^question: Merge ' | grep -qF "entourage's watch" ||
-    fail "sdlc-pr's question does not say that entourage's watch records the merge"
+  printf '%s\n' "$wait" | grep -E '^question: Merge ' | grep -qF "ocnus's watch" ||
+    fail "sdlc-pr's question does not say that ocnus's watch records the merge"
   printf '%s\n' "$wait" | grep -qx 'options: merged | a change you want made | stop here' ||
     fail "sdlc-pr's wait does not take merged, a change or stop"
-  case $wait in *'`entourage task merges`'*) ;; *) fail "sdlc-pr's wait does not name entourage's watch, entourage task merges" ;; esac
+  case $wait in *'`ocnus task merges`'*) ;; *) fail "sdlc-pr's wait does not name ocnus's watch, ocnus task merges" ;; esac
   case $wait in *'run nothing in the background'*) ;; *) fail "sdlc-pr's wait does not say to run nothing in the background" ;; esac
   ! grep -qF 'task watch' "$skill" || fail "sdlc-pr still names task watch: $(grep -nF 'task watch' "$skill")"
   ! grep -qF 'run_in_background' "$skill" || fail "sdlc-pr still runs something in the background"
@@ -805,8 +805,8 @@ pr_waits_without_a_watch_of_its_own() {
   esac
   case $merged in *'`needs-human` again'*) ;; *) fail "sdlc-pr does not hand off needs-human again when told it has merged" ;; esac
   case $merged in
-    *"entourage's watch records the merge within a minute"*) ;;
-    *) fail "sdlc-pr does not say that entourage's watch records the merge within a minute" ;;
+    *"ocnus's watch records the merge within a minute"*) ;;
+    *) fail "sdlc-pr does not say that ocnus's watch records the merge within a minute" ;;
   esac
   case $merged in
     *'record no merge and run no `task finish`'*) ;;
@@ -817,15 +817,15 @@ pr_waits_without_a_watch_of_its_own() {
     fail "sdlc-pr's 'If something goes wrong' has no row that hands off needs-human again when told it has merged"
 }
 
-# When entourage's watch wakes the agent for a pull request closed without
+# When ocnus's watch wakes the agent for a pull request closed without
 # merging, the agent records that, then asks the human whether to stop. Such
 # a card never reaches section 7, so the task stays: it runs no `task finish`.
 pr_asks_when_a_pull_request_is_closed() {
   local wait closed
   wait=$(pr_wait_section)
   case $wait in
-    *'status: answered'*"\`closed on GitHub, seen by entourage's watch, <its link>\`"*) ;;
-    *) fail "sdlc-pr does not record answered, closed on GitHub, when entourage's watch wakes it for a closed one" ;;
+    *'status: answered'*"\`closed on GitHub, seen by ocnus's watch, <its link>\`"*) ;;
+    *) fail "sdlc-pr does not record answered, closed on GitHub, when ocnus's watch wakes it for a closed one" ;;
   esac
   # What to do for it, from its bullet to the next one or the paragraph after.
   closed=$(printf '%s\n' "$wait" | awk '/^- \*\*A pull request closed without merging/ { on = 1; print; next }
@@ -844,22 +844,22 @@ pr_asks_when_a_pull_request_is_closed() {
     fail "sdlc-pr's 'If something goes wrong' row for a closed pull request does not say it runs no task finish"
 }
 
-# entourage's watch records the merge, and once it has, `task handoff`
+# ocnus's watch records the merge, and once it has, `task handoff`
 # refuses the agent's blocks. The agent knows that refusal: the merge is
 # recorded, so it records nothing more and runs no `task finish`, both in
 # section 7 and in its table of what goes wrong.
-pr_knows_a_merge_entourage_recorded() {
+pr_knows_a_merge_ocnus_recorded() {
   local section row
   case $(pr_wait_section) in
-    *'`entourage task merges`'*) ;;
-    *) fail "sdlc-pr's wait does not say that entourage's watch records the merge" ;;
+    *'`ocnus task merges`'*) ;;
+    *) fail "sdlc-pr's wait does not say that ocnus's watch records the merge" ;;
   esac
   section=$(pr_section 7)
   case $section in
-    *'`entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already'*'ecord nothing more for the card, and run no `task finish`'*) ;;
+    *'`ocnus task handoff` refuses a block, saying that the card'\''s merge is recorded already'*'ecord nothing more for the card, and run no `task finish`'*) ;;
     *) fail "sdlc-pr's section 7 does not say what to do when task handoff says the merge is recorded already" ;;
   esac
-  row=$(grep -E '^\| `entourage task handoff` refuses a block, saying that the card'\''s merge is recorded already' "$REPO/skills/sdlc-pr/SKILL.md")
+  row=$(grep -E '^\| `ocnus task handoff` refuses a block, saying that the card'\''s merge is recorded already' "$REPO/skills/sdlc-pr/SKILL.md")
   [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a merge recorded already"; return; }
   case $row in
     *'Record nothing more for the card, and run no `task finish`'*) ;;
@@ -870,21 +870,21 @@ pr_knows_a_merge_entourage_recorded() {
     fail "task handoff does not say that the merge is recorded already, as sdlc-pr expects"
 }
 
-# entourage's watch wakes the agent when a pull request comes into conflict
+# ocnus's watch wakes the agent when a pull request comes into conflict
 # or is closed without merging: a message in the tab that starts with
-# entourage-merges:, or for a session that had exited, `task build
-# --continue` with it. The agent records the answer, seen by entourage's
+# ocnus-merges:, or for a session that had exited, `task build
+# --continue` with it. The agent records the answer, seen by ocnus's
 # watch, then takes it up, starting no watch: it brings one in conflict up to
 # date as section 8 says, or asks the human whether to stop for a closed one.
 # So say its wait and its table of what goes wrong, and the message is the
-# one entourage's watch sends, which starts no watch either.
-pr_takes_a_wake_from_entourages_watch() {
+# one ocnus's watch sends, which starts no watch either.
+pr_takes_a_wake_from_ocnus_watch() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md wait wake want row
   wait=$(pr_wait_section)
-  for want in '`entourage-merges:`' 'entourage task build <space> <card ID> --continue' \
+  for want in '`ocnus-merges:`' 'ocnus task build <space> <card ID> --continue' \
     'not the human'\''s answer' 'status: answered' \
-    "answer: in conflict on GitHub, seen by entourage's watch, <its link>" \
-    "\`closed on GitHub, seen by entourage's watch, <its link>\`" \
+    "answer: in conflict on GitHub, seen by ocnus's watch, <its link>" \
+    "\`closed on GitHub, seen by ocnus's watch, <its link>\`" \
     'Then take it up, starting no watch' \
     '- **A pull request in conflict.** Bring it up to date as section 8' \
     '- **A pull request closed without merging.** Ask the human whether to stop'; do
@@ -892,25 +892,25 @@ pr_takes_a_wake_from_entourages_watch() {
   done
   # From where the wake is told of to the end of the wait: no watch, and
   # nothing in the background.
-  wake=$(printf '%s\n' "$wait" | awk '/entourage'\''s watch wakes you/ { on = 1 } on')
-  [ -n "$wake" ] || fail "sdlc-pr's wait does not say that entourage's watch wakes it"
+  wake=$(printf '%s\n' "$wait" | awk '/ocnus'\''s watch wakes you/ { on = 1 } on')
+  [ -n "$wake" ] || fail "sdlc-pr's wait does not say that ocnus's watch wakes it"
   case $wake in *'background'* | *'watch again'*) fail "sdlc-pr still starts a watch when woken: $wake" ;; esac
-  row=$(grep -E '^\| A message from `entourage-merges` in the tab' "$skill")
-  [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a message from entourage-merges"; return; }
-  for want in "\`in conflict on GitHub, seen by entourage's watch, <its link>\`" \
-    "\`closed on GitHub, seen by entourage's watch, <its link>\`" \
+  row=$(grep -E '^\| A message from `ocnus-merges` in the tab' "$skill")
+  [ -n "$row" ] || { fail "sdlc-pr's 'If something goes wrong' has no row for a message from ocnus-merges"; return; }
+  for want in "\`in conflict on GitHub, seen by ocnus's watch, <its link>\`" \
+    "\`closed on GitHub, seen by ocnus's watch, <its link>\`" \
     'section 8' 'ask the human whether to stop' 'Start no watch'; do
-    case $row in *"$want"*) ;; *) fail "sdlc-pr's row for a message from entourage-merges does not say: $want" ;; esac
+    case $row in *"$want"*) ;; *) fail "sdlc-pr's row for a message from ocnus-merges does not say: $want" ;; esac
   done
-  case $row in *'Start the watch again'* | *'background'*) fail "sdlc-pr's row for a message from entourage-merges still starts a watch: $row" ;; esac
-  # The message the skill names is the one entourage's watch sends, and the
+  case $row in *'Start the watch again'* | *'background'*) fail "sdlc-pr's row for a message from ocnus-merges still starts a watch: $row" ;; esac
+  # The message the skill names is the one ocnus's watch sends, and the
   # answers it records are the ones that keep the watch from waking it again.
-  grep -qF 'msg="entourage-merges: $target ' "$REPO/cli/lib/merges.sh" ||
-    fail "entourage's watch does not send a message that starts with entourage-merges:, as sdlc-pr expects"
-  ! grep -F 'msg="entourage-merges: ' "$REPO/cli/lib/merges.sh" | grep -qF 'watch' ||
-    fail "entourage's watch sends a message that names a watch: $(grep -F 'msg="entourage-merges: ' "$REPO/cli/lib/merges.sh")"
+  grep -qF 'msg="ocnus-merges: $target ' "$REPO/cli/lib/merges.sh" ||
+    fail "ocnus's watch does not send a message that starts with ocnus-merges:, as sdlc-pr expects"
+  ! grep -F 'msg="ocnus-merges: ' "$REPO/cli/lib/merges.sh" | grep -qF 'watch' ||
+    fail "ocnus's watch sends a message that names a watch: $(grep -F 'msg="ocnus-merges: ' "$REPO/cli/lib/merges.sh")"
   grep -qF "said='in conflict on GitHub'" "$REPO/cli/lib/merges.sh" && grep -qF "said='closed on GitHub'" "$REPO/cli/lib/merges.sh" ||
-    fail "entourage's watch does not know the answers sdlc-pr records for what it was woken for"
+    fail "ocnus's watch does not know the answers sdlc-pr records for what it was woken for"
 }
 
 # The human merges. No agent does, by hand or by auto-merge.
@@ -932,7 +932,7 @@ no_agent_merges_a_pull_request() {
 pr_makes_a_change_asked_for_in_the_tab() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md section want
   # The wait names a change as one of its answers.
-  grep -A5 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" |
+  grep -A5 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$skill" |
     grep -E '^options: merged \|' | grep -q 'change' ||
     fail "sdlc-pr's wait for the merge does not name a change as an answer"
   # The section that makes a change, from its heading to the next one.
@@ -959,54 +959,54 @@ pr_section() {
     "$REPO/skills/sdlc-pr/SKILL.md"
 }
 
-# Once every pull request has merged, entourage's watch records the merge,
+# Once every pull request has merged, ocnus's watch records the merge,
 # done with merged next, and finishes the task with `task finish`, which
 # closes the agent's tab: the agent records no merge and runs no `task
 # finish`, whatever happens. Section 7 says so, and shows what the watch
 # records, and the task-build prompt leaves both to the watch too. Before
 # this change, the agent recorded the merge its own watch saw, then ran
 # `task finish` as its last command.
-pr_leaves_the_merge_to_entourages_watch() {
+pr_leaves_the_merge_to_ocnus_watch() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md section prompt=$REPO/prompts/task-build.md
   section=$(pr_section 7)
   [ -n "$section" ] || { fail "sdlc-pr has no section 7"; return; }
   case $section in
-    *'Record no merge, and run no `task finish`: entourage'\''s watch does both'*) ;;
-    *) fail "sdlc-pr's section 7 does not leave the merge and task finish to entourage's watch" ;;
+    *'Record no merge, and run no `task finish`: ocnus'\''s watch does both'*) ;;
+    *) fail "sdlc-pr's section 7 does not leave the merge and task finish to ocnus's watch" ;;
   esac
   printf '%s\n' "$section" | grep -A1 -x 'status: done' | grep -qx 'next: merged' ||
     fail "sdlc-pr's section 7 does not show the watch's done hand-off with next: merged"
   case $section in
-    *"merged on GitHub, seen by entourage's watch"*) ;;
-    *) fail "sdlc-pr's section 7 does not name the answer entourage's watch records" ;;
+    *"merged on GitHub, seen by ocnus's watch"*) ;;
+    *) fail "sdlc-pr's section 7 does not name the answer ocnus's watch records" ;;
   esac
-  grep -qF "MERGES_ANSWER=\"merged on GitHub, seen by entourage's watch\"" "$REPO/cli/lib/merges.sh" ||
-    fail "entourage's watch does not record the answer sdlc-pr names"
+  grep -qF "MERGES_ANSWER=\"merged on GitHub, seen by ocnus's watch\"" "$REPO/cli/lib/merges.sh" ||
+    fail "ocnus's watch does not record the answer sdlc-pr names"
   case $section in
-    *'the watch finishes the task, with `entourage task finish <space> <card ID>`'*) ;;
-    *) fail "sdlc-pr's section 7 does not say that entourage's watch finishes the task" ;;
+    *'the watch finishes the task, with `ocnus task finish <space> <card ID>`'*) ;;
+    *) fail "sdlc-pr's section 7 does not say that ocnus's watch finishes the task" ;;
   esac
   case $section in
-    *"entourage task handoff <space> <card ID> <<'EOF'"*) fail "sdlc-pr's section 7 still has the agent record a hand-off" ;;
+    *"ocnus task handoff <space> <card ID> <<'EOF'"*) fail "sdlc-pr's section 7 still has the agent record a hand-off" ;;
   esac
-  ! grep -qx 'entourage task finish <space> <card ID>' "$skill" || fail "sdlc-pr still runs entourage task finish"
+  ! grep -qx 'ocnus task finish <space> <card ID>' "$skill" || fail "sdlc-pr still runs ocnus task finish"
   ! grep -qF 'answer: merged on GitHub, seen by the watch' "$skill" || fail "sdlc-pr still records the merge itself"
   case $(profile_field "$skill" description) in
     *'recording the merge once GitHub shows it'*) fail "sdlc-pr's description still says it records the merge" ;;
-    *"entourage's watch"*) ;;
-    *) fail "sdlc-pr's description does not say that entourage's watch records the merge" ;;
+    *"ocnus's watch"*) ;;
+    *) fail "sdlc-pr's description does not say that ocnus's watch records the merge" ;;
   esac
-  # The prompt leaves the merge and the task to entourage's watch.
-  grep -F 'next: merged' "$prompt" | grep -qF "entourage's watch" ||
-    fail "the task-build prompt does not say that entourage's watch records the merge"
-  grep -qF 'entourage task finish {space} {card}' "$prompt" ||
+  # The prompt leaves the merge and the task to ocnus's watch.
+  grep -F 'next: merged' "$prompt" | grep -qF "ocnus's watch" ||
+    fail "the task-build prompt does not say that ocnus's watch records the merge"
+  grep -qF 'ocnus task finish {space} {card}' "$prompt" ||
     fail "the task-build prompt does not name the task finish that ends the run"
   ! grep -qF 'Then finish the task with' "$prompt" || fail "the task-build prompt still has the agent finish the task"
   grep -qF 'run no `task finish`' "$prompt" || fail "the task-build prompt does not say to run no task finish"
 }
 
 # When finishing the task would lose work, `task finish` removes nothing and
-# names it, and entourage's watch leaves the task, with all it named on the
+# names it, and ocnus's watch leaves the task, with all it named on the
 # merge's flags. The agent records no other hand-off for it, and changes
 # nothing more: what to keep is the human's call.
 pr_says_what_finish_would_lose() {
@@ -1038,7 +1038,7 @@ pr_up_to_date_section() {
     "$REPO/skills/sdlc-pr/SKILL.md"
 }
 
-# When entourage's watch wakes the agent for a pull request in conflict with
+# When ocnus's watch wakes the agent for a pull request in conflict with
 # its default branch, the agent records that as the answer and brings it up
 # to date without asking: it merges the default branch in, never by a rebase,
 # which would need a forced push, runs the whole test suite and commits the
@@ -1051,10 +1051,10 @@ pr_brings_a_conflicting_branch_up_to_date() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md wait ended section open want
   wait=$(pr_wait_section)
   ended=$(printf '%s\n' "$wait" | awk '/^- \*\*A pull request in conflict/ { on = 1; print; next } on && (/^- \*\*/ || /^$/) { exit } on')
-  [ -n "$ended" ] || fail "sdlc-pr does not say what to do when entourage's watch wakes it for a conflict"
+  [ -n "$ended" ] || fail "sdlc-pr does not say what to do when ocnus's watch wakes it for a conflict"
   case $wait in
     *'status: answered'*'answer: in conflict on GitHub'*'- **A pull request in conflict.**'*'Bring a pull request up to date'*) ;;
-    *) fail "sdlc-pr does not record a conflict entourage's watch sees as the answer, then bring the pull request up to date" ;;
+    *) fail "sdlc-pr does not record a conflict ocnus's watch sees as the answer, then bring the pull request up to date" ;;
   esac
   case $ended in *'without asking the human'*) ;; *) fail "sdlc-pr asks the human before it brings a pull request up to date" ;; esac
   case $(pr_section 8) in *'waits for the merge again'*) ;; *) fail "sdlc-pr does not wait again once the pull request is brought up to date" ;; esac
@@ -1069,10 +1069,10 @@ pr_brings_a_conflicting_branch_up_to_date() {
     esac
   done
   case $section in *'git rebase'* | *'git push'*) fail "sdlc-pr's section that brings a pull request up to date rebases or pushes" ;; esac
-  printf '%s\n' "$section" | grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" |
+  printf '%s\n' "$section" | grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" |
     grep -A1 -x 'status: done' | grep -qx 'next: review' ||
     fail "sdlc-pr's section that brings a pull request up to date does not hand off done with review next"
-  printf '%s\n' "$section" | grep -A4 -F "entourage task handoff <space> <card ID> <<'EOF'" |
+  printf '%s\n' "$section" | grep -A4 -F "ocnus task handoff <space> <card ID> <<'EOF'" |
     grep -E '^summary: ' | grep 'files that conflicted' | grep -q 'what the fix changed' ||
     fail "sdlc-pr's done hand-off for a merge does not name the files that conflicted and what the fix changed"
 
@@ -1111,10 +1111,10 @@ pr_asks_only_when_a_conflict_cannot_be_settled() {
     *'Ask the human only when'*'cannot be made to pass'*'what a Done when item says'*) ;;
     *) fail "sdlc-pr does not name the two times it asks the human about a conflict" ;;
   esac
-  printf '%s\n' "$section" | grep -A3 -F "entourage task handoff <space> <card ID> <<'EOF'" |
+  printf '%s\n' "$section" | grep -A3 -F "ocnus task handoff <space> <card ID> <<'EOF'" |
     grep -qx 'status: needs-human' ||
     fail "sdlc-pr's section that brings a pull request up to date does not show its needs-human hand-off"
-  printf '%s\n' "$section" | grep -A4 -F "entourage task handoff <space> <card ID> <<'EOF'" |
+  printf '%s\n' "$section" | grep -A4 -F "ocnus task handoff <space> <card ID> <<'EOF'" |
     grep -E '^question: ' | grep '<the pull request>' | grep -q '<the files in conflict>' ||
     fail "sdlc-pr's question about a conflict does not name the pull request and the files in conflict"
   for want in 'Until they answer, commit and push nothing' 'record the answer first' '`failed`'; do
@@ -1169,9 +1169,9 @@ pr_moves_the_card_to_review_once_every_pull_request_is_open() {
   [ -n "$section" ] || { fail "sdlc-pr has no section that pushes the branch and opens the pull requests"; return; }
   readback=$(printf '%s\n' "$section" | grep -nF 'gh pr view <url> --json url,title,body,baseRefName,headRefName' | head -n1 | cut -d: -f1)
   last_step=$(printf '%s\n' "$section" | grep -nE '^[0-9]+\. ' | tail -n1 | cut -d: -f1)
-  move=$(printf '%s\n' "$section" | grep -nF 'entourage linear move <card ID> review' | head -n1 | cut -d: -f1)
+  move=$(printf '%s\n' "$section" | grep -nF 'ocnus linear move <card ID> review' | head -n1 | cut -d: -f1)
   if [ -z "$move" ]; then
-    fail "sdlc-pr's section that opens the pull requests does not run entourage linear move <card ID> review"
+    fail "sdlc-pr's section that opens the pull requests does not run ocnus linear move <card ID> review"
     return
   elif [ -z "$readback" ] || [ "$move" -le "$readback" ]; then
     fail "sdlc-pr moves the card before it reads every pull request back"
@@ -1179,14 +1179,14 @@ pr_moves_the_card_to_review_once_every_pull_request_is_open() {
     fail "sdlc-pr moves the card in the steps it takes for each repo"
   fi
   # The move comes before the wait for the merge.
-  [ "$(grep -nF 'entourage linear move' "$skill" | head -n1 | cut -d: -f1)" -lt \
+  [ "$(grep -nF 'ocnus linear move' "$skill" | head -n1 | cut -d: -f1)" -lt \
     "$(grep -nE '^## [0-9]+\. Wait for the merge' "$skill" | cut -d: -f1)" ] ||
     fail "sdlc-pr moves the card after it waits for the merge"
 }
 
 # A move that fails does not stop the step: sdlc-pr says that the card was not
 # moved, and why, in the summary of the hand-off that waits, and goes on to
-# wait for the merge. The hand-off that ends the card is entourage's watch's,
+# wait for the merge. The hand-off that ends the card is ocnus's watch's,
 # so the agent has no done hand-off of its own to flag it in.
 pr_goes_on_when_the_card_cannot_be_moved() {
   local skill=$REPO/skills/sdlc-pr/SKILL.md section row
@@ -1195,14 +1195,14 @@ pr_goes_on_when_the_card_cannot_be_moved() {
     *'exits non-zero'*'not moved'*'wait for the merge'*'summary of the hand-off that waits'*) ;;
     *) fail "sdlc-pr does not say to go on to wait for the merge, with the move in the summary of the hand-off that waits, when the card is not moved" ;;
   esac
-  row=$(grep -F '| `entourage linear move` exits non-zero |' "$skill")
+  row=$(grep -F '| `ocnus linear move` exits non-zero |' "$skill")
   [ -n "$row" ] || fail "sdlc-pr's table of what goes wrong has no row for a move that fails"
   case $row in
     *'summary of the hand-off that waits'*'wait for the merge'*) ;;
     *) fail "sdlc-pr's row for a move that fails does not say to put it in the summary and wait for the merge: $row" ;;
   esac
   # The hand-off that waits has room for it.
-  grep -A5 -F "entourage task handoff <space> <card ID> <<'EOF'" "$skill" | grep -A3 -x 'status: needs-human' |
+  grep -A5 -F "ocnus task handoff <space> <card ID> <<'EOF'" "$skill" | grep -A3 -x 'status: needs-human' |
     grep -E '^summary: ' | grep -q 'not moved' ||
     fail "sdlc-pr's hand-off that waits does not say a card that was not moved goes in its summary"
 }
@@ -1211,11 +1211,11 @@ pr_goes_on_when_the_card_cannot_be_moved() {
 
 # A profile is a Claude Code agent definition: frontmatter between two ---
 # lines, then the agent's instructions. The reviewer and the verifier are for
-# work on entourage itself, in the repo's own .claude/profiles/, which a clone
+# work on ocnus itself, in the repo's own .claude/profiles/, which a clone
 # writes into Claude Code's agents folder with their model and effort. The
 # write-up and the build ship in agents/.
-REVIEW_PROFILES="$ROOT/.claude/profiles/entourage-reviewer.md $ROOT/.claude/profiles/entourage-verifier.md"
-factory_profiles() { printf '%s\n' "$REPO/agents/entourage-write-up.md" "$REPO/agents/entourage-build.md"; }
+REVIEW_PROFILES="$ROOT/.claude/profiles/ocnus-reviewer.md $ROOT/.claude/profiles/ocnus-verifier.md"
+factory_profiles() { printf '%s\n' "$REPO/agents/ocnus-write-up.md" "$REPO/agents/ocnus-build.md"; }
 
 # Print the value of one key in a profile's frontmatter, or nothing.
 profile_field() {
@@ -1233,18 +1233,18 @@ profile_tools_are() {
   [ "$tools" = "$2" ] || fail "${1##*/} has the tools '$tools', not '$2'"
 }
 
-# A reviewer and a verifier can be started by name, as entourage-reviewer and
-# entourage-verifier, each with only the tools it uses. Those include writing
+# A reviewer and a verifier can be started by name, as ocnus-reviewer and
+# ocnus-verifier, each with only the tools it uses. Those include writing
 # files: reviewers write throwaway copies and repro scripts. They leave out
 # Skill and ToolSearch, so a session starts without the skill listing and the
 # deferred tool list, and Agent, so it starts no subagents of its own. The
-# entourage- names keep them from standing in for a person's own reviewer.
+# ocnus- names keep them from standing in for a person's own reviewer.
 review_profiles_are_named_with_only_their_tools() {
   local f name
   for f in $REVIEW_PROFILES; do
     [ -f "$f" ] || { fail "there is no ${f#"$ROOT"/}"; continue; }
     name=${f##*/}; name=${name%.md}
-    case $name in entourage-*) ;; *) fail "${f##*/} is not named entourage-<something>" ;; esac
+    case $name in ocnus-*) ;; *) fail "${f##*/} is not named ocnus-<something>" ;; esac
     [ "$(profile_field "$f" name)" = "$name" ] || fail "${f##*/} is not named $name: '$(profile_field "$f" name)'"
     [ -n "$(profile_field "$f" description)" ] || fail "${f##*/} has no description, so the Agent tool cannot list it"
     profile_tools_are "$f" 'Read, Bash, Edit, Write'
@@ -1256,25 +1256,25 @@ review_profiles_are_named_with_only_their_tools() {
 review_profiles_carry_the_review_rules() {
   local f want
   for f in $REVIEW_PROFILES; do
-    for want in '~/.config/entourage/.env' LINEAR_API_KEY api.linear.app herdr-app 'mktemp -d' \
-        ENTOURAGE_HOME '~/Dev/entourage' 'bash 3.2' subagents CLAUDE.md README.md herdr/README.md; do
+    for want in '~/.config/ocnus/.env' LINEAR_API_KEY api.linear.app herdr-app 'mktemp -d' \
+        OCNUS_HOME '~/Dev/ocnus' 'bash 3.2' subagents CLAUDE.md README.md herdr/README.md; do
       grep -qF -- "$want" "$f" || fail "${f##*/} does not mention $want"
     done
   done
   for want in Critical Important Minor verdict; do
-    grep -qF -- "$want" "$ROOT/.claude/profiles/entourage-reviewer.md" || fail "entourage-reviewer.md does not mention $want"
+    grep -qF -- "$want" "$ROOT/.claude/profiles/ocnus-reviewer.md" || fail "ocnus-reviewer.md does not mention $want"
   done
   for want in fix-now fix-later skip refute; do
-    grep -qF -- "$want" "$ROOT/.claude/profiles/entourage-verifier.md" || fail "entourage-verifier.md does not mention $want"
+    grep -qF -- "$want" "$ROOT/.claude/profiles/ocnus-verifier.md" || fail "ocnus-verifier.md does not mention $want"
   done
 }
 
 # The write-up profile has only the tools a write-up uses, and the Linear
 # server its session is given is the only one it has.
 write_up_profile_has_only_its_tools() {
-  local f=$REPO/agents/entourage-write-up.md mcp=$REPO/agents/linear-mcp.json
-  [ -f "$f" ] || { fail "there is no agents/entourage-write-up.md"; return; }
-  [ "$(profile_field "$f" name)" = entourage-write-up ] || fail "the write-up profile is not named entourage-write-up"
+  local f=$REPO/agents/ocnus-write-up.md mcp=$REPO/agents/linear-mcp.json
+  [ -f "$f" ] || { fail "there is no agents/ocnus-write-up.md"; return; }
+  [ "$(profile_field "$f" name)" = ocnus-write-up ] || fail "the write-up profile is not named ocnus-write-up"
   profile_tools_are "$f" 'Bash, Read, Skill, mcp__linear-server__get_issue, mcp__linear-server__list_comments, mcp__linear-server__list_issues, mcp__linear-server__save_issue'
   jq -e '.mcpServers | keys == ["linear-server"]' "$mcp" >/dev/null 2>&1 ||
     fail "agents/linear-mcp.json does not parse, or names other servers than linear-server: $(cat "$mcp" 2>&1)"
@@ -1284,16 +1284,16 @@ write_up_profile_has_only_its_tools() {
 
 # The build profile has only the tools a build and a review use.
 build_profile_has_only_its_tools() {
-  local f=$REPO/agents/entourage-build.md
-  [ -f "$f" ] || { fail "there is no agents/entourage-build.md"; return; }
-  [ "$(profile_field "$f" name)" = entourage-build ] || fail "the build profile is not named entourage-build"
+  local f=$REPO/agents/ocnus-build.md
+  [ -f "$f" ] || { fail "there is no agents/ocnus-build.md"; return; }
+  [ "$(profile_field "$f" name)" = ocnus-build ] || fail "the build profile is not named ocnus-build"
   profile_tools_are "$f" 'Bash, Read, Edit, Write, Skill, mcp__linear-server__get_issue, mcp__linear-server__list_comments, mcp__linear-server__save_issue'
 }
 
 # The write-up and the build say Opus, though --model= beats it: the settings
 # file picks each profile's model and effort (settings.sh). No source sets an
 # effort, and the reviewer's and verifier's set no model either, since
-# entourage writes both into the file it makes of each.
+# ocnus writes both into the file it makes of each.
 every_profile_runs_on_opus() {
   local f
   for f in $(factory_profiles); do
@@ -1302,7 +1302,7 @@ every_profile_runs_on_opus() {
   done
   for f in $REVIEW_PROFILES; do
     [ -f "$f" ] || { fail "there is no $f"; continue; }
-    [ -z "$(profile_field "$f" model)" ] || fail "${f##*/} sets a model, which entourage writes"
+    [ -z "$(profile_field "$f" model)" ] || fail "${f##*/} sets a model, which ocnus writes"
   done
   for f in $REVIEW_PROFILES $(factory_profiles); do
     [ -z "$(profile_field "$f" effort)" ] || fail "${f##*/} sets an effort"
@@ -1310,7 +1310,7 @@ every_profile_runs_on_opus() {
 }
 
 # The card skills and the factory's profiles ship to everyone who installs
-# entourage, so they name no one. They say "the human".
+# ocnus, so they name no one. They say "the human".
 no_skill_or_profile_names_a_person() {
   local s f
   for f in $(for s in $CARD_SKILL_NAMES; do printf '%s\n' "$REPO/skills/$s/SKILL.md"; done) $(factory_profiles); do
@@ -1336,13 +1336,13 @@ brief_gives_three_parts_in_five_lines() {
   done
 }
 
-# In a session entourage started for a card, the brief reads the card, its
+# In a session ocnus started for a card, the brief reads the card, its
 # log and its branch's commits again, since they hold what a long session's
 # memory may not. Anywhere else it starts from the session's first request.
-brief_reads_the_card_in_an_entourage_session() {
+brief_reads_the_card_in_an_ocnus_session() {
   local brief=$REPO/skills/brief/SKILL.md want
   [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
-  for want in 'entourage linear read <card>' 'entourage task log <space> <card>' \
+  for want in 'ocnus linear read <card>' 'ocnus task log <space> <card>' \
       'commits on the task'"'"'s branch' 'parent card' 'Linear project' \
       'In any other session' 'first request'; do
     grep -qF -- "$want" "$brief" || fail "the brief skill does not say: $want"
@@ -1356,9 +1356,9 @@ brief_records_nothing() {
   local brief=$REPO/skills/brief/SKILL.md
   [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
   grep -qF 'A brief records nothing' "$brief" || fail "the brief skill does not say a brief records nothing"
-  grep -qF 'Never run `entourage task handoff`' "$brief" ||
-    fail "the brief skill does not say never to run entourage task handoff for it"
-  ! grep -qF -e 'entourage task handoff <' -e "<<'EOF'" -e 'status: answered' "$brief" ||
+  grep -qF 'Never run `ocnus task handoff`' "$brief" ||
+    fail "the brief skill does not say never to run ocnus task handoff for it"
+  ! grep -qF -e 'ocnus task handoff <' -e "<<'EOF'" -e 'status: answered' "$brief" ||
     fail "the brief skill shows a hand-off to record"
 }
 
@@ -1406,11 +1406,11 @@ a_needs_human_stop_opens_with_a_brief() {
 CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_writes_its_section_with_the_command no_skill_writes_a_section_itself
   each_skill_revises_its_section_with_replace each_skill_falls_back_without_a_key
-  each_skill_reads_the_card_through_entourage no_skill_names_the_linear_tools_but_for_the_fallback
+  each_skill_reads_the_card_through_ocnus no_skill_names_the_linear_tools_but_for_the_fallback
   build_pushes_nothing build_is_done_only_when_the_tests_pass
   build_stops_on_a_card_with_no_plan build_installs_what_the_tests_need_first
   build_runs_the_whole_suite_once_its_change_is_done build_checks_a_failing_test_on_the_default_branch
-  build_phase_runs_its_tests_through_entourage
+  build_phase_runs_its_tests_through_ocnus
   a_test_the_human_let_stand_does_not_stop_the_work
   build_takes_a_later_round_from_the_review
   review_pushes_nothing review_runs_the_suite_unless_this_session_saw_it_pass
@@ -1421,9 +1421,9 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   no_agent_merges_a_pull_request pr_checks_it_can_push_before_pushing
   pr_makes_a_change_asked_for_in_the_tab
   pr_waits_without_a_watch_of_its_own pr_asks_when_a_pull_request_is_closed
-  pr_knows_a_merge_entourage_recorded pr_takes_a_wake_from_entourages_watch
+  pr_knows_a_merge_ocnus_recorded pr_takes_a_wake_from_ocnus_watch
   pr_moves_the_card_to_review_once_every_pull_request_is_open pr_goes_on_when_the_card_cannot_be_moved
-  pr_leaves_the_merge_to_entourages_watch pr_says_what_finish_would_lose
+  pr_leaves_the_merge_to_ocnus_watch pr_says_what_finish_would_lose
   pr_brings_a_conflicting_branch_up_to_date pr_asks_only_when_a_conflict_cannot_be_settled
   the_answer_is_recorded_first
   handoffs_are_recorded_with_the_command
@@ -1440,6 +1440,6 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   breakdown_says_when_the_write_up_session_is_put_away
   breakdown_asks_while_the_approval_is_on breakdown_approves_by_the_setting_when_it_is_off
   breakdown_still_asks_a_doubt_with_the_approval_off breakdown_hands_off_the_settings_approval
-  brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_entourage_session
+  brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_ocnus_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief"

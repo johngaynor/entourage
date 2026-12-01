@@ -1,8 +1,8 @@
-# Publishes @johngaynor/entourage to npm. There are two ways in:
+# Publishes @johngaynor/ocnus to npm. There are two ways in:
 #   - A GitHub release is published: the stable version goes out under npm's
-#     `latest` tag, which is what `entourage update` installs.
+#     `latest` tag, which is what `ocnus update` installs.
 #   - A push lands on main: a merge build goes out under the `next` tag, as
-#     X.Y.(Z+1)-next.N. `entourage update` never installs it.
+#     X.Y.(Z+1)-next.N. `ocnus update` never installs it.
 # Signs in to npm by trusted publishing (https://docs.npmjs.com/trusted-publishers),
 # so there is no token. On npmjs.com the package's trusted publisher must name
 # this repo and this file (publish.yml), which is why both ways in are in one

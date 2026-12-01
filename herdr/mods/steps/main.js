@@ -4,7 +4,7 @@
 // where each stands. A click on a card shows its steps, even when its tab is
 // closed.
 //
-// All of that is worked out by `entourage task log <space> [<card>] --json`.
+// All of that is worked out by `ocnus task log <space> [<card>] --json`.
 // This mod draws the views that command returns and holds no rules about
 // hand-offs: every label and every length of time arrives as text.
 //
@@ -26,7 +26,7 @@ const SPACES_MS = 60000; // spaces change rarely
 const TIMEOUT_MS = 10000;
 // How this mod's own link into the repo that ships it ends.
 const LINKED_AT = "/herdr/mods/steps";
-// A tab is a card's when it is named as `entourage task new` names it.
+// A tab is a card's when it is named as `ocnus task new` names it.
 const CARD = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/;
 
 // `herdr-app check` draws the mod once, with no card selected, which would
@@ -114,10 +114,10 @@ function drawnOf(view) {
 }
 
 // What a failed command said, without the name it starts its errors with.
-const said = (r) => (r.stderr || r.stdout).trim().replace(/^entourage: /, "");
+const said = (r) => (r.stderr || r.stdout).trim().replace(/^ocnus: /, "");
 
-const OLD_CLI = "This entourage is too old for the Steps panel. Run: entourage update";
-// An entourage from before --json answers with its usage line, not JSON, and
+const OLD_CLI = "This ocnus is too old for the Steps panel. Run: ocnus update";
+// An ocnus from before --json answers with its usage line, not JSON, and
 // one from before the list of cards asks which card.
 const failure = (r, what) => {
   const text = said(r);
@@ -135,11 +135,11 @@ function selected() {
 
 export default class Steps extends View {
   init(_props, cx) {
-    this.cmd = "entourage"; // the one on PATH, until that cannot start
-    this.listed = null; // the spaces entourage listed last
+    this.cmd = "ocnus"; // the one on PATH, until that cannot start
+    this.listed = null; // the spaces ocnus listed last
     this.listedAt = 0;
     this.key = null; // what the view on hand was read for
-    this.space = null; // the entourage space the shown Herdr space is, or null
+    this.space = null; // the ocnus space the shown Herdr space is, or null
     this.picked = null; // a card chosen from the list, and the tab it was chosen in
     this.view = null; // a card's steps, or the list of cards
     this.error = null;
@@ -153,18 +153,18 @@ export default class Steps extends View {
     this.look(cx);
   }
 
-  // Runs the entourage command. One that cannot run is tried again as the
+  // Runs the ocnus command. One that cannot run is tried again as the
   // copy this mod is linked from: Herdr may have been started without the
   // user's PATH. Everything this mod runs only reads, so twice is safe.
-  async entourage(args) {
+  async ocnus(args) {
     try {
       return await exec(this.cmd, args, { timeout: TIMEOUT_MS });
     } catch (e) {
-      if (this.cmd !== "entourage") throw e;
+      if (this.cmd !== "ocnus") throw e;
       const link = await exec("readlink", [`${appHome()}/mods/steps`]);
       const at = link.stdout.trim();
       if (link.code !== 0 || !at.endsWith(LINKED_AT)) throw e;
-      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/entourage`;
+      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/ocnus`;
       return exec(this.cmd, args, { timeout: TIMEOUT_MS });
     }
   }
@@ -190,7 +190,7 @@ export default class Steps extends View {
 
   // Read again when something else is to be shown, when Herdr's tabs in the
   // space have changed, or when what is on hand is stale. Nothing is read
-  // while nobody can see the panel, and a space that is not an entourage
+  // while nobody can see the panel, and a space that is not an ocnus
   // space has nothing to read again.
   look(cx) {
     if (this.busy || window()?.visible === false || narrow()) return;
@@ -205,25 +205,25 @@ export default class Steps extends View {
       let error = null;
       try {
         if (!this.listed || Date.now() - this.listedAt > SPACES_MS) {
-          const r = await this.entourage(["space", "ls", "--json"]);
+          const r = await this.ocnus(["space", "ls", "--json"]);
           const list = r.code === 0 ? parse(r.stdout)?.spaces : null;
           if (Array.isArray(list)) {
             this.listed = list;
             this.listedAt = Date.now();
           } else {
-            error = r.code === 0 ? OLD_CLI : failure(r, "entourage space ls");
+            error = r.code === 0 ? OLD_CLI : failure(r, "ocnus space ls");
           }
         }
         space = (this.listed ?? []).find((s) => s.folder === now.folder)?.name ?? null;
         if (!error && space) {
           const card = now.card ? [now.card] : [];
-          const r = await this.entourage(["task", "log", space, ...card, "--json"]);
+          const r = await this.ocnus(["task", "log", space, ...card, "--json"]);
           const got = r.code === 0 ? parse(r.stdout) : null;
           if (got && Array.isArray(now.card ? got.steps : got.cards)) view = got;
-          else error = r.code === 0 ? OLD_CLI : failure(r, "entourage task log");
+          else error = r.code === 0 ? OLD_CLI : failure(r, "ocnus task log");
         }
       } catch (e) {
-        error = `Could not run entourage: ${e?.message ?? e}`;
+        error = `Could not run ocnus: ${e?.message ?? e}`;
       }
       this.key = now.key;
       this.space = space;
@@ -286,7 +286,7 @@ export default class Steps extends View {
   row(s, i, t, open) {
     const wait = s.kind === "wait";
     const start = s.kind === "start";
-    // An entourage from before `short` gives the whole of `took` here.
+    // An ocnus from before `short` gives the whole of `took` here.
     const short = s.short ?? s.took ?? "";
     const full = s.took && s.took !== short ? s.took : null;
     const lines = [full, s.question, s.answer, s.reason, s.summary, s.flags ? `Flags: ${s.flags}` : null]
@@ -337,7 +337,7 @@ export default class Steps extends View {
       rows();
     } else if (!read) items.push(note("Loading…", t.dim));
     else if (this.error) items.push(note(this.error, t.blocked));
-    else if (!this.space) items.push(note("This space is not an entourage space.", t.dim));
+    else if (!this.space) items.push(note("This space is not an ocnus space.", t.dim));
     else if (now.card) {
       if (steps.length === 0) items.push(note(`No hand-offs recorded for ${now.card} yet.`, t.dim));
       else rows();

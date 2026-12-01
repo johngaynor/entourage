@@ -1,20 +1,20 @@
 // Gives the spaces and tabs the Herdr app took in from herdr-core the names
-// entourage gave them. It draws nothing: a layout places it only so that it
+// ocnus gave them. It draws nothing: a layout places it only so that it
 // runs.
 //
-// An agent that `entourage task new` or `task start` started while the app
+// An agent that `ocnus task new` or `task start` started while the app
 // was closed runs in a herdr-core terminal with Herdr's own labels,
 // herdr.space and herdr.tab, so the app shows it as a tab once it opens, and
-// with entourage's, among them entourage.space, the space's name, and
-// entourage.tab, the tab's. The app makes a space or tab of an id it does not
+// with ocnus's, among them ocnus.space, the space's name, and
+// ocnus.tab, the tab's. The app makes a space or tab of an id it does not
 // know under its own names: a space after where its first terminal is, a tab
-// after its place. This mod renames each such space and tab to entourage's
+// after its place. This mod renames each such space and tab to ocnus's
 // name for it.
 //
 // It names only what nobody has named (`named` in spaces()), so a name the
 // person gives stays, and it asks for each name once while it runs, so a
 // space or tab given Herdr's own name again keeps it. It holds no rules of
-// entourage's: the names are the labels entourage put on the terminals.
+// ocnus's: the names are the labels ocnus put on the terminals.
 import { View, div } from "gpui-kit";
 import { checking, run, spaces, terminals } from "herdr";
 
@@ -25,7 +25,7 @@ function label(labels, key) {
 }
 
 // What to rename: [command, id, name] for each space and tab on this
-// computer that a terminal labelled by entourage is in and nobody has named.
+// computer that a terminal labelled by ocnus is in and nobody has named.
 function unnamed() {
   const spaceOf = new Map();
   const tabOf = new Map();
@@ -39,8 +39,8 @@ function unnamed() {
     const labels = terminal.labels;
     const space = spaceOf.get(labels?.["herdr.space"]);
     const tab = tabOf.get(labels?.["herdr.tab"]);
-    const spaceName = label(labels, "entourage.space");
-    const tabName = label(labels, "entourage.tab");
+    const spaceName = label(labels, "ocnus.space");
+    const tabName = label(labels, "ocnus.tab");
     if (tab && !tab.named && tabName) found.push(["tab.rename", tab.id, tabName]);
     if (space && !space.named && spaceName) found.push(["space.rename", space.id, spaceName]);
   }

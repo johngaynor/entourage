@@ -18,7 +18,7 @@ setup() {
   unset HERDR_APP_HOME
   APP=$HOME/.config/herdr-app
   mkdir -p "$REPO/.git" "$REPO/cli" "$REPO/herdr/mods/cpu" "$REPO/herdr/mods/layout-switch" "$REPO/herdr/layouts"
-  cp "$ROOT/cli/entourage" "$REPO/cli/entourage"
+  cp "$ROOT/cli/ocnus" "$REPO/cli/ocnus"
   cp "$ROOT/cli/host-mark" "$REPO/cli/host-mark"
   cp -R "$ROOT/cli/lib" "$REPO/cli/lib"
   # Every real mod has a mod.json, and a folder without one is not linked.
@@ -33,19 +33,19 @@ setup() {
   cp -R "$ROOT/skills" "$REPO/skills"
   cp -R "$ROOT/prompts" "$REPO/prompts"
   cp -R "$ROOT/agents" "$REPO/agents"
-  # The reviewer and verifier for work on entourage, which a clone writes
+  # The reviewer and verifier for work on ocnus, which a clone writes
   # into Claude Code's agents folder.
   mkdir -p "$REPO/.claude"
   cp -R "$ROOT/.claude/profiles" "$REPO/.claude/profiles"
   # A key exported in the shell that runs the tests must not reach a case.
-  unset CLAUDE_CONFIG_DIR ENTOURAGE_HARNESS ENTOURAGE_SETUP ENTOURAGE_SQLITE LINEAR_API_KEY
+  unset CLAUDE_CONFIG_DIR OCNUS_HARNESS OCNUS_SETUP OCNUS_SQLITE LINEAR_API_KEY
   # Nor may a run asking a worktree's copy to act on the real machine, nor
   # the card and space `task build` names to the agent running the tests.
-  unset ENTOURAGE_LIVE ENTOURAGE_SPACE ENTOURAGE_CARD
+  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
-  unset ENTOURAGE_HOME
-  P=$HOME/.config/entourage/spaces
+  unset OCNUS_HOME
+  P=$HOME/.config/ocnus/spaces
   mkdir -p "$APP/mods" "$APP/layouts" "$TMP/bin"
   # Stub herdr-app: logs calls, and the environment each one sees in
   # herdr-env.log (see in_claude_session), reports the "test" layout as
@@ -71,7 +71,7 @@ EOF
   # machine's launchd.
   stub_launchctl
   export PATH=$TMP/bin:/usr/bin:/bin
-  E=$REPO/cli/entourage
+  E=$REPO/cli/ocnus
 }
 
 # A stand-in for macOS's launchctl, which every case has, so that no case
@@ -191,7 +191,7 @@ EOF
   chmod +x "$TMP/bin/hc"
 }
 
-# A stand-in for herdr-core's `hc`, for tests of the agents entourage starts
+# A stand-in for herdr-core's `hc`, for tests of the agents ocnus starts
 # and labels in it. It logs each call's arguments on one line of
 # hc-calls.log, and answers:
 #   server status    with the core, or fails while $TMP/core-stopped exists
@@ -335,11 +335,11 @@ core_terminals() {
       (($name | ascii_upcase | capture("^(?<c>[A-Z]+-[0-9]+)") | .c) // $name) as $card
       | . + [$terms | splits(",") | select(. != "")
         | {address: ., agent: "claude-code", state: "live",
-           labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $name}}]' <<< "$terms")
+           labels: {"ocnus.space": "demo", "ocnus.card": $card, "ocnus.tab": $name}}]' <<< "$terms")
   done
   jq -n --argjson terms "$terms" '{terminals: ($terms + [{address: "ty", agent: "claude-code", state: "live",
-    labels: {"entourage.space": "other", "entourage.card": "ABC-122", "entourage.tab": "ABC-122"}}])}' > "$TMP/hc-ls.json"
-  printf '%s\n' '{"address":"ty","pid":4300,"state":"live","labels":{"entourage.space":"other","entourage.card":"ABC-122","entourage.tab":"ABC-122"},"foreground":{"pid":4301,"name":"2.1.332"},"status":{"app":"claude-code","state":"blocked","kind":"permission"},"status_ms":null,"reported":true}' \
+    labels: {"ocnus.space": "other", "ocnus.card": "ABC-122", "ocnus.tab": "ABC-122"}}])}' > "$TMP/hc-ls.json"
+  printf '%s\n' '{"address":"ty","pid":4300,"state":"live","labels":{"ocnus.space":"other","ocnus.card":"ABC-122","ocnus.tab":"ABC-122"},"foreground":{"pid":4301,"name":"2.1.332"},"status":{"app":"claude-code","state":"blocked","kind":"permission"},"status_ms":null,"reported":true}' \
     > "$TMP/hc-get-ty.json"
 }
 
@@ -383,7 +383,7 @@ EOF
 # --- run from inside a Claude Code session ----------------------------------
 
 # The variables a Claude Code session gives the commands run in it, such as
-# entourage when an agent runs it, with ANTHROPIC_BASE_URL, which is not
+# ocnus when an agent runs it, with ANTHROPIC_BASE_URL, which is not
 # Claude Code's own, and a CLAUDE_CONFIG_DIR in the case's folder. Run it
 # before the case's install, which links the skills into CLAUDE_CONFIG_DIR.
 in_claude_session() {
@@ -421,7 +421,7 @@ saw_no_session() {
 
 # --- a worktree's copy ------------------------------------------------------
 
-# Make the case's copy of entourage a worktree's: its .git folder becomes a
+# Make the case's copy of ocnus a worktree's: its .git folder becomes a
 # file naming a folder in another repo's worktrees/ folder, as `git worktree
 # add` leaves it. The usual copy, with a .git folder, is a main checkout's.
 as_worktree() {
@@ -503,12 +503,12 @@ no_trust_litter() {
 # A Linear API key for tests. No test reaches Linear, so it opens nothing.
 KEY=lin_api_Test0123456789
 
-# entourage's own environment file in the throwaway HOME.
-env_file() { printf '%s' "$HOME/.config/entourage/.env"; }
+# ocnus's own environment file in the throwaway HOME.
+env_file() { printf '%s' "$HOME/.config/ocnus/.env"; }
 
 # A machine where the key is already saved, as `linear key` leaves it.
 saved_key() {
-  mkdir -p "$HOME/.config/entourage"
+  mkdir -p "$HOME/.config/ocnus"
   printf 'LINEAR_API_KEY=%s\n' "${1:-$KEY}" > "$(env_file)"
   chmod 600 "$(env_file)"
 }
@@ -580,7 +580,7 @@ card_answer() {
 NO_CARD='{"data":{"issues":{"nodes":[]}}}'
 
 # A Linear that has the card $1, titled $2, of the type $3, and a key to ask
-# it with. The key is exported, so it is found wherever entourage's home is
+# it with. The key is exported, so it is found wherever ocnus's home is
 # and whatever a case writes in the env file.
 linear_has_card() {
   export LINEAR_API_KEY=$KEY
@@ -715,7 +715,7 @@ curl_count() { curl_calls | grep -c '' || true; }
 
 # --- GitHub -----------------------------------------------------------------
 
-# A stand-in for `gh`, for tests of entourage's watch on the merges. It
+# A stand-in for `gh`, for tests of ocnus's watch on the merges. It
 # answers from the files the case writes for each repo, by its name, one
 # answer per call that names the repo: the repo's Nth call gets
 # $TMP/gh/<repo>/N.json, or the last answer there is, and a repo with no
@@ -920,33 +920,33 @@ EOF
   chmod +x "$TMP/bin/ps"
 }
 
-# What entourage's watch on the merges leaves for `task log`, as `task
+# What ocnus's watch on the merges leaves for `task log`, as `task
 # merges` writes it. merges_file: its pass $3 seconds ago saw, for the card
 # $2 of the space $1, what $4 says: open, merged, closed <urls>,
 # conflict <urls>, failed <gh's error> or none.
 #   merges_file <space> <card> <age> <what>
 merges_file() {
-  mkdir -p "$HOME/.config/entourage/merges/$1"
-  printf '%s %s\n' "$(($(date +%s) - $3))" "$4" > "$HOME/.config/entourage/merges/$1/$2"
+  mkdir -p "$HOME/.config/ocnus/merges/$1"
+  printf '%s %s\n' "$(($(date +%s) - $3))" "$4" > "$HOME/.config/ocnus/merges/$1/$2"
 }
 # The watch last began a pass $1 seconds ago.
 #   merges_alive <age>
 merges_alive() {
-  mkdir -p "$HOME/.config/entourage/merges"
-  printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/entourage/merges/.alive"
+  mkdir -p "$HOME/.config/ocnus/merges"
+  printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/ocnus/merges/.alive"
 }
 # The watch's pass $1 seconds ago could not ask GitHub: $2 is sign-in when gh
 # needs signing in, else failed, and $3 is gh's words, as a pass leaves them
 # in merges/.gh for `status`.
 #   merges_gh <age> <sign-in|failed> <gh's words>
 merges_gh() {
-  mkdir -p "$HOME/.config/entourage/merges"
-  printf '%s %s %s\n' "$(($(date +%s) - $1))" "$2" "$3" > "$HOME/.config/entourage/merges/.gh"
+  mkdir -p "$HOME/.config/ocnus/merges"
+  printf '%s %s %s\n' "$(($(date +%s) - $1))" "$2" "$3" > "$HOME/.config/ocnus/merges/.gh"
 }
 
 # --- the host ---------------------------------------------------------------
 
-# Stand-ins for the macOS tools `entourage host` reads, for tests of the
+# Stand-ins for the macOS tools `ocnus host` reads, for tests of the
 # recorder. They answer from the files of the current sample, n, which is in
 # $TMP/host/n and starts at 1:
 #   uname        `uname -s` prints $TMP/host/uname, or Darwin; anything else
@@ -1005,8 +1005,8 @@ STUB
 echo "$*" >> "$T/sleep-calls.log"
 n=$(( $(cat "$T/host/n") + 1 ))
 echo "$n" > "$T/host/n"
-[ ! -e "$T/host/$n/gone" ] || rm -rf "$H/.config/entourage/host"
-[ ! -f "$T/host/$n/sql" ] || sqlite3 -init /dev/null -batch "$H/.config/entourage/host/readings.db" < "$T/host/$n/sql" >/dev/null
+[ ! -e "$T/host/$n/gone" ] || rm -rf "$H/.config/ocnus/host"
+[ ! -f "$T/host/$n/sql" ] || sqlite3 -init /dev/null -batch "$H/.config/ocnus/host/readings.db" < "$T/host/$n/sql" >/dev/null
 if [ -f "$T/host/$n/hc-ls.json" ]; then cp "$T/host/$n/hc-ls.json" "$T/hc-ls.json"
 else echo '{"terminals":[]}' > "$T/hc-ls.json"
 fi
@@ -1093,7 +1093,7 @@ IOREG_TREE='+-o cpus  <class IOPlatformDevice, id 0x100000266>
 # it is the same unless written again.
 host_agent() {
   mkdir -p "$TMP/host/$1"
-  printf '%s\n' '{"terminals":[{"address":"t1","agent":"claude","state":"live","labels":{"entourage.space":"demo"}}]}' \
+  printf '%s\n' '{"terminals":[{"address":"t1","agent":"claude","state":"live","labels":{"ocnus.space":"demo"}}]}' \
     > "$TMP/host/$1/hc-ls.json"
   printf '%s\n' '{"address":"t1","pid":77,"state":"live"}' > "$TMP/hc-get-t1.json"
   if [ "${2:-}" = closed ]; then host_tool "$1" ps $'    1     0  20480\n   77     1   4096'
@@ -1127,12 +1127,12 @@ host_terminal() {
   list=$(cat "$TMP/host/$n/hc-ls.json" 2>/dev/null) || list='{"terminals":[]}'
   printf '%s' "$list" | jq -c --arg t "$t" --arg card "$card" --arg tab "$tab" --arg status "${HOST_STATUS:-}" \
     '.terminals += [{address: $t, agent: "claude", state: "live",
-      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}
+      labels: {"ocnus.space": "demo", "ocnus.card": $card, "ocnus.tab": $tab}}
       + (if $status == "" then {} else {status: $status} end)]' > "$TMP/host/$n/hc-ls.json"
   read -r p pp rss <<< "$1"
   jq -nc --arg t "$t" --argjson pid "$p" --arg card "$card" --arg tab "$tab" \
     '{address: $t, pid: $pid, state: "live",
-      labels: {"entourage.space": "demo", "entourage.card": $card, "entourage.tab": $tab}}' > "$TMP/hc-get-$t.json"
+      labels: {"ocnus.space": "demo", "ocnus.card": $card, "ocnus.tab": $tab}}' > "$TMP/hc-get-$t.json"
   for p in "$@"; do
     read -r p pp rss <<< "$p"
     printf '%5s %5s %6s\n' "$p" "$pp" "$rss" >> "$TMP/host/$n/ps"
@@ -1177,15 +1177,15 @@ curl.555,$((100000 * n)),$((1000 * n)),"
 }
 
 # The host folder, and its readings.
-host_dir() { printf '%s' "$HOME/.config/entourage/host"; }
-host_db() { printf '%s' "$HOME/.config/entourage/host/readings.db"; }
+host_dir() { printf '%s' "$HOME/.config/ocnus/host"; }
+host_db() { printf '%s' "$HOME/.config/ocnus/host/readings.db"; }
 # A query of the readings.
 host_sql() { sqlite3 -init /dev/null -batch "$(host_db)" "$1" 2>&1; }
 # One column of the newest reading, as sqlite3 prints it (NULL as nothing).
 host_row() { host_sql "select $1 from readings order by at desc limit 1;"; }
 host_rows() { host_sql 'select count(*) from readings;'; }
 # The calls that started the recorder.
-recorder_runs() { hc_calls | grep -- '--name entourage-host' || true; }
+recorder_runs() { hc_calls | grep -- '--name ocnus-host' || true; }
 
 # The marks of an agent's time, as Claude Code's hooks write them with
 # cli/host-mark, for the card $1 of the space demo in the phase $2: each mark
@@ -1193,7 +1193,7 @@ recorder_runs() { hc_calls | grep -- '--name entourage-host' || true; }
 # already there.
 #   host_marks <card> <phase> <mark> <time> [<mark> <time>...]
 host_marks() {
-  local f=$HOME/.config/entourage/host/marks/demo/$1.$2
+  local f=$HOME/.config/ocnus/host/marks/demo/$1.$2
   shift 2
   mkdir -p "${f%/*}"
   while [ "$#" -ge 2 ]; do printf '%s %s\n' "$1" "$2" >> "$f"; shift 2; done
@@ -1219,7 +1219,7 @@ wait_at() {
 
 # --- test runs --------------------------------------------------------------
 
-# A stand-in for macOS's /usr/bin/time, which `entourage tests run` runs the
+# A stand-in for macOS's /usr/bin/time, which `ocnus tests run` runs the
 # test command under: CI runs on Ubuntu, whose time has no -l. It takes
 # `time -l -o <file> <command> [<arg>...]`, writes its pid to time-pid and
 # its arguments to time-calls.log, runs the command as it is, then writes

@@ -1,5 +1,5 @@
 # Whether breakdown asks the human to approve a card, or approves it by
-# itself. Sourced by cli/entourage.
+# itself. Sourced by cli/ocnus.
 
 # Breakdown, the last step of the write-up phase, ends with the card
 # approved (skills/sdlc-breakdown). With the breakdown approval on, it asks
@@ -9,14 +9,14 @@
 # such as one it thinks too big, still waits for the human. The choice is
 # "approval": {"breakdown": true|false} in the settings file (settings.sh),
 # an object so that a later approval gets a key beside it, and on when the
-# file leaves it out. sdlc-breakdown reads it with `entourage approval
+# file leaves it out. sdlc-breakdown reads it with `ocnus approval
 # --json` when it gets to the approval, so a change reaches every card whose
 # breakdown has not got there yet.
 
-# What `entourage approval` takes after it.
+# What `ocnus approval` takes after it.
 TAKES_APPROVAL='--breakdown on or --breakdown off, or nothing to say whether the breakdown approval is on (--json for programs)'
 
-# entourage approval [--json | --breakdown on|off]: say whether the
+# ocnus approval [--json | --breakdown on|off]: say whether the
 # breakdown approval is on, or turn it on or off. --json prints it as one
 # line for programs, with the file it is kept in. --breakdown on and off
 # write "approval" into the settings file as archive_set writes "archive":
@@ -24,14 +24,14 @@ TAKES_APPROVAL='--breakdown on or --breakdown off, or nothing to say whether the
 # checked before it takes the old one's place, so a refusal or a failure
 # leaves the file as it was.
 cmd_approval() {
-  local usage="usage: entourage approval [--json | --breakdown on|off]: it takes $TAKES_APPROVAL"
+  local usage="usage: ocnus approval [--json | --breakdown on|off]: it takes $TAKES_APPROVAL"
   case $# in
     0) approval_show plain ;;
     1)
       case $1 in
         --json) approval_show json ;;
         --breakdown) die "$usage" ;;
-        *) die "'$1' is not something entourage approval takes. It takes $TAKES_APPROVAL." ;;
+        *) die "'$1' is not something ocnus approval takes. It takes $TAKES_APPROVAL." ;;
       esac
       ;;
     2)
@@ -40,11 +40,11 @@ cmd_approval() {
           case $2 in
             on) approval_set true ;;
             off) approval_set false ;;
-            *) die "'$2' is not on or off. entourage approval takes $TAKES_APPROVAL." ;;
+            *) die "'$2' is not on or off. ocnus approval takes $TAKES_APPROVAL." ;;
           esac
           ;;
         --json) die "$usage" ;;
-        --*) die "'$1' is not an approval: breakdown is the only one. entourage approval takes $TAKES_APPROVAL." ;;
+        --*) die "'$1' is not an approval: breakdown is the only one. ocnus approval takes $TAKES_APPROVAL." ;;
         *) die "$usage" ;;
       esac
       ;;
@@ -61,10 +61,10 @@ approval_show() {
     printf '{"file":"%s","approval":{"breakdown":%s}}\n' "$(json_str "$SETTINGS")" "$SET_APPROVAL_BREAKDOWN"
   elif [ "$SET_APPROVAL_BREAKDOWN" = true ]; then
     say "The breakdown approval is on: breakdown asks you to approve each card, and waits for your answer."
-    say "Turn it off with: entourage approval --breakdown off"
+    say "Turn it off with: ocnus approval --breakdown off"
   else
     say "The breakdown approval is off: breakdown approves a card it has no doubt about by itself, and starts its build phase, without asking. A card it has a doubt about, such as one it thinks too big, still waits for you."
-    say "Turn it on with: entourage approval --breakdown on"
+    say "Turn it on with: ocnus approval --breakdown on"
   fi
 }
 
@@ -76,7 +76,7 @@ approval_set() {
   need_jq
   settings_check
   mkdir -p "${SETTINGS%/*}"
-  tmp=$SETTINGS.entourage.$$
+  tmp=$SETTINGS.ocnus.$$
   if { if [ -e "$SETTINGS" ]; then cat "$SETTINGS"; else settings_default; fi; } |
       jq --argjson on "$want" '.approval.breakdown = $on' > "$tmp" 2>/dev/null &&
     [ "$(SETTINGS=$tmp; settings_load && printf '%s' "$SET_APPROVAL_BREAKDOWN")" = "$want" ] &&

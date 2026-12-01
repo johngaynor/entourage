@@ -1,5 +1,5 @@
 # Hand-offs: how each step of a task ended, recorded on this machine. Sourced
-# by cli/entourage.
+# by cli/ocnus.
 
 # A step of the lifecycle ends with a handoff block: which step it was, how it
 # ended and what comes next. An agent runs `task handoff` with the block on
@@ -8,9 +8,9 @@
 
 # The store: one SQLite file beside the spaces, so it is never published and
 # an npm reinstall does not delete it.
-STORE=$ENT_HOME/entourage.db
+STORE=$ENT_HOME/ocnus.db
 # The command that reads and writes it: one word, a command on PATH.
-SQLITE=${ENTOURAGE_SQLITE:-sqlite3}
+SQLITE=${OCNUS_SQLITE:-sqlite3}
 
 # The lines a block can have, in the order they are printed. approved is on
 # breakdown's done block with start next alone, as `approved: setting`, when
@@ -19,7 +19,7 @@ SQLITE=${ENTOURAGE_SQLITE:-sqlite3}
 # answered row.
 HANDOFF_KEYS='step status next summary flags approved question options answer reason'
 # The steps a block can name as its step or as what comes next. start is the
-# step after breakdown: `entourage task start`, which records its own row as
+# step after breakdown: `ocnus task start`, which records its own row as
 # start (record_start). Breakdown hands on to it once the human approves the
 # card, or the setting does, but it is only ever what comes next in a block, since it is a command
 # that records its own row, not a skill: the write-up agent runs it, or the
@@ -32,9 +32,9 @@ HANDOFF_STEPS='define plan breakdown start build review pr merged'
 # line is slow to check and too big to hand to sqlite3 as an argument.
 HANDOFF_LINE_MAX=2000
 
-HANDOFF_USAGE="Usage: entourage task handoff <space> <card>, with the block on stdin:
+HANDOFF_USAGE="Usage: ocnus task handoff <space> <card>, with the block on stdin:
 
-entourage task handoff <space> <card> <<'EOF'
+ocnus task handoff <space> <card> <<'EOF'
 step: define
 status: done
 next: plan
@@ -45,7 +45,7 @@ status is done (needs next and summary, may have flags), needs-human (needs
 question and options, may have summary), answered (needs answer: what the
 human replied to a needs-human hand-off) or failed (needs reason). step and
 next are one of: $HANDOFF_STEPS.
-start and merged are only ever next: \`entourage task start\` records start,
+start and merged are only ever next: \`ocnus task start\` records start,
 and merged is where a card ends. approved: setting goes on breakdown's done
 block with next: start alone, when the setting approved the card, and is
 refused while the breakdown approval is on: the human approves the card then.
@@ -164,7 +164,7 @@ space_named() {
 # upper-case form.
 handoff_card() {
   local name=$1 card=$2 what=$3
-  [ -n "$card" ] || die "which card? Usage: entourage task $what $name <card>, like: entourage task $what $name ABC-122"
+  [ -n "$card" ] || die "which card? Usage: ocnus task $what $name <card>, like: ocnus task $what $name ABC-122"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
   printf '%s' "$card" | tr '[:lower:]' '[:upper:]'
 }
@@ -177,7 +177,7 @@ task_handoff() {
   # Not space_dir: its advice is to make the space, which is not for an
   # agent to do in the middle of a step.
   space_named "$name" ||
-    die "there is no entourage space called '$name', so the hand-off was not recorded. Write the block in your message instead."
+    die "there is no ocnus space called '$name', so the hand-off was not recorded. Write the block in your message instead."
   card=$(handoff_card "$name" "$card" handoff) || exit 1
   [ "$#" -le 2 ] || die "$HANDOFF_USAGE"
   [ ! -t 0 ] || die "$HANDOFF_USAGE"
@@ -216,7 +216,7 @@ task_handoff() {
   [ "$step" != merged ] ||
     die "'merged' is where a card ends, so it can only come next. The step that hands on to it is pr."
   [ "$step" != start ] ||
-    die "'start' is recorded by \`entourage task start\`, so it can only come next. The step that hands on to it is breakdown."
+    die "'start' is recorded by \`ocnus task start\`, so it can only come next. The step that hands on to it is breakdown."
   [ -n "$status" ] || die "the block has no 'status:' line. Use done, needs-human, answered or failed."
   local need allow
   case $status in
@@ -255,7 +255,7 @@ task_handoff() {
   { store_ready && id=$(store_handoff --unless-merged "$name" "$card" "$step" "$status" "$next" "$summary" "$flags" "$question" "$options" "$answer" "$reason" "$approved"); } ||
     die "the hand-off was not recorded: could not write to $STORE. Write the block in your message instead."
   # Once every pull request for the card has merged and that is recorded, by
-  # entourage's watch on the merges (merges.sh) or by a hand-off, the card's
+  # ocnus's watch on the merges (merges.sh) or by a hand-off, the card's
   # run is over: a second record of the merge, or anything after it, would
   # make the log say it twice.
   [ "$id" != merged ] ||
@@ -273,7 +273,7 @@ task_handoff() {
   #     agent gave, so that `task log` shows it under the row once the tab
   #     that said so has gone.
   #   - Every pull request for the card has merged, so its work is finished.
-  #     Whatever records the merge, entourage's watch on the merges or a
+  #     Whatever records the merge, ocnus's watch on the merges or a
   #     hand-off, moves the card to Done, and a slice's parent once its
   #     slices are closed, and archives what is closed (merge_linear).
   if [ "$status" = done ] && [ "$step" = breakdown ] && [ "$next" = start ]; then
@@ -292,14 +292,14 @@ task_handoff() {
   elif [ "$status" = done ] && [ "$next" = merged ]; then
     merge_linear "$name" "$card" >&2
   fi
-  # The pull requests wait on the human now, so entourage's watch on the
+  # The pull requests wait on the human now, so ocnus's watch on the
   # merges runs, to record their merge, or to wake the agent for one closed
   # or in conflict.
   [ "$step $status" != 'pr needs-human' ] || merges_wake
 }
 
 # Once every pull request for a card has merged and that is recorded, by
-# entourage's watch on the merges or by a hand-off, its work is
+# ocnus's watch on the merges or by a hand-off, its work is
 # finished: move the card to its team's first completed status, and for a
 # slice, the card it was sliced from too, once every one of that card's
 # sub-issues is closed; while any is open, the note names them. Then, with
@@ -338,7 +338,7 @@ merge_linear() {
 # What Herdr says about each card's agent (agents.sh) is read for each run of
 # the log and never stored: it is joined onto the view, as the table agents,
 # after the view has worked out every step and its time, so no row and no
-# step's time depends on it. So is what entourage's watch on the merges last
+# step's time depends on it. So is what ocnus's watch on the merges last
 # saw of a card whose pull requests wait on the human (merges_seen): files in
 # the merges folder beside the store, merges/.alive, the time its latest pass
 # began, and merges/<space>/<card>, the time and what that pass saw of the
@@ -411,7 +411,7 @@ log_view() {
     "$(sql_took open_seconds)"
 }
 
-LOG_USAGE='usage: entourage task log <space> [<card>] [--json]'
+LOG_USAGE='usage: ocnus task log <space> [<card>] [--json]'
 
 # The space's cards that have hand-offs, newest first by their latest row:
 # where each stands and how long it has stood there, or what its agent is
@@ -437,7 +437,7 @@ log_cards() {
             'run', run, 'step', step, 'status', status, 'next', next,
             'agent', json(agent)) as c
           from latest left join agents using (card) order by at desc, id desc)));" ||
-      die "could not read the hand-offs in $STORE. It may not be entourage's store."
+      die "could not read the hand-offs in $STORE. It may not be ocnus's store."
     return
   fi
 
@@ -447,7 +447,7 @@ log_cards() {
       select card, coalesce(json_extract(agent, '\$.label'), state),
         coalesce(json_extract(agent, '\$.for'), $(sql_took since))
       from latest left join agents using (card) order by at desc, id desc;") ||
-      die "could not read the hand-offs in $STORE. It may not be entourage's store."
+      die "could not read the hand-offs in $STORE. It may not be ocnus's store."
   fi
   while IFS=$sep read -r card state for; do
     [ -n "$card" ] || continue
@@ -474,7 +474,7 @@ task_log() {
   set -- ${args[@]+"${args[@]}"}
   local name=${1:-} card=${2:-}
   [ -n "$name" ] || die "$LOG_USAGE"
-  space_named "$name" || die "there is no entourage space called '$name'. See: entourage space ls"
+  space_named "$name" || die "there is no ocnus space called '$name'. See: ocnus space ls"
   [ "$#" -le 2 ] || die "$LOG_USAGE"
   [ -z "$card" ] || card=$(handoff_card "$name" "$card" log) || exit 1
   have_sqlite || die "$SQLITE is not installed, so no hand-offs have been recorded on this machine."
@@ -510,7 +510,7 @@ task_log() {
             'question', question, 'options', options,
             'answer', answer, 'reason', reason) as entry
           from shown order by id)));" ||
-      die "could not read the hand-offs in $STORE. It may not be entourage's store."
+      die "could not read the hand-offs in $STORE. It may not be ocnus's store."
     return
   fi
 
@@ -524,7 +524,7 @@ task_log() {
         coalesce(approved, ''), coalesce(question, ''), coalesce(options, ''),
         coalesce(answer, ''), coalesce(reason, ''), waiting
       from shown order by id;") ||
-      die "could not read the hand-offs in $STORE. It may not be entourage's store."
+      die "could not read the hand-offs in $STORE. It may not be ocnus's store."
   fi
   while IFS=$sep read -r at step what took summary flags approved question options answer reason waiting; do
     [ -n "$at" ] || continue
@@ -535,7 +535,7 @@ task_log() {
     fi
     # The setting's approval, so that it is not taken for the human's.
     [ "$approved" != setting ] ||
-      approved='by the setting (entourage approval --breakdown off), not the human'
+      approved='by the setting (ocnus approval --breakdown off), not the human'
     for key in summary flags approved question options answer reason; do
       [ -z "${!key}" ] || printf '    %s: %s\n' "$key" "${!key}"
     done

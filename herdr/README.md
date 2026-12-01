@@ -9,17 +9,17 @@ a layout (a whole-window arrangement of mods).
 |---|---|
 | `mods/cpu/` | Live CPU usage with a scrolling history. macOS only (reads `/usr/bin/top`). |
 | `mods/layout-switch/` | A dropdown that shows the current layout and switches to another. |
-| `mods/entourage-spaces/` | The Entourage spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
+| `mods/ocnus-spaces/` | The Ocnus spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
-| `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names entourage gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout with entourage's panels: the Entourage spaces panel, the `entourage-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the settings button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
+| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the settings button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
 linked into `~/.claude/skills` (`CLAUDE_CONFIG_DIR` picks another `~/.claude`)
-by the same `entourage install` and `entourage update`. So are the phase
+by the same `ocnus install` and `ocnus update`. So are the phase
 profiles in [../agents/](../agents/), into `~/.claude/agents`: the ones
 `task new` and `task build` start `claude` with.
 
@@ -46,7 +46,7 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
    commands in `~/.local/bin`.
 
    Put that folder on your `PATH` if it is not there yet; the installer says
-   when it is not. entourage finds both commands in it either way, but these
+   when it is not. ocnus finds both commands in it either way, but these
    docs have you run `hc` yourself, such as `hc server start`. With zsh, the
    shell macOS starts:
 
@@ -59,25 +59,25 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
 
 2. Open Herdr once and sign in, now or after the next two steps. The first
    start creates `~/.config/herdr-app` and fills it with Herdr's own mods
-   and layouts. entourage links its own mods and layout into that folder, so
+   and layouts. ocnus links its own mods and layout into that folder, so
    they wait until it is there.
 
-3. Install entourage (needs Node):
+3. Install ocnus (needs Node):
 
    ```sh
-   npm install -g @johngaynor/entourage
+   npm install -g @johngaynor/ocnus
    ```
 
 4. Run the installer:
 
    ```sh
-   entourage install
+   ocnus install
    ```
 
    It links every mod and layout into Herdr, every skill into
    `~/.claude/skills` and both phase profiles into `~/.claude/agents`, and
    refreshes Herdr if the app is open. It also makes
-   `~/.config/entourage/settings.json`, the model and effort each of the four
+   `~/.config/ocnus/settings.json`, the model and effort each of the four
    profiles runs on, with every profile on Opus at `xhigh` effort (see
    [Agent settings](#agent-settings)). It is safe to re-run, and it never
    replaces a real file or someone else's link that is already there, or a
@@ -89,12 +89,12 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
    so on a line of its own:
 
    ```
-     waiting  mods and layouts: Herdr has not been opened yet. Open it once, then run: entourage update
+     waiting  mods and layouts: Herdr has not been opened yet. Open it once, then run: ocnus update
    ```
 
-   Once Herdr has been opened, `entourage update` links them.
+   Once Herdr has been opened, `ocnus update` links them.
 
-5. Switch Herdr to the `default` layout, which holds entourage's panels:
+5. Switch Herdr to the `default` layout, which holds ocnus's panels:
    press `ctrl-shift-l` until it shows. Herdr starts on its own layout, which
    has no Layout dropdown; on `default` the dropdown is at the top of the
    sidebar.
@@ -102,37 +102,37 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
 ## Keeping a machine up to date
 
 ```sh
-entourage update
+ocnus update
 ```
 
-This reinstalls the latest entourage through npm, links any mod, layout, skill
+This reinstalls the latest ocnus through npm, links any mod, layout, skill
 or phase profile that is new, removes links to ones that were deleted or
 renamed, makes the settings file if it is missing, writes the dev profiles'
 subagents again on a clone (see [Agent settings](#agent-settings)), writes
-and loads again the launchd agent that wakes entourage's watch on the merges
+and loads again the launchd agent that wakes ocnus's watch on the merges
 when it has changed (see [Hand-offs](#hand-offs)), and
 refreshes Herdr so it re-reads everything, when the app is open. As
 `install` does, it leaves the mods and layouts waiting before Herdr has been
 opened, and links them with the app open or closed once it has.
 
-- **Check a machine:** `entourage status` first says whether herdr-core,
+- **Check a machine:** `ocnus status` first says whether herdr-core,
   which runs each agent's terminal, is running. It asks herdr-core alone,
   never the app, so the app being closed is in order:
 
   | It says | When | Its exit code |
   |---|---|---|
   | `herdr-core running` | herdr-core answers. | not changed |
-  | `herdr-core not running; entourage starts it when a task needs it` | herdr-core does not answer. `task new` and `task start` start it. | not changed |
+  | `herdr-core not running; ocnus starts it when a task needs it` | herdr-core does not answer. `task new` and `task start` start it. | not changed |
   | `problem`, that Herdr is not installed, with the line that installs it | `herdr-app` or `hc` is neither on your `PATH` nor in `~/.local/bin`. | non-zero |
 
   Then it lists each mod, layout, skill and phase profile and whether it is
   linked, and on a clone each dev profile's subagent and whether it is
   written. Before Herdr has been opened, each mod and layout is `waiting`,
   which is in order too, and a line says to open Herdr once, then run
-  `entourage update`. A settings file that is not valid settings is a
+  `ocnus update`. A settings file that is not valid settings is a
   problem it names. After the spaces, under
-  `Watch on the merges: entourage-merges, in herdr-core`, it shows
-  entourage's watch on the merges (see [Hand-offs](#hand-offs)), from the
+  `Watch on the merges: ocnus-merges, in herdr-core`, it shows
+  ocnus's watch on the merges (see [Hand-offs](#hand-offs)), from the
   files it leaves and the hand-offs, and the launchd agent that brings it
   back after a restart. It never starts either one: it runs no terminal,
   starts no herdr-core and loads nothing into launchd. A card waits when its
@@ -142,12 +142,12 @@ opened, and links them with the app open or closed once it has.
   |---|---|---|
   | `watch`, `running`, how long ago its last pass began, and how many cards wait on their merge | herdr-core runs, and the watch began a pass in the last 3 minutes (`merges/.alive`). | not changed |
   | `watch`, `not running`, and that no card waits on its merge | No card waits, so nothing needs it. | not changed |
-  | `problem`, that the watch is not running, or has not begun a pass for how long, with how many cards wait, and to run `entourage update` | Cards wait, herdr-core runs, and the watch has not begun a pass in the last 3 minutes. `update` wakes it. | non-zero |
-  | `problem`, as above, saying that herdr-core is not running and to start it with `hc server start`, then run `entourage update` | Cards wait, and herdr-core is not running. An update never starts it. With Herdr not installed, it says to install it instead. | non-zero |
+  | `problem`, that the watch is not running, or has not begun a pass for how long, with how many cards wait, and to run `ocnus update` | Cards wait, herdr-core runs, and the watch has not begun a pass in the last 3 minutes. `update` wakes it. | non-zero |
+  | `problem`, as above, saying that herdr-core is not running and to start it with `hc server start`, then run `ocnus update` | Cards wait, and herdr-core is not running. An update never starts it. With Herdr not installed, it says to install it instead. | non-zero |
   | `problem`, that `gh` needs signing in, with `gh`'s words, and to run `gh auth login` | Cards wait, and the watch's last pass, in the last 3 minutes, found `gh` signed out or its token refused (`merges/.gh`). | non-zero |
   | `note`, that the last pass could not ask GitHub, with `gh`'s words | Cards wait, and the watch's last pass, in the last 3 minutes, could not ask GitHub for another reason, such as the network. It asks again each minute. | not changed |
-  | `launchd`, `written`, and the launchd agent's file | `~/Library/LaunchAgents/com.johngaynor.entourage.merges.plist` is what `install` and `update` would write, given the `PATH` it has: `status` may run with another `PATH` than `update` did. | not changed |
-  | `problem`, that the launchd agent is missing or out of date, and to run `entourage update` | The file is not there, or differs in anything but its `PATH`, such as naming another `entourage`. | non-zero |
+  | `launchd`, `written`, and the launchd agent's file | `~/Library/LaunchAgents/com.johngaynor.ocnus.merges.plist` is what `install` and `update` would write, given the `PATH` it has: `status` may run with another `PATH` than `update` did. | not changed |
+  | `problem`, that the launchd agent is missing or out of date, and to run `ocnus update` | The file is not there, or differs in anything but its `PATH`, such as naming another `ocnus`. | non-zero |
   | `note`, that `launchctl` is not on this machine | The machine has no launchd, so the watch comes back after a restart only when a command wakes it. | not changed |
 
   Then it checks your Linear key (see
@@ -157,8 +157,8 @@ opened, and links them with the app open or closed once it has.
   | It says | When | Its exit code |
   |---|---|---|
   | `works`, and whose the key is | Linear knows the key. | not changed |
-  | `note`, that no Linear key is saved | Neither the env file nor your environment holds one. `task ls` and the Cards panel need one, and so does `task start` unless it is given the card's type and title; save one with `entourage linear key`. Nothing is asked of Linear. | not changed |
-  | `problem`, that Linear rejected the key | Linear does not know the key, or `LINEAR_API_KEY` does not hold a key at all. Make a new key in Linear and save it with `entourage linear key`. | non-zero |
+  | `note`, that no Linear key is saved | Neither the env file nor your environment holds one. `task ls` and the Cards panel need one, and so does `task start` unless it is given the card's type and title; save one with `ocnus linear key`. Nothing is asked of Linear. | not changed |
+  | `problem`, that Linear rejected the key | Linear does not know the key, or `LINEAR_API_KEY` does not hold a key at all. Make a new key in Linear and save it with `ocnus linear key`. | non-zero |
   | `note`, that the key was not checked, and why | Linear is out of reach, something between this machine and Linear answered for it, or `curl` or `jq` is not installed. It says nothing of the key, which may still work. Linear gets the 20 seconds every Linear command waits for it. | not changed |
 
   When the key works, a second line under it says whether the key can change
@@ -170,7 +170,7 @@ opened, and links them with the app open or closed once it has.
   | It says | When | Its exit code |
   |---|---|---|
   | `writes`, that the key can change cards | Linear said there is no such card. | not changed |
-  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `entourage linear key`. | non-zero |
+  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `ocnus linear key`. | non-zero |
   | `note`, that this was not checked, and why | Linear went out of reach, something between this machine and Linear answered for it, or Linear's answer said neither. It does not say the key cannot change cards. | not changed |
 
   The key itself is never shown.
@@ -184,26 +184,26 @@ opened, and links them with the app open or closed once it has.
   | `mode`, `subscription` or `api`, and what the agents run on | The settings file can be read. From one that cannot, a problem of its own, nothing is said of billing. | not changed |
   | `key`, that an Anthropic API key is saved, and in which file | One is saved in the env file. | not changed |
   | `key`, that none is saved, and the subscription needs none | None is saved, and billing is on the subscription. | not changed |
-  | `problem`, that none is saved, so `task new` and `task build` stop before an agent starts | None is saved, and billing is on `api`. Save one with `entourage billing key`, or go back with `entourage billing subscription`. An `ANTHROPIC_API_KEY` you export is not a saved key. | non-zero |
+  | `problem`, that none is saved, so `task new` and `task build` stop before an agent starts | None is saved, and billing is on `api`. Save one with `ocnus billing key`, or go back with `ocnus billing subscription`. An `ANTHROPIC_API_KEY` you export is not a saved key. | non-zero |
 
   The Anthropic key is never shown either, and is not checked with Anthropic.
 - **Remove one from a machine:** delete its link in `~/.config/herdr-app/mods`
-  or `layouts`. The next `entourage update` will link it again, so remove it
+  or `layouts`. The next `ocnus update` will link it again, so remove it
   from the repo to drop it everywhere.
 - **A folder left behind on a clone:** a mod is linked only while its folder
   has a `mod.json`, and a skill only while its folder has a `SKILL.md`; a
-  folder without one is not linked, and `entourage status` does not list it.
+  folder without one is not linked, and `ocnus status` does not list it.
   When a mod is renamed or removed upstream, `git pull` can leave its folder
   behind, holding only the `jsconfig.json` and `gpui-kit.d.ts` that
-  `herdr-app check` writes and git ignores. `entourage update` removes that
+  `herdr-app check` writes and git ignores. `ocnus update` removes that
   mod's link and says so, and leaves the folder, which you can delete by
   hand. A machine installed through npm never has one, since npm replaces
   the whole package.
 - **Herdr updates itself:** it replaces its own shipped mods and layouts on
   every start and leaves ours alone, because ours have different names. That
-  is why the Entourage spaces panel is the `entourage-spaces` mod: `spaces` is
+  is why the Ocnus spaces panel is the `ocnus-spaces` mod: `spaces` is
   Herdr's own, a real folder in `~/.config/herdr-app/mods`, which
-  `entourage update` leaves as it is.
+  `ocnus update` leaves as it is.
 - **Something broke the window:** `ctrl-alt-shift-escape` always returns Herdr
   to its own `main` layout.
 
@@ -211,48 +211,48 @@ opened, and links them with the app open or closed once it has.
 
 A space is a group of repos that opens in Herdr as one space, the word Herdr
 uses for it too. Only the template is in this repo. Your own spaces are in
-`~/.config/entourage/spaces` (`ENTOURAGE_HOME` picks another
-`~/.config/entourage`), one folder each:
+`~/.config/ocnus/spaces` (`OCNUS_HOME` picks another
+`~/.config/ocnus`), one folder each:
 
 | In a space's folder | What it is |
 |---|---|
 | `SPACE.md` | What the space is and what belongs in each repo. You write this. |
-| `repos` | One repo path per line. `entourage space add` writes it; you can edit it. |
-| `teams` | The keys of the space's Linear teams, one per line, `#` for comments. `entourage space team` writes it; you can edit it. See [Seeing a space's cards](#seeing-a-spaces-cards). |
+| `repos` | One repo path per line. `ocnus space add` writes it; you can edit it. |
+| `teams` | The keys of the space's Linear teams, one per line, `#` for comments. `ocnus space team` writes it; you can edit it. See [Seeing a space's cards](#seeing-a-spaces-cards). |
 | `links/` | Generated: a link to each repo, named after its folder. |
 | `tasks/` | One folder per task, holding a worktree of each repo. See [Tasks](#tasks). |
 | `CLAUDE.md`, `AGENTS.md` | Generated: links to `SPACE.md`, so an agent started in the space reads it. |
 
-A machine set up before keeps `~/.config/entourage/projects` and `PROJECT.md`.
-While it has no `spaces` folder, entourage finds its spaces there, makes a
+A machine set up before keeps `~/.config/ocnus/projects` and `PROJECT.md`.
+While it has no `spaces` folder, ocnus finds its spaces there, makes a
 new one there too and moves nothing. Each of those spaces has its doc under
 that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
 
-- **Make one:** `entourage space new <name>`, then
-  `entourage space add <name> <path>` for each repo. The repo must already
+- **Make one:** `ocnus space new <name>`, then
+  `ocnus space add <name> <path>` for each repo. The repo must already
   be cloned on this machine. Paths after the name add those repos as the
-  space is made: `entourage space new <name> <path>...`. Every one is
+  space is made: `ocnus space new <name> <path>...`. Every one is
   checked first, and a path that is not a repo stops it with nothing made.
-- **Make one in Herdr:** click the `+` at the top of the Entourage spaces
+- **Make one in Herdr:** click the `+` at the top of the Ocnus spaces
   panel (on the `default` layout) and choose a repo's folder. The New space
   dialog suggests a name from the folder, lists the repo, and can add more.
-  Create makes the space with `entourage space new` and shows it; whatever
+  Create makes the space with `ocnus space new` and shows it; whatever
   the command refuses (a name in use, a folder that is not a repo) is shown
   in the dialog.
-- **Open it:** `entourage space open <name>` rebuilds the links and shows
+- **Open it:** `ocnus space open <name>` rebuilds the links and shows
   the space in Herdr, making Herdr's space for it if it is not open. Herdr's
   space has the space's folder as its folder. A Herdr space with that folder
   is the space's; failing that, so is the one holding a terminal that
-  herdr-core labels `entourage.space=<name>`, as the app's space for agents
+  herdr-core labels `ocnus.space=<name>`, as the app's space for agents
   started while it was closed does (see
   [Writing the card up](#writing-the-card-up)), so the space does not get a
   second one. That second look needs `jq`. The app has to be open: with it
   closed, `space open` says to open Herdr and run it again, and changes
   nothing, not even the links.
-- **List them:** `entourage space ls`. `--json` prints the same list as
-  JSON, under the key `spaces`, with each space's folder; the Entourage
+- **List them:** `ocnus space ls`. `--json` prints the same list as
+  JSON, under the key `spaces`, with each space's folder; the Ocnus
   spaces, Cards and Steps panels read it.
-- **Check them:** `entourage status` reports a repo that has moved or gone,
+- **Check them:** `ocnus status` reports a repo that has moved or gone,
   and a `SPACE.md` that is still the template. Delete the template's first
   line once you have filled it in.
 - **Remove a repo:** delete its line from `repos`; the next `open` drops its
@@ -271,7 +271,7 @@ Two more, `task handoff` and `task log`, record and show how each step ended.
 ### Seeing a space's cards
 
 ```sh
-entourage task ls <space> [--json]
+ocnus task ls <space> [--json]
 ```
 
 - **It lists the open cards of the space's Linear teams**, under their
@@ -284,17 +284,17 @@ entourage task ls <space> [--json]
 
   | Set once | With | What it is |
   |---|---|---|
-  | Your Linear API key | `entourage linear key` | Make the key in Linear, under Settings, Account, Security & access, Personal API keys. Read permission is enough to list cards and to read one with `entourage linear read`; the card skills' writes need Write too (see [Writing the card up](#writing-the-card-up)), and so do the card's moves (see [Starting the work](#starting-the-work)). The command asks for it without showing it, checks it with Linear, and saves it. It also checks whether the key can change cards, as `entourage status` does: a key that cannot is still saved, and a note after it says so, and that a key with Write permission fixes it. A note says too when that could not be checked. |
-  | The space's teams | `entourage space team <space> <team>...` | A team's key is what its cards' IDs start with: `ABC` for `ABC-122`. A space can name several teams, and several spaces can name the same team. With no team given, the command prints the ones that are set. |
+  | Your Linear API key | `ocnus linear key` | Make the key in Linear, under Settings, Account, Security & access, Personal API keys. Read permission is enough to list cards and to read one with `ocnus linear read`; the card skills' writes need Write too (see [Writing the card up](#writing-the-card-up)), and so do the card's moves (see [Starting the work](#starting-the-work)). The command asks for it without showing it, checks it with Linear, and saves it. It also checks whether the key can change cards, as `ocnus status` does: a key that cannot is still saved, and a note after it says so, and that a key with Write permission fixes it. A note says too when that could not be checked. |
+  | The space's teams | `ocnus space team <space> <team>...` | A team's key is what its cards' IDs start with: `ABC` for `ABC-122`. A space can name several teams, and several spaces can name the same team. With no team given, the command prints the ones that are set. |
 
-- **The key is one of entourage's variables, `LINEAR_API_KEY`.** `linear key`
-  writes it as a line of entourage's env file, `~/.config/entourage/.env`,
+- **The key is one of ocnus's variables, `LINEAR_API_KEY`.** `linear key`
+  writes it as a line of ocnus's env file, `~/.config/ocnus/.env`,
   which only you can read. A key you export in your shell works too, and wins
-  over the file. See [entourage's variables](#entourages-variables).
+  over the file. See [ocnus's variables](#ocnuss-variables).
 - **The key is never shown.** It is handed to `curl` on its stdin, never as an
   argument, and no message prints it. To take it off the machine, delete its
   line from the env file.
-- **`entourage status` checks the key** each time it runs, by asking Linear
+- **`ocnus status` checks the key** each time it runs, by asking Linear
   whose it is. It says when the key works, when none is saved, when Linear
   rejects it, and when it could not be checked. For a key that works, it also
   checks whether the key can change cards, with a change that changes
@@ -317,7 +317,7 @@ entourage task ls <space> [--json]
   cannot start what looks like another card or send escape sequences to your
   terminal. `--json` keeps the text as Linear gave it.
 - **Your `~/.curlrc` is not read**, so a line there such as `--fail` cannot
-  change what entourage reads back. A proxy set in the environment, such as
+  change what ocnus reads back. A proxy set in the environment, such as
   `HTTPS_PROXY`, is still used.
 - **`--json` prints the list as one line for programs**: the space, under the
   key `space`, its teams, and each status with its `name`, its `type`
@@ -332,13 +332,13 @@ entourage task ls <space> [--json]
 ### Writing the card up
 
 ```sh
-entourage task new <space> <card>
+ocnus task new <space> <card>
 ```
 
 - **The card is its ID**, like `ABC-122`. Upper or lower case both work.
 - **It opens a tab named after the card** in the space, in the space's
   folder, and starts an agent in it for the write-up phase. The
-  harness is `claude`; `ENTOURAGE_HARNESS` picks another command.
+  harness is `claude`; `OCNUS_HARNESS` picks another command.
 - **The Herdr app does not have to be open.** The tab is a terminal in
   herdr-core, which runs it whether or not the app's window is open:
   - **With the app open**, the app opens the tab, as it always has.
@@ -353,15 +353,15 @@ entourage task new <space> <card>
   - **Opening the app shows it as a tab**, since the terminal carries
     Herdr's own labels, `herdr.space=<id>` and `herdr.tab=<id>`. The space's
     id is the one a terminal of the space already has: first one labelled
-    `entourage.space=<space>`, then one whose folder is in the space's
+    `ocnus.space=<space>`, then one whose folder is in the space's
     folder, as the app's own tabs there are. A space with neither gets a new
     id, which the app shows as a new space. The tab's id is always new.
     Finding the space's id needs `jq`; without it, the id is new.
   - **The `names` mod names them**, once the app has taken them in. The app
     calls a space or tab it makes of an id it does not know by its own names:
     a space after where its first terminal is, a tab after its place. The
-    mod renames such a tab to its terminal's `entourage.tab` label, the
-    card, and such a space to its `entourage.space` label, the space's name.
+    mod renames such a tab to its terminal's `ocnus.tab` label, the
+    card, and such a space to its `ocnus.space` label, the space's name.
     It renames only a space or tab nobody has named, so a name you give
     stays, and asks for each name once while it runs, so one you give
     Herdr's own name again keeps it. It runs while a layout places it, and
@@ -372,33 +372,33 @@ entourage task new <space> <card>
     terminal running, and opening the app again shows the tab again, in the
     same space.
 - **Each agent's terminal is labelled**, however it was opened:
-  `entourage.space=<space>`, `entourage.card=<card>` and
-  `entourage.tab=<card>`, the tab's name. `hc ls --label
-  entourage.space=<space>` lists a space's agents. When the app opens the tab
+  `ocnus.space=<space>`, `ocnus.card=<card>` and
+  `ocnus.tab=<card>`, the tab's name. `hc ls --label
+  ocnus.space=<space>` lists a space's agents. When the app opens the tab
   and its terminal cannot be labelled, a note says so, and the agent runs as
   it is.
 - **herdr-core is started when it is not running**, with `hc server start`,
   and `task new` says so and goes on. It starts without the variables of a
   Claude Code session that `task new` was run from (see
-  [entourage's variables](#entourages-variables)). When Herdr is not
+  [ocnus's variables](#ocnuss-variables)). When Herdr is not
   installed, which is `herdr-app` or `hc` not found, it stops with Herdr's
   install line. When herdr-core does not start, it stops with what `hc` said,
   and says to run `hc server start`. Either way it stops before anything is
   opened.
 - **`claude` starts with the write-up phase profile**,
-  [../agents/entourage-write-up.md](../agents/entourage-write-up.md), linked
+  [../agents/ocnus-write-up.md](../agents/ocnus-write-up.md), linked
   into `~/.claude/agents`, on the `write-up` profile's model and effort:
   `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude
-  --agent=entourage-write-up --strict-mcp-config
+  --agent=ocnus-write-up --strict-mcp-config
   --mcp-config=<repo>/agents/linear-mcp.json --model=opus --effort=xhigh`.
   `env` keeps the two variables out, so the agent runs on your Claude
-  subscription (see [entourage's variables](#entourages-variables)). With
+  subscription (see [ocnus's variables](#ocnuss-variables)). With
   billing on `api`, `--settings=` and an `apiKeyHelper` come after
   `--effort=`, and the agent runs on the Anthropic API key you saved instead
   (see [Billing](#billing)).
   The profile gives the session only the tools the write-up phase uses, the
   MCP config gives it Linear's server alone, whatever your own sessions have,
-  and the model and effort are the ones `~/.config/entourage/settings.json`
+  and the model and effort are the ones `~/.config/ocnus/settings.json`
   names for the `write-up` profile, which beat your own Claude Code settings
   (see [Agent settings](#agent-settings)). Claude Code asks once to sign in to
   Linear as `linear-server` on a machine where it is not signed in under that
@@ -407,9 +407,9 @@ entourage task new <space> <card>
   folder?" the first time it starts somewhere, which would leave the agent
   waiting. So `space new`, and `task new` before it opens the tab, mark the
   space's folder as trusted in Claude Code's own file (`~/.claude.json`).
-  Only a space folder entourage made is marked: never a repo, and not a
+  Only a space folder ocnus made is marked: never a repo, and not a
   space folder you linked in from somewhere else. Where it cannot be done
-  (no `jq`, or Claude Code has never run on the machine), entourage says so
+  (no `jq`, or Claude Code has never run on the machine), ocnus says so
   and Claude Code asks once.
 - **The agent's first message** is [prompts/task-new.md](../prompts/task-new.md)
   with the card and space filled in. It tells the agent to start with
@@ -433,7 +433,7 @@ entourage task new <space> <card>
   says that the setting gave it.
 - **Your approval starts the build phase, unless you hold it.** The approval
   asks whether to start the build phase now. With `approve and start`, or any approval
-  that does not hold it back, the agent runs `entourage task start` itself
+  that does not hold it back, the agent runs `ocnus task start` itself
   once the approval is recorded (see [Starting the work](#starting-the-work)),
   and the task's new tab opens, in the Herdr app, or in herdr-core while the
   app is closed, as when you run it yourself. For a card
@@ -466,7 +466,7 @@ entourage task new <space> <card>
   no harness on your `PATH`, the skills not linked into
   `~/.claude/skills`, or, for `claude`, the write-up phase profile not linked
   into `~/.claude/agents` stops it before anything is opened. Run
-  `entourage update` to link them. So does a settings file that is not valid
+  `ocnus update` to link them. So does a settings file that is not valid
   settings, for `claude`, saying what in it is wrong.
 - **With a Linear key saved, it checks that Linear has the card**, so a
   mistyped ID stops it before an agent starts. It looks the card up by its
@@ -474,21 +474,21 @@ entourage task new <space> <card>
   space's teams. Only a definite no stops it: with no key saved, Linear is
   not asked, and when Linear cannot be asked (the network, a rejected key, no
   `curl` or `jq`), the card starts as before, with a note saying why.
-- **The skills read and write the card through entourage.** The agent reads
-  the card with one entourage command, and sets the type, writes each section
+- **The skills read and write the card through ocnus.** The agent reads
+  the card with one ocnus command, and sets the type, writes each section
   and makes a sliced card's sub-issues with three more, so the read and the
   writes go the same way on every run. A fifth, which `sdlc-pr` runs once its
   pull requests are open, moves the card (see [Hand-offs](#hand-offs)). The
-  agent's own Linear tools are for when entourage cannot read or write the
+  agent's own Linear tools are for when ocnus cannot read or write the
   card, and for other reads, such as a related card:
 
   | Command | What it does |
   |---|---|
-  | `entourage linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels, parent and Linear project (each when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "project": {"name"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type`, `parent` and the Linear project are `null` when the card has none. A card with more than 100 comments, 50 sub-issues or 100 labels is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
-  | `entourage linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
-  | `entourage linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
-  | `entourage linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
-  | `entourage linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. For a slice, `started` and `done` move the card it was sliced from after it the same way: `started` as `task start` does, and `done` as the merge does, only once the slice is closed and every other sub-issue of that card is closed too, done, canceled or a duplicate. While any is open the parent stays where it is, and the command names the open ones, as `ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)`, and exits zero. A parent with more than 50 sub-issues is not moved, since one it did not read may be open, and neither is the parent of a slice that was not moved. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
+  | `ocnus linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels, parent and Linear project (each when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "project": {"name"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type`, `parent` and the Linear project are `null` when the card has none. A card with more than 100 comments, 50 sub-issues or 100 labels is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
+  | `ocnus linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
+  | `ocnus linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
+  | `ocnus linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
+  | `ocnus linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. For a slice, `started` and `done` move the card it was sliced from after it the same way: `started` as `task start` does, and `done` as the merge does, only once the slice is closed and every other sub-issue of that card is closed too, done, canceled or a duplicate. While any is open the parent stays where it is, and the command names the open ones, as `ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)`, and exits zero. A parent with more than 50 sub-issues is not moved, since one it did not read may be open, and neither is the parent of a slice that was not moved. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
 
   The four that write read back what Linear saved before they say they are
   done: one type, the one asked for; the section there once, and the text
@@ -504,7 +504,7 @@ entourage task new <space> <card>
 
 ### The Cards panel
 
-On the `default` layout, the Cards panel under the Entourage spaces panel
+On the `default` layout, the Cards panel under the Ocnus spaces panel
 shows the open cards of the space that is showing, each with a button that
 writes the card up. Each card is under its status in Linear, which shows where
 its work is: your approval moves a card and its sub-issues to Todo,
@@ -518,7 +518,7 @@ has merged.
   with its count, and the cards under them. A click on a status closes its
   group, and another opens it again. Which groups are closed is kept between
   starts of Herdr.
-- **Start runs `entourage task new <space> <card>`**, so the card's tab
+- **Start runs `ocnus task new <space> <card>`**, so the card's tab
   opens in the space with the agent running. One card starts at a
   time. The button reads Starting… until the command is done, and if the
   command fails, a notification shows what it said.
@@ -532,20 +532,20 @@ has merged.
   conflict with no agent running to wake, or while nothing is watching
   them, with what `task log` says, such as
   `acme/api#7 in conflict, no agent running`. The
-  panel reads `entourage task log <space> --json` after each read of the
+  panel reads `ocnus task log <space> --json` after each read of the
   cards, every 6 seconds, and as soon as Herdr's tabs in the space change,
   so a change shows within 5 seconds while the window is visible. When
   `task log` cannot say, no card is marked.
 - **When the cards cannot be listed, the panel shows why**, in the words of
   `task ls`: no Linear key saved, a space with no team, Linear out of reach.
-  A Herdr space that is not one of entourage's spaces says so.
+  A Herdr space that is not one of ocnus's spaces says so.
 - **It reads the cards again** when another space is shown, about once a
   minute while the window is visible, and when the refresh button above the
   list is clicked.
 - **It works nothing out itself.** The space comes from
-  `entourage space ls --json`, the cards from
-  `entourage task ls <space> --json` and each card's agent from
-  `entourage task log <space> --json`, so the panel and the commands always
+  `ocnus space ls --json`, the cards from
+  `ocnus task ls <space> --json` and each card's agent from
+  `ocnus task log <space> --json`, so the panel and the commands always
   agree. It needs what `task ls` needs: the Linear key and the
   space's teams.
 - **On the sidebar's narrow rail**, each card shows as its number, and a click
@@ -559,7 +559,7 @@ Each step of the write-up phase ends by handing off: which step it was, how it
 ended (`done`, `needs-human` or `failed`) and what comes next. Breakdown, the
 last of them, hands off `done` with `start` next once you approve the card,
 or once the setting does, with the breakdown approval off (see below):
-the next step is `entourage task start`, which the agent runs, or gives
+the next step is `ocnus task start`, which the agent runs, or gives
 you to run when you chose to start later. Recording that hand-off moves the card in Linear to its team's first not-started status (Todo
 in Lab, Ready for Dev in PHY), and each of its sub-issues with it, by its own
 team's statuses. What happened to each card is said on stderr; when one cannot
@@ -577,7 +577,7 @@ asks you instead, as `needs-human`, whether to build again. So does the pr
 step after that, which the `sdlc-pr` skill runs: it hands off as `pr`. Once
 every pull request for the card is open, it moves the card in Linear to its
 team's last started status (In Review) with
-`entourage linear move <card> review`; in a team with one started status the
+`ocnus linear move <card> review`; in a team with one started status the
 card stays in it. When the card cannot be moved, it still goes on, and says
 so, and why, in its hand-offs. With the pull requests open it waits as
 `needs-human`, with their links, while you merge them, and runs no watch of
@@ -585,9 +585,9 @@ its own, so you don't have to tell it they have merged. A change you ask for
 in the tab instead goes on the task's branch and into the same pull
 requests, and it waits as `needs-human` again. Telling it they have merged
 has it record your answer and wait as `needs-human` again, saying that
-entourage's watch records the merge within a minute; it records no merge
+ocnus's watch records the merge within a minute; it records no merge
 itself. Once GitHub says every pull request for the card has merged,
-entourage's watch on the merges (see below) records that as your answer,
+ocnus's watch on the merges (see below) records that as your answer,
 `answered`, so the log shows how long the pull requests waited on you, and
 then `done` with `merged` next. Recording that hand-off moves the card in
 Linear to its team's first completed status (Done), whatever recorded it. A
@@ -600,9 +600,9 @@ archives the card in Linear, and every other done, canceled or duplicate card
 of the space's teams, a sliced card with its slices once all of them are
 closed; a card that is not archived is a note naming it and why, and the
 hand-off is recorded either way. When a pull
-request is closed without merging, entourage's watch wakes the agent, which
+request is closed without merging, ocnus's watch wakes the agent, which
 records that as the answer and asks you whether to stop, and the card is not
-moved. When one is in conflict with its default branch, entourage's watch
+moved. When one is in conflict with its default branch, ocnus's watch
 wakes the agent, which records that the same way and brings it up to date
 without asking you: it merges the default branch in, never by a rebase, fixes what the
 tests find, commits the merge and hands off `done` with `review` next. The
@@ -615,8 +615,8 @@ files in conflict, only when the tests cannot be made to pass or the fix would
 change what a Done when item says, and pushes nothing until you answer. What
 happened to the card is said on stderr, so the block printed is the one
 recorded; when the card cannot be moved, the hand-off is still recorded, and
-the note says why. Right after the merge, entourage's watch finishes the
-task with `entourage task finish` (see
+the note says why. Right after the merge, ocnus's watch finishes the
+task with `ocnus task finish` (see
 [Finishing a task](#finishing-a-task)): its worktrees, its branch in each repo
 and its folder go, and then its tab closes. When that would lose work, it
 removes nothing, and the watch leaves the task as it is, with everything it
@@ -630,7 +630,7 @@ records that step. The agent records each hand-off itself, with the block on
 stdin:
 
 ```sh
-entourage task handoff <space> <card> <<'EOF'
+ocnus task handoff <space> <card> <<'EOF'
 step: define
 status: done
 next: plan
@@ -639,7 +639,7 @@ EOF
 ```
 
 ```sh
-entourage task log <space> [<card>]
+ocnus task log <space> [<card>]
 ```
 
 - **The command holds the rules.** It refuses a block with a missing line, an
@@ -667,18 +667,18 @@ entourage task log <space> [<card>]
   in Linear. So `task log` shows them under the start row, as `flags:`, and in
   `--json`, whoever ran `task start`, once the tab that printed them has
   gone. A `task start` with no such notes records no flags.
-- **entourage's watch records the merge.** It is the only watch on the
+- **ocnus's watch records the merge.** It is the only watch on the
   pull requests: no agent runs one of its own. It is one
-  terminal in herdr-core, called `entourage-merges`, running
-  `entourage task merges`; `hc attach entourage-merges` shows it. It has no
+  terminal in herdr-core, called `ocnus-merges`, running
+  `ocnus task merges`; `hc attach ocnus-merges` shows it. It has no
   labels, so the app shows no tab for it and the host recorder does not count
   it as an agent, and no parent, so it goes on when the tab that woke it
   closes. `task handoff` wakes it once it records a `pr` `needs-human`, and
-  `task new`, `task start`, `task build` and `entourage update` wake it too,
+  `task new`, `task start`, `task build` and `ocnus update` wake it too,
   the last for cards that were waiting before it was there. So does a launchd
-  agent, `~/Library/LaunchAgents/com.johngaynor.entourage.merges.plist`,
-  which `entourage install` and `update` write and load: launchd runs
-  `entourage task merges --wake` once it is loaded, as at login, and every
+  agent, `~/Library/LaunchAgents/com.johngaynor.ocnus.merges.plist`,
+  which `ocnus install` and `update` write and load: launchd runs
+  `ocnus task merges --wake` once it is loaded, as at login, and every
   minute after, so after a restart the watch is back within a minute of
   herdr-core starting, however herdr-core was started, and a watch that died
   comes back the same way. herdr-core cannot bring it back itself: `--keep`
@@ -695,7 +695,7 @@ entourage task log <space> [<card>]
   repo that GitHub answers with an error, or a worktree whose origin is not on
   GitHub, leaves only its own card as it is, and `task log` says why. It
   records the card's merge, as your answer
-  (`merged on GitHub, seen by entourage's watch`) and then `done` with
+  (`merged on GitHub, seen by ocnus's watch`) and then `done` with
   `merged` next, naming each pull request, once every one has merged and the
   agent is not busy: the task's tab is closed, its shell is back in the
   foreground, or its agent is idle, its turn over, which needs no turn from
@@ -709,19 +709,19 @@ entourage task log <space> [<card>]
   does, never killing it, then runs `task finish`. A task it cannot finish is
   left as it is, with `task not finished: …` on the merge's flags (see
   [Finishing a task](#finishing-a-task)). It runs itself again after each minute, so each check
-  runs the entourage the machine has then, and ends once no card waits.
-  `entourage task merges --once` checks once. A worktree's copy of entourage
+  runs the ocnus the machine has then, and ends once no card waits.
+  `ocnus task merges --once` checks once. A worktree's copy of ocnus
   refuses it, since it records.
-- **entourage's watch wakes an agent for a closed or conflicting pull
+- **ocnus's watch wakes an agent for a closed or conflicting pull
   request.** When a pull request of a card waiting on its merge is closed
   without merging, or in conflict with its default branch, a pass wakes the
   card's agent. A closed one comes first. What it does depends on what is in
   the task's tab: an agent that is idle, or whose turn is done, is sent a
-  message with `hc send`, which starts with `entourage-merges:`, names the
+  message with `hc send`, which starts with `ocnus-merges:`, names the
   pull request and what was seen, and tells it to bring it up to date, or to
   ask you whether to stop, as `sdlc-pr` says; with the agent exited
   and the tab's own shell in the foreground, the shell is sent
-  `entourage task build <space> <card> --continue '<message>'`, which starts
+  `ocnus task build <space> <card> --continue '<message>'`, which starts
   `claude` again on its last session, with its build profile, model and
   effort. A busy agent, a program that reports no status, and a closed tab
   get nothing: a later pass looks again. The agent then brings the pull
@@ -729,7 +729,7 @@ entourage task log <space> [<card>]
   the watch records nothing and pushes nothing for it. It wakes the agent
   once for each closed or conflicting pull request, noting each wake that hc
   took, a line each (`conflict <url>` or `closed <url>`), in
-  `~/.config/entourage/merges/<space>/<card>.woke`; a send hc refuses is made
+  `~/.config/ocnus/merges/<space>/<card>.woke`; a send hc refuses is made
   again at the next pass. Later passes that see it still so wake no one. A
   line is dropped once its pull request shows another state, and the file
   goes once the card no longer waits, as once the agent has recorded what it
@@ -739,7 +739,7 @@ entourage task log <space> [<card>]
   recorded the `pr` step's answer for, `closed on GitHub, …<url>` or
   `in conflict on GitHub, …<url>`, since the card's latest hand-off of
   another step. A card that was waiting before this came in is woken the
-  same way, once `entourage update` wakes the watch.
+  same way, once `ocnus update` wakes the watch.
 - **Nothing is recorded after the merge.** Once a card's merge is recorded,
   `task handoff` refuses any block for the card, saying that the merge is
   recorded already, until `task new` starts the card again. The check is
@@ -760,7 +760,7 @@ entourage task log <space> [<card>]
   ```
   2026-11-30T10:41:53Z  breakdown  done, then start       2m 10s
       summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
-      approved: by the setting (entourage approval --breakdown off), not the human
+      approved: by the setting (ocnus approval --breakdown off), not the human
   ```
 
   No one was asked, so there is no `needs-human` or `answered` row for that
@@ -788,7 +788,7 @@ entourage task log <space> [<card>]
   each tab's terminal whether or not the app is open: each terminal that
   `task new` or `task start` opened is labelled with the space and its tab.
   While the app is open, its tabs in the space are read too, so a tab opened
-  before entourage labelled its terminals is still found. For each terminal
+  before ocnus labelled its terminals is still found. For each terminal
   in the tab, `hc` says what the agent last reported. When the tab has
   several, the most urgent counts. What `task log` says:
 
@@ -798,9 +798,9 @@ entourage task log <space> [<card>]
   | The agent hit an error, on any card | agent hit an error |
   | A step is under way, and the agent's turn has ended without a hand-off | agent stopped without handing off |
   | A step is under way, and the tab is closed, or its shell is back in the foreground: the agent has exited or never started | agent not running |
-  | The pull requests wait on you, entourage's watch saw one closed without merging, and no agent is running to wake: the tab is closed, or its shell is back in the foreground | `acme/api#7 closed without merging, no agent running`, naming each one closed |
+  | The pull requests wait on you, ocnus's watch saw one closed without merging, and no agent is running to wake: the tab is closed, or its shell is back in the foreground | `acme/api#7 closed without merging, no agent running`, naming each one closed |
   | The same, with one in conflict with its default branch | `acme/api#7 in conflict, no agent running`, naming each one in conflict |
-  | The pull requests wait on you, and nothing can watch them: entourage's watch is not running, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `entourage's watch not running`, or what `gh` said, such as that it needs signing in |
+  | The pull requests wait on you, and nothing can watch them: ocnus's watch is not running, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `ocnus's watch not running`, or what `gh` said, such as that it needs signing in |
 
   A step is under way when the latest hand-off is an answer, or `done` with
   a step an agent runs next. A card waiting on you, failed, approved and not
@@ -809,14 +809,14 @@ entourage task log <space> [<card>]
   on you, its latest hand-off the `pr` step's question: then it shows what
   can see them, as the last three rows say. That holds with the agent idle
   in its tab too, except for a pull request closed or in conflict, which
-  entourage's watch wakes an idle agent for. While entourage's watch is
+  ocnus's watch wakes an idle agent for. While ocnus's watch is
   watching and no pull request is closed or in conflict, it shows as
-  before. `task log` learns what entourage's watch saw from the files
-  each pass leaves: `~/.config/entourage/merges/.alive`, the time its
-  latest pass began, and `~/.config/entourage/merges/<space>/<card>`, the
+  before. `task log` learns what ocnus's watch saw from the files
+  each pass leaves: `~/.config/ocnus/merges/.alive`, the time its
+  latest pass began, and `~/.config/ocnus/merges/<space>/<card>`, the
   time and what it saw of the card's pull requests. Beside them, a pass
-  whose call to GitHub failed leaves `~/.config/entourage/merges/.gh`, for
-  `entourage status`: the time, `sign-in` when `gh` needs signing in or else
+  whose call to GitHub failed leaves `~/.config/ocnus/merges/.gh`, for
+  `ocnus status`: the time, `sign-in` when `gh` needs signing in or else
   `failed`, and `gh`'s words. The next pass whose call works, or that asks
   GitHub nothing, removes it, and it goes with the others once no card
   waits. A watch that has not
@@ -841,11 +841,11 @@ entourage task log <space> [<card>]
   herdr-core able to list its terminals nor the app open and able to list
   its tabs, every card shows as before but one whose pull requests wait on
   you, for which no agent is running then.
-- **They are kept in `~/.config/entourage/entourage.db`,** a SQLite file
+- **They are kept in `~/.config/ocnus/ocnus.db`,** a SQLite file
   beside your spaces, on this machine only, each one with its space. It
-  needs `sqlite3`, which macOS ships; `ENTOURAGE_SQLITE` picks another
+  needs `sqlite3`, which macOS ships; `OCNUS_SQLITE` picks another
   command. Without it `task new` still starts the agent, the hand-offs are
-  not recorded, and `entourage status` says so.
+  not recorded, and `ocnus status` says so.
 - **The card stays in Linear.** The store records how a step ended, not what
   was written.
 - **The Steps panel shows it in Herdr.** Select a card's tab, the one `task
@@ -857,7 +857,7 @@ entourage task log <space> [<card>]
   whose pull requests have merged shows as merged. Click a card
   to see its steps, even when its tab is closed, and "All cards" to go back;
   selecting another tab goes back too. The panel draws what
-  `entourage task log <space> [<card>] --json` prints, which names the space
+  `ocnus task log <space> [<card>] --json` prints, which names the space
   under the key `space`, and works nothing out itself, so the two always
   agree. When `task log` says a card's agent is stuck or has stopped, or
   that a pull request of the card's is closed or in conflict with no agent
@@ -878,7 +878,7 @@ One branch for an approved card, checked out as a git worktree of the repos
 the task needs, and shown as a tab in its space.
 
 ```sh
-entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>[,<group>...]] ...]
+ocnus task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>[,<group>...]] ...]
 ```
 
 - **The card is its ID**, like `ABC-122`, as for `task new`. The write-up
@@ -928,7 +928,7 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   A repo that is not named gets no worktree and no setup; read it through the
   space's `links/`. A group is the repo's own word for a part of itself
   (see [What a repo provides](#what-a-repo-provides)): lowercase letters,
-  digits and dashes. entourage passes it on and does not check that the repo
+  digits and dashes. ocnus passes it on and does not check that the repo
   knows it. A repo whose folder name has a colon in it cannot be named as a
   target.
 
@@ -958,8 +958,8 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
     shows it as a tab of the space, which the `names` mod names after the
     task, as for `task new`. It prints the terminal's address and
     `hc attach <address>`.
-  - **Its terminal is labelled** `entourage.space=<space>`,
-    `entourage.card=<card>` and `entourage.tab=<task>`, the tab's name,
+  - **Its terminal is labelled** `ocnus.space=<space>`,
+    `ocnus.card=<card>` and `ocnus.tab=<task>`, the tab's name,
     however it was opened. That is how `task finish` finds it with the app
     closed.
   - **herdr-core is started when it is not running**, and `task start` says
@@ -970,16 +970,16 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
     is kept: `task start` exits non-zero, saying where the task is, why, and
     the line to run in a terminal there to start its agent.
 - **The agent starts in the tab.** The tab's command is
-  `/bin/sh -c '<setup> && entourage task build <space> <card>'`, with the
+  `/bin/sh -c '<setup> && ocnus task build <space> <card>'`, with the
   setup part only when setup runs, so the agent starts on the card with no
   one typing there, nothing is typed into a shell, and the agent does not
   start before setup has finished. The tab is left with your shell once the
   agent ends. `task build` starts the agent for the build
-  phase in its harness (`ENTOURAGE_HARNESS`, or `claude`) in the folder it is
+  phase in its harness (`OCNUS_HARNESS`, or `claude`) in the folder it is
   run in, with the first message in
   [prompts/task-build.md](../prompts/task-build.md). `claude` starts with the
   build phase profile,
-  [../agents/entourage-build.md](../agents/entourage-build.md), and Linear's
+  [../agents/ocnus-build.md](../agents/ocnus-build.md), and Linear's
   server alone, on the account billing sets, as `task new` starts the write-up
   phase's: the tools the build phase uses, on the model and effort the
   settings file names for the `build` profile. The first message has it build
@@ -987,13 +987,13 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   check that work with `sdlc-review`, and go back to the build step when the
   review step sends it back. When the review step finds every item met,
   `sdlc-pr` pushes the branch and opens the pull requests, and waits for you
-  to merge them, running no watch of its own. entourage's watch on the
+  to merge them, running no watch of its own. ocnus's watch on the
   merges asks GitHub every minute, however long the pull requests have been
   open, and wakes the agent when one is in conflict with its default branch,
   which the agent then brings up to date, or closed without merging, which it
   asks you about. Telling the agent in the tab that they have merged has it
-  say that entourage's watch records the merge within a minute, and do
-  nothing more. Once every one has merged, entourage's watch records the
+  say that ocnus's watch records the merge within a minute, and do
+  nothing more. Once every one has merged, ocnus's watch records the
   merge with `merged` next and finishes the task with `task finish`, which
   ends the agent and closes the tab, and the run is over. No agent merges a
   pull request. `task build`
@@ -1002,7 +1002,7 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   profile not linked or a settings file that is not valid settings. If the agent stops, run the same command again in the
   tab. `task build <space> <card> --continue <message>` continues `claude`'s
   last session in the task instead, with the message, after the build
-  profile's flags: entourage's watch types it into the tab's shell to wake an
+  profile's flags: ocnus's watch types it into the tab's shell to wake an
   agent that has exited, so that it comes back with its profile, model and
   effort, which a bare `claude --continue` would lose. Another harness
   refuses `--continue`, starting nothing.
@@ -1026,12 +1026,12 @@ entourage task start <space> <card> [--type <type> --title <title>] [<repo>[:<gr
   the tab starts in its worktree, and a worktree takes the trust of its repo's
   own checkout, not of the space's folder above it. When Claude Code's file
   (`~/.claude.json`) has not trusted the repo yet, `task start` says that
-  Claude Code will ask once in the tab. entourage never answers that question
+  Claude Code will ask once in the tab. ocnus never answers that question
   for a repo. With several repos the tab is in the task folder, inside the
   space's folder that `space new` trusted, so there is nothing to ask.
 - **Setup is off for now**, while the local environment each task gets is
-  worked out. The output says it was not run. Set `ENTOURAGE_SETUP=1` (see
-  [entourage's variables](#entourages-variables)) to turn it on. The next
+  worked out. The output says it was not run. Set `OCNUS_SETUP=1` (see
+  [ocnus's variables](#ocnuss-variables)) to turn it on. The next
   two points describe it when it is on, and groups in targets only matter then.
 - **Setup runs in the tab.** For each repo that has a `setup` recipe (see
   [What a repo provides](#what-a-repo-provides)), `just setup`, followed by
@@ -1068,23 +1068,23 @@ to do. One command ends it and closes its tab. `task start` runs it itself, so
 you run it only for a write-up session it left open.
 
 ```sh
-entourage task close <space> <card>
+ocnus task close <space> <card>
 ```
 
 - **`task start` runs it detached**, as
-  `hc run --bg --no-parent --rm --name entourage-close-<card> -- entourage task close <space> <card>`,
-  with the card in lower case in the name, as `entourage-close-abc-122`, in
+  `hc run --bg --no-parent --rm --name ocnus-close-<card> -- ocnus task close <space> <card>`,
+  with the card in lower case in the name, as `ocnus-close-abc-122`, in
   the space's folder, once the build tab is open. Its terminal has none of
-  entourage's or Herdr's labels, so the Herdr app shows no tab for it and
+  ocnus's or Herdr's labels, so the Herdr app shows no tab for it and
   `host` counts no agent for it, and `--rm` removes it once it has ended. It
   is not a child of the tab it was started from, so it goes on when that tab
-  closes. When an `entourage-close-<card>` terminal is already waiting, hc
+  closes. When an `ocnus-close-<card>` terminal is already waiting, hc
   refuses the name, and `task start` says one is already waiting. When it
   cannot be started, a note says so: close the tab yourself then.
 - **It finds the card's write-up tab** as `task log` finds a card's agent
   (see [Hand-offs](#hand-offs)): the tab named after the card, among the
-  terminals in herdr-core labelled `entourage.space=<space>` and
-  `entourage.tab=<card>`, and among the app's tabs in the space's folder while
+  terminals in herdr-core labelled `ocnus.space=<space>` and
+  `ocnus.tab=<card>`, and among the app's tabs in the space's folder while
   the app is open. With no such tab open, it says there is nothing to put
   away. Another space's tab of the same name is not the card's.
 - **It waits for the agent's turn to end.** For each terminal in the tab, it
@@ -1119,16 +1119,16 @@ entourage task close <space> <card>
 
 ### Finishing a task
 
-Once a task's pull requests have merged, one command ends it. entourage's
+Once a task's pull requests have merged, one command ends it. ocnus's
 watch runs it once it has recorded the merge, and no agent runs it (see
 [Hand-offs](#hand-offs)). So you run it only for a task the watch left, such
 as one it refused.
 
 ```sh
-entourage task finish <space> <card>
+ocnus task finish <space> <card>
 ```
 
-- **entourage's watch ends an idle agent first.** When the agent in the
+- **ocnus's watch ends an idle agent first.** When the agent in the
   task's tab is idle, its turn over, the watch ends it as `task close` ends
   one (see [Putting the write-up away](#putting-the-write-up-away)): `/exit`,
   then up to 30 seconds for the tab's own shell to come back. It never kills
@@ -1154,8 +1154,8 @@ entourage task finish <space> <card>
   first, since closing it closes the space. When `jq` is missing or no such
   tab is open, it says so and leaves the tab.
 - **With the Herdr app closed, it ends the task's terminals** in herdr-core
-  instead: each live one labelled `entourage.space=<space>` and
-  `entourage.tab=<task>`, as `task start` labels it, with `hc kill`, and the
+  instead: each live one labelled `ocnus.space=<space>` and
+  `ocnus.tab=<task>`, as `task start` labels it, with `hc kill`, and the
   one it runs in last (`$HC_TERMINAL_ID`), since ending that one ends the
   command. It names each one as it ends it. When none is labelled for the
   task, or `hc` or `jq` is missing, it says so and ends nothing.
@@ -1196,20 +1196,20 @@ entourage task finish <space> <card>
 
 Each of the four profiles, the two phase profiles and the two dev profiles,
 runs on a model and an effort of its own, kept in
-`~/.config/entourage/settings.json` (`ENTOURAGE_HOME` picks another
-`~/.config/entourage`). It is not Herdr's `settings.json`, nor Claude Code's.
+`~/.config/ocnus/settings.json` (`OCNUS_HOME` picks another
+`~/.config/ocnus`). It is not Herdr's `settings.json`, nor Claude Code's.
 
 ```sh
-entourage profile ls [--json]
-entourage profile set <profile> <model|effort> <value>
+ocnus profile ls [--json]
+ocnus profile set <profile> <model|effort> <value>
 ```
 
 | Profile | Kind | What starts on it | How the values reach it |
 |---|---|---|---|
 | `write-up` | phase profile | the agent `task new` starts, for the write-up phase | `--model=` and `--effort=` on its `claude` command |
 | `build` | phase profile | the agent `task build` starts, for the build phase | the same |
-| `reviewer` | dev profile | the `entourage-reviewer` subagent, for work on entourage itself | written into its file in `~/.claude/agents` |
-| `verifier` | dev profile | the `entourage-verifier` subagent, the same | the same |
+| `reviewer` | dev profile | the `ocnus-reviewer` subagent, for work on ocnus itself | written into its file in `~/.claude/agents` |
+| `verifier` | dev profile | the `ocnus-verifier` subagent, the same | the same |
 
 - **`install` makes the file**, with every profile on Opus at `xhigh` effort,
   and `update` makes it again when it is missing. Neither changes a file that
@@ -1232,24 +1232,24 @@ entourage profile set <profile> <model|effort> <value>
 - **A file that is not valid settings stops `task new` and `task build`**
   before an agent starts, and says what in it is wrong: not JSON, a profile
   that is not one of the four, or a model or effort it does not take.
-  `profile ls` and `profile set` stop the same way, and `entourage status`
+  `profile ls` and `profile set` stop the same way, and `ocnus status`
   reports it as a problem. Fix the file, or move it aside to go back to the
   defaults.
 - **The dev profiles, the reviewer and the verifier, are written, not
   linked.** A subagent runs on the model and effort in its own file, and the
-  Agent tool cannot give it an effort. So a clone of entourage writes
-  [../.claude/profiles/](../.claude/profiles/)`entourage-reviewer.md` and
-  `entourage-verifier.md` into `~/.claude/agents`, with `model:` and
+  Agent tool cannot give it an effort. So a clone of ocnus writes
+  [../.claude/profiles/](../.claude/profiles/)`ocnus-reviewer.md` and
+  `ocnus-verifier.md` into `~/.claude/agents`, with `model:` and
   `effort:` from the settings file and a comment naming the source, at
   `install`, at `update`, and at each `profile set` for one of them. It
   replaces or removes only a file with that comment: one of your own of the
-  same name is left alone, and named. `entourage status` lists each as
+  same name is left alone, and named. `ocnus status` lists each as
   `written`, `stale`, `missing` or `skipped`. Their names start with
-  `entourage-`, so they do not take the place of a `reviewer` of your own. An
-  npm install writes neither, since only a clone works on entourage.
+  `ocnus-`, so they do not take the place of a `reviewer` of your own. An
+  npm install writes neither, since only a clone works on ocnus.
 - **It needs `jq`.** Without it `profile` stops and says so, and `task new`
   and `task build` stop only when there is a file to read.
-- **Another harness**, named by `ENTOURAGE_HARNESS`, starts with no model or
+- **Another harness**, named by `OCNUS_HARNESS`, starts with no model or
   effort, as before, and the file is not read.
 
 ### The settings button
@@ -1257,14 +1257,14 @@ entourage profile set <profile> <model|effort> <value>
 On the `default` layout, the tab bar is a row: Herdr's tabs, which take the
 room and drag the window as before, then the settings button at the right end.
 
-- **The button is a cog.** Hover it to see that it opens entourage's
+- **The button is a cog.** Hover it to see that it opens ocnus's
   settings; a screen reader says the same.
 - **A click opens a popup** with a row for each of the four profiles: its
   name, its model and its effort. Hover a name to see what starts on it.
 - **A click on a model or an effort lists the choices**: claude's aliases,
   and the profile's own model when it is a full name, or the five efforts.
-  Picking one runs `entourage profile set`, then reads the profiles again, so
-  the popup shows what the file now holds and `entourage profile ls` agrees.
+  Picking one runs `ocnus profile set`, then reads the profiles again, so
+  the popup shows what the file now holds and `ocnus profile ls` agrees.
   The next `task new` or `task build` starts with it.
 - **Below the profiles, a row for each of four settings**, each with its
   two values and the one it is set to marked: the breakdown approval, on or
@@ -1275,22 +1275,22 @@ room and drag the window as before, then the settings button at the right end.
   file, they show the defaults: the approval on, archiving off, the test runs
   sharing and billing on the subscription. Hover a name to see what it does.
 - **A click on the value a setting is not set to sets it**, with
-  `entourage approval --breakdown on|off`, `entourage linear archive on|off`,
-  `entourage tests share|queue` or `entourage billing subscription|api`.
+  `ocnus approval --breakdown on|off`, `ocnus linear archive on|off`,
+  `ocnus tests share|queue` or `ocnus billing subscription|api`.
   Then the popup reads the profiles and the settings again, all at once, so
   it shows what the file now holds, and the command says the same. The rest
   of the file stays as it was.
-- **What entourage refuses shows in the popup**, in its words, such as a
+- **What ocnus refuses shows in the popup**, in its words, such as a
   settings file that is not valid settings, and the file is left as it was.
-  A message that several reads gave shows once. A setting entourage could not
+  A message that several reads gave shows once. A setting ocnus could not
   read shows neither value, and cannot be clicked.
 - **It works nothing out itself.** The profiles, their values and the choices
-  come from `entourage profile ls --json`, and a change is made with
-  `entourage profile set`. The four settings come from
-  `entourage approval --json`, `entourage linear archive --json`,
-  `entourage tests --json` and `entourage billing --json`, and are set with
+  come from `ocnus profile ls --json`, and a change is made with
+  `ocnus profile set`. The four settings come from
+  `ocnus approval --json`, `ocnus linear archive --json`,
+  `ocnus tests --json` and `ocnus billing --json`, and are set with
   those commands. The mod reads no file, so the button and the command
-  always agree. When `entourage` is not on Herdr's `PATH`, it runs the copy
+  always agree. When `ocnus` is not on Herdr's `PATH`, it runs the copy
   the mod is linked from.
 
 ### Archiving merged cards
@@ -1301,7 +1301,7 @@ new card once 250 are not archived, and a done card stays in its team's lists
 until Linear's own auto-archive takes it, months later.
 
 ```sh
-entourage linear archive [on|off|--json]
+ocnus linear archive [on|off|--json]
 ```
 
 - **It is off until you turn it on.** With no `"archive"` in the file, or no
@@ -1315,7 +1315,7 @@ entourage linear archive [on|off|--json]
   the file is left as it was. With no file yet, `on` or `off` makes one that
   names every profile on the defaults. An `"archive"` that is not `true` or
   `false` makes the file not valid settings, which `linear archive`,
-  `profile`, `task new`, `task build` and `entourage status` all say.
+  `profile`, `task new`, `task build` and `ocnus status` all say.
 - **With it on, recording a merge archives closed cards.** Once the merge's
   hand-off has moved the card to Done, the card is archived, and then every
   other card of the space's teams that is in a completed or canceled status,
@@ -1348,23 +1348,23 @@ entourage linear archive [on|off|--json]
   counting each card of a family.
 - **In Herdr, the settings button shows it and turns it on or off** with a
   click, through these commands (see [The settings button](#the-settings-button)).
-- **In a worktree**, `./cli/entourage linear archive`, alone or with `--json`,
+- **In a worktree**, `./cli/ocnus linear archive`, alone or with `--json`,
   reads as the installed copy does; `on` and `off` are refused.
 
 ### Test runs one at a time
 
-The settings file also says how the runs of entourage's own tests on this
-machine, `npm test` in a clone of entourage or a worktree of one, use its
+The settings file also says how the runs of ocnus's own tests on this
+machine, `npm test` in a clone of ocnus or a worktree of one, use its
 processors, as `"tests": "share"` or `"queue"` beside `"profiles"`.
 
 ```sh
-entourage tests [share|queue|--json]
+ocnus tests [share|queue|--json]
 ```
 
 - **They share until you choose otherwise.** With no `"tests"` in the file,
   or no file, the runs share, and `install` and `update` never write one.
   Sharing, runs going at the same time run one case per processor between
-  them, through `test-runs` in `~/.config/entourage`.
+  them, through `test-runs` in `~/.config/ocnus`.
 - **`tests` says which is set.** `--json` prints the same as one line for
   programs, with the file it is kept in:
   `{"file":"…/settings.json","tests":"share"}`, so a mod can read it.
@@ -1373,14 +1373,14 @@ entourage tests [share|queue|--json]
   naming both, and the file is left as it was. With no file yet, either makes
   one that names every profile on the defaults. A `"tests"` that is not
   `"share"` or `"queue"` makes the file not valid settings, which `tests`,
-  `profile`, `linear archive`, `task new`, `task build` and `entourage status`
+  `profile`, `linear archive`, `task new`, `task build` and `ocnus status`
   all say.
 - **With `queue`, a run waits its turn.** A run that starts while another is
   going prints that it is waiting, and how many runs are ahead of it, again
   each time that number changes, and starts no case until none that started
   before it is going. Then it takes the processors as a run that shares does,
   so that alone it has them all. Runs that wait start in the order they
-  started, and a run with `ENTOURAGE_TEST_JOBS` set waits its turn too, then
+  started, and a run with `OCNUS_TEST_JOBS` set waits its turn too, then
   runs that many cases at a time.
 - **A run stopped part-way lets the next one start.** After Ctrl-C, the run
   waiting behind it starts at once, though a case the stopped run had going
@@ -1393,7 +1393,7 @@ entourage tests [share|queue|--json]
 - **In Herdr, the settings button shows it and switches it** between share
   and queue with a click, through these commands (see
   [The settings button](#the-settings-button)).
-- **In a worktree**, `./cli/entourage tests`, alone or with `--json`, reads as
+- **In a worktree**, `./cli/ocnus tests`, alone or with `--json`, reads as
   the installed copy does; `share`, `queue` and `run` are refused.
 - **`tests run <command>` is something else**: it runs a test command,
   whole suite or part, in any repo, and records the test run in the host's
@@ -1410,7 +1410,7 @@ phase, asks you to approve each card, as `"approval": {"breakdown": true}` or
 key beside `breakdown`.
 
 ```sh
-entourage approval [--json | --breakdown on|off]
+ocnus approval [--json | --breakdown on|off]
 ```
 
 - **It is on until you turn it off.** With no `"approval"` in the file, or no
@@ -1428,15 +1428,15 @@ entourage approval [--json | --breakdown on|off]
   `"approval"` that is not an object, that names an approval other than
   `breakdown`, or whose `breakdown` is not `true` or `false`, makes the file
   not valid settings, which `approval`, `profile`, `linear archive`, `tests`,
-  `task new`, `task build` and `entourage status` all say.
+  `task new`, `task build` and `ocnus status` all say.
 - **With it off, breakdown approves a card it has no doubt about.**
-  `sdlc-breakdown` runs `entourage approval --json` when it gets to the
+  `sdlc-breakdown` runs `ocnus approval --json` when it gets to the
   approval, so the setting as it is then is the one it goes by, not the one
   when the card was started. With it off, it writes the Breakdown, makes the
   sub-issues when the card is sliced, records its `done` hand-off as an
   approval to start now, whose summary and `approved: setting` line say the
   setting gave it (see [Hand-offs](#hand-offs)), and runs
-  `entourage task start` itself, without asking. Recording it moves the card
+  `ocnus task start` itself, without asking. Recording it moves the card
   as your approval does. `task handoff` refuses that line while the approval
   is on, so a card the setting did not approve cannot be logged as one.
 - **A doubt still waits for you.** With it off, breakdown still asks, and
@@ -1448,7 +1448,7 @@ entourage approval [--json | --breakdown on|off]
   says why.
 - **In Herdr, the settings button shows it and turns it on or off** with a
   click, through these commands (see [The settings button](#the-settings-button)).
-- **In a worktree**, `./cli/entourage approval`, alone or with `--json`,
+- **In a worktree**, `./cli/ocnus approval`, alone or with `--json`,
   reads as the installed copy does; `--breakdown on` and `--breakdown off`
   are refused.
 
@@ -1457,12 +1457,12 @@ entourage approval [--json | --breakdown on|off]
 The settings file also says which account every agent `task new` and
 `task build` start runs on, as `"billing": "subscription"` or `"api"` beside
 `"profiles"`: your Claude subscription, or an Anthropic API key you save for
-entourage. Claude Code sessions you start yourself keep their own login
+ocnus. Claude Code sessions you start yourself keep their own login
 either way.
 
 ```sh
-entourage billing [--json | api | subscription]
-entourage billing key
+ocnus billing [--json | api | subscription]
+ocnus billing key
 ```
 
 - **It is the subscription until you choose otherwise.** With no
@@ -1470,9 +1470,9 @@ entourage billing key
   and `update` never write one. On the subscription, `claude` starts through
   `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN`, so it runs on the
   subscription you signed in to with `/login` (see
-  [entourage's variables](#entourages-variables)).
+  [ocnus's variables](#ocnuss-variables)).
 - **`billing key` saves an Anthropic API key**, as the line
-  `ANTHROPIC_API_KEY=…` in entourage's env file, as `linear key` saves the
+  `ANTHROPIC_API_KEY=…` in ocnus's env file, as `linear key` saves the
   Linear key: it asks for the key without showing it, or reads it from stdin,
   and never takes it as an argument. Every other line of the file is kept,
   and the file is left readable by you alone. A linked env file, or one in a
@@ -1489,10 +1489,10 @@ entourage billing key
   `billing api` with no key saved says that `task new` and `task build` stop
   until one is. A `"billing"` that is not `"subscription"` or `"api"` makes
   the file not valid settings, which `billing`, `profile`, `linear archive`,
-  `tests`, `approval`, `task new`, `task build` and `entourage status` all
+  `tests`, `approval`, `task new`, `task build` and `ocnus status` all
   say.
 - **On `api`, the agent runs on the saved key.** `claude` starts with
-  `--settings={"apiKeyHelper":"ENTOURAGE_HOME='…' '<repo>/cli/entourage'
+  `--settings={"apiKeyHelper":"OCNUS_HOME='…' '<repo>/cli/ocnus'
   billing key --print"}` after its profile's flags. Claude Code runs that
   command to get the key, and takes a key from it ahead of the `/login`
   sign-in, so its `/status` shows the API key, and it starts without asking
@@ -1502,57 +1502,57 @@ entourage billing key
   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` out, since either would come
   before the helper.
 - **On `api` with no key saved, `task new` and `task build` stop** before an
-  agent starts, and say to run `entourage billing key`.
+  agent starts, and say to run `ocnus billing key`.
 - **A change reaches the next agent started.** One already running keeps the
   account it started on: the helper prints the saved key whatever is set when
   Claude Code asks, and an agent started on the subscription has no helper.
 - **The profiles' model and effort hold either way.** The
-  `entourage-reviewer` and `entourage-verifier` subagents bill as the session
-  they run in. Another harness, named by `ENTOURAGE_HARNESS`, starts as it
+  `ocnus-reviewer` and `ocnus-verifier` subagents bill as the session
+  they run in. Another harness, named by `OCNUS_HARNESS`, starts as it
   always has.
 - **A Claude Code signed in to a Console API key** with `/login` uses that key
   whatever billing says, since Claude Code takes it ahead of anything
-  entourage sets.
-- **`entourage status` shows it**, below the Linear key: which is set, and
+  ocnus sets.
+- **`ocnus status` shows it**, below the Linear key: which is set, and
   whether a key is saved. On `api` with no key saved, it lists that as a
-  problem, saying to run `entourage billing key`, and exits non-zero (see
+  problem, saying to run `ocnus billing key`, and exits non-zero (see
   [Keeping a machine up to date](#keeping-a-machine-up-to-date)).
 - **In Herdr, the settings button shows it and switches it** between
   subscription and API key with a click, through `billing subscription` and
   `billing api` (see [The settings button](#the-settings-button)). The key is
-  saved in a terminal, with `entourage billing key`: the button never asks
+  saved in a terminal, with `ocnus billing key`: the button never asks
   for it. Switched to API key with no key saved, the next `task new` or
-  `task build` stops until one is, and `entourage status` says so.
-- **In a worktree**, `./cli/entourage billing`, alone or with `--json`, reads
+  `task build` stops until one is, and `ocnus status` says so.
+- **In a worktree**, `./cli/ocnus billing`, alone or with `--json`, reads
   as the installed copy does; `api`, `subscription`, `key` and `key --print`
   are refused.
 
 ## Recording the host
 
-entourage can keep a record of how hard the host, the machine it runs on,
+ocnus can keep a record of how hard the host, the machine it runs on,
 works while its agents are open. Then whether the machine holds the work
 back can be read afterwards, without watching it happen. It is off until you
 turn it on, and works on macOS only.
 
 ```sh
-entourage host                    # whether recording is on, and what it has
-entourage host on                 # turn recording on
-entourage host off                # turn it off, and delete every reading
-entourage host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
-entourage tests run <command>     # run a test command, and record the test run
+ocnus host                    # whether recording is on, and what it has
+ocnus host on                 # turn recording on
+ocnus host off                # turn it off, and delete every reading
+ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
+ocnus tests run <command>     # run a test command, and record the test run
 ```
 
-- **On and off.** `host on` makes `~/.config/entourage/host/`, with the
+- **On and off.** `host on` makes `~/.config/ocnus/host/`, with the
   readings in `readings.db` there, and recording is on while that folder is
   there. It checks first that the machine is a Mac, and that `sqlite3`, `jq`
   and Herdr's `hc` are installed. `host off` stops the recorder and deletes
   the folder, every reading with it, each agent's share and the work it
   names, the test runs and their shares, and the marks of the agents' time,
-  their splits and the waits on the model, included. The hand-offs are kept elsewhere, in `entourage.db`, so
+  their splits and the waits on the model, included. The hand-offs are kept elsewhere, in `ocnus.db`, so
   `host off` never touches one. Each says so when recording is already on
   or off.
-- **The recorder** is one terminal in herdr-core, called `entourage-host`,
-  running `entourage host record`. `hc attach entourage-host` shows it.
+- **The recorder** is one terminal in herdr-core, called `ocnus-host`,
+  running `ocnus host record`. `hc attach ocnus-host` shows it.
   `host on`, `task new`, `task start` and `task build` start it while
   recording is on, so it starts with the first agent. hc lets one live
   terminal hold a name, so there is never a second one. An agent never waits
@@ -1564,8 +1564,8 @@ entourage tests run <command>     # run a test command, and record the test run
   while its terminal's shell has a child: once the agent ends, its tab holds
   a login shell alone. With none open, it exits without a reading. It also
   exits when the host folder has gone, and when `hc kill` hangs it up.
-- **Entourage's agents apart from the rest.** Every process under a
-  terminal labelled with one of your spaces is entourage's: its shell,
+- **Ocnus's agents apart from the rest.** Every process under a
+  terminal labelled with one of your spaces is ocnus's: its shell,
   whether an agent is running there or its tab holds its shell alone, the
   agent, and everything the agent runs, such as a test run. A reading keeps
   their CPU and memory apart from everything else on the host, which is one
@@ -1580,9 +1580,9 @@ entourage tests run <command>     # run a test command, and record the test run
   to the reading's `cpu_agents` and `mem_agents_mb`. A tab that holds its
   shell alone has a share too, marked as not open. Each share names its
   terminal's work, from what herdr-core and the hand-offs say:
-  - **its card**, the terminal's `entourage.card` label, which `task new`
+  - **its card**, the terminal's `ocnus.card` label, which `task new`
     and `task start` give it, when that is a card ID;
-  - **its phase**, the write-up phase when its tab, its `entourage.tab`
+  - **its phase**, the write-up phase when its tab, its `ocnus.tab`
     label, is named after the card, as `task new` names it, and the build
     phase otherwise, as `task start` names the tab after the task;
   - **the step that card is in**, from its latest hand-off in its space: the
@@ -1591,7 +1591,7 @@ entourage tests run <command>     # run a test command, and record the test run
     still open once `task start` has started the build phase.
 
   hc is asked for a terminal's labels once, with its process. The step is
-  read once a reading, with one `sqlite3` that opens `entourage.db`
+  read once a reading, with one `sqlite3` that opens `ocnus.db`
   read-only, so the recorder never changes a hand-off, and never makes the
   store when there is none.
 - **Working or waiting.** Each reading counts the agents open as working
@@ -1610,7 +1610,7 @@ entourage tests run <command>     # run a test command, and record the test run
   `cli/host-mark <mark> <file>`, which appends one line, `<mark> <time>`, to
   the file, with the time in seconds since 1970, to the millisecond, from
   `perl`'s `Time::HiRes`. The file is
-  `~/.config/entourage/host/marks/<space>/<card>.<phase>`, one for each
+  `~/.config/ocnus/host/marks/<space>/<card>.<phase>`, one for each
   card's phase, which every session of that phase appends to; the space's
   folder is made with the flag. Another harness gets no hooks, and neither
   does an agent while recording is off or with no `perl`.
@@ -1684,7 +1684,7 @@ entourage tests run <command>     # run a test command, and record the test run
 - **Nothing starts with the machine.** No launchd agent, login item or cron
   job starts the recorder, and its terminal has no `--keep`, so nothing
   brings it back after a restart. It starts again with the next agent. (The
-  launchd agent that `install` writes wakes only entourage's watch on the
+  launchd agent that `install` writes wakes only ocnus's watch on the
   merges.)
 - **A reading every 10 seconds** holds numbers only, each worked out from
   the change since the reading before:
@@ -1697,10 +1697,10 @@ entourage tests run <command>     # run a test command, and record the test run
   | `cpu_busy`, `cpu_system` | The share of all cores' time that was busy, and the share spent in the system |
   | `cpu_p`, `cpu_e` | How busy the performance and the efficiency cores were, on a Mac that has both; empty on one that has not |
   | `cpu_self` | The CPU recording itself used, every tool it ran included, as a share of all cores |
-  | `cpu_agents`, `cpu_rest` | The share of all cores' time that entourage's agents used, everything in their terminals included, and the share everything else used; the recorder's own is in neither |
+  | `cpu_agents`, `cpu_rest` | The share of all cores' time that ocnus's agents used, everything in their terminals included, and the share everything else used; the recorder's own is in neither |
   | `mem_pressure` | macOS's memory pressure: 1 normal, 2 warning, 4 critical |
   | `mem_used_mb`, `compressed_mb` | Memory used, as Activity Monitor's Memory Used counts it, and the memory the compressor holds |
-  | `mem_agents_mb`, `mem_rest_mb` | The memory entourage's agents hold, as the sum of their processes' resident memory, and the rest of the memory used |
+  | `mem_agents_mb`, `mem_rest_mb` | The memory ocnus's agents hold, as the sum of their processes' resident memory, and the rest of the memory used |
   | `swap_used_mb`, `swap_ins`, `swap_outs` | Swap in use, and the pages swapped in and out |
   | `disk_read_kb`, `disk_write_kb` | What every disk read and wrote |
   | `disk_free_pct` | The share of the disk holding your home folder that is free |
@@ -1741,15 +1741,15 @@ entourage tests run <command>     # run a test command, and record the test run
   of over 30 seconds, such as the machine sleeping, gives no reading: the
   next one starts from the new sample.
 - **Each test run.** The build phase's skills run every test command
-  through `entourage tests run`, whole suite or part, as in
-  `entourage tests run npm test`, in entourage and in every other repo of a
+  through `ocnus tests run`, whole suite or part, as in
+  `ocnus tests run npm test`, in ocnus and in every other repo of a
   space. It runs the command as it is: its output goes straight through, it
   gets the stdin, and it exits as the command did. While recording is on,
   with a card named and in one of the space's repos, it records the test
   run. Otherwise, or without `sqlite3`, `perl` or macOS's `time`, it runs the
   command and records nothing.
   - **Its card and repo.** `task build` names the card and the space to its
-    agent, as `ENTOURAGE_CARD` and `ENTOURAGE_SPACE`, so that every command
+    agent, as `OCNUS_CARD` and `OCNUS_SPACE`, so that every command
     the agent runs has them; the env file cannot set them. The repo is the
     one whose git common dir the folder it runs in has, so a run in the
     task's worktree, in the repo's own checkout or in a worktree made to
@@ -1836,7 +1836,7 @@ entourage tests run <command>     # run a test command, and record the test run
   prints is never kept. Every column is a number but the card, phase and
   step of a share, a split and a wait on the model, and a test run's card
   and repo, and those hold only the values
-  entourage gives them: a card ID, `write-up` or `build`, one of that
+  ocnus gives them: a card ID, `write-up` or `build`, one of that
   phase's steps, and the name of one of the space's repos. Any other value,
   such as a label that is not a card ID, is left empty. The space's name and
   the tab's are never kept, and nothing of a test run's command line but its
@@ -2051,10 +2051,10 @@ Longest stretches with CPU or memory at its limit:
   2026-11-29 14:02:40 for 12m 30s, CPU at its limit
     LAB-150 build step                           CPU 61.4%, memory 3412 MB
     LAB-151 write-up phase                       CPU 4.2%, memory 1204 MB
-    LAB-150 entourage test run 2026-11-29 14:02  CPU 52.8%, memory 1830 MB
+    LAB-150 ocnus test run 2026-11-29 14:02  CPU 52.8%, memory 1830 MB
   2026-11-28 10:41:10 for 4m 20s, CPU and memory at their limit
     LAB-149 review step                          CPU 48.0%, memory 1890 MB
-    LAB-149 entourage test run 2026-11-28 10:41  CPU 41.5%, memory 1795 MB
+    LAB-149 ocnus test run 2026-11-28 10:41  CPU 41.5%, memory 1795 MB
 
 Steps that used the most CPU time:
   LAB-150 build step       CPU time 1h 12m, ran 2h 40m
@@ -2069,11 +2069,11 @@ Phases that held the most memory at once:
   LAB-150 build phase      memory 3412 MB, ran 3h 48m
   LAB-151 write-up phase   memory 1204 MB, ran 1h 05m
 Test runs that used the most CPU time:
-  LAB-150 entourage 2026-11-29 14:02 CPU time 6m 10s, ran 2m 05s
-  LAB-149 entourage 2026-11-28 10:41 CPU time 5m 58s, ran 2m 01s
+  LAB-150 ocnus 2026-11-29 14:02 CPU time 6m 10s, ran 2m 05s
+  LAB-149 ocnus 2026-11-28 10:41 CPU time 5m 58s, ran 2m 01s
 Test runs that held the most memory at once:
-  LAB-150 entourage 2026-11-29 14:02 memory 1830 MB, ran 2m 05s
-  LAB-149 entourage 2026-11-28 10:41 memory 1795 MB, ran 2m 01s
+  LAB-150 ocnus 2026-11-29 14:02 memory 1830 MB, ran 2m 05s
+  LAB-149 ocnus 2026-11-28 10:41 memory 1795 MB, ran 2m 01s
 
 Where the steps' time went:
   all agents               open 3h 31m: on the host 1h 02m, waiting on the model 1h 49m, the rest 40m 00s
@@ -2086,19 +2086,19 @@ The network may be the cause: 14 of 412 waits on the model were slow (over twice
 Verdict: too little data yet: 2 steps had their time split, with 1h 02m of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.
 ```
 
-- **In a worktree**, `./cli/entourage host` and `./cli/entourage host report`
+- **In a worktree**, `./cli/ocnus host` and `./cli/ocnus host report`
   read as the installed copy does; `on`, `off` and `record` are refused.
 
 ## What a repo provides
 
-entourage knows nothing about how a repo is built or run. A repo says so
+ocnus knows nothing about how a repo is built or run. A repo says so
 itself, in a [justfile](https://just.systems) at its root, with recipes that
-have the same names in every repo. entourage only knows the names.
+have the same names in every repo. ocnus only knows the names.
 
 | Recipe | What it must do | Used by |
 |---|---|---|
-| `setup` | Make a fresh checkout ready to work in: install dependencies and anything else a new worktree lacks. Safe to run twice. Called with group names (`just setup athlete coach`), make ready only what those groups need, and fail with a clear message for a group the repo does not have. | `entourage task start`, when `ENTOURAGE_SETUP=1` |
-| `made-by-setup` | Print what `setup` makes again, as patterns like `.gitignore`'s, one per line, such as `node_modules/`. Print nothing else, and change nothing. | `entourage task finish`, which removes the git-ignored files these match with the worktree, and stops for any other ignored file |
+| `setup` | Make a fresh checkout ready to work in: install dependencies and anything else a new worktree lacks. Safe to run twice. Called with group names (`just setup athlete coach`), make ready only what those groups need, and fail with a clear message for a group the repo does not have. | `ocnus task start`, when `OCNUS_SETUP=1` |
+| `made-by-setup` | Print what `setup` makes again, as patterns like `.gitignore`'s, one per line, such as `node_modules/`. Print nothing else, and change nothing. | `ocnus task finish`, which removes the git-ignored files these match with the worktree, and stops for any other ignored file |
 
 ```just
 setup:
@@ -2123,11 +2123,11 @@ made-by-setup:
   for a web app with the API and database it needs. A target like
   `app:athlete` reaches the recipe as `just setup athlete`. A repo with one
   codebase needs none: its `setup` takes no arguments.
-- **`entourage status` notes** each repo with no justfile or no `setup`
+- **`ocnus status` notes** each repo with no justfile or no `setup`
   recipe. A note is not a problem: tasks in that space still start, without
   setup.
 - **`just` has to be installed** on the machine. Without it, tasks start
-  without setup and `entourage status` says so.
+  without setup and `ocnus status` says so.
 - **Say in the repo's docs how a fresh checkout is made ready.** While setup
   is off, the `sdlc-build` skill reads the repo's `CLAUDE.md`, `AGENTS.md` or
   `README` to learn what to install before it runs the tests, and installs
@@ -2135,29 +2135,29 @@ made-by-setup:
   or database, and asks you when the tests need one running or a tool
   installed on the machine.
 
-## entourage's variables
+## ocnus's variables
 
-entourage reads a few environment variables. Each can be exported in your
-shell, or written as a `NAME=value` line in entourage's env file,
-`~/.config/entourage/.env`.
+ocnus reads a few environment variables. Each can be exported in your
+shell, or written as a `NAME=value` line in ocnus's env file,
+`~/.config/ocnus/.env`.
 
 | Variable | What it sets |
 |---|---|
-| `LINEAR_API_KEY` | Your Linear API key. `entourage linear key` writes this line for you. |
-| `ANTHROPIC_API_KEY` | The Anthropic API key every agent runs on with billing on `api` (see [Billing](#billing)). `entourage billing key` writes this line for you. Read from the file alone: an `ANTHROPIC_API_KEY` you export is never taken for it. |
-| `ENTOURAGE_HARNESS` | The harness: the command `task new` and `task build` start the agent with. `claude` when it is not set, which starts with a phase profile. Another harness starts as it is, with no profile. |
-| `ENTOURAGE_SQLITE` | The command that records hand-offs. `sqlite3` when it is not set. |
-| `ENTOURAGE_SETUP` | `1` makes `task start` run each repo's `setup` recipe. Off when it is not set, for now. |
+| `LINEAR_API_KEY` | Your Linear API key. `ocnus linear key` writes this line for you. |
+| `ANTHROPIC_API_KEY` | The Anthropic API key every agent runs on with billing on `api` (see [Billing](#billing)). `ocnus billing key` writes this line for you. Read from the file alone: an `ANTHROPIC_API_KEY` you export is never taken for it. |
+| `OCNUS_HARNESS` | The harness: the command `task new` and `task build` start the agent with. `claude` when it is not set, which starts with a phase profile. Another harness starts as it is, with no profile. |
+| `OCNUS_SQLITE` | The command that records hand-offs. `sqlite3` when it is not set. |
+| `OCNUS_SETUP` | `1` makes `task start` run each repo's `setup` recipe. Off when it is not set, for now. |
 | `HERDR_APP_HOME` | Herdr's folder. `~/.config/herdr-app` when it is not set. |
 | `CLAUDE_CONFIG_DIR` | Claude Code's folder, where skills and phase profiles are linked and the dev profiles written. `~/.claude` when it is not set. |
-| `ENTOURAGE_HOME` | entourage's own folder. `~/.config/entourage` when it is not set. Export only: it says where the env file is, so the file cannot set it. |
-| `ENTOURAGE_LIVE` | `1` lets the copy of entourage in a git worktree of its repo change the machine, for that run (see [Changing things](#changing-things)). Export only, best on the command line: the file cannot set it, so it is never left on. |
-| `ENTOURAGE_SPACE`, `ENTOURAGE_CARD` | The space and the card `task build` names to its agent, so that every command the agent runs has them, and `entourage tests run` records its test runs as that card's (see [Recording the host](#recording-the-host)). Set by `task build`: the file cannot set them, so a test run outside an agent's tab is never named a card. |
+| `OCNUS_HOME` | ocnus's own folder. `~/.config/ocnus` when it is not set. Export only: it says where the env file is, so the file cannot set it. |
+| `OCNUS_LIVE` | `1` lets the copy of ocnus in a git worktree of its repo change the machine, for that run (see [Changing things](#changing-things)). Export only, best on the command line: the file cannot set it, so it is never left on. |
+| `OCNUS_SPACE`, `OCNUS_CARD` | The space and the card `task build` names to its agent, so that every command the agent runs has them, and `ocnus tests run` records its test runs as that card's (see [Recording the host](#recording-the-host)). Set by `task build`: the file cannot set them, so a test run outside an agent's tab is never named a card. |
 
-- **Use the file for anything a Herdr mod's run of entourage needs.** Herdr
+- **Use the file for anything a Herdr mod's run of ocnus needs.** Herdr
   starts a command without your shell's exports, so a variable set only in your
   shell profile is missing there. The file is read every time, wherever
-  entourage is started from.
+  ocnus is started from.
 - **A variable you export wins** over its line in the file, unless it is
   empty: an empty one counts as not set.
 - **Of two lines for a name, the last is used**, so a line added at the end
@@ -2165,26 +2165,26 @@ shell, or written as a `NAME=value` line in entourage's env file,
 - **The file is read, never run.** A line that is not `NAME=value` is skipped,
   and nothing in a value is expanded. These are allowed: `export` before the
   name, spaces around the `=`, one pair of quotes around the value, and a `#`
-  comment after a value that has no quotes. Only entourage's own variables are
+  comment after a value that has no quotes. Only ocnus's own variables are
   taken from it: the ones in the table, and any other whose name starts with
-  `ENTOURAGE_`. A line for anything else, such as `PATH`, is ignored.
-- **The keys stay with entourage.** The other variables are passed on to
-  the programs entourage starts, so they find the same folders it does. The
+  `OCNUS_`. A line for anything else, such as `PATH`, is ignored.
+- **The keys stay with ocnus.** The other variables are passed on to
+  the programs ocnus starts, so they find the same folders it does. The
   Linear key from the file is not: it reaches only `curl`, on its stdin. Nor
   is the Anthropic key: it reaches only Claude Code, from
-  `entourage billing key --print`, which an agent's `apiKeyHelper` runs.
+  `ocnus billing key --print`, which an agent's `apiKeyHelper` runs.
 - **An agent's `claude` runs on your Claude subscription**, unless billing is
   on `api` (see [Billing](#billing)). `task new` and
   `task build` start `claude` through `env -u ANTHROPIC_API_KEY -u
   ANTHROPIC_AUTH_TOKEN`. Either variable, exported in your shell, would put
   the agent on the API instead of the subscription you signed in to with
   `/login`, since Claude Code takes them before that sign-in. They are taken
-  out as `claude` starts, not by entourage: `task new`'s agent starts in a
+  out as `claude` starts, not by ocnus: `task new`'s agent starts in a
   login shell that reads your shell profile again, and that profile may
   export them. `CLAUDE_CODE_OAUTH_TOKEN`, a subscription token, reaches it as
   it is. Another harness starts with every variable, as it always has.
 - **A Claude Code session's variables stay out of Herdr.** Run from inside
-  Claude Code, as an agent runs it, entourage has that session's variables,
+  Claude Code, as an agent runs it, ocnus has that session's variables,
   such as `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`. It runs `hc` and
   `herdr-app` without any variable whose name starts with `CLAUDE`, apart from
   `CLAUDE_CONFIG_DIR`, which reaches them as it is. Every other variable
@@ -2194,17 +2194,17 @@ shell, or written as a `NAME=value` line in entourage's env file,
   `CLAUDE_CODE_CHILD_SESSION` says transcript saving is off and saves none, so
   a later `claude --continue` in that tab has nothing to resume.
   - An `hc` command that you or an agent run inside Claude Code, not through
-    entourage, can still start herdr-core with them. That is Herdr's to fix.
+    ocnus, can still start herdr-core with them. That is Herdr's to fix.
   - herdr-core started that way keeps them until it starts again. To give it
     a clean environment, run `hc server restart --fresh` from a terminal
     outside Herdr. Its terminals keep running.
 - **Keep the file to yourself.** It holds your keys. `linear key` and
   `billing key` make it readable only by you; if you make it by hand, run
-  `chmod 600 ~/.config/entourage/.env`. A file entourage cannot read stops every
+  `chmod 600 ~/.config/ocnus/.env`. A file ocnus cannot read stops every
   command, with a message saying so, rather than being skipped, and so does
   anything at `.env` that is not a file, such as a folder.
 - **A linked env file, or one in a git repo, is left alone.** If `.env` is a
-  link, for example into a dotfiles repo, or entourage's folder is inside a git
+  link, for example into a dotfiles repo, or ocnus's folder is inside a git
   repo, as it is when GNU Stow links the whole folder into one, `linear key`
   and `billing key` save nothing and say so, so that the key does not land in
   that repo. Add the `LINEAR_API_KEY` or `ANTHROPIC_API_KEY` line yourself,
@@ -2213,25 +2213,25 @@ shell, or written as a `NAME=value` line in entourage's env file,
 ## Changing things
 
 - Work from a git clone, not the npm install: clone the repo and run
-  `cli/entourage install` from it. A clone links Herdr to the working files and
+  `cli/ocnus install` from it. A clone links Herdr to the working files and
   updates with `git pull`. If the machine was set up through npm first, remove
   the old links in `~/.config/herdr-app/mods` and `layouts` before installing
   from the clone, because existing links are never replaced.
 - Edit files in the clone, not in `~/.config/herdr-app`: the links mean they
   are the same files.
 - Herdr does not notice edits made through a link straight away. Run
-  `entourage update --no-pull` to refresh it without pulling.
+  `ocnus update --no-pull` to refresh it without pulling.
 - Run `herdr-app check herdr/mods/<name>` after editing a mod. The
   `jsconfig.json` and `.d.ts` files it writes into the mod's folder are
   git-ignored, and go with a task's worktree when the task finishes.
-- A worktree's copy of the CLI, `./cli/entourage` in a git worktree of this
+- A worktree's copy of the CLI, `./cli/ocnus` in a git worktree of this
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
   `--json`), `tests` (alone or with `--json`), `billing` (alone or with
   `--json`), `task ls`, `task log`, `host` and `host report`. Any other command stops
-  before it changes anything, and says to run plain `entourage` for a card's
+  before it changes anything, and says to run plain `ocnus` for a card's
   own steps, to write a test case to try the command, or to run it for real
-  with `ENTOURAGE_LIVE=1 ./cli/entourage …`. Plain `entourage` is never
+  with `OCNUS_LIVE=1 ./cli/ocnus …`. Plain `ocnus` is never
   stopped.
 - Herdr's shipped layouts and mods are read-only. To build on one, clone it
   (`herdr-app do layout.clone '{"name":"main","as":"<name>"}'`) and move the

@@ -1,12 +1,12 @@
-# The guard on a worktree's copy of entourage. Sourced by cli/entourage.
+# The guard on a worktree's copy of ocnus. Sourced by cli/ocnus.
 
-# A copy of entourage in a linked git worktree is a change being built, not
+# A copy of ocnus in a linked git worktree is a change being built, not
 # the copy this machine runs. Run without being asked to act on the real
 # machine, it runs only the commands that read, and stops before any other
 # does anything: a slip must not open a real tab, make a real task, change a
 # card in Linear, or change the human's spaces, hand-offs, links or skills.
-# ENTOURAGE_LIVE=1, set for the run, lets it act on the machine for real. The
-# file cannot set it (see load_env in cli/entourage), so it is never left on
+# OCNUS_LIVE=1, set for the run, lets it act on the machine for real. The
+# file cannot set it (see load_env in cli/ocnus), so it is never left on
 # for every run. The main checkout and an npm install are never guarded.
 
 # 1 while this run is a worktree's copy that was not asked to act on the real
@@ -19,7 +19,7 @@ GUARDED=0
 # from. The main checkout has a .git folder, an npm install has no .git, and
 # a submodule's .git file points into modules/. The shell reads the file, so
 # no git is needed. Only where this script is counts, never the folder it is
-# run from, so plain `entourage` run inside a worktree is not guarded.
+# run from, so plain `ocnus` run inside a worktree is not guarded.
 is_worktree_copy() {
   local line='' re='^gitdir:[[:space:]]*(.*/)?worktrees/[^/]+/?$'
   [ -f "$REPO/.git" ] || return 1
@@ -123,12 +123,12 @@ shell_words() {
 # say which copy to run instead. Run before the command is dispatched.
 guard_worktree() {
   is_worktree_copy || return 0
-  [ "${ENTOURAGE_LIVE:-}" != 1 ] || return 0
+  [ "${OCNUS_LIVE:-}" != 1 ] || return 0
   GUARDED=1
   ! is_read "$@" || return 0
-  die "this is the copy of entourage in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, task ls, task log, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
-  - For the card's own steps, such as recording a hand-off, run plain \`entourage\`: the copy this machine runs, not this one.
+  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, task ls, task log, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
+  - For the card's own steps, such as recording a hand-off, run plain \`ocnus\`: the copy this machine runs, not this one.
   - To try a command that changes the machine, write a test case for it, in test/.
   - To run it on this machine for real, only when that is wanted:
-      ENTOURAGE_LIVE=1 $(shell_words "$REPO/cli/entourage" "$@")"
+      OCNUS_LIVE=1 $(shell_words "$REPO/cli/ocnus" "$@")"
 }

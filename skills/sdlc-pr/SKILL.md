@@ -1,11 +1,11 @@
 ---
 name: sdlc-pr
-description: Put a reviewed Linear card up as pull requests, by pushing the task's branch in each repo the work changed, opening a pull request into that repo's default branch that names the card and says how the review step showed each Done when item, moving the card to In Review once they are all open, waiting for the human to merge them, which entourage's watch sees on GitHub and records before it finishes the task, making in the same pull requests any change they ask for in the tab, and bringing one that comes to conflict with its default branch up to date when entourage's watch wakes it. Use this once sdlc-review has handed off done with pr next, whenever asked to push, open the pull request for, or put up a reviewed card in its task, even if the request only says "pr ABC-123". It never merges a pull request.
+description: Put a reviewed Linear card up as pull requests, by pushing the task's branch in each repo the work changed, opening a pull request into that repo's default branch that names the card and says how the review step showed each Done when item, moving the card to In Review once they are all open, waiting for the human to merge them, which ocnus's watch sees on GitHub and records before it finishes the task, making in the same pull requests any change they ask for in the tab, and bringing one that comes to conflict with its default branch up to date when ocnus's watch wakes it. Use this once sdlc-review has handed off done with pr next, whenever asked to push, open the pull request for, or put up a reviewed card in its task, even if the request only says "pr ABC-123". It never merges a pull request.
 ---
 
 # Open the pull request
 
-Pull request is the step after the review step. The build step made the change the Plan describes and committed it on the task's branch, and the review step checked that work against the card's Done when and wrote what it found on the card as its Review. This step pushes the branch, opens a pull request in each repo the work changed, moves the card to In Review once they are all open, waits while the human merges them, makes in the same pull requests any change they ask for in the tab while they wait, and brings a pull request up to date when it comes to conflict with its default branch. It runs no watch of its own. entourage's watch on the merges sees what happens to the pull requests on GitHub: it wakes this session for a conflict or a pull request closed without merging, and once they have all merged it records the merge, without the human having to say so, and finishes the task, which removes its worktrees and closes its tab.
+Pull request is the step after the review step. The build step made the change the Plan describes and committed it on the task's branch, and the review step checked that work against the card's Done when and wrote what it found on the card as its Review. This step pushes the branch, opens a pull request in each repo the work changed, moves the card to In Review once they are all open, waits while the human merges them, makes in the same pull requests any change they ask for in the tab while they wait, and brings a pull request up to date when it comes to conflict with its default branch. It runs no watch of its own. ocnus's watch on the merges sees what happens to the pull requests on GitHub: it wakes this session for a conflict or a pull request closed without merging, and once they have all merged it records the merge, without the human having to say so, and finishes the task, which removes its worktrees and closes its tab.
 
 The human reads the pull request, not this session. So each pull request has to name the card and say, for each Done when item, how the review step showed that it is met and what is left to the human to check.
 
@@ -14,11 +14,11 @@ The human merges. Never run `gh pr merge`, not even with `--auto`, and never tur
 ## Before you push anything
 
 1. Get the card. If you weren't given a card ID, ask for one.
-2. Read the card with `entourage linear read <card ID>`: the original description, the Specification, the Plan, the Breakdown, the Review and the comments.
+2. Read the card with `ocnus linear read <card ID>`: the original description, the Specification, the Plan, the Breakdown, the Review and the comments.
 3. If the card has no Plan, it was not approved to build. Push nothing, and hand off as `failed`, saying so.
 4. If the Breakdown cut the card into several slices, each slice is a sub-issue that is built, reviewed and put up as a pull request on its own. Push nothing, and hand off as `failed`, naming the sub-issue that comes first.
 5. Open nothing unless the Review passed the work. The `sdlc-review` skill writes the Review on the card, as a collapsed section after the Breakdown, and marks each Done when item **Met.**, **Not met.** or **For the human.** If the card has no Review, an item in it is **Not met.**, or it says a test fails that the human did not let stand, the work has not passed: push nothing, and hand off as `failed`, saying which. An item **For the human.** does not hold the pull request back, and nor does a test the human let stand. Each goes in the description, as what is left to the human.
-6. Check where you are, as the build step did. The work is in the task's worktrees, which `entourage task start` made under the space's `tasks/` folder, one for each repo, all on the task's branch. Run `git branch --show-current` in each one. The branch has to name this card, as in `feat/abc-122-short-name`. If you are in a repo's own checkout, on its default branch, or on a branch for another card, push nothing and hand off as `failed`, saying where you are.
+6. Check where you are, as the build step did. The work is in the task's worktrees, which `ocnus task start` made under the space's `tasks/` folder, one for each repo, all on the task's branch. Run `git branch --show-current` in each one. The branch has to name this card, as in `feat/abc-122-short-name`. If you are in a repo's own checkout, on its default branch, or on a branch for another card, push nothing and hand off as `failed`, saying where you are.
 7. Run `git status` in each worktree. The review step leaves nothing uncommitted, and nothing uncommitted goes into a pull request. If a worktree has changes, push nothing, and hand off as `failed`, naming the worktree and its changed files.
 
 ## 1. Find what the work changed
@@ -47,7 +47,7 @@ Read the guidance in each worktree with commits: its `CLAUDE.md`, `AGENTS.md`, `
 
 ## 4. Push the branch and open the pull request
 
-**Back from section 8.** When this step runs again after section 8 brought a pull request up to date and the review step passed the work again, the pull requests are open already: `entourage task log <space> <card ID>` shows the last `pr` hand-off as `done`, with `review` next. Push only a branch that moved. In each worktree with commits, run `git fetch origin`, then `git log --oneline origin/<branch>..HEAD`: when it shows nothing, GitHub has every commit already, so push nothing in that worktree and leave its pull request as it is, open or merged. A branch that moved goes through the list below, but its pull request keeps the title and the description it has, **Changes asked for:** lines and all. Read the description with `gh pr view <url> --json body`, add a line at its end under **Brought up to date:**, putting that heading in the first time, and give it to `gh pr edit` in item 5. The line says what the hand-off of section 8 said in its summary: the merge commit, the files that conflicted and what the fix changed.
+**Back from section 8.** When this step runs again after section 8 brought a pull request up to date and the review step passed the work again, the pull requests are open already: `ocnus task log <space> <card ID>` shows the last `pr` hand-off as `done`, with `review` next. Push only a branch that moved. In each worktree with commits, run `git fetch origin`, then `git log --oneline origin/<branch>..HEAD`: when it shows nothing, GitHub has every commit already, so push nothing in that worktree and leave its pull request as it is, open or merged. A branch that moved goes through the list below, but its pull request keeps the title and the description it has, **Changes asked for:** lines and all. Read the description with `gh pr view <url> --json body`, add a line at its end under **Brought up to date:**, putting that heading in the first time, and give it to `gh pr edit` in item 5. The line says what the hand-off of section 8 said in its summary: the merge commit, the files that conflicted and what the fix changed.
 
 For each worktree with commits, and no other:
 
@@ -62,53 +62,53 @@ For each worktree with commits, and no other:
 Then, once every pull request is open and read back, move the card in Linear to its team's last started status, In Review:
 
 ```sh
-entourage linear move <card ID> review
+ocnus linear move <card ID> review
 ```
 
 Run it once, after the last pull request is read back, never in the list above: with pull requests in several repos, the card does not move before the last one is open. The status is picked by its kind and its place in the team's order, so in a team with only one started status the card stays in it. A card that is there already, further on, done or canceled stays where it is, and the command says so. Change nothing else on the card.
 
-If the command exits non-zero, the card was not moved, and what it printed says why, such as Linear out of reach or a key without Write permission. Don't stop for it, don't run it again, and don't move the card some other way: go on to wait for the merge. Say in the summary of the hand-off that waits that the card was not moved, and why: `entourage task log` shows it there, since the hand-off that ends the card is entourage's watch's, not yours.
+If the command exits non-zero, the card was not moved, and what it printed says why, such as Linear out of reach or a key without Write permission. Don't stop for it, don't run it again, and don't move the card some other way: go on to wait for the merge. Say in the summary of the hand-off that waits that the card was not moved, and why: `ocnus task log` shows it there, since the hand-off that ends the card is ocnus's watch's, not yours.
 
 ## 5. Wait for the merge
 
 With every pull request open, hand off as `needs-human` with their links:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: pr
 status: needs-human
 summary: <the pull requests opened, one for each repo the work changed, what is left to the human in them, and why the card was not moved to In Review, if it was not>
-question: Merge <the link of each pull request>. entourage's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+question: Merge <the link of each pull request>. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
 options: merged | a change you want made | stop here
 EOF
 ```
 
-Then wait, and run nothing in the background: no watch of your own, and nothing else that asks GitHub. entourage has one watch on the pull requests of every card that waits on its merge, `entourage task merges`, in a herdr-core terminal of its own, and recording this hand-off wakes it. It asks GitHub about them every minute, however long they have been open, and whatever this session is doing. Once every pull request for the card has merged, it records the merge and finishes the task, as section 7 says. When one comes into conflict with its default branch, or is closed without merging, it wakes you, as below. When it cannot ask GitHub, as with `gh` signed out, `entourage status` and `entourage task log` say so to the human, and it asks again each minute: that needs nothing from you.
+Then wait, and run nothing in the background: no watch of your own, and nothing else that asks GitHub. ocnus has one watch on the pull requests of every card that waits on its merge, `ocnus task merges`, in a herdr-core terminal of its own, and recording this hand-off wakes it. It asks GitHub about them every minute, however long they have been open, and whatever this session is doing. Once every pull request for the card has merged, it records the merge and finishes the task, as section 7 says. When one comes into conflict with its default branch, or is closed without merging, it wakes you, as below. When it cannot ask GitHub, as with `gh` signed out, `ocnus status` and `ocnus task log` say so to the human, and it asks again each minute: that needs nothing from you.
 
 When the human answers in the tab, record the answer first, as the handoff block section says. Then:
 
-- **They say it has merged.** Hand off as `needs-human` again, with the same question, saying in the summary that entourage's watch records the merge within a minute. Then do nothing more: check nothing on GitHub, record no merge and run no `task finish`. The hand-off keeps the card waiting on its merge, and wakes entourage's watch if it is not running. A pull request that has not merged yet is still waited on.
+- **They say it has merged.** Hand off as `needs-human` again, with the same question, saying in the summary that ocnus's watch records the merge within a minute. Then do nothing more: check nothing on GitHub, record no merge and run no `task finish`. The hand-off keeps the card waiting on its merge, and wakes ocnus's watch if it is not running. A pull request that has not merged yet is still waited on.
 - **They ask for a change.** Make it as section 6 says, then wait again.
 - **They say to stop.** Hand off as `failed`, with the pull requests that are still open in `reason`. Leave them open, as they are.
 
 Whatever happens, the human merges. Never run `gh pr merge` yourself, never turn on auto-merge, and never close a pull request.
 
-entourage's watch wakes you when a pull request for the card comes into conflict with its default branch, or is closed without merging. Its message comes in the tab, as if typed, and starts with `entourage-merges:`, naming the pull request and what was seen. When this session had exited, entourage starts it again with that message, by running `entourage task build <space> <card ID> --continue` in the tab. The message is not the human's answer, but record what it saw first, as the answer:
+ocnus's watch wakes you when a pull request for the card comes into conflict with its default branch, or is closed without merging. Its message comes in the tab, as if typed, and starts with `ocnus-merges:`, naming the pull request and what was seen. When this session had exited, ocnus starts it again with that message, by running `ocnus task build <space> <card ID> --continue` in the tab. The message is not the human's answer, but record what it saw first, as the answer:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: pr
 status: answered
-answer: in conflict on GitHub, seen by entourage's watch, <its link>
+answer: in conflict on GitHub, seen by ocnus's watch, <its link>
 EOF
 ```
 
-For one that was closed, the answer is `closed on GitHub, seen by entourage's watch, <its link>`. Then take it up, starting no watch:
+For one that was closed, the answer is `closed on GitHub, seen by ocnus's watch, <its link>`. Then take it up, starting no watch:
 
 - **A pull request in conflict.** Bring it up to date as section 8, "Bring a pull request up to date", says, without asking the human first.
 - **A pull request closed without merging.** Ask the human whether to stop here, as `needs-human`, naming it. If they want it stopped, hand off as `failed`, with the pull request that was closed in `reason`. Run no `task finish`, whatever they answer. A card whose pull request was closed never reaches section 7, so its task stays as it is, with its work. If they reopen it, hand off as `needs-human` again, with the links, and wait as above.
 
-entourage wakes you once for each conflict or closed pull request, not again while it stays so, and never for one you recorded and are asking the human about. A pull request that leaves conflict and comes back to it wakes you again.
+ocnus wakes you once for each conflict or closed pull request, not again while it stays so, and never for one you recorded and are asking the human about. A pull request that leaves conflict and comes back to it wakes you again.
 
 ## 6. Make a change asked for in the tab
 
@@ -119,46 +119,46 @@ Ask first, as `needs-human`, before you make a change that would alter what the 
 Then, for each change asked for:
 
 1. Make it in the worktree, on the task's branch, as the build step does: by the repo's rules for a change like this one, which section 3 found, and with a test where it changes what the code does, written first and seen to fail.
-2. Run the repo's whole test suite, once, through `entourage tests run` as the build step does, keeping what it prints, in a file if it is long. If a test fails, other than one the human let stand, find out why and fix it. Change a test only when the change asked for changes what that test checks. If the tests can't be made to pass, commit and push nothing, leave the change in the worktree as it is, and hand off as `failed`, with the failing tests and what you tried in `reason`. The pull requests stay open as they are.
+2. Run the repo's whole test suite, once, through `ocnus tests run` as the build step does, keeping what it prints, in a file if it is long. If a test fails, other than one the human let stand, find out why and fix it. Change a test only when the change asked for changes what that test checks. If the tests can't be made to pass, commit and push nothing, leave the change in the worktree as it is, and hand off as `failed`, with the failing tests and what you tried in `reason`. The pull requests stay open as they are.
 3. Commit on the task's branch with `git commit`, by the repo's rules for commits. Don't skip its commit hooks. `git status` shows no changes after.
 4. Push it with `git push`, never forced. If the push is refused, don't force it, pull or rebase. Hand off as `failed`, with what git said.
 5. Add what changed to the pull request's description, so whoever reads it sees what was asked for and which commit made it. Read the description with `gh pr view <url> --json body`, add a line for the change under **Changes asked for:** at its end, putting that heading in the first time, write it to a file, and give it with `gh pr edit <number> --body-file <file>`.
 6. Read the pull request back with `gh pr view <url> --json body,commits`, and check that its description says what you wrote and that the new commit is in it.
 
-Then hand off as `needs-human` again, with the links, and wait as section 5 says. entourage's watch asks GitHub about a pull request just opened for the change at its next pass:
+Then hand off as `needs-human` again, with the links, and wait as section 5 says. ocnus's watch asks GitHub about a pull request just opened for the change at its next pass:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: pr
 status: needs-human
 summary: <the change made, the commit in each pull request that makes it, and that the tests pass>
-question: Merge <the link of each pull request>. entourage's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+question: Merge <the link of each pull request>. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
 options: merged | a change you want made | stop here
 EOF
 ```
 
 ## 7. When the pull requests have merged
 
-Record no merge, and run no `task finish`: entourage's watch does both, whatever this session is doing. Once GitHub shows every pull request for the card merged, its next pass, within a minute or so, records the human's answer, `merged on GitHub, seen by entourage's watch`, then the hand-off that ends the card:
+Record no merge, and run no `task finish`: ocnus's watch does both, whatever this session is doing. Once GitHub shows every pull request for the card merged, its next pass, within a minute or so, records the human's answer, `merged on GitHub, seen by ocnus's watch`, then the hand-off that ends the card:
 
 ```
 step: pr
 status: done
 next: merged
-summary: Merged on GitHub: <each pull request>. Recorded by entourage's watch.
+summary: Merged on GitHub: <each pull request>. Recorded by ocnus's watch.
 ```
 
 `merged` is where the card ends. No step comes after it, and nothing hands off as it. Recording it moves the card to Done in Linear.
 
-Then the watch finishes the task, with `entourage task finish <space> <card ID>`, the run's last command. It removes the task's worktrees, deletes the task's branch in each repo, removes the task's folder and then closes the task's tab: the tab this session runs in when `entourage task build` started it. While you are idle in the tab, your turn over, the watch first ends this session with `/exit`, as `entourage task close` ends one. While you are busy, it leaves the card for a later pass, so end your turn once you have handed off. The branch on GitHub is left alone: the repo's own settings delete it or keep it.
+Then the watch finishes the task, with `ocnus task finish <space> <card ID>`, the run's last command. It removes the task's worktrees, deletes the task's branch in each repo, removes the task's folder and then closes the task's tab: the tab this session runs in when `ocnus task build` started it. While you are idle in the tab, your turn over, the watch first ends this session with `/exit`, as `ocnus task close` ends one. While you are busy, it leaves the card for a later pass, so end your turn once you have handed off. The branch on GitHub is left alone: the repo's own settings delete it or keep it.
 
-`task finish` checks every repo before it removes anything. If removing the task would lose work, it removes nothing, and names each thing that would be lost under the repo it is in: changes that are not committed, commits that are not in the default branch, such as a fix pushed after the merge, and ignored files that the repo's setup does not make again, such as a design doc or an `.env`. The watch then leaves the task as it is, with everything it named on the merge's flags, as `task not finished: …`, which `entourage task log <space> <card ID>` shows. It does the same when this session does not exit after `/exit`, with `task not finished: its agent did not exit`. What to keep is the human's call. Record no other hand-off for it, and change nothing more. Don't commit, push or remove anything to get `task finish` through, and don't remove the task by hand.
+`task finish` checks every repo before it removes anything. If removing the task would lose work, it removes nothing, and names each thing that would be lost under the repo it is in: changes that are not committed, commits that are not in the default branch, such as a fix pushed after the merge, and ignored files that the repo's setup does not make again, such as a design doc or an `.env`. The watch then leaves the task as it is, with everything it named on the merge's flags, as `task not finished: …`, which `ocnus task log <space> <card ID>` shows. It does the same when this session does not exit after `/exit`, with `task not finished: its agent did not exit`. What to keep is the human's call. Record no other hand-off for it, and change nothing more. Don't commit, push or remove anything to get `task finish` through, and don't remove the task by hand.
 
-When `entourage task handoff` refuses a block, saying that the card's merge is recorded already, entourage's watch has recorded the merge. Record nothing more for the card, and run no `task finish`. Tell the human that entourage's watch recorded the merge, and that `entourage task log <space> <card ID>` shows under the merge anything that kept it from finishing the task. Then change nothing more.
+When `ocnus task handoff` refuses a block, saying that the card's merge is recorded already, ocnus's watch has recorded the merge. Record nothing more for the card, and run no `task finish`. Tell the human that ocnus's watch recorded the merge, and that `ocnus task log <space> <card ID>` shows under the merge anything that kept it from finishing the task. Then change nothing more.
 
 ## 8. Bring a pull request up to date
 
-entourage's watch wakes you when a pull request is in conflict with its default branch: the default branch has moved on since the task started, and GitHub cannot merge the two as they are. Bring it up to date without asking the human, so that it is ready to merge when they come to it. Bring up to date only each pull request entourage's watch named in conflict: a pull request with no conflict gets no push.
+ocnus's watch wakes you when a pull request is in conflict with its default branch: the default branch has moved on since the task started, and GitHub cannot merge the two as they are. Bring it up to date without asking the human, so that it is ready to merge when they come to it. Bring up to date only each pull request ocnus's watch named in conflict: a pull request with no conflict gets no push.
 
 Take the default branch by a merge, never a rebase. A rebase rewrites the branch, and only a forced push would put it on GitHub, which this step never makes.
 
@@ -166,14 +166,14 @@ In the worktree of each repo whose pull request is in conflict, on the task's br
 
 1. Run `git fetch origin`, then `git merge origin/<default branch>`, with the default branch section 2 found. git stops with the files in conflict, and `git status` lists them. Note them: the hand-off and the pull request name them. When git merges it with no conflict, as it does when the default branch has moved again since GitHub looked, it commits the merge itself: go on to item 3.
 2. Resolve each one, keeping both what the card's work does and what the default branch has done since. `git log HEAD..origin/<default branch> -- <file>` lists the commits that changed it there.
-3. Run the repo's whole test suite through `entourage tests run`, as section 6 does. If a test fails, other than one the human let stand, find out why and fix it. Change a test only when the default branch changed what that test checks. The review step that follows in this session relies on this run, so the suite runs once on the merge.
+3. Run the repo's whole test suite through `ocnus tests run`, as section 6 does. If a test fails, other than one the human let stand, find out why and fix it. Change a test only when the default branch changed what that test checks. The review step that follows in this session relies on this run, so the suite runs once on the merge.
 4. Commit the merge with `git commit`, by the repo's rules for commits. Where they say nothing of a merge, keep the message git wrote for it, with `git commit --no-edit`. Don't skip its commit hooks. A fix the tests needed goes in the merge, or in a commit after it. `git status` shows no changes after.
 5. Push nothing yet. The review step checks the merge first, and section 4 pushes it once the review step has passed the work again.
 
 Ask the human only when you cannot settle the conflict: when the tests cannot be made to pass, or when a resolution would change what a Done when item says, such as when the default branch now does what an item asks for in another way, or has taken away something the work builds on. Then leave the merge in the worktree as it is, and hand off as `needs-human`, naming the pull request and the files in conflict:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: pr
 status: needs-human
 summary: <why it cannot be settled: the tests that fail and what you tried, or the Done when item a resolution would change, and how>
@@ -187,7 +187,7 @@ Until they answer, commit and push nothing. When they answer, record the answer 
 Once the merge is committed and the tests pass, record the hand-off:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: pr
 status: done
 next: review
@@ -201,10 +201,10 @@ The step that follows is the `sdlc-review` skill. It checks each Done when item 
 
 Every step of the lifecycle ends the same way, so whoever is driving it, a person or a script, can tell how the step ended without reading the whole session.
 
-Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `entourage task handoff` with the block on stdin, one value per line:
+Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `ocnus task handoff` with the block on stdin, one value per line:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: <this step>
 status: <done, needs-human or failed>
 next: <the step that follows>
@@ -217,7 +217,7 @@ reason: <what went wrong, and what you already tried>
 EOF
 ```
 
-`<space>` is the entourage space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
+`<space>` is the ocnus space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
 
 | Status | Use it when | Lines |
 |---|---|---|
@@ -226,7 +226,7 @@ EOF
 | `answered` | The human has replied to a `needs-human` hand-off | `step`, `status`, `answer` |
 | `failed` | Something is missing or went wrong, and this skill tells you to stop or doesn't cover it | `step`, `status`, `reason` |
 
-- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an entourage space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
+- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an ocnus space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
 - **When you stop for the human, end your message with the block the command printed.** At a `needs-human` stop, open your message with a brief: the one the `brief` skill gives, with the question as what is happening now. The brief goes above the block. Between them, or above the block at any other stop, goes only what the human needs and can't read on the card: a section you could not write there, or the summary they approve from.
 - **Wherever this skill says to ask, tell or stop, use the block.** An ask is `needs-human`. Something to tell goes in `flags`. A stop because something is missing or went wrong is `failed`.
 - **`needs-human` is a pause, not an ending.** Wait for the answer. When it comes, record it before anything else, as a hand-off with `status: answered` and what they said in a few words. That is how the time spent waiting on them is told from your own work. Then carry on with this step. The step is over only at `done` or `failed`.
@@ -240,19 +240,19 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Hand off as `failed`. Don't open a pull request from memory of the card or from its title |
-| `entourage linear read` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card with the Linear tools instead, and say so in `flags` when you hand off |
+| `ocnus linear read` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card with the Linear tools instead, and say so in `flags` when you hand off |
 | `gh` is missing or not signed in | Hand off as `failed`, saying to run `gh auth login`. Push nothing |
 | A repo with commits has no `origin`, or `gh repo view` doesn't know it | Hand off as `failed`, naming the repo and what to run. Push nothing, in any repo |
 | The push is refused | Hand off as `failed`, with what git said. Never force it, and don't pull or rebase to get it through |
 | `gh pr create` or `gh pr edit` fails | Hand off as `failed`, with what `gh` said and which branches are already pushed |
 | The branch already has an open pull request | Update it with `gh pr edit`. Don't open a second one |
-| `entourage linear move` exits non-zero | The card was not moved. Say so, and why, in the summary of the hand-off that waits, and go on to wait for the merge. Don't move it with the Linear tools |
-| The human says it has merged | Record their answer, then hand off `needs-human` again, saying that entourage's watch records the merge within a minute. Check nothing on GitHub, record no merge and run no `task finish` |
+| `ocnus linear move` exits non-zero | The card was not moved. Say so, and why, in the summary of the hand-off that waits, and go on to wait for the merge. Don't move it with the Linear tools |
+| The human says it has merged | Record their answer, then hand off `needs-human` again, saying that ocnus's watch records the merge within a minute. Check nothing on GitHub, record no merge and run no `task finish` |
 | A pull request was closed without merging | Ask the human whether to stop. Don't reopen it or open another, and run no `task finish`: the task stays |
 | A pull request is in conflict, and the tests cannot be made to pass or a resolution would change what a Done when item says | Hand off as `needs-human`, naming the pull request and the files in conflict, as section 8 says. Commit and push nothing until the human answers. Never rebase, and never force a push to get past it |
-| A message from `entourage-merges` in the tab says a pull request is in conflict or was closed | Record it first, as the answer: `in conflict on GitHub, seen by entourage's watch, <its link>`, or `closed on GitHub, seen by entourage's watch, <its link>`. Then bring it up to date as section 8 says, or ask the human whether to stop. Start no watch |
-| `entourage task handoff` refuses a block, saying that the card's merge is recorded already | entourage's watch recorded the merge. Record nothing more for the card, and run no `task finish`: tell the human so, and that `entourage task log` shows under the merge anything that kept it from finishing the task |
-| `task finish` refuses, as `task not finished: …` under the merge in `entourage task log` shows | entourage's watch left the task as it is. When the human asks, tell them everything it named. Record no other hand-off, and change nothing to get it through |
+| A message from `ocnus-merges` in the tab says a pull request is in conflict or was closed | Record it first, as the answer: `in conflict on GitHub, seen by ocnus's watch, <its link>`, or `closed on GitHub, seen by ocnus's watch, <its link>`. Then bring it up to date as section 8 says, or ask the human whether to stop. Start no watch |
+| `ocnus task handoff` refuses a block, saying that the card's merge is recorded already | ocnus's watch recorded the merge. Record nothing more for the card, and run no `task finish`: tell the human so, and that `ocnus task log` shows under the merge anything that kept it from finishing the task |
+| `task finish` refuses, as `task not finished: …` under the merge in `ocnus task log` shows | ocnus's watch left the task as it is. When the human asks, tell them everything it named. Record no other hand-off, and change nothing to get it through |
 | The human asks for a change | Make it as section 6 says, push it and wait again. Ask first if it would alter what they approved on the card |
 | The tests fail after a change asked for, and can't be made to pass | Hand off as `failed`, with the failing tests. Commit and push nothing, and leave the pull requests open |
 
@@ -289,17 +289,17 @@ Builds [ABC-122](https://linear.app/acme/issue/ABC-122/export-orders-as-csv): Ex
 **The hand-offs**
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: pr
 status: needs-human
 summary: Opened acme/api#141 and acme/web#88 into main, each linking the card and the other, and moved ABC-122 to In Review. One item is left to you: open the file in a spreadsheet.
-question: Merge https://github.com/acme/api/pull/141 and https://github.com/acme/web/pull/88. entourage's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+question: Merge https://github.com/acme/api/pull/141 and https://github.com/acme/web/pull/88. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
 options: merged | a change you want made | stop here
 EOF
 ```
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: pr
 status: answered
 answer: name the file by the day it was made
@@ -307,17 +307,17 @@ EOF
 ```
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: pr
 status: needs-human
 summary: The file is named orders-YYYY-MM-DD.csv now, with its test, in commit 5c1e0d2 on acme/api#141, and its description lists the change. Both test suites pass.
-question: Merge https://github.com/acme/api/pull/141 and https://github.com/acme/web/pull/88. entourage's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+question: Merge https://github.com/acme/api/pull/141 and https://github.com/acme/web/pull/88. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
 options: merged | a change you want made | stop here
 EOF
 ```
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: pr
 status: answered
 answer: merged
@@ -325,15 +325,15 @@ EOF
 ```
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: pr
 status: needs-human
-summary: You say both have merged. entourage's watch records the merge within a minute, then finishes the task and closes this tab.
-question: Merge https://github.com/acme/api/pull/141 and https://github.com/acme/web/pull/88. entourage's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+summary: You say both have merged. ocnus's watch records the merge within a minute, then finishes the task and closes this tab.
+question: Merge https://github.com/acme/api/pull/141 and https://github.com/acme/web/pull/88. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
 options: merged | a change you want made | stop here
 EOF
 ```
 
-**What entourage's watch then records**
+**What ocnus's watch then records**
 
-The human's answer, `merged on GitHub, seen by entourage's watch`, then `pr` `done` with `merged` next, naming both pull requests. Then it ends this session with `/exit`, and runs `entourage task finish shop ABC-122`.
+The human's answer, `merged on GitHub, seen by ocnus's watch`, then `pr` `done` with `merged` next, naming both pull requests. Then it ends this session with `/exit`, and runs `ocnus task finish shop ABC-122`.

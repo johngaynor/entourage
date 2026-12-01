@@ -1,14 +1,14 @@
-// The open Linear cards of the entourage space that is showing in Herdr,
+// The open Linear cards of the ocnus space that is showing in Herdr,
 // under their statuses, with a button on each card that starts it.
 //
-// Which entourage space a Herdr space is, and which cards are open, are the
-// entourage command's to say: `entourage space ls --json` and
-// `entourage task ls <space> --json`. This mod draws what they answer and
+// Which ocnus space a Herdr space is, and which cards are open, are the
+// ocnus command's to say: `ocnus space ls --json` and
+// `ocnus task ls <space> --json`. This mod draws what they answer and
 // holds no rules about spaces or Linear. A card's button runs
-// `entourage task new <space> <card>`, which opens the card's tab in the
+// `ocnus task new <space> <card>`, which opens the card's tab in the
 // space with the agent running in it. A card whose agent is stuck or has
 // stopped, or whose pull requests have no agent to wake or nothing watching
-// them, as `entourage task log <space> --json` says, has a mark, with what
+// them, as `ocnus task log <space> --json` says, has a mark, with what
 // that command says in its tooltip.
 //
 // A click on a status opens or closes its group.
@@ -29,8 +29,8 @@ const ROW = 30;
 const RAIL_CELL = 32;
 // How this mod's own link into the repo that ships it ends.
 const LINKED_AT = "/herdr/mods/cards";
-const NOT_A_SPACE = "The shown space is not an entourage space.";
-const OLD_CLI = "This entourage cannot list a space's cards. Run: entourage update";
+const NOT_A_SPACE = "The shown space is not an ocnus space.";
+const OLD_CLI = "This ocnus cannot list a space's cards. Run: ocnus update";
 const CHEVRON = "mods/workspace-chrome/chevron";
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 
@@ -67,7 +67,7 @@ const SAMPLE_AGENTS = new Map([
     pulls: ["https://github.com/acme/api/pull/7"] }],
   ["ABC-6", { state: "conflict", kind: null, tab: null, label: "acme/api#8, acme/web#3 in conflict, no agent running", for: "1d 02h", seconds: 93600,
     pulls: ["https://github.com/acme/api/pull/8", "https://github.com/acme/web/pull/3"] }],
-  ["ABC-7", { state: "unwatched", kind: null, tab: null, label: "nothing watching its pull requests: entourage's watch not running", for: "40m 05s", seconds: 2405, pulls: [] }],
+  ["ABC-7", { state: "unwatched", kind: null, tab: null, label: "nothing watching its pull requests: ocnus's watch not running", for: "40m 05s", seconds: 2405, pulls: [] }],
 ]);
 
 function find(node, id) {
@@ -91,15 +91,15 @@ function parse(text) {
 }
 
 // What a failed command said, without the name it starts its errors with.
-const said = (r) => (r.stderr || r.stdout).trim().replace(/^entourage: /, "");
-// An entourage from before `task ls` answers with its usage line, not JSON.
+const said = (r) => (r.stderr || r.stdout).trim().replace(/^ocnus: /, "");
+// An ocnus from before `task ls` answers with its usage line, not JSON.
 const failure = (r, what) => {
   const text = said(r);
   return text.startsWith("usage:") ? OLD_CLI : text || `${what} failed`;
 };
 
 // The shown space's folder, when that space is on this computer: the only
-// place an entourage space can be.
+// place an ocnus space can be.
 function shownFolder() {
   const space = spaces().find((s) => s.active);
   return space && !space.machine ? space.folder : null;
@@ -128,7 +128,7 @@ function herdrSees(folder) {
   return JSON.stringify(seen);
 }
 
-// The tabs `task new` has opened in the Herdr spaces of the entourage space
+// The tabs `task new` has opened in the Herdr spaces of the ocnus space
 // in `folder`, by card: it names each one after its card.
 function cardTabs(folder) {
   const tabs = new Map();
@@ -155,7 +155,7 @@ function loadClosed() {
 
 export default class Cards extends View {
   init(_props, cx) {
-    this.cmd = "entourage"; // the one on PATH, until that cannot start
+    this.cmd = "ocnus"; // the one on PATH, until that cannot start
     this.closed = loadClosed();
     // What the last listing said for each shown folder: { space, folder,
     // statuses } or { error }. A space shown again draws its last answer
@@ -178,21 +178,21 @@ export default class Cards extends View {
     this.refresh(cx);
   }
 
-  // Runs the entourage command. With `fallback`, a command that cannot run is
+  // Runs the ocnus command. With `fallback`, a command that cannot run is
   // tried again as the copy this mod is linked from (Herdr may have been
   // started without the user's PATH). Only the readings ask for that: they
   // only read, and the listing has answered before there is a card to start.
   // A start never does, because its failure may be a timeout with the first
   // run still opening the tab.
-  async entourage(args, { fallback = false, timeout = TIMEOUT_MS } = {}) {
+  async ocnus(args, { fallback = false, timeout = TIMEOUT_MS } = {}) {
     try {
       return await exec(this.cmd, args, { timeout });
     } catch (e) {
-      if (!fallback || this.cmd !== "entourage") throw e;
+      if (!fallback || this.cmd !== "ocnus") throw e;
       const link = await exec("readlink", [`${appHome()}/mods/cards`]);
       const at = link.stdout.trim();
       if (link.code !== 0 || !at.endsWith(LINKED_AT)) throw e;
-      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/entourage`;
+      this.cmd = `${at.slice(0, -LINKED_AT.length)}/cli/ocnus`;
       return exec(this.cmd, args, { timeout });
     }
   }
@@ -260,7 +260,7 @@ export default class Cards extends View {
   async readAgents(space) {
     const agents = new Map();
     try {
-      const r = await this.entourage(["task", "log", space, "--json"], { fallback: true });
+      const r = await this.ocnus(["task", "log", space, "--json"], { fallback: true });
       const cards = r.code === 0 ? parse(r.stdout)?.cards : null;
       for (const c of Array.isArray(cards) ? cards : []) {
         if (c?.agent && typeof c.card === "string") agents.set(c.card.toUpperCase(), c.agent);
@@ -271,21 +271,21 @@ export default class Cards extends View {
     return agents;
   }
 
-  // The entourage space whose folder is `folder`, and its open cards.
+  // The ocnus space whose folder is `folder`, and its open cards.
   async read(folder) {
     if (folder === null) return { space: null };
     try {
-      const r = await this.entourage(["space", "ls", "--json"], { fallback: true });
+      const r = await this.ocnus(["space", "ls", "--json"], { fallback: true });
       const listed = r.code === 0 ? parse(r.stdout)?.spaces : null;
-      if (!Array.isArray(listed)) return { error: r.code === 0 ? OLD_CLI : failure(r, "entourage space ls") };
+      if (!Array.isArray(listed)) return { error: r.code === 0 ? OLD_CLI : failure(r, "ocnus space ls") };
       const space = listed.find((s) => s.folder === folder);
       if (!space) return { space: null };
-      const c = await this.entourage(["task", "ls", space.name, "--json"], { timeout: LIST_TIMEOUT_MS });
+      const c = await this.ocnus(["task", "ls", space.name, "--json"], { timeout: LIST_TIMEOUT_MS });
       const list = c.code === 0 ? parse(c.stdout) : null;
       if (Array.isArray(list?.statuses)) return { space: space.name, folder, statuses: list.statuses };
-      return { space: space.name, error: c.code === 0 ? OLD_CLI : failure(c, "entourage task ls") };
+      return { space: space.name, error: c.code === 0 ? OLD_CLI : failure(c, "ocnus task ls") };
     } catch (e) {
-      return { error: `Could not run entourage: ${e?.message ?? e}` };
+      return { error: `Could not run ocnus: ${e?.message ?? e}` };
     }
   }
 
@@ -297,10 +297,10 @@ export default class Cards extends View {
     cx.spawn(async (cx) => {
       let failed = null;
       try {
-        const r = await this.entourage(["task", "new", space, card.id], { timeout: START_TIMEOUT_MS });
-        if (r.code !== 0) failed = said(r) || "entourage task new failed";
+        const r = await this.ocnus(["task", "new", space, card.id], { timeout: START_TIMEOUT_MS });
+        if (r.code !== 0) failed = said(r) || "ocnus task new failed";
       } catch (e) {
-        failed = `Could not run entourage: ${e?.message ?? e}`;
+        failed = `Could not run ocnus: ${e?.message ?? e}`;
       }
       if (failed !== null) notify({ title: `Could not start ${card.id}`, body: failed, level: "error" });
       this.starting = null;
