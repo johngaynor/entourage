@@ -1,7 +1,7 @@
 # Asking GitHub about the pull requests of the cards that wait on their
-# merge. Sourced by cli/entourage.
+# merge. Sourced by cli/ocnus.
 #
-# entourage's watch on the merges (merges.sh) asks GitHub about the pull
+# ocnus's watch on the merges (merges.sh) asks GitHub about the pull
 # requests of every card that waits on its merge at once, in one GraphQL call
 # a pass, with `gh api graphql` (github_pulls), rather than with one `gh pr
 # list` in each worktree of each card. So while cards wait on their merges,

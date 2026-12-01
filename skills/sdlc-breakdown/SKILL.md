@@ -15,7 +15,7 @@ This skill has two parts. Proposing, and the approval, happen on every card: the
 
 ## Before you write anything
 
-1. Read the card with `entourage linear read <card ID>`: the Specification and the Plan.
+1. Read the card with `ocnus linear read <card ID>`: the Specification and the Plan.
 2. If either is missing, the earlier step hasn't run. Say so and stop.
 3. If the card is itself a sub-issue, don't slice it again. Slices go one level deep. If it looks too big, say so when you ask the human to approve.
 4. If the card already has a Breakdown section, don't write a second one. If the human has asked for it to be revised, revise it in place. Otherwise tell the human and ask whether they want it revised, and if they don't, go on to ask them to approve the card.
@@ -72,7 +72,7 @@ Write it with this command, the section's body on stdin. The command adds the `#
 For one piece:
 
 ```
-entourage linear section <card ID> Breakdown <<'EOF'
+ocnus linear section <card ID> Breakdown <<'EOF'
 One piece. <one line on why: already small, or why it can't be cut>
 EOF
 ```
@@ -80,7 +80,7 @@ EOF
 For slices:
 
 ```
-entourage linear section <card ID> Breakdown <<'EOF'
+ocnus linear section <card ID> Breakdown <<'EOF'
 1. **<slice name: a short phrase for the behaviour>**
    - [ ] <its Done when>
    - [ ] …
@@ -97,12 +97,12 @@ Create nothing else in Linear yet. A proposal the human turns down should leave 
 
 Breakdown is the last step of the write-up phase, so it ends with the whole card approved: the Specification, the Plan and the Breakdown together. This happens on every card, sliced or not. The human approves it, unless they have turned the breakdown approval off.
 
-First read the breakdown approval, with `entourage approval --json`. Read it when you get to the approval, not before: the human may turn it on or off while the card is written up, and the setting as it is now is the one that counts. It prints one line, such as `{"file":"…/settings.json","approval":{"breakdown":true}}`.
+First read the breakdown approval, with `ocnus approval --json`. Read it when you get to the approval, not before: the human may turn it on or off while the card is written up, and the setting as it is now is the one that counts. It prints one line, such as `{"file":"…/settings.json","approval":{"breakdown":true}}`.
 
 - **`"breakdown": true`**: ask the human, as below. With nothing set, no setting in the file or no file, it is `true`.
 - **`"breakdown": false`, and you have no doubt to raise**: don't ask. The setting approves the card, and its approval is one to start now. When the card is sliced, go on to part 2, then hand off. When it is one piece, hand off. Both are described below.
 - **`"breakdown": false`, and you have a doubt to raise**: ask the human, as below, and put the doubt in the summary. A doubt is what this skill says to raise when you ask the human to approve: a sub-issue that looks too big to stay one piece, more than six slices, which makes the card look like several cards, or a card that can't be cut and is large.
-- **The command fails, or prints anything else**, such as when the settings file is not valid settings or this machine's `entourage` has no `approval` command: ask the human, as below, and say in the summary that the breakdown approval could not be read, and why, in the command's words.
+- **The command fails, or prints anything else**, such as when the settings file is not valid settings or this machine's `ocnus` has no `approval` command: ask the human, as below, and say in the summary that the breakdown approval could not be read, and why, in the command's words.
 
 The setting is for this approval alone. A question define or plan asked earlier in the write-up waited for the human's answer, and so does one this skill asks before it gets here, such as whether to revise a Breakdown the card already has.
 
@@ -116,7 +116,7 @@ When you ask, give them a summary they can answer from without opening Linear:
 Then ask them to approve or say what to change. An approval also says when the build phase starts: now, or later, when they start it themselves. Record the ask as a hand-off with this block, then end your message with the summary and, below it, the block the command printed:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: breakdown
 status: needs-human
 question: Approve <card ID> as specified, planned and broken down, and start its build phase now?
@@ -133,7 +133,7 @@ Wait for their answer.
 | Approve, and the card is one piece | The card is ready to build. Hand off, as described below |
 | Approve, and the card is sliced | Go on to part 2 |
 
-Approve and start, and approve, start later, are both an approval: everything above and below is the same for each, and only what follows the hand-off differs. Go by what they mean, not by the exact words. An approval that does not hold the build phase back, such as `approve` or `yes`, is one to start now. One that holds it back in any words, such as later, not yet or I'll start it, is one to start later. If you can't tell which, ask. When you record their answer, say which they chose, so that `entourage task log` shows it. An approval by the setting, with the breakdown approval off, is one to start now, and since no one was asked, there is no answer to record.
+Approve and start, and approve, start later, are both an approval: everything above and below is the same for each, and only what follows the hand-off differs. Go by what they mean, not by the exact words. An approval that does not hold the build phase back, such as `approve` or `yes`, is one to start now. One that holds it back in any words, such as later, not yet or I'll start it, is one to start later. If you can't tell which, ask. When you record their answer, say which they chose, so that `ocnus task log` shows it. An approval by the setting, with the breakdown approval off, is one to start now, and since no one was asked, there is no answer to record.
 
 ## Part 2: Create the sub-issues
 
@@ -142,7 +142,7 @@ Do this only when the card has been approved in this session, by the human or by
 1. **Make the slices**, all of them with one command. Give it the slices in order on stdin: for each, a line with its number and its name, as the Breakdown has it but without the `**`, and below it, indented, one or two sentences saying what the slice delivers, and nothing else: its sections come next.
 
    ```
-   entourage linear slices <card ID> <<'EOF'
+   ocnus linear slices <card ID> <<'EOF'
    1. <slice name>
       <what this slice delivers, in one or two sentences>
    2. <slice name>
@@ -152,13 +152,13 @@ Do this only when the card has been approved in this session, by the human or by
 
    It makes each slice a sub-issue of the card, with the slice name as its title and the card's type, since slices don't get a type of their own, and marks it as blocked by the slice before it. The first slice is blocked by nothing. It reads back each one it makes, then prints a line for each slice, `Slice <n> of <total>: <sub-issue ID> <slice name>`, which gives you each sub-issue's ID. A slice that a run before has made already, a sub-issue of the card with the slice's name as its title, is left as it is, and only its blocker is added when it lacks one. It names any other sub-issue the card has, and leaves it alone.
 2. **Write each sub-issue's sections**, in order, in the same form as any card, each with its own command and the sub-issue's ID, in this order:
-   - A Specification, with the parent's Why narrowed to this slice, and the slice's Done when: `entourage linear section <sub-issue ID> Specification <<'EOF'`.
-   - A Plan, with the approach in a sentence or two, only the files this slice touches, and the Tests lines for its Done when items: `entourage linear section <sub-issue ID> Plan <<'EOF'`.
-   - A Breakdown that reads `One piece. Slice <n> of <total>.`: `entourage linear section <sub-issue ID> Breakdown <<'EOF'`.
+   - A Specification, with the parent's Why narrowed to this slice, and the slice's Done when: `ocnus linear section <sub-issue ID> Specification <<'EOF'`.
+   - A Plan, with the approach in a sentence or two, only the files this slice touches, and the Tests lines for its Done when items: `ocnus linear section <sub-issue ID> Plan <<'EOF'`.
+   - A Breakdown that reads `One piece. Slice <n> of <total>.`: `ocnus linear section <sub-issue ID> Breakdown <<'EOF'`.
 
 A sub-issue has to stand alone. The build step will open it in a fresh session and see only that card, so anything it needs from the parent goes into it.
 
-Then update the parent's Breakdown list so each slice name carries its sub-issue's ID, with `entourage linear section <card ID> Breakdown --replace`. The parent is not built. It stays as the record of the whole.
+Then update the parent's Breakdown list so each slice name carries its sub-issue's ID, with `ocnus linear section <card ID> Breakdown --replace`. The parent is not built. It stays as the record of the whole.
 
 Read the parent and each sub-issue back, then hand off.
 
@@ -167,7 +167,7 @@ Read the parent and each sub-issue back, then hand off.
 Breakdown is finished when the card is approved, by the human or by the setting, and, if it was sliced, its sub-issues exist. Then record the hand-off:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: breakdown
 status: done
 next: start
@@ -178,10 +178,10 @@ EOF
 
 Put your own words in place of each hint in angle brackets, and leave the `flags` line out when there is nothing to flag.
 
-When the setting approved the card, start the summary with `Approved by the setting, with the breakdown approval off, to start now.`, and end the block with the line `approved: setting`, so that `entourage task log` shows that the setting approved the card, not the human:
+When the setting approved the card, start the summary with `Approved by the setting, with the breakdown approval off, to start now.`, and end the block with the line `approved: setting`, so that `ocnus task log` shows that the setting approved the card, not the human:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: breakdown
 status: done
 next: start
@@ -193,42 +193,42 @@ EOF
 
 The human's approval never has that line: their answer is the approval. The command refuses the line while the breakdown approval is on, or while the settings file can't be read, and records nothing, since the human approves the card then. That can happen when the human turns the approval on after you read it. Then ask the human, as in Ask the human to approve above, and say in the summary that the command refused the setting's approval, and why, in its words.
 
-Recording this hand-off moves the card in Linear to its team's first not-started status, Todo in Lab or Ready for Dev in PHY, and, when the card was sliced, each of its sub-issues too. A card already further along, done or canceled stays where it is. Below the block, the command says what happened to each card. When it says a card was not moved, tell the human in your message which card was not moved, and why, such as no Linear key saved or a key without Write permission. They can move it in Linear, or run `entourage linear move <card ID> approved` with the parent's ID once what stopped it is fixed. The hand-off is recorded either way, so don't record it again.
+Recording this hand-off moves the card in Linear to its team's first not-started status, Todo in Lab or Ready for Dev in PHY, and, when the card was sliced, each of its sub-issues too. A card already further along, done or canceled stays where it is. Below the block, the command says what happened to each card. When it says a card was not moved, tell the human in your message which card was not moved, and why, such as no Linear key saved or a key without Write permission. They can move it in Linear, or run `ocnus linear move <card ID> approved` with the parent's ID once what stopped it is fixed. The hand-off is recorded either way, so don't record it again.
 
 ### Start the build phase
 
-Start is not a skill. It is the `entourage task start` command, which makes the task's branch and worktrees, opens its tab in the space and starts an agent there for the build phase. It takes one card: the card itself when it is one piece, or, when it was sliced, the first sub-issue in order that is not already started, done or canceled. If every sub-issue is, start nothing and tell the human so.
+Start is not a skill. It is the `ocnus task start` command, which makes the task's branch and worktrees, opens its tab in the space and starts an agent there for the build phase. It takes one card: the card itself when it is one piece, or, when it was sliced, the first sub-issue in order that is not already started, done or canceled. If every sub-issue is, start nothing and tell the human so.
 
 When the note below the hand-off says the card was not moved because no Linear key is saved, or because Linear rejected the key, `task start` can't read the card's type and title from Linear either. So the command carries them, whether you run it or give it. Take the type and title of the card it takes, the card itself or the first sub-issue as above, from what this run read and made, and put them after the ID. A slice has the card's type, and its name as its title:
 
 ```
-entourage task start <space> <ID> --type <type> --title '<title>'
+ocnus task start <space> <ID> --type <type> --title '<title>'
 ```
 
-Put the title between single quotes as Linear has it, and write each `'` in it as `'\''`, so the command runs as pasted whatever the title holds: `Ada's export` is `--title 'Ada'\''s export'`. With any other note, or none, the command is the plain `entourage task start <space> <ID>`.
+Put the title between single quotes as Linear has it, and write each `'` in it as `'\''`, so the command runs as pasted whatever the title holds: `Ada's export` is `--title 'Ada'\''s export'`. With any other note, or none, the command is the plain `ocnus task start <space> <ID>`.
 
 Once `task start` has opened the build tab, it puts this write-up session away: once this session's turn has ended, it ends the Claude session with `/exit` and closes this tab, which archives the session in the Claude app's list. For a sliced card it does the same once a sub-issue is started, since this tab is named after the card the sub-issue was sliced from.
 
 An approval by the setting is one to start now. Run the command as for the human's approval to start now, below.
 
-- **The human chose to start later:** give them the command, `entourage task start <space> <ID>`, and run nothing. This session stays open until that command is run, from any terminal, and that puts it away.
+- **The human chose to start later:** give them the command, `ocnus task start <space> <ID>`, and run nothing. This session stays open until that command is run, from any terminal, and that puts it away.
 - **The human chose to start now:** run that command yourself, once, after the hand-off above is recorded, or written in your message when it could not be recorded. Then tell the human the tab it opened, and pass on every `agent` and `note` line it printed: those say what still needs them, such as an agent it could not start, a repo Claude Code will ask about trusting, or a card it did not move in Linear. Its `write-up` line says this session is put away once this turn ends. So say everything in this turn and ask nothing after it: once the turn ends, this session is gone.
 
 If it stops, don't run it again. This session stays open, since `task start` puts it away only once it has opened the build tab. Tell the human what it said, and what to do next:
 
 | It stopped | Then tell the human |
 |---|---|
-| Before it made the task: what it said has no `made the task at` | To run `entourage task start <space> <ID>` once what it named is fixed |
-| After it made the task: it says `made the task at <folder>` | That the task is made and a second `task start` would be refused, so to open that folder in the space, in Herdr, and run `entourage task build <space> <ID>` there |
+| Before it made the task: what it said has no `made the task at` | To run `ocnus task start <space> <ID>` once what it named is fixed |
+| After it made the task: it says `made the task at <folder>` | That the task is made and a second `task start` would be refused, so to open that folder in the space, in Herdr, and run `ocnus task build <space> <ID>` there |
 
 ## The handoff block
 
 Every step of the lifecycle ends the same way, so whoever is driving it, a person or a script, can tell how the step ended without reading the whole session.
 
-Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `entourage task handoff` with the block on stdin, one value per line:
+Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `ocnus task handoff` with the block on stdin, one value per line:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: <this step>
 status: <done, needs-human or failed>
 next: <the step that follows>
@@ -241,7 +241,7 @@ reason: <what went wrong, and what you already tried>
 EOF
 ```
 
-`<space>` is the entourage space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
+`<space>` is the ocnus space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
 
 | Status | Use it when | Lines |
 |---|---|---|
@@ -250,7 +250,7 @@ EOF
 | `answered` | The human has replied to a `needs-human` hand-off | `step`, `status`, `answer` |
 | `failed` | Something is missing or went wrong, and this skill tells you to stop or doesn't cover it | `step`, `status`, `reason` |
 
-- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an entourage space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
+- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an ocnus space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
 - **When you stop for the human, end your message with the block the command printed.** At a `needs-human` stop, open your message with a brief: the one the `brief` skill gives, with the question as what is happening now. The brief goes above the block. Between them, or above the block at any other stop, goes only what the human needs and can't read on the card: a section you could not write there, or the summary they approve from.
 - **Wherever this skill says to ask, tell or stop, use the block.** An ask is `needs-human`. Something to tell goes in `flags`. A stop because something is missing or went wrong is `failed`.
 - **`needs-human` is a pause, not an ending.** Wait for the answer. When it comes, record it before anything else, as a hand-off with `status: answered` and what they said in a few words. That is how the time spent waiting on them is told from your own work. Then carry on with this step. The step is over only at `done` or `failed`.
@@ -264,10 +264,10 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Stop and say so. Show the finished section in the session so the work isn't lost. Don't save it somewhere else and report the step as done |
-| `entourage linear` says no Linear key is saved, that Linear rejected the key or that Linear answered with an error, or the command isn't there | Read the card, write the Breakdown, make the slices and write their sections with the Linear tools instead, in the same form: the Breakdown under the heading `## Breakdown`; each slice a sub-issue of the card, with the slice name as its title and the card's type, blocked by the slice before it; and a sub-issue's Specification and Plan each between `>>> ## <name>` and a closing `>>>`. Make only the slices the card has no sub-issue for yet. A key with Read permission alone reads the card and gets the error only at a write: make that write and the rest with them then. Say so in `flags` |
-| `entourage linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Breakdown, the first try got through |
-| `entourage linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
-| Making the slices stops partway | Don't start over. Run `entourage linear slices` again with the same list: it finds the slices already made by their names, makes only the missing ones, and adds any blocker that is missing. Then write any section a sub-issue lacks: `entourage linear section` refuses one that is there |
+| `ocnus linear` says no Linear key is saved, that Linear rejected the key or that Linear answered with an error, or the command isn't there | Read the card, write the Breakdown, make the slices and write their sections with the Linear tools instead, in the same form: the Breakdown under the heading `## Breakdown`; each slice a sub-issue of the card, with the slice name as its title and the card's type, blocked by the slice before it; and a sub-issue's Specification and Plan each between `>>> ## <name>` and a closing `>>>`. Make only the slices the card has no sub-issue for yet. A key with Read permission alone reads the card and gets the error only at a write: make that write and the rest with them then. Say so in `flags` |
+| `ocnus linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Breakdown, the first try got through |
+| `ocnus linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
+| Making the slices stops partway | Don't start over. Run `ocnus linear slices` again with the same list: it finds the slices already made by their names, makes only the missing ones, and adds any blocker that is missing. Then write any section a sub-issue lacks: `ocnus linear section` refuses one that is there |
 | A blocking relation can't be set | Tell the human. The order is still on the parent's Breakdown list, so it isn't lost |
 | The human's answer isn't a clear yes | Treat it as a change request. Ask what they want changed, then ask for approval again |
 
@@ -278,7 +278,7 @@ If something fails that isn't on this list, stop and tell the human what happene
 **One piece.** The card "Export orders as CSV" has a plan that touches four files and delivers one behaviour.
 
 ```
-entourage linear section ABC-122 Breakdown <<'EOF'
+ocnus linear section ABC-122 Breakdown <<'EOF'
 One piece. Four files and one behaviour, small enough for a single pull request.
 EOF
 ```
@@ -286,7 +286,7 @@ EOF
 **Sliced.** The card "Order notes" asks that staff can add notes to an order, edit and delete them, and mark some as visible to the customer. The plan touches the database, the API, the staff app and the customer app.
 
 ```
-entourage linear section ABC-130 Breakdown <<'EOF'
+ocnus linear section ABC-130 Breakdown <<'EOF'
 1. **Staff can add a note to an order**
    - [ ] On an order, a staff member can type a note and save it.
    - [ ] Saved notes show on the order, newest first, with the author and time.

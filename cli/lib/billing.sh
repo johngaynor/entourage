@@ -1,6 +1,6 @@
-# Which account every agent entourage starts runs on: the human's Claude
+# Which account every agent ocnus starts runs on: the human's Claude
 # subscription, or an Anthropic API key they have saved. Sourced by
-# cli/entourage.
+# cli/ocnus.
 
 # The choice is "billing" in the settings file (settings.sh), "subscription"
 # or "api", and the subscription when the file leaves it out. It is read as
@@ -8,24 +8,24 @@
 # change reaches the next agent started, and an agent already running keeps
 # the account it started on.
 #
-# The key is the line ANTHROPIC_API_KEY=… in entourage's env file, which
+# The key is the line ANTHROPIC_API_KEY=… in ocnus's env file, which
 # `billing key` writes by the rules `linear key` follows (common.sh).
-# cli/entourage's load_env reads it from the file alone, into
+# cli/ocnus's load_env reads it from the file alone, into
 # SAVED_ANTHROPIC_KEY, which is not exported: an ANTHROPIC_API_KEY exported
-# in the shell never takes its place, and no program entourage starts finds
+# in the shell never takes its place, and no program ocnus starts finds
 # the saved key in its environment.
 #
 # On api, claude starts with --settings= holding an apiKeyHelper: a command
-# claude runs to get the key, `entourage billing key --print`. So the key is
+# claude runs to get the key, `ocnus billing key --print`. So the key is
 # in no argument given to claude, hc or herdr-app, and in no agent's
 # environment. The helper prints the saved key whatever billing is set to
 # when claude asks, so an agent started on the API keeps it after a switch,
 # and an agent started on the subscription has no helper to ask.
 
-# What `entourage billing` takes after it.
+# What `ocnus billing` takes after it.
 TAKES_BILLING='api or subscription, key to save an Anthropic API key, or nothing to say which is set (--json for programs)'
-BILLING_USAGE="usage: entourage billing [--json | api | subscription | key]: it takes $TAKES_BILLING"
-BILLING_KEY_USAGE='usage: entourage billing key (it asks for the key, or reads it from stdin; the key is never an argument)'
+BILLING_USAGE="usage: ocnus billing [--json | api | subscription | key]: it takes $TAKES_BILLING"
+BILLING_KEY_USAGE='usage: ocnus billing key (it asks for the key, or reads it from stdin; the key is never an argument)'
 # What an Anthropic API key is made of: sk-ant- and then letters, digits, -
 # and _, as in sk-ant-api03-…. Every letter is spelled out, as in
 # valid_group, so no locale changes what a letter is. A key with anything
@@ -34,9 +34,9 @@ ANTHROPIC_KEY_RE='^sk-ant-[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0
 # Where the human makes a key.
 ANTHROPIC_KEY_PLACE='the Claude Console, under API keys'
 # What stops `task new` and `task build` on api with no key saved.
-BILLING_NO_KEY="billing is on api, and no Anthropic API key is saved, so no agent was started. Save one with: entourage billing key, or go back to the subscription with: entourage billing subscription"
+BILLING_NO_KEY="billing is on api, and no Anthropic API key is saved, so no agent was started. Save one with: ocnus billing key, or go back to the subscription with: ocnus billing subscription"
 
-# entourage billing [--json | api | subscription | key | key --print]: say
+# ocnus billing [--json | api | subscription | key | key --print]: say
 # which account the agents run on, set it, or save the key. --json prints it
 # as one line for programs, with the file it is kept in and whether a key is
 # saved. api and subscription write "billing" into the settings file as
@@ -61,7 +61,7 @@ cmd_billing() {
       case $1 in
         --json) billing_show json ;;
         api | subscription) billing_set "$1" ;;
-        *) die "'$1' is not api or subscription. entourage billing takes $TAKES_BILLING." ;;
+        *) die "'$1' is not api or subscription. ocnus billing takes $TAKES_BILLING." ;;
       esac
       ;;
     *) die "$BILLING_USAGE" ;;
@@ -83,15 +83,15 @@ billing_show() {
       say "Billing is on the API: every agent task new and task build start runs on the Anthropic API key saved in $ENV_FILE."
     else
       say "Billing is on the API: every agent task new and task build start runs on an Anthropic API key, and none is saved, so they stop before an agent starts."
-      say "Save one with: entourage billing key"
+      say "Save one with: ocnus billing key"
     fi
-    say "Go back to the subscription with: entourage billing subscription"
+    say "Go back to the subscription with: ocnus billing subscription"
   else
     say "Billing is on the subscription: every agent task new and task build start runs on the Claude subscription Claude Code is signed in to."
     if [ -n "$SAVED_ANTHROPIC_KEY" ]; then
-      say "An Anthropic API key is saved. Run the agents on it with: entourage billing api"
+      say "An Anthropic API key is saved. Run the agents on it with: ocnus billing api"
     else
-      say "To run them on an Anthropic API key, save one with: entourage billing key, then run: entourage billing api"
+      say "To run them on an Anthropic API key, save one with: ocnus billing key, then run: ocnus billing api"
     fi
   fi
 }
@@ -104,7 +104,7 @@ billing_set() {
   need_jq
   settings_check
   mkdir -p "${SETTINGS%/*}"
-  tmp=$SETTINGS.entourage.$$
+  tmp=$SETTINGS.ocnus.$$
   if { if [ -e "$SETTINGS" ]; then cat "$SETTINGS"; else settings_default; fi; } |
       jq --arg v "$want" '.billing = $v' > "$tmp" 2>/dev/null &&
     [ "$(SETTINGS=$tmp; settings_load && printf '%s' "$SET_BILLING")" = "$want" ] &&
@@ -117,13 +117,13 @@ billing_set() {
   if [ "$want" = api ]; then
     say "Billing is on the API now. The next agent task new or task build starts runs on the saved Anthropic API key; an agent already running keeps the account it started on."
     [ -n "$SAVED_ANTHROPIC_KEY" ] ||
-      say "  note      no Anthropic API key is saved, so task new and task build stop until you save one with: entourage billing key"
+      say "  note      no Anthropic API key is saved, so task new and task build stop until you save one with: ocnus billing key"
   else
     say "Billing is on the subscription now. The next agent task new or task build starts runs on your Claude subscription; an agent already running keeps the account it started on."
   fi
 }
 
-# Save the human's Anthropic API key as ANTHROPIC_API_KEY in entourage's env
+# Save the human's Anthropic API key as ANTHROPIC_API_KEY in ocnus's env
 # file. The key is asked for or read from stdin, never taken as an argument,
 # so that it stays out of the shell's history, and it is not checked with
 # Anthropic.
@@ -144,7 +144,7 @@ billing_key() {
     if [ "$SET_BILLING" = api ]; then
       say "Billing is on the API, so the next agent task new or task build starts runs on it."
     else
-      say "Billing is on the subscription, so no agent runs on it until you run: entourage billing api"
+      say "Billing is on the subscription, so no agent runs on it until you run: ocnus billing api"
     fi
   fi
 }
@@ -153,14 +153,14 @@ billing_key() {
 # on stdout, when none is saved. It prints it whatever billing is set to.
 billing_key_print() {
   [ -n "$SAVED_ANTHROPIC_KEY" ] ||
-    die "no Anthropic API key is saved in $ENV_FILE. Save one with: entourage billing key"
+    die "no Anthropic API key is saved in $ENV_FILE. Save one with: ocnus billing key"
   printf '%s\n' "$SAVED_ANTHROPIC_KEY"
 }
 
-# The command claude's apiKeyHelper runs: this copy of entourage, told where
-# entourage's folder is, so that it reads the same env file whatever the
+# The command claude's apiKeyHelper runs: this copy of ocnus, told where
+# ocnus's folder is, so that it reads the same env file whatever the
 # agent's environment says, printing the saved key. Each word is quoted for
 # the shell claude runs it in.
 billing_helper() {
-  printf 'ENTOURAGE_HOME=%s %s billing key --print' "$(sh_quote "$ENT_HOME")" "$(sh_quote "$REPO/cli/entourage")"
+  printf 'OCNUS_HOME=%s %s billing key --print' "$(sh_quote "$ENT_HOME")" "$(sh_quote "$REPO/cli/ocnus")"
 }

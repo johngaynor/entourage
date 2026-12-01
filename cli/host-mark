@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# One mark of an entourage agent's time, for recording the host
+# One mark of an ocnus agent's time, for recording the host
 # (cli/lib/host.sh). Claude Code runs it from the hooks that `task new` and
 # `task build` give claude while recording is on (host_hooks):
 #   host-mark <mark> <file>

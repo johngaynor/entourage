@@ -21,23 +21,23 @@ task_new_starts_an_agent() {
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   call=$(last_call)
   case $call in
-    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=entourage-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\"],\"task\":\""*"\"}") ;;
+    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\"],\"task\":\""*"\"}") ;;
     *) fail "wrong last call: $call" ;;
   esac
   # The first message has several lines; the call must still be one line of JSON.
   [ "$(tab_calls)" = 1 ] || fail "expected one tab.new line, got $(tab_calls)"
   printf '%s' "${call#do tab.new }" | jq -e '.task | contains("\n")' >/dev/null 2>&1 ||
     fail "the call is not valid JSON with a task of several lines: $call"
-  for want in "Linear card ABC-122" sdlc-define sdlc-plan sdlc-breakdown "entourage task start demo ABC-122"; do
+  for want in "Linear card ABC-122" sdlc-define sdlc-plan sdlc-breakdown "ocnus task start demo ABC-122"; do
     case $call in *"$want"*) ;; *) fail "the first message does not mention '$want': $call" ;; esac
   done
   case $call in *"{card}"* | *"{space}"*) fail "a placeholder was left in the first message: $call" ;; esac
   sed '$d' "$TMP/herdr-calls.log" | grep -qF "do space.new {\"name\":\"demo\",\"folder\":\"$P/demo\"}" ||
     fail "did not make the space before the tab: $(cat "$TMP/herdr-calls.log")"
   # The app opened the tab, so herdr-core starts no agent of its own, and the
-  # tab's terminal, which tab.new names, gets entourage's labels once.
+  # tab's terminal, which tab.new names, gets ocnus's labels once.
   [ "$(hc_runs)" = 0 ] || fail "started an agent in herdr-core too: $(hc_calls)"
-  [ "$(hc_calls | grep '^label ')" = 'label t9 entourage.space=demo entourage.card=ABC-122 entourage.tab=ABC-122' ] ||
+  [ "$(hc_calls | grep '^label ')" = 'label t9 ocnus.space=demo ocnus.card=ABC-122 ocnus.tab=ABC-122' ] ||
     fail "did not label the tab's terminal once: $(hc_calls)"
 }
 
@@ -81,7 +81,7 @@ task_new_refuses_a_bad_card() {
   for c in "" 122 abc abc- -122 "abc 122" abc_122 ABC-12x 'ABC-1"2' feat/abc-122-x; do
     "$E" task new demo "$c" >/dev/null 2>"$TMP/err" && fail "accepted the card '$c'"
     case $c in
-      */*) grep -q 'entourage task start demo' "$TMP/err" || fail "did not point the branch '$c' to task start: $(cat "$TMP/err")" ;;
+      */*) grep -q 'ocnus task start demo' "$TMP/err" || fail "did not point the branch '$c' to task start: $(cat "$TMP/err")" ;;
     esac
   done
   [ "$(tab_calls)" = 0 ] || fail "opened a tab for a refused card"
@@ -99,7 +99,7 @@ task_new_needs_the_skills_linked() {
   stub claude
   stub_core
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "started an agent with no skills linked"
-  grep -q 'entourage update' "$TMP/err" || fail "did not say how to link the skills: $(cat "$TMP/err")"
+  grep -q 'ocnus update' "$TMP/err" || fail "did not say how to link the skills: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
 }
 
@@ -109,7 +109,7 @@ task_new_needs_a_harness() {
   stub_core
   : > "$TMP/herdr-calls.log"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "exited zero with no harness on PATH"
-  grep -q 'ENTOURAGE_HARNESS' "$TMP/err" || fail "did not name the setting: $(cat "$TMP/err")"
+  grep -q 'OCNUS_HARNESS' "$TMP/err" || fail "did not name the setting: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
 }
 
@@ -117,19 +117,19 @@ task_new_needs_a_harness() {
 task_new_honors_the_harness_setting() {
   card_demo
   stub codex
-  rm "$AG/entourage-write-up.md"
+  rm "$AG/ocnus-write-up.md"
   # Nor are the profiles' settings read: a broken file does not stop it.
-  echo 'not json' > "$HOME/.config/entourage/settings.json"
-  ENTOURAGE_HARNESS=codex "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  echo 'not json' > "$HOME/.config/ocnus/settings.json"
+  OCNUS_HARNESS=codex "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   case $(last_call) in *'"argv":["codex"],'*) ;; *) fail "did not start the chosen harness alone: $(last_call)" ;; esac
 }
 
 # claude starts with the write-up profile, so without it nothing is started.
 task_new_needs_the_write_up_profile_linked() {
   card_demo
-  rm "$AG/entourage-write-up.md"
+  rm "$AG/ocnus-write-up.md"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "started an agent with no write-up profile linked"
-  grep -q entourage-write-up "$TMP/err" && grep -q 'entourage update' "$TMP/err" ||
+  grep -q ocnus-write-up "$TMP/err" && grep -q 'ocnus update' "$TMP/err" ||
     fail "did not say the write-up profile is missing: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
   ! grep -q '^do space\.' "$TMP/herdr-calls.log" || fail "showed the space first: $(cat "$TMP/herdr-calls.log")"
@@ -169,7 +169,7 @@ task_new_starts_in_herdr_core() {
   done
   jq -e --arg d "$P/demo" '.[index("--cwd") + 1] == $d' <<< "$opts" >/dev/null ||
     fail "hc run is not in the space's folder: $opts"
-  for want in entourage.space=demo entourage.card=ABC-122 entourage.tab=ABC-122; do
+  for want in ocnus.space=demo ocnus.card=ABC-122 ocnus.tab=ABC-122; do
     [ "$(hc_run_label "${want%%=*}")" = "${want#*=}" ] || fail "no label $want: $opts"
   done
   hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "herdr.space is not an id of Herdr's form: $opts"
@@ -180,7 +180,7 @@ task_new_starts_in_herdr_core() {
   want=$(jq -cn --arg mcp "--mcp-config=$REPO/agents/linear-mcp.json" --arg msg "$(first_message ABC-122)" \
     '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh",
       "env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN",
-      "claude", "--agent=entourage-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh", $msg]')
+      "claude", "--agent=ocnus-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh", $msg]')
   [ "$(hc_run_argv)" = "$want" ] || fail "wrong command: $(hc_run_argv)"
   start_logged ABC-122 || fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
   case $out in *herdr-core*'hc attach t9'*) ;; *) fail "did not say where the agent is, and how to see it: $out" ;; esac
@@ -245,7 +245,7 @@ task_new_reuses_the_spaces_herdr_id() {
   # A terminal of another space, one in a folder whose name starts with the
   # space's, one in a folder above it, and one in a task's worktree.
   jq -n --arg dir "$P/demo" --arg tmp "$TMP" '{terminals: [
-    {address: "t1", cwd: "/elsewhere", labels: {"entourage.space": "other"}},
+    {address: "t1", cwd: "/elsewhere", labels: {"ocnus.space": "other"}},
     {address: "t2", cwd: ($dir + "2")},
     {address: "t3", cwd: $tmp},
     {address: "t4", cwd: ($dir + "/tasks/abc-1-x/api")}]}' > "$TMP/hc-ls.json"
@@ -257,15 +257,15 @@ task_new_reuses_the_spaces_herdr_id() {
     fail "did not take the Herdr space of the terminal in the space's folder: $(hc_run_label herdr.space)"
   # A live terminal labelled for demo comes first. One labelled for demo
   # with no herdr.space of its own is passed over.
-  jq '.terminals = [{address: "t5", cwd: "/somewhere", labels: {"entourage.space": "demo"}},
-                    {address: "t6", cwd: "/somewhere", labels: {"entourage.space": "demo"}}] + .terminals' \
+  jq '.terminals = [{address: "t5", cwd: "/somewhere", labels: {"ocnus.space": "demo"}},
+                    {address: "t6", cwd: "/somewhere", labels: {"ocnus.space": "demo"}}] + .terminals' \
     "$TMP/hc-ls.json" > "$TMP/hc-ls.new" && mv "$TMP/hc-ls.new" "$TMP/hc-ls.json"
-  printf '{"address":"t5","labels":{"entourage.space":"demo"}}\n' > "$TMP/hc-get-t5.json"
-  printf '{"address":"t6","labels":{"entourage.space":"demo","herdr.space":"%s"}}\n' "$mine" > "$TMP/hc-get-t6.json"
+  printf '{"address":"t5","labels":{"ocnus.space":"demo"}}\n' > "$TMP/hc-get-t5.json"
+  printf '{"address":"t6","labels":{"ocnus.space":"demo","herdr.space":"%s"}}\n' "$mine" > "$TMP/hc-get-t6.json"
   "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero"
   [ "$(hc_run_label herdr.space)" = "$mine" ] ||
     fail "did not take the Herdr space of the terminal labelled for demo: $(hc_run_label herdr.space)"
-  hc_calls | grep -qx 'ls --json --label entourage.space=demo' || fail "did not ask for demo's terminals by label: $(hc_calls)"
+  hc_calls | grep -qx 'ls --json --label ocnus.space=demo' || fail "did not ask for demo's terminals by label: $(hc_calls)"
   # With none, the id is a new one.
   rm "$TMP/hc-ls.json"
   "$E" task new demo ABC-124 >/dev/null || fail "task new exited non-zero"
@@ -375,7 +375,7 @@ EOF
 
 # A folder name with a quote and a space must still give valid JSON.
 task_new_escapes_the_folder() {
-  export ENTOURAGE_HOME="$TMP/od\"d home"
+  export OCNUS_HOME="$TMP/od\"d home"
   card_demo
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   case $(last_call) in
@@ -423,8 +423,8 @@ task_new_leaves_trusted_claude_state_alone() {
   esac
 }
 
-# A space name that is a link leads to a folder entourage did not make,
-# perhaps a repo. entourage answers only for folders it made.
+# A space name that is a link leads to a folder ocnus did not make,
+# perhaps a repo. ocnus answers only for folders it made.
 task_new_does_not_trust_a_linked_space() {
   card_demo
   mv "$P/demo" "$TMP/elsewhere"
@@ -434,7 +434,7 @@ task_new_does_not_trust_a_linked_space() {
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   [ "$(tab_calls)" = 1 ] || fail "no tab was opened"
   cmp -s "$HOME/.claude.json" "$TMP/before" ||
-    fail "trusted a folder entourage did not make: $(cat "$HOME/.claude.json")"
+    fail "trusted a folder ocnus did not make: $(cat "$HOME/.claude.json")"
 }
 
 task_new_starts_when_trust_cannot_be_written() {
@@ -492,7 +492,7 @@ task_demo() {
 # starts ABC-1's agent. Neither may hold a " or a \.
 start_tab() {
   printf 'do tab.new {"name":"%s","folder":"%s","argv":["/bin/sh","-c","%s"]}' \
-    "$1" "$2" "${3:-entourage task build demo ABC-1}"
+    "$1" "$2" "${3:-ocnus task build demo ABC-1}"
 }
 # The line that the last tab the app was asked for runs, with /bin/sh -c and
 # no first message, or what its argv is instead.
@@ -502,10 +502,10 @@ tab_line() {
       then .argv[2] else "not /bin/sh -c <line> alone: \(.)" end' 2>&1
 }
 # The labels on the terminal of ABC-1's task, as `hc label` is given them.
-TASK_LABELS='entourage.space=demo entourage.card=ABC-1 entourage.tab=abc-1-x'
+TASK_LABELS='ocnus.space=demo ocnus.card=ABC-1 ocnus.tab=abc-1-x'
 # How `task start` asks herdr-core for demo's tabs, to find a write-up
 # session to put away, which asks about no terminal of its own.
-SPACE_TABS_READ='ls --json --label entourage.space=demo'
+SPACE_TABS_READ='ls --json --label ocnus.space=demo'
 
 # --- tasks: the card a task is started from ---------------------------------
 
@@ -529,7 +529,7 @@ task_start_names_the_branch_from_the_card() {
   out=$("$E" task start demo ABC-122) || fail "task start exited non-zero: $out"
   local task=abc-122-projects-task-start-takes
   [ "$(branch_of "$T/$task/api")" = "feat/$task" ] || fail "the worktree is not on feat/$task: $(ls "$T" 2>&1)"
-  [ "$(last_call)" = "$(start_tab "$task" "$T/$task/api" 'entourage task build demo ABC-122')" ] || fail "wrong last call: $(last_call)"
+  [ "$(last_call)" = "$(start_tab "$task" "$T/$task/api" 'ocnus task build demo ABC-122')" ] || fail "wrong last call: $(last_call)"
   case $out in *"feat/$task"*) ;; *) fail "did not say which branch: $out" ;; esac
 }
 
@@ -564,7 +564,7 @@ task_start_takes_a_lowercase_card() {
 # A branch was what task start took before. Say what it takes now.
 task_start_refuses_a_branch() {
   task_demo api
-  start_refused 'entourage task start demo ABC-122' feat/abc-122-short-title
+  start_refused 'ocnus task start demo ABC-122' feat/abc-122-short-title
   start_refused 'takes the card' fix/x
   [ "$(curl_count)" = 0 ] || fail "asked Linear about a branch"
 }
@@ -591,7 +591,7 @@ task_start_refuses_a_card_linear_does_not_have() {
 task_start_refuses_a_card_with_no_type() {
   task_demo api
   linear_answers "$(card_answer ABC-1 X)"
-  start_refused 'entourage task new demo ABC-1' ABC-1
+  start_refused 'ocnus task new demo ABC-1' ABC-1
   start_refused 'has no type' ABC-1
 }
 
@@ -604,9 +604,9 @@ task_start_refuses_a_type_that_is_not_a_branch_type() {
 task_start_needs_a_saved_key() {
   task_demo api
   unset LINEAR_API_KEY
-  start_refused 'entourage linear key' ABC-1
+  start_refused 'ocnus linear key' ABC-1
   # It also says the card can be started with its type and title given.
-  start_refused "entourage task start demo ABC-1 --type <type> --title '<title>'" ABC-1
+  start_refused "ocnus task start demo ABC-1 --type <type> --title '<title>'" ABC-1
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key"
 }
 
@@ -758,7 +758,7 @@ task_start_keeps_a_parent_it_could_not_move_in_the_log() {
   linear_status_at 4 400
   out=$("$E" task start demo ABC-101) || fail "task start exited non-zero: $out"
   [ -d "$T/abc-101-x/api" ] || fail "no worktree"
-  [ "$(last_call)" = "$(start_tab abc-101-x "$T/abc-101-x/api" 'entourage task build demo ABC-101')" ] || fail "did not open the tab: $(last_call)"
+  [ "$(last_call)" = "$(start_tab abc-101-x "$T/abc-101-x/api" 'ocnus task build demo ABC-101')" ] || fail "did not open the tab: $(last_call)"
   local moved='ABC-100 was not moved in Linear: Linear answered with an error: Invalid scope: `write` required'
   case $out in
     *"card      ABC-101 moved to In Progress in Linear (it was Todo)"$'\n'"  note      $moved"$'\n'*) ;;
@@ -787,7 +787,7 @@ task_start_names_the_branch_from_the_given_type_and_title() {
     fail "task start exited non-zero: $out"
   local task=abc-122-projects-task-start-takes
   [ "$(branch_of "$T/$task/api" 2>&1)" = "fix/$task" ] || fail "the worktree is not on fix/$task: $(ls "$T" 2>&1)"
-  [ "$(last_call)" = "$(start_tab "$task" "$T/$task/api" 'entourage task build demo ABC-122')" ] || fail "did not open the tab: $(last_call)"
+  [ "$(last_call)" = "$(start_tab "$task" "$T/$task/api" 'ocnus task build demo ABC-122')" ] || fail "did not open the tab: $(last_call)"
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
   case $out in
     *"note      the branch is named from the type and title given, since no Linear key is saved"*) ;;
@@ -1036,7 +1036,7 @@ task_start_several_repos() {
 # A machine set up before keeps its spaces in projects/, each with a
 # PROJECT.md, so a task of several repos links that.
 task_start_several_repos_on_an_older_machine() {
-  P=$HOME/.config/entourage/projects
+  P=$HOME/.config/ocnus/projects
   mkdir -p "$P"
   task_demo api web
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
@@ -1044,7 +1044,7 @@ task_start_several_repos_on_an_older_machine() {
   is_link_to "$T/abc-1-x/CLAUDE.md" ../../PROJECT.md || fail "CLAUDE.md not linked to PROJECT.md"
   is_link_to "$T/abc-1-x/AGENTS.md" ../../PROJECT.md || fail "AGENTS.md not linked to PROJECT.md"
   [ -f "$T/abc-1-x/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
-  [ ! -e "$HOME/.config/entourage/spaces" ] || fail "made a spaces folder"
+  [ ! -e "$HOME/.config/ocnus/spaces" ] || fail "made a spaces folder"
 }
 
 task_start_one_repo_has_no_links() {
@@ -1201,14 +1201,14 @@ task_start_starts_in_herdr_core() {
     jq -e --arg f "$flag" 'index($f) != null' <<< "$opts" >/dev/null || fail "hc run has no $flag: $opts"
   done
   jq -e --arg d "$wt" '.[index("--cwd") + 1] == $d' <<< "$opts" >/dev/null || fail "hc run is not in the worktree: $opts"
-  for want in entourage.space=demo entourage.card=ABC-122 "entourage.tab=$task"; do
+  for want in ocnus.space=demo ocnus.card=ABC-122 "ocnus.tab=$task"; do
     [ "$(hc_run_label "${want%%=*}")" = "${want#*=}" ] || fail "no label $want: $opts"
   done
   hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "herdr.space is not an id of Herdr's form: $opts"
   hc_run_label herdr.tab | grep -Eqx "tb$HEX32" || fail "herdr.tab is not an id of Herdr's form: $opts"
-  want=$(jq -cn '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh", "/bin/sh", "-c", "entourage task build demo ABC-122"]')
+  want=$(jq -cn '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh", "/bin/sh", "-c", "ocnus task build demo ABC-122"]')
   [ "$(hc_run_argv)" = "$want" ] || fail "wrong command: $(hc_run_argv)"
-  case $out in *"agent     starting in the tab: entourage task build demo ABC-122"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
+  case $out in *"agent     starting in the tab: ocnus task build demo ABC-122"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
   case $out in *herdr-core*'hc attach t9'*) ;; *) fail "did not say where the agent is, and how to see it: $out" ;; esac
   case $out in *"Opened task '$task' on branch feat/$task"*) ;; *) fail "did not say the task was opened: $out" ;; esac
   ! grep -q 'not running' "$TMP/err" || fail "said something is not running: $(cat "$TMP/err")"
@@ -1228,8 +1228,8 @@ task_start_starts_in_herdr_core_several_repos() {
   [ "$(hc_runs)" = 1 ] || fail "expected one hc run, got $(hc_runs): $(hc_calls)"
   jq -e --arg d "$T/abc-1-x" '.[index("--cwd") + 1] == $d' <<< "$(hc_run_opts)" >/dev/null ||
     fail "hc run is not in the task folder: $(hc_run_opts)"
-  [ "$(hc_run_label entourage.tab)" = abc-1-x ] || fail "the terminal is not labelled for the task: $(hc_run_opts)"
-  jq -e --arg l "(cd ./'api' && just setup) && entourage task build demo ABC-1" '.[4:] == ["/bin/sh", "-c", $l]' \
+  [ "$(hc_run_label ocnus.tab)" = abc-1-x ] || fail "the terminal is not labelled for the task: $(hc_run_opts)"
+  jq -e --arg l "(cd ./'api' && just setup) && ocnus task build demo ABC-1" '.[4:] == ["/bin/sh", "-c", $l]' \
     <<< "$(hc_run_argv)" >/dev/null || fail "the terminal does not run setup, then the agent: $(hc_run_argv)"
   case $out in *"setup     api (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
   case $out in *"setup     web skipped: no justfile"*) ;; *) fail "did not report the skipped repo: $out" ;; esac
@@ -1346,11 +1346,11 @@ CORE_START_CASES="task_start_starts_in_herdr_core task_start_starts_in_herdr_cor
 # --- tasks: waking the recorder ---------------------------------------------
 
 # Recording on, as `host on` leaves it: the host folder is there.
-host_recording_on() { mkdir -p "$HOME/.config/entourage/host"; }
+host_recording_on() { mkdir -p "$HOME/.config/ocnus/host"; }
 # The call that starts the recorder in herdr-core, in the host folder.
 wake_line() {
-  printf 'run --bg --no-parent --rm --name entourage-host --cwd %s -- %s host record' \
-    "$HOME/.config/entourage/host" "$REPO/cli/entourage"
+  printf 'run --bg --no-parent --rm --name ocnus-host --cwd %s -- %s host record' \
+    "$HOME/.config/ocnus/host" "$REPO/cli/ocnus"
 }
 
 task_new_starts_no_recorder_while_off() {
@@ -1359,7 +1359,7 @@ task_new_starts_no_recorder_while_off() {
   app_closed
   "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
   [ -z "$(recorder_runs)" ] || fail "started the recorder while recording is off: $(recorder_runs)"
-  [ ! -e "$HOME/.config/entourage/host" ] || fail "made the host folder"
+  [ ! -e "$HOME/.config/ocnus/host" ] || fail "made the host folder"
 }
 
 task_new_wakes_the_recorder() {
@@ -1395,9 +1395,9 @@ task_new_goes_on_when_the_recorder_cannot_start() {
   cat > "$TMP/bin/hc" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" --name entourage-host "*)
+  *" --name ocnus-host "*)
     echo "\$*" >> "$TMP/hc-calls.log"
-    echo 'error: a live terminal is already called entourage-host' >&2
+    echo 'error: a live terminal is already called ocnus-host' >&2
     exit 1 ;;
 esac
 exec "$TMP/bin/hc-core" "\$@"
@@ -1407,7 +1407,7 @@ EOF
   out=$("$E" task new demo ABC-122 2>&1) || fail "task new exited non-zero: $out"
   [ -n "$(recorder_runs)" ] || fail "did not try to wake the recorder: $(hc_calls)"
   case $out in *"Started ABC-122"*) ;; *) fail "did not say the agent started: $out" ;; esac
-  case $out in *entourage-host* | *"already called"*) fail "said something about the recorder: $out" ;; esac
+  case $out in *ocnus-host* | *"already called"*) fail "said something about the recorder: $out" ;; esac
   start_logged ABC-122 || fail "the start was not recorded: $("$E" task log demo ABC-122 2>&1)"
 }
 
@@ -1430,7 +1430,7 @@ want_hooks() {
     "SessionEnd - command $m stop $f"
 }
 # The marks file of the card $1 of the space demo, in the phase $2.
-marks_file() { printf '%s' "$HOME/.config/entourage/host/marks/demo/$1.$2"; }
+marks_file() { printf '%s' "$HOME/.config/ocnus/host/marks/demo/$1.$2"; }
 # Each argument the build agent was given, a line each.
 agent_args() {
   local n
@@ -1450,7 +1450,7 @@ task_new_marks_the_agents_time_while_recording() {
     fail "the agent did not start with the hooks: $(diff <(want_hooks "$f") <(tab_argv | jq -r '.[]' | hooks_in))"
   [ "$(tab_argv | jq -r '.[-2]' | cut -c1-9)" = --effort= ] && [ "$(tab_argv | jq -r '.[-1]' | cut -c1-11)" = --settings= ] ||
     fail "the hooks are not last, after the profile's flags: $(tab_argv)"
-  [ -d "${f%/*}" ] && [ ! -e "$f" ] || fail "did not make the space's marks folder alone: $(find "$HOME/.config/entourage/host")"
+  [ -d "${f%/*}" ] && [ ! -e "$f" ] || fail "did not make the space's marks folder alone: $(find "$HOME/.config/ocnus/host")"
   while IFS= read -r c; do
     sh -c "${c#* * command }" </dev/null || fail "the hook failed: $c"
   done <<< "$(tab_argv | jq -r '.[]' | hooks_in)"
@@ -1488,7 +1488,7 @@ task_new_adds_no_hooks_while_off() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
   case $(tab_argv) in *--settings*) fail "the agent started with hooks: $(tab_argv)" ;; esac
-  [ ! -e "$HOME/.config/entourage/host" ] || fail "made the host folder: $(find "$HOME/.config/entourage/host")"
+  [ ! -e "$HOME/.config/ocnus/host" ] || fail "made the host folder: $(find "$HOME/.config/ocnus/host")"
   agent_stub claude
   WT=$P/demo/tasks/abc-1-x/api
   mkdir -p "$WT"
@@ -1502,10 +1502,10 @@ task_new_adds_no_hooks_while_off() {
 task_build_adds_no_hooks_for_another_harness() {
   build_demo; stub_core; host_recording_on
   agent_stub codex
-  (cd "$WT" && ENTOURAGE_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  (cd "$WT" && OCNUS_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || fail "the agent did not start"
   [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "codex was given flags: $(agent_args)"
-  [ ! -e "$HOME/.config/entourage/host/marks" ] || fail "made a marks folder: $(find "$HOME/.config/entourage/host/marks")"
+  [ ! -e "$HOME/.config/ocnus/host/marks" ] || fail "made a marks folder: $(find "$HOME/.config/ocnus/host/marks")"
 }
 
 HOST_WAKE_CASES="task_new_starts_no_recorder_while_off task_new_wakes_the_recorder task_start_wakes_the_recorder
@@ -1524,7 +1524,7 @@ task_start_refuses_a_repo_with_no_commits() {
   has_branch "$API" feat/abc-1-x && fail "left the branch behind in api"
 }
 
-# web's post-checkout hook interrupts entourage while it is making worktrees.
+# web's post-checkout hook interrupts ocnus while it is making worktrees.
 task_start_undoes_an_interrupted_run() {
   task_demo api web
   mkdir -p "$HOME/Dev/web/.git/hooks"
@@ -1578,12 +1578,12 @@ task_start_leaves_other_worktrees_alone() {
   [ "$(git -C "$TMP/drive/other" status --porcelain 2>/dev/null)" = "A  f.txt" ] || fail "another worktree was broken: $(git -C "$TMP/drive/other" status --porcelain 2>&1)"
 }
 
-# entourage's variables can be set in its env file. Herdr starts commands
+# ocnus's variables can be set in its env file. Herdr starts commands
 # without a shell's exports, so the file is the only place a mod's run of
 # `task new` can find them.
 task_new_takes_the_harness_from_the_env_file() {
   card_demo; stub myharness
-  echo 'ENTOURAGE_HARNESS=myharness' > "$(env_file)"
+  echo 'OCNUS_HARNESS=myharness' > "$(env_file)"
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   case $(last_call) in
     *'"argv":["myharness"]'*) ;;
@@ -1593,8 +1593,8 @@ task_new_takes_the_harness_from_the_env_file() {
 
 task_new_prefers_an_exported_harness_to_the_env_file() {
   card_demo; stub myharness; stub other
-  echo 'ENTOURAGE_HARNESS=myharness' > "$(env_file)"
-  ENTOURAGE_HARNESS=other "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  echo 'OCNUS_HARNESS=myharness' > "$(env_file)"
+  OCNUS_HARNESS=other "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   case $(last_call) in
     *'"argv":["other"]'*) ;;
     *) fail "did not start the exported harness: $(last_call)" ;;
@@ -1671,7 +1671,7 @@ task_new_starts_anyway_without_jq() {
   # The stand-in curl goes first on PATH, before jq is hidden. With a
   # settings file and no jq it stops (task_new_needs_jq_only_for_a_settings_file).
   card_demo; saved_key; stub_linear; hide_cmd jq
-  rm "$HOME/.config/entourage/settings.json"
+  rm "$HOME/.config/ocnus/settings.json"
   out=$("$E" task new demo ABC-122 2>&1) || fail "task new exited non-zero: $out"
   [ "$(tab_calls)" = 1 ] || fail "expected one tab, got $(tab_calls)"
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no jq to read the answer: $(curl_calls)"
@@ -1710,15 +1710,15 @@ tab_argv() { last_call | sed 's/^do tab\.new //' | jq -c '.argv' 2>&1; }
 task_new_starts_with_the_write_up_settings() {
   card_demo
   local mcp="--mcp-config=$REPO/agents/linear-mcp.json"
-  rm "$HOME/.config/entourage/settings.json"
+  rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero with no settings file"
-  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=entourage-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=opus\",\"--effort=xhigh\"]" ] ||
+  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=opus\",\"--effort=xhigh\"]" ] ||
     fail "with no settings file the write-up did not start on opus at xhigh: $(tab_argv)"
   "$E" profile set write-up model sonnet >/dev/null && "$E" profile set write-up effort high >/dev/null &&
     "$E" profile set build model haiku >/dev/null && "$E" profile set build effort low >/dev/null ||
     fail "could not set the profiles"
   "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero"
-  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=entourage-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=sonnet\",\"--effort=high\"]" ] ||
+  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=sonnet\",\"--effort=high\"]" ] ||
     fail "the write-up did not start on sonnet at high: $(tab_argv)"
 }
 
@@ -1726,7 +1726,7 @@ task_new_starts_with_the_write_up_settings() {
 # says which file and what is wrong.
 task_new_stops_on_a_broken_settings_file() {
   card_demo
-  local f=$HOME/.config/entourage/settings.json body want
+  local f=$HOME/.config/ocnus/settings.json body want
   while IFS='|' read -r body want; do
     printf '%s\n' "$body" > "$f"
     : > "$TMP/herdr-calls.log"
@@ -1748,7 +1748,7 @@ task_new_needs_jq_only_for_a_settings_file() {
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task new exited zero with a settings file and no jq"
   grep -q 'jq is not installed' "$TMP/err" || fail "did not say jq is missing: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
-  rm "$HOME/.config/entourage/settings.json"
+  rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with no settings file and no jq: $(cat "$TMP/err")"
   case $(last_call) in *'"--model=opus","--effort=xhigh"]'*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
 }
@@ -1760,7 +1760,7 @@ PROFILE_CASES="task_new_starts_with_the_write_up_settings task_new_stops_on_a_br
 # --- tasks: billing ---------------------------------------------------------
 
 # An Anthropic API key saved in the env file, as `billing key` saves it, and
-# another, exported where entourage runs, as a human's shell profile could.
+# another, exported where ocnus runs, as a human's shell profile could.
 SAVED_ANTHROPIC=sk-ant-api03-Saved0123456789_abc
 EXPORTED_ANTHROPIC=sk-ant-api03-Exported9876543210
 save_anthropic_key() {
@@ -1773,14 +1773,14 @@ export_other_keys() { export ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUT
 settings_arg() { jq -r '[.[] | strings | select(startswith("--settings="))] | .[0] // empty | ltrimstr("--settings=")'; }
 
 # Fail unless the JSON $1 is {"apiKeyHelper": <command>}, whose command names
-# the case's copy of entourage and not the key, and, run with sh -c as
+# the case's copy of ocnus and not the key, and, run with sh -c as
 # claude runs it, prints the saved key, while another key is exported. $2
 # says which run it was.
 helper_prints_the_key() {
   local helper out
   helper=$(printf '%s' "$1" | jq -er 'select(type == "object" and keys == ["apiKeyHelper"]) | .apiKeyHelper | strings' 2>/dev/null) ||
     { fail "the --settings= JSON is not an apiKeyHelper alone ($2): $1"; return; }
-  case $helper in *"$REPO/cli/entourage"*) ;; *) fail "the apiKeyHelper does not run the case's entourage ($2): $helper" ;; esac
+  case $helper in *"$REPO/cli/ocnus"*) ;; *) fail "the apiKeyHelper does not run the case's ocnus ($2): $helper" ;; esac
   case $helper in *"$SAVED_ANTHROPIC"*) fail "the apiKeyHelper holds the key ($2): $helper" ;; esac
   out=$(ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUTH_TOKEN=made-up-token sh -c "$helper" 2>&1) ||
     { fail "the apiKeyHelper exited non-zero ($2): $out"; return; }
@@ -1801,7 +1801,7 @@ key_seen_nowhere() {
 
 # With billing on api, the write-up agent runs on the saved key: claude
 # starts through env's words, with the profile's flags as on the
-# subscription, and a --settings= whose apiKeyHelper asks entourage for the
+# subscription, and a --settings= whose apiKeyHelper asks ocnus for the
 # key. Neither the key nor an exported one is in an argument, or the
 # environment, of hc, herdr-app or claude. With the app open, the tab's argv
 # says so; with it closed, the argv herdr-core runs is run from env on, as
@@ -1816,7 +1816,7 @@ task_new_runs_on_the_api_key() {
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   argv=$(tab_argv)
   jq -e --argjson env "$NO_ANTHROPIC" --arg mcp "$mcp" \
-    '.[:6] == $env and .[6:11] == ["--agent=entourage-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh"]
+    '.[:6] == $env and .[6:11] == ["--agent=ocnus-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh"]
      and length == 12 and (.[11] | startswith("--settings="))' <<< "$argv" >/dev/null ||
     fail "the tab does not start claude on its profile with an apiKeyHelper: $argv"
   helper_prints_the_key "$(settings_arg <<< "$argv")" "the app open"
@@ -1826,7 +1826,7 @@ task_new_runs_on_the_api_key() {
   argv=$(hc_run_argv)
   jq -e --argjson env "$NO_ANTHROPIC" --arg mcp "$mcp" --arg msg "$(first_message ABC-123)" \
     'index("env") as $i | $i != null and .[$i:$i + 6] == $env
-     and .[$i + 6:$i + 11] == ["--agent=entourage-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh"]
+     and .[$i + 6:$i + 11] == ["--agent=ocnus-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh"]
      and (.[$i + 11] | startswith("--settings=")) and .[$i + 12:] == [$msg]' <<< "$argv" >/dev/null || {
     fail "herdr-core does not start claude on its profile with an apiKeyHelper: $argv"
     return
@@ -1851,7 +1851,7 @@ task_build_runs_on_the_api_key() {
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || { fail "the agent did not start"; return; }
   [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
-  [ "$(agent_arg 1)" = --agent=entourage-build ] || fail "the first argument is '$(agent_arg 1)'"
+  [ "$(agent_arg 1)" = --agent=ocnus-build ] || fail "the first argument is '$(agent_arg 1)'"
   [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
@@ -1905,12 +1905,12 @@ task_new_stops_on_api_with_no_key() {
   "$E" billing api >/dev/null || fail "billing api exited non-zero"
   export_other_keys
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task new exited zero on api with no key saved"
-  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
+  grep -qF 'ocnus billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
   ! grep -q '^do ' "$TMP/herdr-calls.log" || fail "asked Herdr to do something: $(cat "$TMP/herdr-calls.log")"
   app_closed
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task new exited zero on api with no key saved, the app closed"
-  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key with the app closed: $(cat "$TMP/err")"
+  grep -qF 'ocnus billing key' "$TMP/err" || fail "did not say how to save a key with the app closed: $(cat "$TMP/err")"
   [ "$(hc_runs)" = 0 ] || fail "started an agent in herdr-core: $(hc_calls)"
   start_logged ABC-122 && fail "recorded a start"
 }
@@ -1921,10 +1921,10 @@ task_build_stops_on_api_with_no_key() {
   "$E" billing api >/dev/null || fail "billing api exited non-zero"
   export_other_keys
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "task build exited zero on api with no key saved"
-  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
+  grep -qF 'ocnus billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
   (cd "$WT" && "$E" task build demo ABC-1 --continue msg) >/dev/null 2>"$TMP/err" &&
     fail "task build --continue exited zero on api with no key saved"
-  grep -qF 'entourage billing key' "$TMP/err" || fail "--continue did not say how to save a key: $(cat "$TMP/err")"
+  grep -qF 'ocnus billing key' "$TMP/err" || fail "--continue did not say how to save a key: $(cat "$TMP/err")"
   agent_ran && fail "the agent started"
 }
 
@@ -1963,9 +1963,9 @@ give_setup() {
   git -C "$repo" push -q origin main
 }
 
-# Setup is off unless ENTOURAGE_SETUP is 1. The cases about what it does turn
+# Setup is off unless OCNUS_SETUP is 1. The cases about what it does turn
 # it on.
-setup_on() { export ENTOURAGE_SETUP=1; }
+setup_on() { export OCNUS_SETUP=1; }
 
 task_start_leaves_setup_off() {
   stub_just; task_demo api; give_setup api
@@ -1973,26 +1973,26 @@ task_start_leaves_setup_off() {
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
   [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api")" ] || fail "did not open the tab with the agent alone: $(last_call)"
-  case $out in *"setup     not run"*"ENTOURAGE_SETUP=1"*) ;; *) fail "did not say setup is off: $out" ;; esac
+  case $out in *"setup     not run"*"OCNUS_SETUP=1"*) ;; *) fail "did not say setup is off: $out" ;; esac
   case $out in *"running in the tab"*) fail "said setup is running: $out" ;; esac
   # Only 1 turns it on.
-  ENTOURAGE_SETUP=0 "$E" task start demo ABC-2 >/dev/null || fail "task start exited non-zero with ENTOURAGE_SETUP=0"
-  [ "$(tab_line)" = "entourage task build demo ABC-2" ] || fail "ENTOURAGE_SETUP=0 put setup in the tab: $(tab_line)"
+  OCNUS_SETUP=0 "$E" task start demo ABC-2 >/dev/null || fail "task start exited non-zero with OCNUS_SETUP=0"
+  [ "$(tab_line)" = "ocnus task build demo ABC-2" ] || fail "OCNUS_SETUP=0 put setup in the tab: $(tab_line)"
 }
 
 task_start_turns_setup_on_from_the_env_file() {
   stub_just; task_demo api; give_setup api
   mkdir -p "$(dirname "$(env_file)")"
-  echo 'ENTOURAGE_SETUP=1' > "$(env_file)"; chmod 600 "$(env_file)"
+  echo 'OCNUS_SETUP=1' > "$(env_file)"; chmod 600 "$(env_file)"
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "the env file did not turn setup on: $(tab_line)"
+  [ "$(tab_line)" = "just setup && ocnus task build demo ABC-1" ] || fail "the env file did not turn setup on: $(tab_line)"
 }
 
 task_start_runs_setup_one_repo() {
   setup_on
   stub_just; task_demo api; give_setup api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "just setup && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   case $out in *"setup     api (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
 }
 
@@ -2009,7 +2009,7 @@ echo "\$*" >> "$TMP/herdr-calls.log"
 exit 0
 EOF
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup && entourage task build demo ABC-1')" ] ||
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup && ocnus task build demo ABC-1')" ] ||
     fail "the tab does not run setup, then the agent: $(last_call)"
   [ "$(hc_calls | grep -v '^server ' | grep -vxF "$SPACE_TABS_READ")" = "label t42 $TASK_LABELS" ] ||
     fail "did not label the terminal tab.new named, and only that: $(hc_calls)"
@@ -2019,21 +2019,21 @@ task_start_runs_setup_several_repos() {
   setup_on
   stub_just; task_demo api web docs; give_setup api; give_setup docs
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'docs' && just setup) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'docs' && just setup) && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   case $out in *"setup     web skipped: no justfile"*) ;; *) fail "did not report the skipped repo: $out" ;; esac
   case $out in *"setup     docs (running in the tab)"*) ;; *) fail "did not report docs: $out" ;; esac
 }
 
-# entourage's own repo provides what it asks of others: with its justfile, a
+# ocnus's own repo provides what it asks of others: with its justfile, a
 # task on it runs `just setup` in the tab and skips nothing. Without the file,
 # give_setup would fall back to its own recipe, so the case checks first.
-task_start_runs_entourages_own_setup() {
+task_start_runs_ocnus_own_setup() {
   setup_on
-  [ -f "$ROOT/justfile" ] || { fail "entourage has no justfile at its root"; return; }
-  stub_just; task_demo entourage; give_setup entourage "$(cat "$ROOT/justfile")"
+  [ -f "$ROOT/justfile" ] || { fail "ocnus has no justfile at its root"; return; }
+  stub_just; task_demo ocnus; give_setup ocnus "$(cat "$ROOT/justfile")"
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "did not run just setup in the tab: $(tab_line)"
-  case $out in *"setup     entourage (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
+  [ "$(tab_line)" = "just setup && ocnus task build demo ABC-1" ] || fail "did not run just setup in the tab: $(tab_line)"
+  case $out in *"setup     ocnus (running in the tab)"*) ;; *) fail "did not report setup: $out" ;; esac
   case $out in *skipped*) fail "said setup was skipped: $out" ;; esac
 }
 
@@ -2041,7 +2041,7 @@ task_start_skips_setup_without_a_recipe() {
   setup_on
   stub_just; task_demo api; give_setup api 'setup-db:\n\techo\npresetup:\n\techo\n'
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
+  [ "$(tab_line)" = "ocnus task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
   case $out in *"setup     api skipped: its justfile has no setup recipe"*) ;; *) fail "did not say why: $out" ;; esac
 }
 
@@ -2049,19 +2049,19 @@ task_start_skips_an_unreadable_justfile() {
   setup_on
   stub_just; task_demo api; give_setup api 'BROKEN\nsetup:\n\techo\n'
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
+  [ "$(tab_line)" = "ocnus task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
   case $out in *"setup     api skipped: its justfile could not be read by just"*) ;; *) fail "did not say why: $out" ;; esac
 }
 
 task_start_ignores_a_parent_justfile() {
   setup_on
-  export ENTOURAGE_HOME=$TMP/outer
-  mkdir -p "$ENTOURAGE_HOME"
-  printf 'setup:\n\techo\n' > "$ENTOURAGE_HOME/justfile"
+  export OCNUS_HOME=$TMP/outer
+  mkdir -p "$OCNUS_HOME"
+  printf 'setup:\n\techo\n' > "$OCNUS_HOME/justfile"
   stub_just; task_demo api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero"
-  [ -d "$ENTOURAGE_HOME/spaces/demo/tasks/abc-1-x/api" ] || fail "no worktree"
-  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "ran a justfile from above the task: $(tab_line)"
+  [ -d "$OCNUS_HOME/spaces/demo/tasks/abc-1-x/api" ] || fail "no worktree"
+  [ "$(tab_line)" = "ocnus task build demo ABC-1" ] || fail "ran a justfile from above the task: $(tab_line)"
   case $out in *"setup     api skipped: no justfile"*) ;; *) fail "did not report the skip: $out" ;; esac
 }
 
@@ -2069,7 +2069,7 @@ task_start_quotes_repo_names() {
   setup_on
   stub_just; task_demo "my api" "it's"; give_setup "my api"; give_setup "it's"
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  [ "$(tab_line)" = "(cd ./'my api' && just setup) && (cd ./'it'\\''s' && just setup) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "(cd ./'my api' && just setup) && (cd ./'it'\\''s' && just setup) && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
 }
 
 task_start_without_just() {
@@ -2077,7 +2077,7 @@ task_start_without_just() {
   task_demo api; give_setup api
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero without just"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
+  [ "$(tab_line)" = "ocnus task build demo ABC-1" ] || fail "put setup in the tab: $(tab_line)"
   case $out in *"just is not installed"*"https://just.systems"*) ;; *) fail "did not say just is missing: $out" ;; esac
 }
 
@@ -2106,7 +2106,7 @@ exit 0
 EOF
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero with no terminal"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
-  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "just setup && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   [ -z "$(hc_calls | grep -v '^server ' | grep -vxF "$SPACE_TABS_READ")" ] || fail "asked hc about a terminal it was not given: $(hc_calls)"
   case $out in *"could not label the tab's terminal"*) ;; *) fail "did not say the terminal is not labelled: $out" ;; esac
   case $out in *"setup     api (running in the tab)"*"agent     starting in the tab"*) ;; *) fail "did not say setup and the agent are running: $out" ;; esac
@@ -2134,7 +2134,7 @@ EOF
 
 SETUP_CASES="task_start_leaves_setup_off task_start_turns_setup_on_from_the_env_file
   task_start_runs_setup_one_repo task_start_sends_setup_to_the_new_tab
-  task_start_runs_setup_several_repos task_start_runs_entourages_own_setup
+  task_start_runs_setup_several_repos task_start_runs_ocnus_own_setup
   task_start_skips_setup_without_a_recipe
   task_start_skips_an_unreadable_justfile task_start_ignores_a_parent_justfile
   task_start_quotes_repo_names task_start_without_just task_start_without_hc
@@ -2142,14 +2142,14 @@ SETUP_CASES="task_start_leaves_setup_off task_start_turns_setup_on_from_the_env_
 
 # --- tasks: the agent in the task's tab -------------------------------------
 
-# The task's tab runs `entourage task build` as its command, after setup when
+# The task's tab runs `ocnus task build` as its command, after setup when
 # setup runs, so the agent starts on the card with no one typing there.
 task_start_starts_the_agent_in_the_tab() {
   task_demo api
   out=$("$E" task start demo abc-1) || fail "task start exited non-zero"
-  [ "$(tab_line)" = "entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   ! hc_calls | grep -q '^send ' || fail "typed into the tab: $(hc_calls)"
-  case $out in *"agent     starting in the tab: entourage task build demo ABC-1"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
+  case $out in *"agent     starting in the tab: ocnus task build demo ABC-1"*) ;; *) fail "did not say the agent is starting: $out" ;; esac
 }
 
 # No tab could be opened for the task, with the app open or closed: the agent
@@ -2166,10 +2166,10 @@ task_start_says_how_to_start_the_agent_when_the_tab_fails() {
 exit 0
 EOF
   "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err" && fail "exited zero when the tab could not be opened"
-  grep -qF "just setup && entourage task build demo ABC-1" "$TMP/err" || fail "did not say how to start the agent: $(cat "$TMP/err")"
+  grep -qF "just setup && ocnus task build demo ABC-1" "$TMP/err" || fail "did not say how to start the agent: $(cat "$TMP/err")"
   app_closed; core_run_fails
   "$E" task start demo ABC-2 >"$TMP/out" 2>"$TMP/err" && fail "exited zero when herdr-core could not start the terminal"
-  grep -qF "just setup && entourage task build demo ABC-2" "$TMP/err" || fail "did not say how to start the agent: $(cat "$TMP/err")"
+  grep -qF "just setup && ocnus task build demo ABC-2" "$TMP/err" || fail "did not say how to start the agent: $(cat "$TMP/err")"
   case $(cat "$TMP/out") in *"starting in the tab"* | *"running in the tab"*) fail "said the agent is starting: $(cat "$TMP/out")" ;; esac
 }
 
@@ -2222,7 +2222,7 @@ task_start_follows_breakdown_by_one_name() {
 # A store that cannot be written never stops the task.
 task_start_starts_when_the_store_cannot_be_written() {
   task_demo api
-  mkdir -p "$HOME/.config/entourage/entourage.db"
+  mkdir -p "$HOME/.config/ocnus/ocnus.db"
   out=$("$E" task start demo ABC-1) || fail "task start exited non-zero with a store it cannot write"
   [ -d "$T/abc-1-x/api" ] || fail "no worktree"
   case $out in *"could not record"*) ;; *) fail "did not say the start was not recorded: $out" ;; esac
@@ -2243,7 +2243,7 @@ agent_ran() { [ -e "$TMP/agent-folder" ]; }
 # An agent on PATH, named $1, that notes where it ran, how many arguments it
 # was given, each one in agent-arg.<n>, its last, the first message, in
 # agent-message, the space and card it was named, as
-# ENTOURAGE_SPACE|ENTOURAGE_CARD, in agent-env, the Anthropic variables
+# OCNUS_SPACE|OCNUS_CARD, in agent-env, the Anthropic variables
 # that would put it on the API, as ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN, in
 # agent-anthropic, and the whole environment it sees, as env prints it, in
 # agent-environ.
@@ -2252,7 +2252,7 @@ agent_stub() {
 #!/usr/bin/env bash
 pwd -P > "$TMP/agent-folder"
 env > "$TMP/agent-environ"
-printf '%s|%s' "\${ENTOURAGE_SPACE-unset}" "\${ENTOURAGE_CARD-unset}" > "$TMP/agent-env"
+printf '%s|%s' "\${OCNUS_SPACE-unset}" "\${OCNUS_CARD-unset}" > "$TMP/agent-env"
 printf '%s|%s' "\${ANTHROPIC_API_KEY-unset}" "\${ANTHROPIC_AUTH_TOKEN-unset}" > "$TMP/agent-anthropic"
 rm -f "$TMP"/agent-arg.*
 echo "\$#" > "$TMP/agent-argc"
@@ -2273,14 +2273,14 @@ task_build_starts_the_agent() {
   # The build profile, the Linear server alone, the build's model and
   # effort, then the first message last.
   [ "$(cat "$TMP/agent-argc")" = 6 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 6"
-  [ "$(agent_arg 1)" = --agent=entourage-build ] || fail "the first argument is '$(agent_arg 1)'"
+  [ "$(agent_arg 1)" = --agent=ocnus-build ] || fail "the first argument is '$(agent_arg 1)'"
   [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
   [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
   msg=$(cat "$TMP/agent-message")
   [ "$(agent_arg 6)" = "$msg" ] || fail "the first message is not the last argument"
-  for want in "Linear card ABC-1" "entourage space \`demo\`" sdlc-build sdlc-review sdlc-pr "entourage task handoff demo ABC-1"; do
+  for want in "Linear card ABC-1" "ocnus space \`demo\`" sdlc-build sdlc-review sdlc-pr "ocnus task handoff demo ABC-1"; do
     case $msg in *"$want"*) ;; *) fail "the first message does not mention '$want': $msg" ;; esac
   done
   case $msg in *"{card}"* | *"{space}"*) fail "a placeholder was left in the first message: $msg" ;; esac
@@ -2296,7 +2296,7 @@ task_build_starts_the_agent() {
 # With --continue and a message, task build continues claude's last session
 # in the task, with that message: the build profile, the Linear server alone,
 # the build's model and effort, then --continue and the message, as
-# entourage's watch has the tab's shell run it to wake an agent that has
+# ocnus's watch has the tab's shell run it to wake an agent that has
 # exited. A bare `claude --continue` would lose the profile. Another harness
 # refuses it, and so does --continue with no message, or anything else
 # after the card.
@@ -2306,7 +2306,7 @@ task_build_continues_the_agents_last_session() {
   agent_ran || fail "the agent did not start"
   [ "$(cat "$TMP/agent-folder")" = "$WT" ] || fail "the agent started in $(cat "$TMP/agent-folder")"
   [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
-  [ "$(agent_arg 1)" = --agent=entourage-build ] || fail "the first argument is '$(agent_arg 1)'"
+  [ "$(agent_arg 1)" = --agent=ocnus-build ] || fail "the first argument is '$(agent_arg 1)'"
   [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
@@ -2317,21 +2317,21 @@ task_build_continues_the_agents_last_session() {
     fail "the agent was not named its space and card: $(cat "$TMP/agent-env" 2>/dev/null)"
   rm -f "$TMP/agent-folder"
   agent_stub codex
-  (cd "$WT" && ENTOURAGE_HARNESS=codex "$E" task build demo ABC-1 --continue msg) >/dev/null 2>"$TMP/err" &&
+  (cd "$WT" && OCNUS_HARNESS=codex "$E" task build demo ABC-1 --continue msg) >/dev/null 2>"$TMP/err" &&
     fail "codex was started with --continue"
   grep -qF -- '--continue is Claude Code' "$TMP/err" || fail "did not say --continue is Claude Code's: $(cat "$TMP/err")"
   local args
   for args in '--continue' "--continue ''" 'msg' '--continue msg more'; do
     eval "set -- $args"
     (cd "$WT" && "$E" task build demo ABC-1 "$@") >/dev/null 2>"$TMP/err" && fail "started the agent with: $args"
-    grep -qF 'usage: entourage task build <space> <card> [--continue <message>]' "$TMP/err" ||
+    grep -qF 'usage: ocnus task build <space> <card> [--continue <message>]' "$TMP/err" ||
       fail "did not give the usage for: $args: $(cat "$TMP/err")"
   done
   agent_ran && fail "the agent started"
 }
 
 # The build agent is named its space and card, so that every command it
-# runs has them: `entourage tests run` records its test runs as the card's.
+# runs has them: `ocnus tests run` records its test runs as the card's.
 # The card is in its usual upper-case form, whatever form it was given in.
 task_build_names_the_card_and_space_to_the_agent() {
   build_demo
@@ -2365,7 +2365,7 @@ task_build_refuses_outside_the_cards_task() {
   local d
   for d in "$P/demo" "$P/demo/tasks" "$P/demo/tasks/abc-2-y" "$P/demo/tasks/abc-12-z" "$TMP/elsewhere"; do
     (cd "$d" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "started the agent in $d"
-    grep -qF 'entourage task start demo ABC-1' "$TMP/err" || fail "did not say how to start the task, in $d: $(cat "$TMP/err")"
+    grep -qF 'ocnus task start demo ABC-1' "$TMP/err" || fail "did not say how to start the task, in $d: $(cat "$TMP/err")"
   done
   agent_ran && fail "the agent started"
 }
@@ -2374,31 +2374,31 @@ task_build_needs_a_harness() {
   build_demo
   rm "$TMP/bin/claude"
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "exited zero with no harness on PATH"
-  grep -q ENTOURAGE_HARNESS "$TMP/err" || fail "did not name the setting: $(cat "$TMP/err")"
+  grep -q OCNUS_HARNESS "$TMP/err" || fail "did not name the setting: $(cat "$TMP/err")"
 }
 
 task_build_needs_the_skills_linked() {
   build_demo
   rm "$SK/sdlc-review"
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "started the agent without sdlc-review"
-  grep -q sdlc-review "$TMP/err" && grep -q 'entourage update' "$TMP/err" || fail "did not say sdlc-review is missing: $(cat "$TMP/err")"
+  grep -q sdlc-review "$TMP/err" && grep -q 'ocnus update' "$TMP/err" || fail "did not say sdlc-review is missing: $(cat "$TMP/err")"
   ln -s "$REPO/skills/sdlc-review" "$SK/sdlc-review"
   rm "$SK/sdlc-build"
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "started the agent without sdlc-build"
-  grep -q sdlc-build "$TMP/err" && grep -q 'entourage update' "$TMP/err" || fail "did not say sdlc-build is missing: $(cat "$TMP/err")"
+  grep -q sdlc-build "$TMP/err" && grep -q 'ocnus update' "$TMP/err" || fail "did not say sdlc-build is missing: $(cat "$TMP/err")"
   ln -s "$REPO/skills/sdlc-build" "$SK/sdlc-build"
   rm "$SK/sdlc-pr"
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "started the agent without sdlc-pr"
-  grep -q sdlc-pr "$TMP/err" && grep -q 'entourage update' "$TMP/err" || fail "did not say sdlc-pr is missing: $(cat "$TMP/err")"
+  grep -q sdlc-pr "$TMP/err" && grep -q 'ocnus update' "$TMP/err" || fail "did not say sdlc-pr is missing: $(cat "$TMP/err")"
   agent_ran && fail "the agent started"
 }
 
 # claude starts with the build profile, so without it nothing is started.
 task_build_needs_the_build_profile_linked() {
   build_demo
-  rm "$AG/entourage-build.md"
+  rm "$AG/ocnus-build.md"
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "started the agent with no build profile linked"
-  grep -q entourage-build "$TMP/err" && grep -q 'entourage update' "$TMP/err" ||
+  grep -q ocnus-build "$TMP/err" && grep -q 'ocnus update' "$TMP/err" ||
     fail "did not say the build profile is missing: $(cat "$TMP/err")"
   agent_ran && fail "the agent started"
 }
@@ -2408,10 +2408,10 @@ task_build_needs_the_build_profile_linked() {
 task_build_starts_another_harness_with_no_profile() {
   build_demo
   agent_stub codex
-  rm "$AG/entourage-build.md"
+  rm "$AG/ocnus-build.md"
   # Nor are the profiles' settings read: a broken file does not stop it.
-  echo 'not json' > "$HOME/.config/entourage/settings.json"
-  (cd "$WT" && ENTOURAGE_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  echo 'not json' > "$HOME/.config/ocnus/settings.json"
+  (cd "$WT" && OCNUS_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || fail "the harness did not start"
   [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "codex was given $(cat "$TMP/agent-argc") arguments, not the first message alone: $(agent_arg 1)"
   case $(cat "$TMP/agent-message") in *"Linear card ABC-1"*) ;; *) fail "codex was not given the first message: $(cat "$TMP/agent-message")" ;; esac
@@ -2423,7 +2423,7 @@ task_build_takes_the_harness_from_the_env_file() {
   build_demo
   agent_stub myharness
   rm "$TMP/bin/claude"
-  echo 'ENTOURAGE_HARNESS=myharness' > "$(env_file)"
+  echo 'OCNUS_HARNESS=myharness' > "$(env_file)"
   (cd "$WT" && "$E" task build demo ABC-1) 2>"$TMP/err" || fail "task build exited non-zero: $(cat "$TMP/err")"
   agent_ran || fail "the harness did not start"
   [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "myharness was given $(cat "$TMP/agent-argc") arguments, not the first message alone: $(agent_arg 1)"
@@ -2444,7 +2444,7 @@ task_build_starts_with_the_build_settings() {
 
 task_build_stops_on_a_broken_settings_file() {
   build_demo
-  local f=$HOME/.config/entourage/settings.json
+  local f=$HOME/.config/ocnus/settings.json
   printf '%s\n' '{"profiles":{"build":{"model":"gpt-5"}}}' > "$f"
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "task build exited zero with a broken settings file"
   grep -qF "$f is not valid settings: the model of build is \"gpt-5\"" "$TMP/err" || fail "did not say what is wrong: $(cat "$TMP/err")"
@@ -2471,7 +2471,7 @@ task_start_one_target_with_a_group() {
   [ ! -e "$T/abc-1-x/web" ] || fail "made a worktree for a repo that was not named"
   has_branch "$HOME/Dev/web" feat/abc-1-x && fail "made a branch in a repo that was not named"
   [ ! -e "$T/abc-1-x/CLAUDE.md" ] && [ ! -L "$T/abc-1-x/CLAUDE.md" ] || fail "linked the space doc beside one repo"
-  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup athlete && entourage task build demo ABC-1')" ] ||
+  [ "$(last_call)" = "$(start_tab abc-1-x "$T/abc-1-x/api" 'just setup athlete && ocnus task build demo ABC-1')" ] ||
     fail "the tab is not in the worktree, running setup for the group: $(last_call)"
   case $out in *"setup     api athlete (running in the tab)"*) ;; *) fail "did not report the group: $out" ;; esac
 }
@@ -2480,14 +2480,14 @@ task_start_several_groups() {
   setup_on
   stub_just; task_demo api; give_setup api
   "$E" task start demo ABC-1 api:athlete,coach >/dev/null || fail "task start exited non-zero"
-  [ "$(tab_line)" = "just setup athlete coach && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "just setup athlete coach && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
 }
 
 task_start_several_targets() {
   setup_on
   stub_just; task_demo api web docs; give_setup api; give_setup web
   "$E" task start demo ABC-1 web:coach api >/dev/null || fail "task start exited non-zero"
-  [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'web' && just setup coach) && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "(cd ./'api' && just setup) && (cd ./'web' && just setup coach) && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   [ -d "$T/abc-1-x/api" ] && [ -d "$T/abc-1-x/web" ] || fail "missing a named repo's worktree"
   [ ! -e "$T/abc-1-x/docs" ] || fail "made a worktree for a repo that was not named"
   is_link_to "$T/abc-1-x/CLAUDE.md" ../../SPACE.md || fail "no space doc link for a task of several repos"
@@ -2500,7 +2500,7 @@ task_start_a_target_without_a_group() {
   setup_on
   stub_just; task_demo api web; give_setup web
   "$E" task start demo ABC-1 web >/dev/null || fail "task start exited non-zero"
-  [ "$(tab_line)" = "just setup && entourage task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
+  [ "$(tab_line)" = "just setup && ocnus task build demo ABC-1" ] || fail "wrong line for the tab: $(tab_line)"
   [ "$(branch_of "$T/abc-1-x/web")" = feat/abc-1-x ] || fail "no worktree for the named repo"
   [ ! -e "$T/abc-1-x/api" ] || fail "made a worktree for a repo that was not named"
 }
@@ -2640,11 +2640,11 @@ give_ignores() {
   git -C "$repo" push -q origin main
 }
 
-# Give the repo entourage, made by task_demo, this checkout's own justfile,
+# Give the repo ocnus, made by task_demo, this checkout's own justfile,
 # .gitignore and herdr/.gitignore on its default branch, here and on its
 # origin, before its task is started.
-give_entourages_ignores() {
-  local repo=$HOME/Dev/entourage
+give_ocnus_ignores() {
+  local repo=$HOME/Dev/ocnus
   mkdir -p "$repo/herdr"
   cp "$ROOT/justfile" "$repo/justfile"
   cp "$ROOT/.gitignore" "$repo/.gitignore"
@@ -2655,7 +2655,7 @@ give_entourages_ignores() {
 }
 
 # Write what `herdr-app check` writes into a mod folder it checks, for the
-# mods cards and steps of entourage's worktree $1.
+# mods cards and steps of ocnus's worktree $1.
 herdr_check_wrote() {
   local mod
   for mod in cards steps; do
@@ -2788,42 +2788,42 @@ task_finish_without_just_keeps_ignored_files() {
   [ -f "$wt/node_modules/pkg/index.js" ] || fail "removed the ignored file"
 }
 
-# entourage's own repo says that what `herdr-app check` writes into a mod
+# ocnus's own repo says that what `herdr-app check` writes into a mod
 # folder is made again, so a task that checked its mods finishes, and says
 # nothing of those files.
 task_finish_removes_what_herdr_check_writes() {
-  stub_just; task_demo entourage; give_entourages_ignores
+  stub_just; task_demo ocnus; give_ocnus_ignores
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  local wt=$T/abc-1-x/entourage out
+  local wt=$T/abc-1-x/ocnus out
   herdr_check_wrote "$wt"
   out=$("$E" task finish demo ABC-1 2>&1) || fail "task finish exited non-zero: $out"
   [ ! -e "$T/abc-1-x" ] || fail "the task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
-  has_branch "$HOME/Dev/entourage" feat/abc-1-x && fail "the branch is still there"
+  has_branch "$HOME/Dev/ocnus" feat/abc-1-x && fail "the branch is still there"
   case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what herdr-app check writes: $out" ;; esac
 }
 
-# Only what herdr-app check writes goes without a word: a note in entourage's
+# Only what herdr-app check writes goes without a word: a note in ocnus's
 # ignored docs/ is still work.
-task_finish_keeps_other_ignored_files_of_entourage() {
-  stub_just; task_demo entourage; give_entourages_ignores
+task_finish_keeps_other_ignored_files_of_ocnus() {
+  stub_just; task_demo ocnus; give_ocnus_ignores
   "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
-  local wt=$T/abc-1-x/entourage out
+  local wt=$T/abc-1-x/ocnus out
   herdr_check_wrote "$wt"
   mkdir -p "$wt/docs"; echo notes > "$wt/docs/notes.md"
   out=$("$E" task finish demo ABC-1 2>&1) && fail "finished a task with a note in docs/"
-  case $out in *entourage*"docs/notes.md"*) ;; *) fail "did not name entourage and docs/notes.md: $out" ;; esac
+  case $out in *ocnus*"docs/notes.md"*) ;; *) fail "did not name ocnus and docs/notes.md: $out" ;; esac
   case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what herdr-app check writes: $out" ;; esac
   [ "$(cat "$wt/docs/notes.md" 2>/dev/null)" = notes ] || fail "the note is gone"
 }
 
-# What herdr/.gitignore ignores is what herdr-app check writes, so entourage's
+# What herdr/.gitignore ignores is what herdr-app check writes, so ocnus's
 # made-by-setup has to print each of its patterns as seen from the repo's
 # root. A pattern added there alone would count as work at task finish.
 task_finish_knows_every_pattern_herdr_ignores() {
   stub_just
   local made line n=0
   made=$(just --justfile "$ROOT/justfile" made-by-setup 2>&1) ||
-    { fail "entourage's justfile has no made-by-setup recipe: $made"; return; }
+    { fail "ocnus's justfile has no made-by-setup recipe: $made"; return; }
   while IFS= read -r line || [ -n "$line" ]; do
     case ${line//[[:space:]]/} in '' | '#'*) continue ;; esac
     n=$((n + 1))
@@ -2902,15 +2902,15 @@ task_finish_kills_the_terminals_with_the_app_closed() {
   commit_in "$wt" f.txt
   merge_on_origin "$wt"
   jq -n '{terminals: [
-    {address: "t1", labels: {"entourage.space": "demo", "entourage.card": "ABC-1", "entourage.tab": "abc-1-x"}},
-    {address: "t2", labels: {"entourage.space": "demo", "entourage.card": "ABC-1", "entourage.tab": "abc-1-x"}},
-    {address: "t3", labels: {"entourage.space": "demo", "entourage.card": "ABC-2", "entourage.tab": "abc-2-y"}},
-    {address: "t4", labels: {"entourage.space": "other", "entourage.card": "ABC-1", "entourage.tab": "abc-1-x"}}]}' > "$TMP/hc-ls.json"
+    {address: "t1", labels: {"ocnus.space": "demo", "ocnus.card": "ABC-1", "ocnus.tab": "abc-1-x"}},
+    {address: "t2", labels: {"ocnus.space": "demo", "ocnus.card": "ABC-1", "ocnus.tab": "abc-1-x"}},
+    {address: "t3", labels: {"ocnus.space": "demo", "ocnus.card": "ABC-2", "ocnus.tab": "abc-2-y"}},
+    {address: "t4", labels: {"ocnus.space": "other", "ocnus.card": "ABC-1", "ocnus.tab": "abc-1-x"}}]}' > "$TMP/hc-ls.json"
   app_closed; : > "$TMP/herdr-calls.log"; : > "$TMP/hc-calls.log"
   out=$(HC_TERMINAL_ID=t1 "$E" task finish demo ABC-1 2>&1) || fail "task finish exited non-zero: $out"
   [ ! -e "$T/abc-1-x" ] || fail "the task folder is still there"
   has_branch "$API" feat/abc-1-x && fail "the branch is still there"
-  hc_calls | grep -qx 'ls --json --label entourage.space=demo --label entourage.tab=abc-1-x' ||
+  hc_calls | grep -qx 'ls --json --label ocnus.space=demo --label ocnus.tab=abc-1-x' ||
     fail "did not ask herdr-core for the task's terminals by their labels: $(hc_calls)"
   [ "$(hc_calls | grep '^kill ' | tr '\n' ' ')" = 'kill t2 kill t1 ' ] ||
     fail "did not end the task's two terminals, its own last: $(hc_calls)"
@@ -3009,19 +3009,19 @@ close_left_the_rest() {
 
 # The hc run that started `task close` for the card $1, as a JSON list, or
 # nothing.
-close_run() { grep -F "\"entourage-close-$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')\"" "$TMP/hc-runs.jsonl" 2>/dev/null; }
+close_run() { grep -F "\"ocnus-close-$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')\"" "$TMP/hc-runs.jsonl" 2>/dev/null; }
 
 # Fail unless the run $1 started `task close demo <card $2>`, detached, with
 # no labels, so that neither the app nor `host` counts it as an agent.
 close_started() {
   local run=$1 card=$2 low want
   low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
-  want=$(jq -cn --arg e "$REPO/cli/entourage" --arg c "$card" '[$e, "task", "close", "demo", $c]')
+  want=$(jq -cn --arg e "$REPO/cli/ocnus" --arg c "$card" '[$e, "task", "close", "demo", $c]')
   [ "$(jq -c '.[(index("--") + 1):]' <<< "$run")" = "$want" ] || fail "did not start task close demo $card: $run"
-  jq -e --arg n "entourage-close-$low" '.[:index("--")] as $o
+  jq -e --arg n "ocnus-close-$low" '.[:index("--")] as $o
     | ($o | index("--bg")) and ($o | index("--no-parent")) and ($o | index("--rm"))
       and $o[($o | index("--name")) + 1] == $n and ($o | index("--label") | not) and ($o | index("--keep") | not)' \
-    <<< "$run" >/dev/null || fail "task close for $card was not started detached, named entourage-close-$low and with no labels: $run"
+    <<< "$run" >/dev/null || fail "task close for $card was not started detached, named ocnus-close-$low and with no labels: $run"
 }
 
 # Once the build tab is open, `task start` starts `task close` for the
@@ -3047,7 +3047,7 @@ task_start_puts_the_write_up_away() {
   app_closed
   out=$(HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 2>"$TMP/err") || fail "task start exited non-zero with the app closed: $(cat "$TMP/err")"
   [ "$(grep -c '' "$TMP/hc-runs.jsonl")" = 2 ] || { fail "expected the build tab, then task close: $(cat "$TMP/hc-runs.jsonl")"; return; }
-  [ "$(sed -n 1p "$TMP/hc-runs.jsonl" | jq -r '.[-1]')" = 'entourage task build demo ABC-122' ] ||
+  [ "$(sed -n 1p "$TMP/hc-runs.jsonl" | jq -r '.[-1]')" = 'ocnus task build demo ABC-122' ] ||
     fail "the build tab was not started first: $(cat "$TMP/hc-runs.jsonl")"
   close_started "$(sed -n 2p "$TMP/hc-runs.jsonl")" ABC-122
 }
@@ -3224,7 +3224,7 @@ on_github() {
   git -C "$1" remote set-url origin "$url"
 }
 
-# `task watch` is gone, --once and all: entourage's watch on the merges is the
+# `task watch` is gone, --once and all: ocnus's watch on the merges is the
 # only one. It is refused as any unknown subcommand is, asking GitHub
 # nothing, and neither the usage nor the help names it. Before this change
 # it watched the card's pull requests until they had merged.
@@ -3236,7 +3236,7 @@ task_watch_is_gone() {
     # shellcheck disable=SC2086
     out=$("$E" task watch demo ABC-1 $args 2>&1) && fail "task watch ${args:-alone} exited zero: $out"
     case $out in
-      *'usage: entourage task ls '*) ;;
+      *'usage: ocnus task ls '*) ;;
       *) fail "task watch ${args:-alone} was not refused as an unknown subcommand: $out" ;;
     esac
     case $out in *'task watch'*) fail "the usage for task watch ${args:-alone} still names task watch: $out" ;; esac
@@ -3246,10 +3246,10 @@ task_watch_is_gone() {
   case $out in *'task watch'*) fail "the help still names task watch: $(printf '%s\n' "$out" | grep -F 'task watch')" ;; esac
 }
 
-# --- tasks: entourage's watch on the merges ---------------------------------
+# --- tasks: ocnus's watch on the merges ---------------------------------
 
 # One statement against the hand-off store.
-store_q() { sqlite3 -init /dev/null -batch "$HOME/.config/entourage/entourage.db" "$1" 2>&1; }
+store_q() { sqlite3 -init /dev/null -batch "$HOME/.config/ocnus/ocnus.db" "$1" 2>&1; }
 # Every row of ABC-1 in demo, a line each, oldest first.
 abc1_rows() { store_q "select step || ' ' || status || ' ' || coalesce(next, '') from handoffs where card = 'ABC-1' order by id"; }
 
@@ -3294,7 +3294,7 @@ both_merged() {
   gh_answers api "$(pr_answer MERGED "$API_PR" 600)"
   gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
 }
-# Run entourage's watch with the arguments given, leaving what it said in
+# Run ocnus's watch with the arguments given, leaving what it said in
 # MERGES_OUT and its exit code in MERGES_CODE. It runs in a terminal of its
 # own, none of the task's.
 merges() {
@@ -3328,7 +3328,7 @@ nothing_recorded() {
 
 # The pull requests merge while no agent is at work on the card: its tab is
 # closed, the agent has exited, leaving its shell in the tab, or its turn has
-# ended. With the Herdr app closed or open, a pass of entourage's watch
+# ended. With the Herdr app closed or open, a pass of ocnus's watch
 # records the merge, as the human's answer and then the merge, and moves the
 # card to Done. Before `task merges` there was nothing to record it, and the
 # card stayed waiting on the human.
@@ -3356,7 +3356,7 @@ task_merges_records_a_merge_no_agent_watches() {
   # What it recorded, as the agent would: the answer, then the merge with
   # each pull request.
   [ "$(store_q "select answer from handoffs where card = 'ABC-1' and status = 'answered'")" = \
-    "merged on GitHub, seen by entourage's watch" ] || fail "recorded another answer: $(store_q 'select * from handoffs')"
+    "merged on GitHub, seen by ocnus's watch" ] || fail "recorded another answer: $(store_q 'select * from handoffs')"
   case $(store_q "select summary from handoffs where card = 'ABC-1' and next = 'merged'") in
     *"$API_PR"*"$WEB_PR"*) ;;
     *) fail "the merge does not name each pull request: $(store_q "select summary from handoffs where next = 'merged'")" ;;
@@ -3520,15 +3520,15 @@ EOF
     fail "$what: the log does not name the file: $out"
 }
 
-# The calls that started entourage's watch on the merges, from every `hc run`
+# The calls that started ocnus's watch on the merges, from every `hc run`
 # made, one line each, as JSON lists of their arguments.
-merges_runs() { grep -F '"entourage-merges"' "$TMP/hc-runs.jsonl" 2>/dev/null || true; }
+merges_runs() { grep -F '"ocnus-merges"' "$TMP/hc-runs.jsonl" 2>/dev/null || true; }
 # The one call that should start it: detached, with no parent, removed once
-# it ends, named, in entourage's folder, with no labels and no --keep, running
-# `entourage task merges` with the PATH of what woke it.
+# it ends, named, in ocnus's folder, with no labels and no --keep, running
+# `ocnus task merges` with the PATH of what woke it.
 merges_run_want() {
-  jq -cn --arg home "$HOME/.config/entourage" --arg path "PATH=$PATH" --arg e "$REPO/cli/entourage" \
-    '["--bg", "--no-parent", "--rm", "--name", "entourage-merges", "--cwd", $home,
+  jq -cn --arg home "$HOME/.config/ocnus" --arg path "PATH=$PATH" --arg e "$REPO/cli/ocnus" \
+    '["--bg", "--no-parent", "--rm", "--name", "ocnus-merges", "--cwd", $home,
       "--", "/usr/bin/env", $path, $e, "task", "merges"]'
 }
 # Forget every call to hc, and every run it was asked for.
@@ -3590,7 +3590,7 @@ summary: Merged.'; do
 }
 
 # `task merges --wake`, which the launchd agent runs every minute, wakes the
-# watch as the other wakes do: it starts entourage-merges while a card waits
+# watch as the other wakes do: it starts ocnus-merges while a card waits
 # on its merge, herdr-core runs and no watch runs. It starts nothing with no
 # card waiting, while a watch holds the name, which hc refuses a second
 # terminal, or with herdr-core stopped, which it never starts. It says
@@ -3615,13 +3615,13 @@ task_merges_wake_starts_the_watch_only_when_needed() {
     fail "the watch does not run task merges: $(hc_run_argv)"
 
   hc_forget
-  : > "$TMP/hc-live-entourage-merges"
+  : > "$TMP/hc-live-ocnus-merges"
   out=$("$E" task merges --wake 2>&1) || fail "exited non-zero with a watch running: $out"
   [ -z "$out" ] || fail "said something with a watch running: $out"
-  hc_calls | grep -q -- '^run .*--name entourage-merges' || fail "did not ask hc for the watch by its name: $(hc_calls)"
+  hc_calls | grep -q -- '^run .*--name ocnus-merges' || fail "did not ask hc for the watch by its name: $(hc_calls)"
   [ -z "$(merges_runs)" ] || fail "started a second watch: $(merges_runs)"
 
-  rm -f "$TMP/hc-live-entourage-merges"
+  rm -f "$TMP/hc-live-ocnus-merges"
   hc_forget
   : > "$TMP/core-stopped"
   out=$("$E" task merges --wake 2>&1) || fail "exited non-zero with herdr-core stopped: $out"
@@ -3630,12 +3630,12 @@ task_merges_wake_starts_the_watch_only_when_needed() {
   ! hc_calls | grep -q '^server start' || fail "started herdr-core: $(hc_calls)"
 
   out=$("$E" task merges --wake --once 2>&1) && fail "took --once after --wake: $out"
-  case $out in *'usage: entourage task merges [--once | --wake]'*) ;; *) fail "did not give the usage: $out" ;; esac
+  case $out in *'usage: ocnus task merges [--once | --wake]'*) ;; *) fail "did not give the usage: $out" ;; esac
 }
 
 # With the agent idle in its tab, the merge is recorded and the task
-# finished, without a turn from the agent: entourage's watch is the only one,
-# so a process that still runs `entourage task watch demo abc-1`, as an
+# finished, without a turn from the agent: ocnus's watch is the only one,
+# so a process that still runs `ocnus task watch demo abc-1`, as an
 # agent started before this change may, keeps nothing from it. With the
 # Herdr app closed or open, the agent is ended with /exit, the task removed
 # and its tab closed. Before this change, such a card was left to the
@@ -3650,7 +3650,7 @@ task_merges_records_a_merge_with_an_idle_agent() {
     herdr_tabs 1:t5
     core_terminals abc-1-x:t1; hc_term t1 idle; close_term t1 shell after-send; herdr_tabs abc-1-x:t1
     herdr_as "$herdr"; app_in_hc_log; : > "$TMP/herdr-calls.log"
-    stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-1'
+    stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/ocnus task watch demo abc-1'
     both_merged
     merges --once
     [ "$MERGES_CODE" = 0 ] || fail "$what: exited $MERGES_CODE: $MERGES_OUT"
@@ -3770,9 +3770,9 @@ task_merges_passes_over_a_card_it_cannot_check() {
     fail "recorded something for a card it could not check: $(store_q 'select * from handoffs')"
 }
 
-# A card that was waiting on its merge before entourage's watch was there,
-# whose agent has gone: nothing ever woke a watch for it. `entourage update`,
-# which follows a change to entourage, wakes the watch, and the watch it
+# A card that was waiting on its merge before ocnus's watch was there,
+# whose agent has gone: nothing ever woke a watch for it. `ocnus update`,
+# which follows a change to ocnus, wakes the watch, and the watch it
 # starts records the merge.
 task_merges_covers_a_card_from_before_this_change() {
   merges_demo api web
@@ -3833,7 +3833,7 @@ task_new_starts_a_new_run_after_the_merge() {
     fail "refused a block of the new run"
 }
 
-# --- tasks: entourage's watch asks GitHub once a pass -----------------------
+# --- tasks: ocnus's watch asks GitHub once a pass -----------------------
 
 API9=https://github.com/acme/api/pull/9
 WEB10=https://github.com/acme/web/pull/10
@@ -3863,7 +3863,7 @@ card_waits_in() {
 # what it saw: $3. $4 says what the case is.
 card_saw() {
   local at what
-  { read -r at what < "$HOME/.config/entourage/merges/$1/$2"; } 2>/dev/null ||
+  { read -r at what < "$HOME/.config/ocnus/merges/$1/$2"; } 2>/dev/null ||
     { fail "$4: left no file for $2 in $1: $MERGES_OUT"; return; }
   [ "$what" = "$3" ] || fail "$4: $2's file says '$what', not '$3': $MERGES_OUT"
 }
@@ -4009,13 +4009,13 @@ task_merges_asks_about_100_worktrees_a_call() {
   card_saw demo ABC-2 "closed $API9" 'ABC-2, its last in the second call'
 }
 
-# --- tasks: entourage's watch wakes the agent -------------------------------
+# --- tasks: ocnus's watch wakes the agent -------------------------------
 
-# What entourage's watch tells ABC-1's agent when its pull request in api is
+# What ocnus's watch tells ABC-1's agent when its pull request in api is
 # in conflict with its default branch, or was closed without merging: what
 # was seen, and what to do as sdlc-pr says, with no watch to start.
-WAKE_CONFLICT="entourage-merges: $API_PR is in conflict with its default branch. Bring it up to date, as sdlc-pr says."
-WAKE_CLOSED="entourage-merges: $API_PR was closed without merging. Ask the human whether to stop, as sdlc-pr says."
+WAKE_CONFLICT="ocnus-merges: $API_PR is in conflict with its default branch. Bring it up to date, as sdlc-pr says."
+WAKE_CLOSED="ocnus-merges: $API_PR was closed without merging. Ask the human whether to stop, as sdlc-pr says."
 
 # GitHub answers that api's pull request is in the state $1: CONFLICTING, or
 # OPEN, CLOSED or MERGED. web's is open.
@@ -4038,10 +4038,10 @@ agent_in_tab() {
 }
 # What was sent to a terminal, as hc logs it, a line each.
 sends() { grep '^send ' "$TMP/hc-calls.log" 2>/dev/null || true; }
-# Where entourage's watch notes what it woke ABC-1's agent for.
-abc1_woke() { printf '%s' "$HOME/.config/entourage/merges/demo/ABC-1.woke"; }
+# Where ocnus's watch notes what it woke ABC-1's agent for.
+abc1_woke() { printf '%s' "$HOME/.config/ocnus/merges/demo/ABC-1.woke"; }
 # Forget what the watch woke the agent for, for a case that starts again.
-forget_wakes() { rm -rf "$HOME/.config/entourage/merges"; }
+forget_wakes() { rm -rf "$HOME/.config/ocnus/merges"; }
 # One pass of the watch after merges_reset, with api's pull request in the
 # state $1, as api_is takes it.
 wake_pass() {
@@ -4062,7 +4062,7 @@ abc1_block() { printf '%s\n' "$@" | "$E" task handoff demo ABC-1 >/dev/null || f
 # merging: an agent idle in the task's tab, or whose turn is done, is told
 # what was seen and to bring it up to date, or to ask the human whether to
 # stop, with the Herdr app open or closed. The message starts no watch: it
-# names no `task watch`. Nothing is recorded or pushed. Before entourage's
+# names no `task watch`. Nothing is recorded or pushed. Before ocnus's
 # watch it sat there until the human looked.
 task_merges_wakes_an_idle_agent() {
   merges_demo api web
@@ -4093,7 +4093,7 @@ task_merges_wakes_an_idle_agent() {
 }
 
 # An agent that has exited, with the tab's own shell in the foreground, is
-# started again there: the shell is given `entourage task build demo ABC-1
+# started again there: the shell is given `ocnus task build demo ABC-1
 # --continue` and the message, quoted, so that the shell reads it back as
 # one word. Nothing is recorded or pushed.
 task_merges_starts_an_exited_agent_again() {
@@ -4110,11 +4110,11 @@ task_merges_starts_an_exited_agent_again() {
     [ "$api" = CONFLICTING ] || want=$WAKE_CLOSED
     sent=$(sends)
     case $sent in
-      "send t1 entourage task build demo ABC-1 --continue '"*) ;;
+      "send t1 ocnus task build demo ABC-1 --continue '"*) ;;
       *) fail "with api $api, did not start the agent again with task build --continue: $sent $MERGES_OUT"; continue ;;
     esac
     # What the shell runs, word by word.
-    got=$(entourage() { printf '%s\n' "$@"; }; eval "${sent#send t1 }")
+    got=$(ocnus() { printf '%s\n' "$@"; }; eval "${sent#send t1 }")
     [ "$got" = "$(printf '%s\n' task build demo ABC-1 --continue "$want")" ] ||
       fail "with api $api, the shell would run another command: $got"
     nothing_recorded "with api $api" "$before"
@@ -4127,7 +4127,7 @@ task_merges_starts_an_exited_agent_again() {
 # request in another state, a new conflict wakes the agent again, and so does
 # a closed one after a conflict. A pull request closed without merging, after
 # it was open, wakes it once too, to ask the human whether to stop. A process
-# that still runs `entourage task watch` for the card, as one started before
+# that still runs `ocnus task watch` for the card, as one started before
 # this change may, keeps no wake from it. A card whose agent has recorded
 # what it was woken for no longer waits, so what the watch noted for it goes.
 task_merges_wakes_the_agent_once_for_each() {
@@ -4159,16 +4159,16 @@ task_merges_wakes_the_agent_once_for_each() {
   [ -z "$(sends)" ] || fail "a second pass with it closed woke the agent again: $(sends)"
   # A process that runs `task watch` for the card does not stand in the way.
   forget_wakes
-  stub_ps 'sleep 60' 'bash /x/cli/entourage task watch demo ABC-1'
+  stub_ps 'sleep 60' 'bash /x/cli/ocnus task watch demo ABC-1'
   wake_pass CONFLICTING
   [ "$(sends)" = "send t1 $WAKE_CONFLICT" ] || fail "a task watch in ps kept the agent from being woken: $(sends) $MERGES_OUT"
   [ -e "$(abc1_woke)" ] || fail "noted nothing of the wake"
   # The agent records what it was woken for: the card no longer waits.
   merges_reset
-  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, seen by entourage's watch, $API_PR"
+  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, seen by ocnus's watch, $API_PR"
   merges --once
   [ ! -e "$(abc1_woke)" ] || fail "kept what it woke the agent for once the card no longer waits: $(cat "$(abc1_woke)")"
-  [ ! -e "$HOME/.config/entourage/merges" ] || fail "left the folder: $(ls -R "$HOME/.config/entourage/merges")"
+  [ ! -e "$HOME/.config/ocnus/merges" ] || fail "left the folder: $(ls -R "$HOME/.config/ocnus/merges")"
 }
 
 # An agent that works, waits on a person or hit an error is not woken, nor is
@@ -4210,7 +4210,7 @@ task_merges_wakes_again_when_hc_refuses_the_send() {
 # An agent that has seen the pull request so itself, since the card's latest
 # hand-off of another step, is not woken for it: it recorded the closed one
 # and is asking the human whether to stop, or recorded the conflict and it
-# cannot be settled without the human, as when entourage's watch woke it, or
+# cannot be settled without the human, as when ocnus's watch woke it, or
 # as an agent recorded it before this change, when its own watch saw it.
 # One it saw before the review step checked its work again is over: a
 # conflict now is a new one. So is an answer that names another pull
@@ -4229,7 +4229,7 @@ task_merges_wakes_no_agent_that_saw_it_itself() {
   wake_pass CLOSED
   [ -z "$(sends)" ] || fail "woke the agent for a closed one it asked about before: $(sends)"
   abc1_back
-  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, seen by entourage's watch, $API_PR"
+  abc1_block 'step: pr' 'status: answered' "answer: in conflict on GitHub, seen by ocnus's watch, $API_PR"
   abc1_block 'step: pr' 'status: needs-human' 'question: The conflict cannot be settled. How?' 'options: ours | theirs'
   wake_pass CONFLICTING
   [ -z "$(sends)" ] || fail "woke the agent for a conflict it is asking about: $(sends)"
@@ -4247,9 +4247,9 @@ task_merges_wakes_no_agent_that_saw_it_itself() {
   [ "$(sends)" = "send t1 $WAKE_CLOSED" ] || fail "an answer for another pull request kept the agent from being woken: $(sends) $MERGES_OUT"
 }
 
-# A card that was waiting on its merge before entourage's watch was there,
-# whose agent sits idle, with nothing done to it by hand: `entourage
-# update` wakes entourage's watch, and its first pass wakes the agent for the
+# A card that was waiting on its merge before ocnus's watch was there,
+# whose agent sits idle, with nothing done to it by hand: `ocnus
+# update` wakes ocnus's watch, and its first pass wakes the agent for the
 # conflict.
 task_merges_wakes_an_agent_from_before_this_change() {
   merges_demo api web
@@ -4269,13 +4269,13 @@ task_merges_wakes_an_agent_from_before_this_change() {
   nothing_recorded 'woken by update' "$before"
 }
 
-# --- tasks: what entourage's watch leaves for task log ----------------------
+# --- tasks: what ocnus's watch leaves for task log ----------------------
 
 # Fail unless the last pass left, in ABC-1's file, the time of the pass and
 # $1, and in .alive the time it began, both within the last minute. $2 says
 # what the case is.
 abc1_saw() {
-  local dir=$HOME/.config/entourage/merges at what now
+  local dir=$HOME/.config/ocnus/merges at what now
   now=$(date +%s)
   { read -r at what < "$dir/demo/ABC-1"; } 2>/dev/null || { fail "$2: left no file for ABC-1: $MERGES_OUT"; return; }
   [ "$what" = "$1" ] || fail "$2: the file says '$what', not '$1'"
@@ -4289,13 +4289,13 @@ abc1_saw() {
 gh_left() {
   local at how words now
   now=$(date +%s)
-  { read -r at how words < "$HOME/.config/entourage/merges/.gh"; } 2>/dev/null || { fail "$3: left no .gh: $MERGES_OUT"; return; }
+  { read -r at how words < "$HOME/.config/ocnus/merges/.gh"; } 2>/dev/null || { fail "$3: left no .gh: $MERGES_OUT"; return; }
   [ "$how $words" = "$1 $2" ] || fail "$3: .gh says '$how $words', not '$1 $2'"
   case $at in '' | *[!0-9]*) fail "$3: .gh's time is '$at'" ;; *) [ $((now - at)) -le 60 ] || fail "$3: .gh's time is $at, not now" ;; esac
 }
 # Fail unless the last pass left no merges/.gh. $1 says what the case is.
 no_gh_left() {
-  [ ! -e "$HOME/.config/entourage/merges/.gh" ] || fail "$1: left .gh: $(cat "$HOME/.config/entourage/merges/.gh")"
+  [ ! -e "$HOME/.config/ocnus/merges/.gh" ] || fail "$1: left .gh: $(cat "$HOME/.config/ocnus/merges/.gh")"
 }
 
 # Each pass leaves for `task log` the time it began, in merges/.alive, and
@@ -4354,7 +4354,7 @@ task_merges_leaves_what_it_saw_for_task_log() {
   merges_reset
   abc1_block 'step: pr' 'status: answered' 'answer: stop here'
   merges --once
-  [ ! -e "$HOME/.config/entourage/merges" ] || fail "left the folder once no card waits: $(ls -AR "$HOME/.config/entourage/merges")"
+  [ ! -e "$HOME/.config/ocnus/merges" ] || fail "left the folder once no card waits: $(ls -AR "$HOME/.config/ocnus/merges")"
 }
 
 SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log"
@@ -4379,7 +4379,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_removes_a_branch_with_no_commits task_finish_refuses_uncommitted_changes
   task_finish_refuses_unmerged_commits task_finish_refuses_ignored_files
   task_finish_removes_what_setup_makes task_finish_without_just_keeps_ignored_files
-  task_finish_removes_what_herdr_check_writes task_finish_keeps_other_ignored_files_of_entourage
+  task_finish_removes_what_herdr_check_writes task_finish_keeps_other_ignored_files_of_ocnus
   task_finish_knows_every_pattern_herdr_ignores
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"

@@ -1,4 +1,4 @@
-# Tests for the guard on a worktree's copy of entourage (cli/lib/guard.sh):
+# Tests for the guard on a worktree's copy of ocnus (cli/lib/guard.sh):
 # that it runs the commands that read and stops the rest, that it acts on the
 # machine when asked, and that the installed copy is never stopped. Sourced by
 # test/run.sh.
@@ -9,7 +9,7 @@ next: review
 summary: Built the export.'
 
 # The hand-offs recorded in the case's store.
-handoff_rows() { sqlite3 "$HOME/.config/entourage/entourage.db" 'select count(*) from handoffs' 2>/dev/null || true; }
+handoff_rows() { sqlite3 "$HOME/.config/ocnus/ocnus.db" 'select count(*) from handoffs' 2>/dev/null || true; }
 
 # A repo at $1 with one commit on main and no origin.
 plain_repo() {
@@ -17,7 +17,7 @@ plain_repo() {
   git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 }
 
-# A machine with something in each place entourage changes, made by the usual
+# A machine with something in each place ocnus changes, made by the usual
 # copy: Herdr's links and the skills, a space with a repo and a team, a
 # hand-off, a saved Linear key, Claude Code's own file, an agent, and
 # stand-ins for hc and Linear. Linear has the card ABC-122, of type feat. Then
@@ -46,7 +46,7 @@ refused() {
   before=$(machine_snapshot)
   if out=$("$E" "$@" 2>&1); then fail "\`$*\` exited zero: $out"; fi
   case $out in
-    "entourage: this is the copy of entourage in the worktree $REPO."*"ENTOURAGE_LIVE=1"*) ;;
+    "ocnus: this is the copy of ocnus in the worktree $REPO."*"OCNUS_LIVE=1"*) ;;
     *) fail "\`$*\` did not stop with the guard's message: $out" ;;
   esac
   after=$(machine_snapshot)
@@ -119,7 +119,7 @@ guard_refuses_linear_changes() {
 
 # Starting a card, starting its task, putting its write-up session away,
 # recording a hand-off, which leaves the store with the one it started with,
-# entourage's watch on the merges, which records them, and starting the
+# ocnus's watch on the merges, which records them, and starting the
 # task's agent, from the task's folder, as its tab does.
 guard_refuses_task_changes() {
   guard_machine
@@ -203,8 +203,8 @@ guard_knows_a_worktree_git_made() {
   cp -R "$REPO/cli" "$REPO/herdr" "$REPO/skills" "$REPO/prompts" "$TMP/wt/"
   local before out
   before=$(machine_snapshot)
-  if out=$("$TMP/wt/cli/entourage" space new other 2>&1); then fail "space new exited zero: $out"; fi
-  case $out in *"copy of entourage in the worktree $TMP/wt."*) ;; *) fail "did not stop with the guard's message: $out" ;; esac
+  if out=$("$TMP/wt/cli/ocnus" space new other 2>&1); then fail "space new exited zero: $out"; fi
+  case $out in *"copy of ocnus in the worktree $TMP/wt."*) ;; *) fail "did not stop with the guard's message: $out" ;; esac
   [ "$(machine_snapshot)" = "$before" ] || fail "changed the machine"
 }
 
@@ -249,7 +249,7 @@ task log demo ABC-122 --json'
 all_reads() {
   local r code
   while IFS= read -r r; do
-    printf '$ entourage %s\n' "$r"
+    printf '$ ocnus %s\n' "$r"
     # shellcheck disable=SC2086
     "$E" $r 2>&1 && code=0 || code=$?
     printf '[exit %s]\n' "$code"
@@ -276,11 +276,11 @@ guard_runs_the_reads_and_changes_nothing() {
   [ "$worktree" = "$usual" ] ||
     fail "a worktree's copy read otherwise: $(diff <(printf '%s\n' "$usual") <(printf '%s\n' "$worktree"))"
   case $usual in *'ABC-2  Second card'*'build done, then review'*'Built the export.'*) ;; *) fail "the reads did not show the cards and the hand-off: $usual" ;; esac
-  case $usual in *'$ entourage linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
+  case $usual in *'$ ocnus linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
-  case $usual in *'$ entourage tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
-  case $usual in *'$ entourage approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
-  case $usual in *'$ entourage billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
+  case $usual in *'$ ocnus tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
+  case $usual in *'$ ocnus approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
+  case $usual in *'$ ocnus billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing, and `status` asks herdr-core whether it is
@@ -290,8 +290,8 @@ guard_runs_the_reads_and_changes_nothing() {
     fail "a read asked Herdr for more than what it shows: $(grep -Evx 'status|ls' "$TMP/herdr-calls.log")"
   grep -qx 'get t1 --json' "$TMP/hc-calls.log" 2>/dev/null || fail "task log did not ask hc about the card's tab: $(hc_calls)"
   grep -qx 'server status --json' "$TMP/hc-calls.log" 2>/dev/null || fail "status did not ask herdr-core whether it is running: $(hc_calls)"
-  ! grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo|server status --json' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
-    fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json|ls --json --label entourage\.space=demo|server status --json' "$TMP/hc-calls.log")"
+  ! grep -Evx 'get t1 --json|ls --json --label ocnus\.space=demo|server status --json' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
+    fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json|ls --json --label ocnus\.space=demo|server status --json' "$TMP/hc-calls.log")"
 }
 
 # The space commands that read run in a worktree. Making a space is refused.
@@ -347,8 +347,8 @@ guard_lets_host_report_run() {
   # Now is the same for both copies, so that their reports are too.
   printf '#!/usr/bin/env bash\n[ "$*" != +%%s ] || { echo 1795953600; exit 0; }\nexec /bin/date "$@"\n' > "$TMP/bin/date"
   chmod +x "$TMP/bin/date"
-  mkdir -p "$HOME/.config/entourage/host"
-  sqlite3 "$HOME/.config/entourage/host/readings.db" "create table readings (at integer not null, secs integer not null,
+  mkdir -p "$HOME/.config/ocnus/host"
+  sqlite3 "$HOME/.config/ocnus/host/readings.db" "create table readings (at integer not null, secs integer not null,
     agents integer not null, cpu_busy real, mem_pressure integer, disk_free_pct real, cpu_self real);
     insert into readings values (1795953540, 10, 1, 95, 1, 50, 0.3);" ||
     fail "could not make readings to start from"
@@ -378,35 +378,35 @@ guard_refuses_host_on() {
 guard_runs_task_start_when_asked() {
   guard_machine
   as_worktree
-  ENTOURAGE_LIVE=1 "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero: $(cat "$TMP/err")"
+  OCNUS_LIVE=1 "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task start exited non-zero: $(cat "$TMP/err")"
   local wt=$P/demo/tasks/abc-122-insert-task-here/api
   [ -d "$wt" ] || fail "made no worktree"
   [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" = feat/abc-122-insert-task-here ] || fail "the worktree is not on the card's branch"
-  [ "$(last_call)" = "do tab.new {\"name\":\"abc-122-insert-task-here\",\"folder\":\"$wt\",\"argv\":[\"/bin/sh\",\"-c\",\"entourage task build demo ABC-122\"]}" ] ||
+  [ "$(last_call)" = "do tab.new {\"name\":\"abc-122-insert-task-here\",\"folder\":\"$wt\",\"argv\":[\"/bin/sh\",\"-c\",\"ocnus task build demo ABC-122\"]}" ] ||
     fail "did not ask Herdr for the tab that starts the agent: $(last_call)"
-  grep -q '^label t9 entourage.space=demo entourage.card=ABC-122 ' "$TMP/hc-calls.log" || fail "did not label the tab's terminal: $(hc_calls)"
+  grep -q '^label t9 ocnus.space=demo ocnus.card=ABC-122 ' "$TMP/hc-calls.log" || fail "did not label the tab's terminal: $(hc_calls)"
 }
 
 # Asked, the store is opened to write, so a hand-off is recorded.
 guard_records_a_handoff_when_asked() {
   guard_machine
   as_worktree
-  ENTOURAGE_LIVE=1 "$E" task handoff demo ABC-122 <<< "$BLOCK" >/dev/null || fail "task handoff exited non-zero"
+  OCNUS_LIVE=1 "$E" task handoff demo ABC-122 <<< "$BLOCK" >/dev/null || fail "task handoff exited non-zero"
   [ "$(handoff_rows)" = 2 ] || fail "the store has $(handoff_rows) hand-offs, not 2"
 }
 
 # Only 1 asks.
 guard_takes_only_1_as_asking() {
   guard_machine
-  ENTOURAGE_LIVE=yes refused space new other
-  ENTOURAGE_LIVE=0 refused space new other
+  OCNUS_LIVE=yes refused space new other
+  OCNUS_LIVE=0 refused space new other
 }
 
 # Asking is for one run. A line in the env file would leave it on for every
 # run, so the file cannot set it.
 guard_does_not_take_asking_from_the_env_file() {
   guard_machine
-  printf 'ENTOURAGE_LIVE=1\n' >> "$(env_file)"
+  printf 'OCNUS_LIVE=1\n' >> "$(env_file)"
   refused space new other
 }
 
@@ -458,13 +458,13 @@ guard_says_which_copy_to_run() {
   as_worktree
   local out want live
   out=$("$E" space new other 2>&1)
-  for want in 'run plain `entourage`' 'write a test case' "ENTOURAGE_LIVE=1 $REPO/cli/entourage space new other"; do
+  for want in 'run plain `ocnus`' 'write a test case' "OCNUS_LIVE=1 $REPO/cli/ocnus space new other"; do
     case $out in *"$want"*) ;; *) fail "the message does not say '$want': $out" ;; esac
   done
   # Only that command, so that nothing else the output holds is ever run.
   live=$(printf '%s\n' "$out" | tail -n 1)
   live=${live#"${live%%[![:space:]]*}"}
-  [ "$live" = "ENTOURAGE_LIVE=1 $REPO/cli/entourage space new other" ] || { fail "the last line is not the command to run: $out"; return; }
+  [ "$live" = "OCNUS_LIVE=1 $REPO/cli/ocnus space new other" ] || { fail "the last line is not the command to run: $out"; return; }
   eval "$live" >/dev/null 2>"$TMP/err" || fail "the command it gives exited non-zero: $live: $(cat "$TMP/err")"
   [ -f "$P/other/SPACE.md" ] || fail "the command it gives made no space: $live"
   is_trusted "$P/other" || fail "the command it gives did not trust the space's folder: $live"
@@ -476,7 +476,7 @@ guard_quotes_the_command_it_gives() {
   as_worktree
   local out
   out=$("$E" space add demo "$HOME/My repos/web" 2>&1)
-  case $out in *"ENTOURAGE_LIVE=1 $REPO/cli/entourage space add demo '$HOME/My repos/web'") ;; *) fail "did not quote the path: $out" ;; esac
+  case $out in *"OCNUS_LIVE=1 $REPO/cli/ocnus space add demo '$HOME/My repos/web'") ;; *) fail "did not quote the path: $out" ;; esac
 }
 
 CASES="guard_refuses_install_and_update guard_refuses_space_changes

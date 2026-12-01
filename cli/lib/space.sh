@@ -1,9 +1,9 @@
 # Spaces: groups of repos, each of which opens in Herdr as one space. Sourced
-# by cli/entourage.
+# by cli/ocnus.
 
 # A space is a folder in $SPACES:
 #   SPACE.md     what the space is and what belongs in each repo ($SPACE_DOC:
-#                PROJECT.md on a machine set up before, see cli/entourage)
+#                PROJECT.md on a machine set up before, see cli/ocnus)
 #   repos        one repo path per line (~/ for the home folder, # for comments)
 #   teams        the keys of the space's Linear teams, like ABC, one per line
 #   links/       generated: a link to each repo, named after its folder
@@ -14,15 +14,15 @@ valid_name() { case ${1:-} in '' | *[!a-z0-9-]*) return 1 ;; esac; }
 # Print a space's folder, or stop if there is no such space.
 space_dir() {
   local name=${1:-}
-  [ -n "$name" ] || die "which space? See: entourage space ls"
+  [ -n "$name" ] || die "which space? See: ocnus space ls"
   valid_name "$name" && [ -d "$SPACES/$name" ] ||
-    die "no space called '$name'. Make it with: entourage space new $name"
+    die "no space called '$name'. Make it with: ocnus space new $name"
   (cd -P "$SPACES/$name" && pwd)
 }
 
 # Mark a space's folder as trusted by Claude Code (see trust.sh), when
-# entourage made it: a folder of its own in $SPACES. A space name that is
-# a link leads to a folder someone else made, perhaps a repo, and entourage
+# ocnus made it: a folder of its own in $SPACES. A space name that is
+# a link leads to a folder someone else made, perhaps a repo, and ocnus
 # does not answer for that. Claude Code asks about it itself, once.
 trust_space() {
   local name=$1
@@ -93,7 +93,7 @@ store_repo() {
 }
 
 # With repo paths after the name, the space starts with those repos. The
-# entourage-spaces mod makes a space this way, in one command.
+# ocnus-spaces mod makes a space this way, in one command.
 space_new() {
   local name=${1:-} dir path abs other
   local -a repos=()
@@ -122,15 +122,15 @@ space_new() {
   say "Made space '$name' at $dir"
   for abs in ${repos[@]+"${repos[@]}"}; do say "  added ${abs##*/}"; done
   say "Next:"
-  [ "${#repos[@]}" -gt 0 ] || say "  entourage space add $name <path to a repo>"
+  [ "${#repos[@]}" -gt 0 ] || say "  ocnus space add $name <path to a repo>"
   say "  fill in $dir/$SPACE_DOC"
-  say "  entourage space open $name"
+  say "  ocnus space open $name"
 }
 
 space_add() {
   local name=${1:-} path=${2:-} dir abs other
   dir=$(space_dir "$name")
-  [ -n "$path" ] || die "which repo? Usage: entourage space add $name <path>"
+  [ -n "$path" ] || die "which repo? Usage: ocnus space add $name <path>"
   abs=$(repo_at "$path")
   while IFS= read -r other; do
     [ "$other" != "$abs" ] || die "$abs is already in space '$name'"
@@ -154,7 +154,7 @@ space_add() {
 space_of_terminals() {
   local name=$1 listed=$2 terms
   command -v jq >/dev/null 2>&1 && [ -n "$listed" ] || return 1
-  terms=$(hc_cmd ls --json --label "entourage.space=$name" 2>/dev/null |
+  terms=$(hc_cmd ls --json --label "ocnus.space=$name" 2>/dev/null |
     jq -c '[.terminals[]? | .address | strings]' 2>/dev/null) && [ -n "$terms" ] || return 1
   printf '%s' "$listed" | jq -er --argjson terms "$terms" '
     first(.spaces[]? | select(any(.tabs[]?.terminals[]?.terminal; . as $t | any($terms[]; . == $t)))
@@ -202,7 +202,7 @@ space_open() {
 
 # The same list for programs: one line of JSON, under the key spaces, each
 # space with its folder (as space_dir prints it) and its repos. The
-# entourage-spaces, cards and steps mods read this.
+# ocnus-spaces, cards and steps mods read this.
 space_ls_json() {
   local d repo sep='' rsep
   printf '{"spaces":['
@@ -236,7 +236,7 @@ space_ls() {
     say "${d##*/}"
     while IFS= read -r repo; do say "  $repo"; done < <(space_repos "$d")
   done
-  [ "$any" = 1 ] || say "No spaces yet. Make one with: entourage space new <name>"
+  [ "$any" = 1 ] || say "No spaces yet. Make one with: ocnus space new <name>"
 }
 
 # A team's key is what its cards' IDs start with: ABC for ABC-122.
@@ -281,7 +281,7 @@ space_team() {
   if [ "$#" -eq 0 ]; then
     teams=$(space_teams "$dir") || exit 1
     [ -n "$teams" ] ||
-      die "space '$name' has no Linear team. Set it with: entourage space team $name <team key>, like: entourage space team $name ABC"
+      die "space '$name' has no Linear team. Set it with: ocnus space team $name <team key>, like: ocnus space team $name ABC"
     say "$teams"
     return
   fi
@@ -338,6 +338,6 @@ cmd_space() {
     open) shift; space_open "$@" ;;
     ls | list) shift; space_ls "$@" ;;
     team) shift; space_team "$@" ;;
-    *) die "usage: entourage space new|add|open|ls|team (see: entourage help)" ;;
+    *) die "usage: ocnus space new|add|open|ls|team (see: ocnus help)" ;;
   esac
 }

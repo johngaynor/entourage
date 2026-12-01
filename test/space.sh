@@ -6,20 +6,20 @@ make_repo() { mkdir -p "$1/.git"; }
 space_new_creates_from_template() {
   "$E" space new demo >/dev/null || fail "new exited non-zero"
   grep -q '^# demo$' "$P/demo/SPACE.md" || fail "name not put in the doc title"
-  grep -qF '<!-- entourage:template -->' "$P/demo/SPACE.md" || fail "template marker missing"
+  grep -qF '<!-- ocnus:template -->' "$P/demo/SPACE.md" || fail "template marker missing"
   [ -f "$P/demo/repos" ] && [ ! -s "$P/demo/repos" ] || fail "repos file not created empty"
   is_link_to "$P/demo/CLAUDE.md" SPACE.md || fail "CLAUDE.md not linked to the doc"
   is_link_to "$P/demo/AGENTS.md" SPACE.md || fail "AGENTS.md not linked to the doc"
   [ -f "$P/demo/CLAUDE.md" ] || fail "the CLAUDE.md link does not resolve"
   [ ! -e "$P/demo/PROJECT.md" ] || fail "made a PROJECT.md too"
-  [ ! -e "$HOME/.config/entourage/projects" ] || fail "made a projects folder"
+  [ ! -e "$HOME/.config/ocnus/projects" ] || fail "made a projects folder"
 }
 
 # A machine set up before spaces were made in spaces/ keeps its spaces in
 # projects/, each with a PROJECT.md, for as long as it has no spaces/. Every
 # command works there as before, space new included, and nothing is moved.
 an_older_machine_keeps_projects() {
-  local old=$HOME/.config/entourage/projects before after out
+  local old=$HOME/.config/ocnus/projects before after out
   mkdir -p "$old/demo/links"
   printf '# demo\n' > "$old/demo/PROJECT.md"
   : > "$old/demo/repos"
@@ -44,7 +44,7 @@ an_older_machine_keeps_projects() {
     "$E" task handoff demo ABC-122 >/dev/null || fail "task handoff exited non-zero"
   out=$("$E" task log demo) || fail "task log exited non-zero"
   case $out in *ABC-122*) ;; *) fail "task log did not list the card: $out" ;; esac
-  [ ! -e "$HOME/.config/entourage/spaces" ] || fail "made a spaces folder"
+  [ ! -e "$HOME/.config/ocnus/spaces" ] || fail "made a spaces folder"
   after=$(cd "$old/demo" && ls -lAR && cat PROJECT.md)
   [ "$after" = "$before" ] || fail "the space in projects/ changed:"$'\n'"$before"$'\n'"---"$'\n'"$after"
 }
@@ -60,10 +60,10 @@ space_new_refuses_bad_name() {
   for n in Bad_Name ../up "two words" ""; do
     "$E" space new "$n" >/dev/null 2>&1 && fail "accepted the name '$n'"
   done
-  [ ! -e "$HOME/.config/entourage/up" ] || fail "wrote outside the spaces folder"
+  [ ! -e "$HOME/.config/ocnus/up" ] || fail "wrote outside the spaces folder"
 }
 
-# What the Entourage spaces panel runs: the space and its repos in one command.
+# What the Ocnus spaces panel runs: the space and its repos in one command.
 space_new_takes_repos() {
   make_repo "$HOME/code/api"; make_repo "$HOME/my code/web app"; make_repo "$TMP/elsewhere/tools"
   out=$(cd "$HOME/code" && "$E" space new demo api "$HOME/my code/web app" "$TMP/elsewhere/tools") ||
@@ -74,8 +74,8 @@ space_new_takes_repos() {
   is_link_to "$P/demo/links/web app" "$HOME/my code/web app" || fail "path with spaces not linked"
   is_link_to "$P/demo/links/tools" "$TMP/elsewhere/tools" || fail "repo outside the home folder not linked"
   grep -q '^# demo$' "$P/demo/SPACE.md" || fail "doc not made from the template"
-  case $out in *"entourage space add"*) fail "told to add a repo when it has some: $out" ;; esac
-  case $out in *"entourage space open demo"*) ;; *) fail "no hint to open it: $out" ;; esac
+  case $out in *"ocnus space add"*) fail "told to add a repo when it has some: $out" ;; esac
+  case $out in *"ocnus space open demo"*) ;; *) fail "no hint to open it: $out" ;; esac
 }
 
 # A dialog that failed must leave nothing to clean up before the next try.
@@ -139,7 +139,7 @@ space_new_survives_a_temp_file_it_cannot_remove() {
   cat > "$TMP/bin/rm" <<'EOF'
 #!/usr/bin/env bash
 for a in "$@"; do
-  case $a in *.claude.json.entourage.*) echo "rm: $a: Operation not permitted" >&2; exit 1 ;; esac
+  case $a in *.claude.json.ocnus.*) echo "rm: $a: Operation not permitted" >&2; exit 1 ;; esac
 done
 exec /bin/rm "$@"
 EOF
@@ -235,7 +235,7 @@ space_new_leaves_claude_state_in_use() {
   cmp -s "$HOME/.claude.json" "$TMP/before" || fail "the state file changed while another program held it"
   [ -d "$HOME/.claude.json.lock" ] || fail "removed a lock it did not make"
   case $out in *"is in use"*) ;; *) fail "did not say the state file is in use: $out" ;; esac
-  set -- "$HOME"/.claude.json.entourage.*
+  set -- "$HOME"/.claude.json.ocnus.*
   [ ! -e "$1" ] || fail "left a temp file behind: $1"
 }
 
@@ -252,9 +252,9 @@ space_new_trust_honors_claude_config_dir() {
 
 space_new_trusts_a_path_with_quotes() {
   claude_state
-  export ENTOURAGE_HOME="$TMP/it's a \"home\""
+  export OCNUS_HOME="$TMP/it's a \"home\""
   "$E" space new demo >/dev/null || fail "new exited non-zero"
-  is_trusted "$ENTOURAGE_HOME/spaces/demo" || fail "wrong key for a path with quotes: $(cat "$HOME/.claude.json")"
+  is_trusted "$OCNUS_HOME/spaces/demo" || fail "wrong key for a path with quotes: $(cat "$HOME/.claude.json")"
   no_trust_litter
 }
 
@@ -263,7 +263,7 @@ space_new_trusts_the_real_path() {
   claude_state
   mkdir "$TMP/real"
   ln -s "$TMP/real" "$TMP/link"
-  export ENTOURAGE_HOME=$TMP/link
+  export OCNUS_HOME=$TMP/link
   "$E" space new demo >/dev/null || fail "new exited non-zero"
   is_trusted "$TMP/real/spaces/demo" || fail "the real path is not trusted: $(cat "$HOME/.claude.json")"
   is_trusted "$TMP/link/spaces/demo" && fail "the path through the link was written as a key"
@@ -279,7 +279,7 @@ space_ls_lists() {
   case $out in *demo*"$HOME/code/api"*) ;; *) fail "ls did not list the space and repo: $out" ;; esac
 }
 
-# What the Entourage spaces panel reads: one line of JSON, each space with
+# What the Ocnus spaces panel reads: one line of JSON, each space with
 # its folder, under the key spaces.
 space_ls_json_lists() {
   out=$("$E" space ls --json) || fail "ls --json exited non-zero with no spaces"
@@ -297,7 +297,7 @@ space_ls_json_lists() {
   "$E" space ls --bogus >/dev/null 2>&1 && fail "accepted an unknown option"
 }
 
-# The Entourage spaces panel asks for this list every 15 seconds, so names
+# The Ocnus spaces panel asks for this list every 15 seconds, so names
 # and paths that need no escaping must not each start helper programs.
 space_ls_json_starts_no_helpers_for_plain_paths() {
   make_repo "$HOME/code/api"
@@ -338,7 +338,7 @@ space_add_refuses_duplicates() {
 space_add_unknown_space() {
   make_repo "$HOME/code/api"
   out=$("$E" space add nope "$HOME/code/api" 2>&1) && fail "add to an unknown space exited zero"
-  case $out in *"entourage space new nope"*) ;; *) fail "no hint to make it: $out" ;; esac
+  case $out in *"ocnus space new nope"*) ;; *) fail "no hint to make it: $out" ;; esac
   [ ! -e "$P/nope" ] || fail "created the space"
 }
 
@@ -442,7 +442,7 @@ EOF
 # app made of its herdr.space label, whose folder is the agent's worktree,
 # not the space's. space open finds that space by the terminal herdr-core
 # labels with the space, and shows it rather than making a second one. A
-# space holding another entourage space's terminal is passed over.
+# space holding another ocnus space's terminal is passed over.
 space_open_finds_the_space_by_its_terminals() {
   stub_core
   "$E" space new demo >/dev/null
@@ -455,14 +455,14 @@ space_open_finds_the_space_by_its_terminals() {
     recent: [{name: "demo", folder: $else}]}' > "$TMP/herdr-ls.json"
   jq -n '{terminals: [
     {address: "t3", state: "live", labels: {}},
-    {address: "t4", state: "live", labels: {"entourage.space": "other", "entourage.tab": "abc-122-fix-it"}},
-    {address: "t5", state: "live", labels: {"entourage.space": "demo", "entourage.card": "ABC-122", "entourage.tab": "abc-122-fix-it"}}]}' \
+    {address: "t4", state: "live", labels: {"ocnus.space": "other", "ocnus.tab": "abc-122-fix-it"}},
+    {address: "t5", state: "live", labels: {"ocnus.space": "demo", "ocnus.card": "ABC-122", "ocnus.tab": "abc-122-fix-it"}}]}' \
     > "$TMP/hc-ls.json"
   out=$("$E" space open demo 2>&1) || fail "open exited non-zero: $out"
   grep -qF 'do space.select {"id":"spcagents"}' "$TMP/herdr-calls.log" ||
     fail "did not select the space holding the space's terminal: $(cat "$TMP/herdr-calls.log")"
   grep -q 'space.new' "$TMP/herdr-calls.log" && fail "made a second space"
-  grep -qF 'ls --json --label entourage.space=demo' "$TMP/hc-calls.log" ||
+  grep -qF 'ls --json --label ocnus.space=demo' "$TMP/hc-calls.log" ||
     fail "did not ask herdr-core for the space's terminals: $(hc_calls)"
   case $out in *"Showing the space for 'demo'"*) ;; *) fail "did not say it showed the space: $out" ;; esac
 }
@@ -515,10 +515,10 @@ status_reports_space_problems() {
   case $out in *"code/api is missing"*) ;; *) fail "did not report the missing repo: $out" ;; esac
 }
 
-honors_entourage_home() {
-  export ENTOURAGE_HOME=$TMP/custom-ent
+honors_ocnus_home() {
+  export OCNUS_HOME=$TMP/custom-ent
   "$E" space new demo >/dev/null || fail "new exited non-zero"
-  [ -f "$ENTOURAGE_HOME/spaces/demo/SPACE.md" ] || fail "did not use ENTOURAGE_HOME"
+  [ -f "$OCNUS_HOME/spaces/demo/SPACE.md" ] || fail "did not use OCNUS_HOME"
   [ ! -e "$P/demo" ] || fail "wrote to the default folder too"
 }
 
@@ -561,13 +561,13 @@ status_is_quiet_when_setup_exists() {
   case ${out%%Linear key:*} in *note*) fail "a note for repos that have setup: $out" ;; esac
 }
 
-# entourage's own repo provides what it asks of others: its justfile, copied
+# ocnus's own repo provides what it asks of others: its justfile, copied
 # into a repo of the space, gets no note.
-status_is_quiet_for_entourages_own_justfile() {
-  stub_just; status_demo entourage
-  cp "$ROOT/justfile" "$HOME/Dev/entourage/justfile" || fail "entourage has no justfile at its root"
+status_is_quiet_for_ocnus_own_justfile() {
+  stub_just; status_demo ocnus
+  cp "$ROOT/justfile" "$HOME/Dev/ocnus/justfile" || fail "ocnus has no justfile at its root"
   out=$("$E" status) || fail "status exited non-zero"
-  case ${out%%Linear key:*} in *note*) fail "a note for entourage's own justfile: $out" ;; esac
+  case ${out%%Linear key:*} in *note*) fail "a note for ocnus's own justfile: $out" ;; esac
 }
 
 status_ignores_a_parent_justfile() {
@@ -669,7 +669,7 @@ space_team_reads_a_teams_file_that_starts_with_a_bom() {
   done
 }
 
-# A teams file entourage cannot read stops it in a sentence. It is not taken
+# A teams file ocnus cannot read stops it in a sentence. It is not taken
 # for a space with no team.
 space_team_says_when_the_teams_file_cannot_be_read() {
   "$E" space new demo >/dev/null
@@ -687,7 +687,7 @@ space_team_says_when_the_teams_file_cannot_be_read() {
 space_team_without_one_says_how_to_set_it() {
   "$E" space new demo >/dev/null
   out=$("$E" space team demo 2>&1) && fail "exited zero for a space with no team"
-  case $out in *"entourage space team demo "*) ;; *) fail "did not say how to set it: $out" ;; esac
+  case $out in *"ocnus space team demo "*) ;; *) fail "did not say how to set it: $out" ;; esac
 }
 
 space_team_refuses_what_is_not_a_team_key() {
@@ -711,16 +711,16 @@ help_lists_space_commands() {
   out=$("$E" help) || fail "help exited non-zero"
   # No pipe: grep -q stops at its match, and under pipefail the cut pipe fails the case.
   for sub in new add open ls team; do
-    grep -qE "^  entourage space $sub( |\$)" <<<"$out" || fail "help does not list: entourage space $sub"
+    grep -qE "^  ocnus space $sub( |\$)" <<<"$out" || fail "help does not list: ocnus space $sub"
   done
-  ! grep -E '^ *entourage project( |$)' <<<"$out" >"$TMP/old" ||
+  ! grep -E '^ *ocnus project( |$)' <<<"$out" >"$TMP/old" ||
     fail "help lists the old name: $(cat "$TMP/old")"
 }
 
 # --- no old name ------------------------------------------------------------
 
-# There is no `entourage project` command: a machine starts with spaces. Each
-# of the space commands, under that word, is refused as a word entourage does
+# There is no `ocnus project` command: a machine starts with spaces. Each
+# of the space commands, under that word, is refused as a word ocnus does
 # not know is, with the usage on stderr and exit 2, and makes nothing.
 project_is_not_a_command() {
   local before sub code
@@ -731,39 +731,39 @@ project_is_not_a_command() {
   for sub in "new other" "add demo $HOME/code/api" "open demo" "ls" "ls --json" "team demo ABC" "team demo" ""; do
     # shellcheck disable=SC2086
     "$E" project $sub >"$TMP/out" 2>"$TMP/err" && code=0 || code=$?
-    [ "$code" = 2 ] || fail "\`project $sub\` exited $code, not 2 as for a word entourage does not know"
+    [ "$code" = 2 ] || fail "\`project $sub\` exited $code, not 2 as for a word ocnus does not know"
     [ ! -s "$TMP/out" ] || fail "\`project $sub\` printed: $(cat "$TMP/out")"
-    grep -q '^  entourage space new ' "$TMP/err" || fail "\`project $sub\` did not give the usage: $(cat "$TMP/err")"
+    grep -q '^  ocnus space new ' "$TMP/err" || fail "\`project $sub\` did not give the usage: $(cat "$TMP/err")"
   done
   [ "$(machine_snapshot)" = "$before" ] || fail "the project word changed the machine"
   [ ! -s "$TMP/herdr-calls.log" ] || fail "the project word asked Herdr: $(cat "$TMP/herdr-calls.log")"
 }
 
-# The Entourage spaces, Cards and Steps panels get their spaces from `space
-# ls --json`, under its key spaces, and the Entourage spaces panel opens and
-# makes one with `space open` and `space new`. None of them runs `entourage
+# The Ocnus spaces, Cards and Steps panels get their spaces from `space
+# ls --json`, under its key spaces, and the Ocnus spaces panel opens and
+# makes one with `space open` and `space new`. None of them runs `ocnus
 # project`, which is no command, or reads a key called project or projects.
 the_panels_run_space() {
   local mod f want
-  for mod in entourage-spaces cards steps; do
+  for mod in ocnus-spaces cards steps; do
     f=$ROOT/herdr/mods/$mod/main.js
     [ -f "$f" ] || { fail "there is no herdr/mods/$mod/main.js"; continue; }
     grep -qF '["space", "ls", "--json"]' "$f" || fail "the $mod mod does not list the spaces with space ls --json"
-    ! grep -nF '["project"' "$f" >"$TMP/old" || fail "the $mod mod runs entourage project: $(cat "$TMP/old")"
+    ! grep -nF '["project"' "$f" >"$TMP/old" || fail "the $mod mod runs ocnus project: $(cat "$TMP/old")"
     grep -qE '\)\??\.spaces([^A-Za-z0-9_]|$)' "$f" || fail "the $mod mod does not read the key spaces of space ls --json"
     ! grep -nE '\.projects?([^A-Za-z0-9_]|$)' "$f" >"$TMP/old" || fail "the $mod mod reads a key called project: $(cat "$TMP/old")"
   done
-  f=$ROOT/herdr/mods/entourage-spaces/main.js
+  f=$ROOT/herdr/mods/ocnus-spaces/main.js
   for want in '["space", "open", s.name]' '["space", "open", name]' '["space", "new", name, ...this.repos]'; do
-    grep -qF -- "$want" "$f" || fail "the entourage-spaces mod does not run $want"
+    grep -qF -- "$want" "$f" || fail "the ocnus-spaces mod does not run $want"
   done
 }
 
 # --- the words --------------------------------------------------------------
 
-# A group of repos is a space wherever entourage speaks of one: in its help,
+# A group of repos is a space wherever ocnus speaks of one: in its help,
 # its two READMEs, the skills, the prompts, the phase profiles and the
-# template. Project is left for a Linear project. There is no `entourage
+# template. Project is left for a Linear project. There is no `ocnus
 # project` command to name, no projects mod and no --json key called project
 # but the one `linear read --json` gives a card's Linear project in,
 # "project": {"name"}, which is let through as it is written there.
@@ -784,7 +784,7 @@ words_say_space() {
       "$ROOT/herdr/spaces/template/SPACE.md"; do
     [ -f "$f" ] || { fail "there is no $f"; continue; }
     name=${f#"$ROOT"/}
-    [ "$f" != "$TMP/help" ] || name='entourage help'
+    [ "$f" != "$TMP/help" ] || name='ocnus help'
     grep -n -E 'PROJECT\.md|projects/|/projects([^A-Za-z]|$)' "$f" | grep -v -i 'set up before' |
       sed "s#^#$name:#" >>"$TMP/old"
     [ "$f" != "$ROOT/GLOSSARY.md" ] || continue
@@ -802,15 +802,15 @@ words_say_space() {
   [ ! -s "$TMP/old" ] || fail "these lines name projects/ or PROJECT.md for no machine set up before:"$'\n'"$(cat "$TMP/old")"
   for f in "$TMP/help" "$ROOT/README.md" "$ROOT/herdr/README.md"; do
     name=${f#"$ROOT"/}
-    [ "$f" != "$TMP/help" ] || name='entourage help'
+    [ "$f" != "$TMP/help" ] || name='ocnus help'
     grep -qF 'SPACE.md' "$f" || fail "$name does not name SPACE.md"
-    grep -qF '.config/entourage/spaces' "$f" || fail "$name does not say spaces are in ~/.config/entourage/spaces"
+    grep -qF '.config/ocnus/spaces' "$f" || fail "$name does not say spaces are in ~/.config/ocnus/spaces"
   done
   grep -qF 'SPACE.md' "$ROOT/GLOSSARY.md" || fail "GLOSSARY.md does not name SPACE.md"
 }
 
 CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_justfile status_notes_a_justfile_without_setup
-  status_is_quiet_when_setup_exists status_is_quiet_for_entourages_own_justfile
+  status_is_quiet_when_setup_exists status_is_quiet_for_ocnus_own_justfile
   status_ignores_a_parent_justfile status_notes_an_unreadable_justfile
   status_says_once_when_just_is_missing
   space_new_creates_from_template an_older_machine_keeps_projects space_new_refuses_existing space_new_refuses_bad_name
@@ -827,7 +827,7 @@ CASES="status_is_quiet_about_just_without_spaces status_notes_a_repo_without_a_j
   space_add_unknown_space a_repo_can_be_in_two_spaces stale_link_removed_real_file_kept
   space_open_makes_space space_open_selects_existing space_open_ignores_closed_spaces
   space_open_finds_the_space_by_its_terminals space_open_needs_the_app space_open_warns_missing_repo
-  space_open_unknown_space status_reports_space_problems honors_entourage_home
+  space_open_unknown_space status_reports_space_problems honors_ocnus_home
   space_team_replaces_the_team space_team_without_one_says_how_to_set_it
   space_team_takes_several_teams space_team_prints_every_team space_team_lists_a_team_once
   space_team_keeps_the_old_teams_when_a_key_is_bad space_team_reads_a_hand_edited_file

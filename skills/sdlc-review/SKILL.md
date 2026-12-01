@@ -14,10 +14,10 @@ The review step changes no code. Push nothing and open no pull request. What fal
 ## Before you check anything
 
 1. Get the card. If you weren't given a card ID, ask for one.
-2. Read the card with `entourage linear read <card ID>`: the original description, the Specification, the Plan, the Breakdown, the Review if an earlier round wrote one, and the comments.
+2. Read the card with `ocnus linear read <card ID>`: the original description, the Specification, the Plan, the Breakdown, the Review if an earlier round wrote one, and the comments.
 3. If the card has no Plan, it was not approved to build, so there is nothing to review. Change nothing, and hand off as `failed`, saying so.
 4. If the Breakdown cut the card into several slices, each slice is a sub-issue with a Plan of its own, built on its own. Review the sub-issue, not this card. Change nothing, and hand off as `failed`, naming the sub-issue that comes first.
-5. Check where you are. The work is in the task's worktrees, which `entourage task start` made under the space's `tasks/` folder, one for each repo, all on the task's branch. Run `git branch --show-current` in each one. The branch has to name this card, as in `feat/abc-122-short-name`. If you are in a repo's own checkout, on its default branch, or on a branch for another card, change nothing and hand off as `failed`, saying where you are.
+5. Check where you are. The work is in the task's worktrees, which `ocnus task start` made under the space's `tasks/` folder, one for each repo, all on the task's branch. Run `git branch --show-current` in each one. The branch has to name this card, as in `feat/abc-122-short-name`. If you are in a repo's own checkout, on its default branch, or on a branch for another card, change nothing and hand off as `failed`, saying where you are.
 6. Run `git status` in each worktree. The build step leaves nothing uncommitted. If a worktree has changes, the build step did not finish: change nothing, and hand off as `failed`, naming the worktree and its changed files.
 7. Find what was built. The task started from each repo's default branch, so the build step's commits are the ones the default branch doesn't have: `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If no worktree has a commit there, nothing was built. Hand off as `failed`, saying so.
 
@@ -40,9 +40,9 @@ Run the repo's whole test suite in each worktree with commits, unless this sessi
 
 Then don't run it again, and say so on the Review's round line, as in `The tests pass, in the build step's run.` When the build step ran in another session, when anything changed after that run, or when you can't tell, run it yourself: the review step is what shows it.
 
-When you run it, run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it. Run it through `entourage tests run`, as the build step does, as in `entourage tests run npm test`, so that the test run is recorded as this card's.
+When you run it, run it once, and keep what it prints, in a file if it is long, rather than running it again to read another part of it. Run it through `ocnus tests run`, as the build step does, as in `ocnus tests run npm test`, so that the test run is recorded as this card's.
 
-If a test fails, note which one and what it said. Don't fix it, because the review step changes no code. A failing test is work that goes back to the build step, but for a test the human let stand. The build step's done hand-off names such a test in `flags`, and `entourage task log <space> <card ID>` shows the human's answer. Name it on the round line as let stand: it sends nothing back.
+If a test fails, note which one and what it said. Don't fix it, because the review step changes no code. A failing test is work that goes back to the build step, but for a test the human let stand. The build step's done hand-off names such a test in `flags`, and `ocnus task log <space> <card ID>` shows the human's answer. Name it on the round line as let stand: it sends nothing back.
 
 If the tests can't run at all, because something they need is missing from the worktree, don't install anything. Ask the human, saying what is missing.
 
@@ -71,7 +71,7 @@ Write what you found on the card as a collapsed section after the Breakdown. Cha
 Write it with this command, the section's body on stdin:
 
 ```
-entourage linear section <card ID> Review <<'EOF'
+ocnus linear section <card ID> Review <<'EOF'
 Round <n>, on <the commit each worktree was at>. The tests <pass, or which fail>.
 
 - **Met.** <Done when item, in a few words>: <how it was shown>
@@ -85,7 +85,7 @@ EOF
 The command adds the heading and the folding, puts the Review after the Breakdown, and leaves everything above it as it is. On a later round the card has a Review already, and the command refuses a second one. Run it with `--replace` after the section name, which puts the new Review in the last one's place:
 
 ```
-entourage linear section <card ID> Review --replace <<'EOF'
+ocnus linear section <card ID> Review --replace <<'EOF'
 <the Review, in the same form>
 EOF
 ```
@@ -99,7 +99,7 @@ When the Review is on the card and you have read it back, record the hand-off. T
 When every Done when item is met or for the human, and the tests pass, the work is ready for its pull request:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: review
 status: done
 next: pr
@@ -110,10 +110,10 @@ EOF
 
 The step that follows is the `sdlc-pr` skill, which pushes the reviewed commits and opens the pull request.
 
-When a Done when item is not met, or the tests fail, the work goes back to the build step. First run `entourage task log <space> <card ID>`. If it already shows a hand-off from the review step with `next: build` for this card, the work has been sent back once already: go to the next block instead. Otherwise send it back:
+When a Done when item is not met, or the tests fail, the work goes back to the build step. First run `ocnus task log <space> <card ID>`. If it already shows a hand-off from the review step with `next: build` for this card, the work has been sent back once already: go to the next block instead. Otherwise send it back:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: review
 status: done
 next: build
@@ -126,7 +126,7 @@ The step that follows is the `sdlc-build` skill, which reads the Review and buil
 When the work has been sent back to the build step before, ask the human whether it should go round again, so the build step and the review step don't go back and forth with no one watching:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: review
 status: needs-human
 summary: <each Done when item that is still not met and why, and what the last round changed>
@@ -141,10 +141,10 @@ When they answer, record it, then hand off as `done` with `next: build` if they 
 
 Every step of the lifecycle ends the same way, so whoever is driving it, a person or a script, can tell how the step ended without reading the whole session.
 
-Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `entourage task handoff` with the block on stdin, one value per line:
+Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `ocnus task handoff` with the block on stdin, one value per line:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: <this step>
 status: <done, needs-human or failed>
 next: <the step that follows>
@@ -157,7 +157,7 @@ reason: <what went wrong, and what you already tried>
 EOF
 ```
 
-`<space>` is the entourage space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
+`<space>` is the ocnus space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
 
 | Status | Use it when | Lines |
 |---|---|---|
@@ -166,7 +166,7 @@ EOF
 | `answered` | The human has replied to a `needs-human` hand-off | `step`, `status`, `answer` |
 | `failed` | Something is missing or went wrong, and this skill tells you to stop or doesn't cover it | `step`, `status`, `reason` |
 
-- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an entourage space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
+- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an ocnus space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
 - **When you stop for the human, end your message with the block the command printed.** At a `needs-human` stop, open your message with a brief: the one the `brief` skill gives, with the question as what is happening now. The brief goes above the block. Between them, or above the block at any other stop, goes only what the human needs and can't read on the card: a section you could not write there, or the summary they approve from.
 - **Wherever this skill says to ask, tell or stop, use the block.** An ask is `needs-human`. Something to tell goes in `flags`. A stop because something is missing or went wrong is `failed`.
 - **`needs-human` is a pause, not an ending.** Wait for the answer. When it comes, record it before anything else, as a hand-off with `status: answered` and what they said in a few words. That is how the time spent waiting on them is told from your own work. Then carry on with this step. The step is over only at `done` or `failed`.
@@ -180,12 +180,12 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Hand off as `failed`. Don't review from memory of the card or from its title |
-| `entourage linear` says no Linear key is saved, that Linear rejected the key or that Linear answered with an error, or the command isn't there | Read the card and write the Review with the Linear tools instead, in the same form, between `>>> ## Review` and a closing `>>>`, and on a later round revise the one there in place. A key with Read permission alone reads the card and gets the error only at the write: write just the Review with them then. Say so in `flags` when you hand off |
+| `ocnus linear` says no Linear key is saved, that Linear rejected the key or that Linear answered with an error, or the command isn't there | Read the card and write the Review with the Linear tools instead, in the same form, between `>>> ## Review` and a closing `>>>`, and on a later round revise the one there in place. A key with Read permission alone reads the card and gets the error only at the write: write just the Review with them then. Say so in `flags` when you hand off |
 | A repo the Plan changes has no worktree in the task | Ask the human. The task may have been started with targets that left it out |
 | The Plan's Tests line names a test that isn't there | The item is not met. Say which test is missing. Don't write it: that is the build step's work |
 | A test fails only now and then | Run it again. If it fails again, the item is not met. If it passes, say in `flags` that it failed once |
-| `entourage linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the Review twice. If it then says the card already has a Review, the first try got through |
-| `entourage linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
+| `ocnus linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the Review twice. If it then says the card already has a Review, the first try got through |
+| `ocnus linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
 | The collapsed section shows as plain `>>>` text | Leave the content as it is and tell the human. Don't keep reformatting it |
 
 If something fails that isn't on this list, stop and tell the human what happened. Don't work around it.
@@ -204,7 +204,7 @@ If something fails that isn't on this list, stop and tell the human what happene
 **The Review it writes**
 
 ```
-entourage linear section ABC-122 Review <<'EOF'
+ocnus linear section ABC-122 Review <<'EOF'
 Round 1, on api 3f2a91c and web 8d04e17. The tests pass in both.
 
 - **Met.** Button shows for a manager: `OrdersPage.test.tsx` renders the page as a manager and as a clerk, and finds the button only for the manager.
@@ -218,7 +218,7 @@ EOF
 **The hand-off at the end**
 
 ```
-entourage task handoff shop ABC-122 <<'EOF'
+ocnus task handoff shop ABC-122 <<'EOF'
 step: review
 status: done
 next: build

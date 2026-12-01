@@ -1,32 +1,32 @@
 # Glossary
 
-The words entourage's docs, skills, prompts and profiles use, and what each
+The words ocnus's docs, skills, prompts and profiles use, and what each
 one means. Use each in this sense only, so that a word names one thing and a
 thing has one name. A name stays as it is wherever it appears: a command such
 as `task build`, a skill such as `sdlc-review`, a profile such as `build`, a
-hand-off value such as `next: review`, a variable such as `ENTOURAGE_HARNESS`,
+hand-off value such as `next: review`, a variable such as `OCNUS_HARNESS`,
 and a button or a heading.
 
 ## Software factory
 
-entourage as a whole: the CLI, the Herdr mods and layouts it links in, the
+ocnus as a whole: the CLI, the Herdr mods and layouts it links in, the
 skills, the prompts and the profiles. It takes a Linear card from a title to a
 merged pull request. Not a collection of agent skills: the skills are one part
 of it.
 
 ## Orchestrator
 
-The `entourage` CLI, the part of the software factory that runs the rest. It
+The `ocnus` CLI, the part of the software factory that runs the rest. It
 makes the tabs, starts an agent in each, records how each step ended, and
 moves the card in Linear.
 
 ## Space
 
 A group of repos that belong together, with a `SPACE.md` saying what each
-repo is for. Its folder is in `~/.config/entourage/spaces`, though a machine
+repo is for. Its folder is in `~/.config/ocnus/spaces`, though a machine
 set up before keeps `projects/` and `PROJECT.md`. It opens in Herdr as one
 space, the word Herdr uses for it too, and each of its cards' tabs is there.
-The `entourage space` commands make, open and list them, and the first
+The `ocnus space` commands make, open and list them, and the first
 argument of every `task` command names one. Project means only a Linear
 project.
 
@@ -35,7 +35,7 @@ project.
 One of the eight stages a card goes through, in this order: define, plan,
 breakdown, start, build, review, pr and merged. Each step but start and merged
 is the skill of its name, such as `sdlc-define`. Start is the
-`entourage task start` command, which the human runs. Merged is where a card
+`ocnus task start` command, which the human runs. Merged is where a card
 ends: it is only ever named as the next step.
 
 A hand-off names its step on its `step:` line, as in `step: define`.
@@ -72,7 +72,7 @@ Review is never a noun on its own either:
 - **A GitHub review** is a review of a pull request on GitHub, by a person or
   a bot.
 
-What the `entourage-reviewer` subagent finds is called by its name: what the
+What the `ocnus-reviewer` subagent finds is called by its name: what the
 reviewer found.
 
 ## Brief
@@ -91,27 +91,27 @@ A profile is a Claude Code agent definition: a file that gives a session its
 tools. There are two kinds:
 
 - **The phase profiles**, `write-up` and `build`, in `agents/`. `claude` starts
-  with `entourage-write-up` for the write-up phase and with `entourage-build`
+  with `ocnus-write-up` for the write-up phase and with `ocnus-build`
   for the build phase.
 - **The dev profiles**, `reviewer` and `verifier`, in `.claude/profiles/`. They
-  are the `entourage-reviewer` and `entourage-verifier` subagents, for work on
-  entourage itself.
+  are the `ocnus-reviewer` and `ocnus-verifier` subagents, for work on
+  ocnus itself.
 
-Each of the four runs on the model and effort `entourage profile set` gives
+Each of the four runs on the model and effort `ocnus profile set` gives
 it.
 
 ## Agent
 
-The worker in a tab: a harness that entourage starts there with a first
+The worker in a tab: a harness that ocnus starts there with a first
 message, and, when the harness is `claude`, a phase profile. The agent runs
 one phase of a card. Not the program it runs in, which is the harness. A
 launchd agent, macOS's name for a program launchd runs for the user, is not
-one either: the one `entourage install` writes only wakes entourage's watch
+one either: the one `ocnus install` writes only wakes ocnus's watch
 on the merges, and the docs always call it a launchd agent.
 
 ## Harness
 
-The program an agent runs in: `claude` unless `ENTOURAGE_HARNESS` names
+The program an agent runs in: `claude` unless `OCNUS_HARNESS` names
 another command.
 
 ## herdr-core
@@ -121,7 +121,7 @@ harness in it.
 
 ## Host
 
-The machine entourage runs on, whose CPU, memory and disk `entourage host`
+The machine ocnus runs on, whose CPU, memory and disk `ocnus host`
 records while agents are open. Alone, host means this machine. The agent's
 host is herdr-core, and is always called herdr-core.
 
@@ -143,8 +143,8 @@ time on the host and the rest.
 ## Test run
 
 One run of a repo's tests, whole suite or part, such as `npm test` or
-`npm test -- task`. The ones an agent starts through `entourage tests run`
+`npm test -- task`. The ones an agent starts through `ocnus tests run`
 go in the host's readings, named by their card and repo. A test run is not
 a test case, one of the cases a run runs, and not an entry in the
-`test-runs` pool, through which the runs of entourage's own tests share the
+`test-runs` pool, through which the runs of ocnus's own tests share the
 processors.

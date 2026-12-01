@@ -1,5 +1,5 @@
 # Putting a card's write-up session away once its build phase has started.
-# Sourced by cli/entourage.
+# Sourced by cli/ocnus.
 
 # Once `task start` has opened a card's build tab, the write-up agent, in the
 # tab `task new` named after the card, has nothing left to do. `task start`
@@ -59,7 +59,7 @@ terminal_doing() {
 # shell. It returns 0 once no agent runs there, 2 when what the terminal runs
 # is not known, and 1 when the agent did not exit. With nowait, an agent
 # whose turn goes on is not waited for: it returns 1 at once, and the agent
-# is left running. entourage's watch on the merges passes it (merges.sh), so
+# is left running. ocnus's watch on the merges passes it (merges.sh), so
 # that a pass never waits on a turn; `task close` passes nothing.
 #   end_agent <terminal> [nowait]
 end_agent() {
@@ -111,9 +111,9 @@ task_close() {
   local name=${1:-} card=${2:-} dir sep=$'\x1f' tab terms='' found=0 t rc left=0
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
-    die "which card? Usage: entourage task close $name <card>, like: entourage task close $name ABC-122"
+    die "which card? Usage: ocnus task close $name <card>, like: ocnus task close $name ABC-122"
   [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
-  [ "$#" -le 2 ] || die "usage: entourage task close <space> <card>"
+  [ "$#" -le 2 ] || die "usage: ocnus task close <space> <card>"
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   command -v jq >/dev/null 2>&1 ||
     die "jq is not installed, so $card's write-up tab could not be found. Nothing was changed."
@@ -162,7 +162,7 @@ task_close() {
 # Start `task close` for a card's write-up session, from `task start` once the
 # build tab is open: detached in herdr-core, so that it outlives the turn of
 # the agent that ran `task start`, and in the space's folder, which stays. Its
-# terminal has none of entourage's or Herdr's labels, so the Herdr app does
+# terminal has none of ocnus's or Herdr's labels, so the Herdr app does
 # not show it and `host` does not count it as an agent; no parent, so it goes
 # on when the tab that started it closes; no --keep, so nothing brings it back
 # after a restart; and --rm, so it is gone once it has ended. hc lets one live
@@ -172,12 +172,12 @@ task_close() {
 start_close() {
   local name=$1 card=$2 dir=$3 low out state
   low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
-  if out=$(hc_cmd run --bg --no-parent --rm --name "entourage-close-$low" --cwd "$dir" \
-      -- "$REPO/cli/entourage" task close "$name" "$card" </dev/null 2>&1); then
+  if out=$(hc_cmd run --bg --no-parent --rm --name "ocnus-close-$low" --cwd "$dir" \
+      -- "$REPO/cli/ocnus" task close "$name" "$card" </dev/null 2>&1); then
     say "  write-up  $card's write-up session is put away once its agent's turn ends"
     return 0
   fi
-  state=$(hc_cmd get "entourage-close-$low" --json 2>/dev/null) || state=
+  state=$(hc_cmd get "ocnus-close-$low" --json 2>/dev/null) || state=
   case $state in
     *'"state":"live"'* | *'"state": "live"'*)
       say "  write-up  $card's write-up session is already waiting to be put away"

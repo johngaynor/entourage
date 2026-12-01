@@ -19,7 +19,7 @@ fake_suite() {
   export FAKE=$TMP/notes
   mkdir -p "$FAKE"
   # As many at a time as the machine allows, unless a case says otherwise.
-  unset ENTOURAGE_TEST_JOBS
+  unset OCNUS_TEST_JOBS
 }
 
 # Run the copy. Its output, errors included, is in $out and its exit code in $code.
@@ -113,13 +113,13 @@ EOF
 # process group of its own, which a case can stop as Ctrl-C or kill -9 in the
 # terminal would, and with Ctrl-C not ignored. A case here ignores it, as all
 # a run starts does, and bash cannot undo that for what it starts, so perl
-# makes the group and lets Ctrl-C through. <jobs> is its ENTOURAGE_TEST_JOBS;
+# makes the group and lets Ctrl-C through. <jobs> is its OCNUS_TEST_JOBS;
 # with none it shares the processors. Its output, errors included, goes to
 # $TMP/<name>.out. $started is its process.
 start_suite() {
   local as_from_a_terminal='setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die "$!\n"'
   if [ -n "${3:-}" ]; then
-    ENTOURAGE_TEST_JOBS=$3 perl -e "$as_from_a_terminal" "$1/test/run.sh" install > "$TMP/$2.out" 2>&1 &
+    OCNUS_TEST_JOBS=$3 perl -e "$as_from_a_terminal" "$1/test/run.sh" install > "$TMP/$2.out" 2>&1 &
   else
     perl -e "$as_from_a_terminal" "$1/test/run.sh" install > "$TMP/$2.out" 2>&1 &
   fi
@@ -158,7 +158,7 @@ at_least() {
 gone() { ! kill -0 -- "$1" 2>/dev/null; }
 
 # The folder in the case's HOME where the runs it starts share the processors.
-pool() { echo "$HOME/.config/entourage/test-runs"; }
+pool() { echo "$HOME/.config/ocnus/test-runs"; }
 
 # With no area named, every area runs, in the runner's own order. When every
 # case passes, the run prints only how many did.
@@ -196,7 +196,7 @@ EOF
 last() { fail "it was last"; }
 CASES="last"
 EOF
-  export ENTOURAGE_TEST_JOBS=3
+  export OCNUS_TEST_JOBS=3
   run_suite install task
   [ "$out" = "FAIL: slow: it was slow
 FAIL: last: it was last
@@ -336,7 +336,7 @@ leaks() { export LEAKED=yes; }
 clean() { [ -z "${LEAKED:-}" ] || fail "saw what the case before exported"; }
 CASES="leaks clean"
 EOF
-  export ENTOURAGE_TEST_JOBS=1
+  export OCNUS_TEST_JOBS=1
   run_suite install
   [ "$code" = 0 ] || fail "exited $code: $out"
 }
@@ -344,16 +344,16 @@ EOF
 runner_runs_cases_side_by_side() {
   fake_suite
   meeting_cases
-  export ENTOURAGE_TEST_JOBS=2 FAKE_WAITS=50
+  export OCNUS_TEST_JOBS=2 FAKE_WAITS=50
   run_suite install
   [ "$code" = 0 ] || fail "the two cases did not overlap: $out"
 }
 
-# ENTOURAGE_TEST_JOBS=1 is for looking at one case at a time.
+# OCNUS_TEST_JOBS=1 is for looking at one case at a time.
 runner_runs_one_at_a_time_when_asked() {
   fake_suite
   meeting_cases
-  export ENTOURAGE_TEST_JOBS=1 FAKE_WAITS=10
+  export OCNUS_TEST_JOBS=1 FAKE_WAITS=10
   run_suite install
   [ "$code" = 1 ] || fail "exited $code, not 1: $out"
   case $out in
@@ -367,10 +367,10 @@ runner_refuses_a_bad_job_count() {
   echo 'a() { :; }; CASES=a' > "$R/test/install.sh"
   local n
   for n in 0 -1 two 1.5; do
-    export ENTOURAGE_TEST_JOBS=$n
+    export OCNUS_TEST_JOBS=$n
     run_suite install
-    [ "$code" = 2 ] || fail "accepted ENTOURAGE_TEST_JOBS='$n' (exit $code): $out"
-    case $out in *ENTOURAGE_TEST_JOBS*) ;; *) fail "did not name the setting for '$n': $out" ;; esac
+    [ "$code" = 2 ] || fail "accepted OCNUS_TEST_JOBS='$n' (exit $code): $out"
+    case $out in *OCNUS_TEST_JOBS*) ;; *) fail "did not name the setting for '$n': $out" ;; esac
   done
 }
 
@@ -378,7 +378,7 @@ runner_refuses_a_bad_job_count() {
 runner_runs_alone_when_it_cannot_share() {
   fake_suite
   echo 'a() { :; }; CASES=a' > "$R/test/install.sh"
-  mkdir -p "$HOME/.config/entourage"
+  mkdir -p "$HOME/.config/ocnus"
   echo 'not a folder' > "$(pool)"
   run_suite install
   [ "$code" = 0 ] || fail "exited $code: $out"
@@ -426,7 +426,7 @@ runner_shares_the_processors_between_runs() {
   ! at_least 1 "$(pool)/*/*" || fail "the runs left entries in the pool: $(ls "$(pool)"/*)"
 }
 
-# A run with ENTOURAGE_TEST_JOBS set runs that many cases at once even while
+# A run with OCNUS_TEST_JOBS set runs that many cases at once even while
 # another run holds every slot.
 runner_runs_its_own_number_beside_other_runs() {
   stub_getconf 2
@@ -442,13 +442,13 @@ runner_runs_its_own_number_beside_other_runs() {
   start_suite "$TMP/j" j 2
   j=$started
   end_suite "$j" j
-  [ "$code" = 0 ] || fail "the run with ENTOURAGE_TEST_JOBS=2 did not run two at once: $out"
+  [ "$code" = 0 ] || fail "the run with OCNUS_TEST_JOBS=2 did not run two at once: $out"
   : > "$FAKE/release"
   end_suite "$h" h
   [ "$code" = 0 ] || fail "the run holding the slots failed: $out"
 }
 
-# A case of a run with ENTOURAGE_TEST_JOBS set takes a processor from the runs
+# A case of a run with OCNUS_TEST_JOBS set takes a processor from the runs
 # that share.
 runner_counts_a_run_of_its_own_number_for_the_others() {
   stub_getconf 2
@@ -460,7 +460,7 @@ runner_counts_a_run_of_its_own_number_for_the_others() {
   : > "$FAKE/go"
   start_suite "$TMP/j" j 1
   j=$started
-  within 100 at_least 1 "$FAKE/held.*" || fail "the run with ENTOURAGE_TEST_JOBS=1 did not start"
+  within 100 at_least 1 "$FAKE/held.*" || fail "the run with OCNUS_TEST_JOBS=1 did not start"
   start_suite "$TMP/s" s
   s=$started
   end_suite "$s" s
@@ -468,7 +468,7 @@ runner_counts_a_run_of_its_own_number_for_the_others() {
   [ "$(sort -n "$FAKE/most" | tail -n 1)" = 1 ] || fail "the run that shares ran more than one at once: $(tr '\n' ' ' < "$FAKE/most")"
   : > "$FAKE/release"
   end_suite "$j" j
-  [ "$code" = 0 ] || fail "the run with ENTOURAGE_TEST_JOBS=1 failed: $out"
+  [ "$code" = 0 ] || fail "the run with OCNUS_TEST_JOBS=1 failed: $out"
 }
 
 # stop_a_run_holding_the_slots <signal> <group|main>: on two processors, start
@@ -563,13 +563,13 @@ a_run_holds_a_slot() {
   within 100 at_least 1 "$FAKE/held.*" || fail "the first run did not start its case"
 }
 
-# Set to one at a time with the case's own entourage, as the human sets it,
+# Set to one at a time with the case's own ocnus, as the human sets it,
 # runs that start while another is going start no case, and say they are
 # waiting and how many runs are ahead. Once it ends, the next has both
 # processors, and runs every case before the one after it starts one.
 runner_runs_one_at_a_time_in_the_order_they_started() {
   local a b c
-  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  "$E" tests queue >/dev/null || fail "ocnus tests queue exited non-zero"
   a_run_holds_a_slot
   fake_suite "$TMP/b"
   kit_cases b busy:one busy:two busy:three
@@ -603,32 +603,32 @@ runner_runs_one_at_a_time_in_the_order_they_started() {
   ! at_least 1 "$(pool)/*/*" || fail "the runs left entries in the pool: $(ls "$(pool)"/*)"
 }
 
-# A run with ENTOURAGE_TEST_JOBS set waits its turn too, when they go one at a
+# A run with OCNUS_TEST_JOBS set waits its turn too, when they go one at a
 # time, though it would otherwise start at once.
 runner_waits_its_turn_with_its_own_number() {
   local a j
-  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  "$E" tests queue >/dev/null || fail "ocnus tests queue exited non-zero"
   a_run_holds_a_slot
   fake_suite "$TMP/j"
   kit_cases j note:one note:two
   start_suite "$TMP/j" j 2
   j=$started
-  within 100 says_it_waits j 1 || fail "the run with ENTOURAGE_TEST_JOBS=2 did not say it is waiting: $(cat "$TMP/j.out")"
+  within 100 says_it_waits j 1 || fail "the run with OCNUS_TEST_JOBS=2 did not say it is waiting: $(cat "$TMP/j.out")"
   sleep 1
-  ! at_least 1 "$FAKE/ran.*" || fail "the run with ENTOURAGE_TEST_JOBS=2 started a case while the first was going"
+  ! at_least 1 "$FAKE/ran.*" || fail "the run with OCNUS_TEST_JOBS=2 started a case while the first was going"
   : > "$FAKE/release"
   end_suite "$a" a
   [ "$code" = 0 ] || fail "the first run failed: $out"
   end_suite "$j" j
-  [ "$code" = 0 ] || fail "the run with ENTOURAGE_TEST_JOBS=2 failed: $out"
-  at_least 2 "$FAKE/ran.j.*" || fail "the run with ENTOURAGE_TEST_JOBS=2 did not run its cases"
+  [ "$code" = 0 ] || fail "the run with OCNUS_TEST_JOBS=2 failed: $out"
+  at_least 2 "$FAKE/ran.j.*" || fail "the run with OCNUS_TEST_JOBS=2 did not run its cases"
 }
 
 # stop_the_run_ahead <signal>: one at a time, run b waits behind run a, whose
 # one case holds one of two slots. Then the signal goes to a's process group,
 # as Ctrl-C or kill -9 in its terminal sends it. $a and $b are the two runs.
 stop_the_run_ahead() {
-  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
+  "$E" tests queue >/dev/null || fail "ocnus tests queue exited non-zero"
   a_run_holds_a_slot
   fake_suite "$TMP/b"
   kit_cases b note:one note:two
@@ -666,8 +666,8 @@ runner_starts_the_next_run_once_the_one_ahead_is_stopped_with_ctrl_c() {
 # it, and so does one when "tests" is anything but queue.
 runner_shares_unless_set_to_queue() {
   local a b
-  "$E" tests queue >/dev/null || fail "entourage tests queue exited non-zero"
-  "$E" tests share >/dev/null || fail "entourage tests share exited non-zero"
+  "$E" tests queue >/dev/null || fail "ocnus tests queue exited non-zero"
+  "$E" tests share >/dev/null || fail "ocnus tests share exited non-zero"
   a_run_holds_a_slot
   fake_suite "$TMP/b"
   kit_cases b note:one
@@ -675,7 +675,7 @@ runner_shares_unless_set_to_queue() {
   end_suite "$started" b
   [ "$code" = 0 ] || fail "set back to share, the run did not run beside the one going: $out"
   case $out in *waiting*) fail "set back to share, the run waited: $out" ;; esac
-  printf '%s\n' '{"tests":"Queue"}' > "$HOME/.config/entourage/settings.json"
+  printf '%s\n' '{"tests":"Queue"}' > "$HOME/.config/ocnus/settings.json"
   start_suite "$TMP/b" b
   end_suite "$started" b
   [ "$code" = 0 ] || fail "with \"tests\": \"Queue\", the run did not run beside the one going: $out"

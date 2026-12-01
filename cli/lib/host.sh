@@ -1,10 +1,10 @@
-# Recording the host: how hard the machine entourage runs on works while its
-# agents are open. Sourced by cli/entourage.
+# Recording the host: how hard the machine ocnus runs on works while its
+# agents are open. Sourced by cli/ocnus.
 #
 # Recording is off until the human turns it on with `host on`, and it is on
 # while the host folder is there. `host off` stops the recorder and deletes
 # the folder, every reading with it. While it is on, the recorder is one
-# terminal in herdr-core, named entourage-host, running `entourage host
+# terminal in herdr-core, named ocnus-host, running `ocnus host
 # record`. `task new`, `task start` and `task build` wake it (host_wake), so
 # it starts with the first agent. It takes a reading every 10 seconds while
 # an agent is open, and exits once none is. Nothing starts it with the
@@ -15,7 +15,7 @@
 # from macOS's own tools, run as the human, with no admin rights, and nothing
 # sent off the machine. It holds no app's name, command line, window title,
 # file or prompt, and no address, host or site reached, or the network's
-# name. It keeps the CPU and memory of entourage's agents, every process
+# name. It keeps the CPU and memory of ocnus's agents, every process
 # under a terminal labelled with a space, apart from everything else on the
 # host, which is one number each, and the recorder's own CPU apart from both.
 # A process outside those terminals is never written down, not even its pid.
@@ -38,7 +38,7 @@
 # number the host was the limit.
 #
 # Beside the readings go the test runs: each run of a repo's tests that an
-# agent starts through `entourage tests run` (tests.sh), with its card and
+# agent starts through `ocnus tests run` (tests.sh), with its card and
 # repo, when it started, how long it took, the CPU it used and the most
 # memory it held at once. A test run is named by its card and repo alone.
 # Its command is kept only as a fingerprint, a number the same for the same
@@ -77,7 +77,7 @@
 #
 # A share's card, phase and step, a split's, a wait's, and a test run's card
 # and repo, are the only text the readings hold, and only the values
-# entourage gives them: a card ID, a phase, a step of it, and the name of
+# ocnus gives them: a card ID, a phase, a step of it, and the name of
 # one of the space's repos.
 #
 # Readings go in a SQLite file of their own, not the hand-off store, so that
@@ -90,7 +90,7 @@ HOST_DB=$HOST_DIR/readings.db
 HOST_MARKS=$HOST_DIR/marks
 # The recorder's terminal in herdr-core. hc lets one live terminal hold a
 # name, so a second wake fails, and there is never more than one recorder.
-HOST_TERMINAL=entourage-host
+HOST_TERMINAL=ocnus-host
 # Seconds between readings, and the longest gap a reading may cover: after a
 # longer one, such as the machine sleeping, the recorder starts again from
 # the new sample, with no reading for the gap.
@@ -109,7 +109,7 @@ HOST_PRUNE_EVERY=360
 # held, mem_mb, which add up to the reading's cpu_agents and mem_agents_mb;
 # whether its agent was open, as 1 or 0; whether it was working, as 1 or 0,
 # in a column HOST_ADDED gives it; and its work. That is the card its
-# entourage.card label names, when it is a card ID; its phase, write-up when
+# ocnus.card label names, when it is a card ID; its phase, write-up when
 # its tab is named after that card, as `task new` names it, and build
 # otherwise; and the step that card is in, when it is one of that phase's.
 # Each is empty when it is not known, and they are the only columns that are
@@ -215,7 +215,7 @@ host_table() {
   [ -z "$sql" ] || store "$HOST_DB" "begin; ${sql}commit;"
 }
 
-HOST_USAGE='usage: entourage host [on|off|report [<period>]] (see: entourage help)'
+HOST_USAGE='usage: ocnus host [on|off|report [<period>]] (see: ocnus help)'
 HOST_PERIODS='a period is <n>d or <n>h back from now, like 7d or 12h; a day, like 2026-11-29; or two days and every day between, like 2026-11-01..2026-11-29'
 
 # --- on and off -------------------------------------------------------------
@@ -224,10 +224,10 @@ HOST_PERIODS='a period is <n>d or <n>h back from now, like 7d or 12h; a day, lik
 host_show() {
   local row count first last state
   if [ ! -d "$HOST_DIR" ]; then
-    say "Recording is off: entourage keeps no readings of this machine. Turn it on with: entourage host on"
+    say "Recording is off: ocnus keeps no readings of this machine. Turn it on with: ocnus host on"
     return 0
   fi
-  say "Recording is on: a reading of CPU, memory, disk, network, and power and heat every $HOST_EVERY seconds while an entourage agent is open."
+  say "Recording is on: a reading of CPU, memory, disk, network, and power and heat every $HOST_EVERY seconds while an ocnus agent is open."
   if have_sqlite && [ -f "$HOST_DB" ] &&
       row=$(store "$HOST_DB" "select count(*), coalesce(strftime('%Y-%m-%d %H:%M', min(at), 'unixepoch', 'localtime'), ''),
           coalesce(strftime('%Y-%m-%d %H:%M', max(at), 'unixepoch', 'localtime'), '') from readings;"); then
@@ -241,8 +241,8 @@ host_show() {
     *'"state":"live"'* | *'"state": "live"'*) say "  recorder  running, as the terminal $HOST_TERMINAL in herdr-core" ;;
     *) say "  recorder  not running: it starts with the next agent" ;;
   esac
-  say "  report    entourage host report [<period>]"
-  say "  off       entourage host off, which deletes every reading"
+  say "  report    ocnus host report [<period>]"
+  say "  off       ocnus host off, which deletes every reading"
 }
 
 host_on() {
@@ -252,7 +252,7 @@ host_on() {
   [ "$os" = Darwin ] ||
     die "recording reads macOS's own tools, so it works on macOS only, and this machine is ${os:-not one uname can name}. Nothing was turned on."
   if [ -d "$HOST_DIR" ]; then
-    say "Recording is already on. See it with: entourage host report"
+    say "Recording is already on. See it with: ocnus host report"
     host_wake
     return 0
   fi
@@ -268,10 +268,10 @@ host_on() {
     rm -rf "$HOST_DIR"
     die "could not make $HOST_DB, so recording is still off."
   }
-  say "Recording is on: a reading of CPU, memory, disk, network, and power and heat every $HOST_EVERY seconds while an entourage agent is open."
+  say "Recording is on: a reading of CPU, memory, disk, network, and power and heat every $HOST_EVERY seconds while an ocnus agent is open."
   say "  readings  $HOST_DB, kept for $HOST_KEEP_DAYS days"
-  say "  report    entourage host report [<period>]"
-  say "  off       entourage host off, which deletes every reading"
+  say "  report    ocnus host report [<period>]"
+  say "  off       ocnus host off, which deletes every reading"
   host_wake
 }
 
@@ -279,7 +279,7 @@ host_off() {
   local tries=0
   [ "$#" -eq 0 ] || die "$HOST_USAGE"
   if [ ! -d "$HOST_DIR" ]; then
-    say "Recording is already off: entourage keeps no readings of this machine."
+    say "Recording is already off: ocnus keeps no readings of this machine."
     return 0
   fi
   # Stop the recorder before its folder goes, so that it writes nothing more.
@@ -315,7 +315,7 @@ host_wake() {
   [ -d "$HOST_DIR" ] || return 0
   have_hc || return 0
   hc_cmd run --bg --no-parent --rm --name "$HOST_TERMINAL" --cwd "$HOST_DIR" \
-    -- "$REPO/cli/entourage" host record </dev/null >/dev/null 2>&1 || true
+    -- "$REPO/cli/ocnus" host record </dev/null >/dev/null 2>&1 || true
 }
 
 # Print the settings, as one line of JSON for claude's --settings=, whose
@@ -416,7 +416,7 @@ host_core_types() {
 # phase its labels give, either empty when they give none. A terminal's
 # process and labels do not change while it lives, so hc is asked once.
 HOST_TERMS=' '
-# How many agents are open, the pids of entourage's agents' processes, and
+# How many agents are open, the pids of ocnus's agents' processes, and
 # each of them with the process of the terminal it is under, as
 # "500:77 600:77": host_agents sets them. And each terminal's work, by its
 # process, as " 77=ABC-1,write-up,plan ": host_work sets it.
@@ -429,16 +429,16 @@ HOST_WORK=' '
 HOST_NET=
 
 # What hc says of the terminal $1, of the space $2, as host_agents keeps it:
-# "1234,demo,ABC-1,write-up". The card is its entourage.card label, in its
+# "1234,demo,ABC-1,write-up". The card is its ocnus.card label, in its
 # usual upper-case form, when that is a card ID, and empty otherwise. Its
-# phase is write-up when its entourage.tab label is the card, as `task new`
+# phase is write-up when its ocnus.tab label is the card, as `task new`
 # names the write-up tab, and build otherwise: `task start` names the tab
 # after the task. With no card, it has no phase. jq turns every character a
 # card ID cannot hold into ?, so that no label can split the line it prints.
 # Fails when hc gives no pid.
 host_term() {
   local line pid card tab phase='' space=$2
-  line=$(hc_cmd get "$1" --json 2>/dev/null | jq -r '[(.pid // ""), (.labels["entourage.card"] // ""), (.labels["entourage.tab"] // "")]
+  line=$(hc_cmd get "$1" --json 2>/dev/null | jq -r '[(.pid // ""), (.labels["ocnus.card"] // ""), (.labels["ocnus.tab"] // "")]
       | map(tostring | gsub("[^A-Za-z0-9-]"; "?") | if . == "" then "-" else . end) | join(" ")' 2>/dev/null) || return 1
   read -r pid card tab <<< "$line"
   case $pid in '' | *[!0-9]*) return 1 ;; esac
@@ -474,7 +474,7 @@ function walk(n, p,   i, h, m, j, k) {
 # RSS. While an agent runs, its terminal's shell is its parent; once it has
 # exited, the tab holds only a login shell, with no child. Every process
 # under those terminals, their shells included, whether an agent is running
-# in them or not, is entourage's: HOST_PROCS. Each is under one terminal
+# in them or not, is ocnus's: HOST_PROCS. Each is under one terminal
 # alone, the first that reaches it, whose process it is tagged with in
 # HOST_ROOTS. A ps line that does not start with three numbers is skipped.
 # HOST_TERMS_NOW is what host_term gave for each terminal listed.
@@ -503,7 +503,7 @@ host_agents() {
     d=${d%/}
     # Each terminal as "address:status", the status with every character
     # but a-z taken out, so that neither can split the list.
-    for t in $(hc_cmd ls --json --label "entourage.space=${d##*/}" 2>/dev/null |
+    for t in $(hc_cmd ls --json --label "ocnus.space=${d##*/}" 2>/dev/null |
         jq -r '.terminals[]? | select(.address) | "\(.address):\((.status | if type == "object" then .state else . end) // ""
           | tostring | gsub("[^a-z]"; ""))"' 2>/dev/null); do
       status=${t##*:} t=${t%:*}
@@ -1249,7 +1249,7 @@ host_report() {
   [ "$start" -lt "$now" ] || die "'$period' has not started yet, so it has no readings."
   [ "$end" -le "$now" ] || end=$now
   if [ ! -d "$HOST_DIR" ]; then
-    say "Recording is off, so there are no readings of this machine. Turn it on with: entourage host on"
+    say "Recording is off, so there are no readings of this machine. Turn it on with: ocnus host on"
     return 0
   fi
   have_sqlite || die "$SQLITE is not installed, and the readings are kept with it."
@@ -1259,7 +1259,7 @@ host_report() {
     store ':memory:' "select 'No readings of this machine from ' || strftime('%Y-%m-%d %H:%M', $start, 'unixepoch', 'localtime')
       || ' to ' || strftime('%Y-%m-%d %H:%M', $end, 'unixepoch', 'localtime') || ' ($period): all ' || $(sql_took "($end - $start)")
       || ' of it is missing.';"
-    say "Recording is on, and takes a reading every $HOST_EVERY seconds while an entourage agent is open."
+    say "Recording is on, and takes a reading every $HOST_EVERY seconds while an ocnus agent is open."
     return 0
   fi
   # A store the recorder has not opened since the shares, the cores, the

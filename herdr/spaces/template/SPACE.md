@@ -1,5 +1,5 @@
-<!-- entourage:template -->
-<!-- Delete the line above once this doc is filled in. `entourage status` reports the space as unfinished until then. -->
+<!-- ocnus:template -->
+<!-- Delete the line above once this doc is filled in. `ocnus status` reports the space as unfinished until then. -->
 
 # __NAME__
 

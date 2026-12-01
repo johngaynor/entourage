@@ -1,5 +1,5 @@
-# How the runs of entourage's own tests on this machine use its processors.
-# Sourced by cli/entourage.
+# How the runs of ocnus's own tests on this machine use its processors.
+# Sourced by cli/ocnus.
 
 # `npm test`, which is test/run.sh, runs its cases side by side, and test
 # runs going at the same time share the machine's processors between them.
@@ -11,22 +11,22 @@
 # starts, so every run that starts after a change follows it.
 
 #
-# `entourage tests run <command>` is the other half: it runs a repo's test
+# `ocnus tests run <command>` is the other half: it runs a repo's test
 # command, any repo's, whole suite or part, and records the test run in the
 # host's readings (host.sh) while recording is on. The build phase's skills
 # run every test command through it.
 
-# What `entourage tests` takes after it.
+# What `ocnus tests` takes after it.
 TAKES_TESTS='share or queue, or nothing to say which is set (--json for programs), or run and a test command'
-TESTS_RUN_USAGE='usage: entourage tests run <command> [<arg>...], like: entourage tests run npm test'
+TESTS_RUN_USAGE='usage: ocnus tests run <command> [<arg>...], like: ocnus tests run npm test'
 
-# entourage tests [share|queue|--json]: say how test runs use the
+# ocnus tests [share|queue|--json]: say how test runs use the
 # processors, or set it. --json prints it as one line for programs, with the
 # file it is kept in, for a Herdr mod. share and queue write "tests" into the
 # settings file as archive_set writes "archive": everything is checked before
 # the file is touched, and the new file is checked before it takes the old
 # one's place, so a refusal or a failure leaves the file as it was.
-# entourage tests run <command> runs a test command (tests_run).
+# ocnus tests run <command> runs a test command (tests_run).
 cmd_tests() {
   if [ "${1:-}" = run ]; then
     shift
@@ -38,10 +38,10 @@ cmd_tests() {
       case $1 in
         --json) tests_show json ;;
         share | queue) tests_set "$1" ;;
-        *) die "'$1' is not share or queue. entourage tests takes $TAKES_TESTS." ;;
+        *) die "'$1' is not share or queue. ocnus tests takes $TAKES_TESTS." ;;
       esac
       ;;
-    *) die "usage: entourage tests [share|queue|--json]: it takes $TAKES_TESTS" ;;
+    *) die "usage: ocnus tests [share|queue|--json]: it takes $TAKES_TESTS" ;;
   esac
 }
 
@@ -54,10 +54,10 @@ tests_show() {
     printf '{"file":"%s","tests":"%s"}\n' "$(json_str "$SETTINGS")" "$SET_TESTS"
   elif [ "$SET_TESTS" = queue ]; then
     say "Test runs go one at a time: a run that starts while another is going waits its turn, in the order the runs started, then has every processor."
-    say "Have them share the processors with: entourage tests share"
+    say "Have them share the processors with: ocnus tests share"
   else
     say "Test runs share the processors: runs going at the same time run one case per processor between them."
-    say "Have them go one at a time with: entourage tests queue"
+    say "Have them go one at a time with: ocnus tests queue"
   fi
 }
 
@@ -68,7 +68,7 @@ tests_set() {
   need_jq
   settings_check
   mkdir -p "${SETTINGS%/*}"
-  tmp=$SETTINGS.entourage.$$
+  tmp=$SETTINGS.ocnus.$$
   if { if [ -e "$SETTINGS" ]; then cat "$SETTINGS"; else settings_default; fi; } |
       jq --arg v "$want" '.tests = $v' > "$tmp" 2>/dev/null &&
     [ "$(SETTINGS=$tmp; settings_load && printf '%s' "$SET_TESTS")" = "$want" ] &&
@@ -87,14 +87,14 @@ tests_set() {
 
 # --- a test run ---------------------------------------------------------------
 
-# entourage tests run <command> [<arg>...]: run a test command as it is, and
+# ocnus tests run <command> [<arg>...]: run a test command as it is, and
 # record it as a test run while recording the host is on. The command's
 # output goes straight through, it gets this command's stdin, and this
 # command exits as it did. A test run is told from any other command by
-# being run through this, in entourage's repo and in every other.
+# being run through this, in ocnus's repo and in every other.
 #
 # It is recorded only while the host folder is there, with a card and a repo:
-# the card ENTOURAGE_CARD names, a card ID, of the space ENTOURAGE_SPACE
+# the card OCNUS_CARD names, a card ID, of the space OCNUS_SPACE
 # names, which `task build` gives its agent, and the repo of the folder it
 # runs in, which has to be one of that space's. The env file cannot set
 # either (load_env). Otherwise, and when sqlite3, perl or time is missing,
@@ -147,7 +147,7 @@ tests_run() {
   # process group, so a Ctrl-C in its terminal, or a kill of the group,
   # reaches it as it would reach the command run alone. <&0: bash would
   # otherwise give the job no stdin.
-  perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or do { print STDERR "entourage: $ARGV[0]: $!\n"; exit 127 }' \
+  perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or do { print STDERR "ocnus: $ARGV[0]: $!\n"; exit 127 }' \
     time -l -o "$out" "$@" <&0 &
   TESTS_JOB=$!
   TESTS_ID=$(store "$HOST_DB" "insert into test_runs (card, repo, started, pid, cmd)
@@ -215,7 +215,7 @@ tests_run() {
 # space's links name it, by its folder's name.
 TESTS_CARD='' TESTS_REPO=''
 tests_run_repo() {
-  local space=${ENTOURAGE_SPACE:-} card=${ENTOURAGE_CARD:-} common top line real
+  local space=${OCNUS_SPACE:-} card=${OCNUS_CARD:-} common top line real
   [ -d "$HOST_DIR" ] || return 1
   [[ $card =~ $CARD_RE ]] || return 1
   valid_name "$space" && [ -d "$SPACES/$space" ] || return 1

@@ -13,7 +13,7 @@ Plan only reads. It writes no code and makes no branch or worktree. Whether the 
 
 ## Before you write anything
 
-1. Read the card with `entourage linear read <card ID>`: the original description and the Specification.
+1. Read the card with `ocnus linear read <card ID>`: the original description and the Specification.
 2. If there is no Specification, define hasn't run. Say so and stop.
 3. If the card already has a Plan section, don't write a second one. If the human has asked for it to be revised, revise it in place. Otherwise tell the human and ask whether they want it revised, and if they don't, hand off as `done` without changing it.
 
@@ -81,7 +81,7 @@ Plan never edits the Specification or the original description. They are what th
 Write it with this command, the section's body on stdin:
 
 ```
-entourage linear section <card ID> Plan <<'EOF'
+ocnus linear section <card ID> Plan <<'EOF'
 **Approach:** …
 
 **Changes:**
@@ -101,7 +101,7 @@ The command adds the heading and the folding, puts the Plan below what is on the
 When the Plan is on the card and you have read it back, record the hand-off. Plan is not finished until it is recorded:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: plan
 status: done
 next: breakdown
@@ -116,10 +116,10 @@ Put your own words in place of each hint in angle brackets, and leave the `flags
 
 Every step of the lifecycle ends the same way, so whoever is driving it, a person or a script, can tell how the step ended without reading the whole session.
 
-Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `entourage task handoff` with the block on stdin, one value per line:
+Record a hand-off every time this step ends or pauses: when the step is finished, when you need an answer, and when something has gone wrong. Record it even when you go straight on to another step, because the record is what shows this one ended. Run `ocnus task handoff` with the block on stdin, one value per line:
 
 ```
-entourage task handoff <space> <card ID> <<'EOF'
+ocnus task handoff <space> <card ID> <<'EOF'
 step: <this step>
 status: <done, needs-human or failed>
 next: <the step that follows>
@@ -132,7 +132,7 @@ reason: <what went wrong, and what you already tried>
 EOF
 ```
 
-`<space>` is the entourage space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
+`<space>` is the ocnus space this session is in. The `step:` line names this step. The words in angle brackets are hints: put your own in their place. The command checks the block, records it and prints it back. Which lines you write depends on the status:
 
 | Status | Use it when | Lines |
 |---|---|---|
@@ -141,7 +141,7 @@ EOF
 | `answered` | The human has replied to a `needs-human` hand-off | `step`, `status`, `answer` |
 | `failed` | Something is missing or went wrong, and this skill tells you to stop or doesn't cover it | `step`, `status`, `reason` |
 
-- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an entourage space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
+- **If the command refuses the block, fix what it names and run it again.** If it can't record at all, because the command is missing, you are not in an ocnus space, or it says the hand-off was not recorded, write the block in your message instead and carry on. Don't make a space or install anything to get it to run.
 - **When you stop for the human, end your message with the block the command printed.** At a `needs-human` stop, open your message with a brief: the one the `brief` skill gives, with the question as what is happening now. The brief goes above the block. Between them, or above the block at any other stop, goes only what the human needs and can't read on the card: a section you could not write there, or the summary they approve from.
 - **Wherever this skill says to ask, tell or stop, use the block.** An ask is `needs-human`. Something to tell goes in `flags`. A stop because something is missing or went wrong is `failed`.
 - **`needs-human` is a pause, not an ending.** Wait for the answer. When it comes, record it before anything else, as a hand-off with `status: answered` and what they said in a few words. That is how the time spent waiting on them is told from your own work. Then carry on with this step. The step is over only at `done` or `failed`.
@@ -155,9 +155,9 @@ EOF
 |---|---|
 | The card ID doesn't resolve | Ask the human for the ID. Don't pick a card because its title looks similar |
 | The Linear tools aren't available | Stop and say so. Show the finished section in the session so the work isn't lost. Don't save it somewhere else and report the step as done |
-| `entourage linear` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card and write the section with the Linear tools instead, in the same form, with the heading `>>> ## Plan` and a closing `>>>`. Say so in `flags` |
-| `entourage linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Plan, the first try got through |
-| `entourage linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
+| `ocnus linear` says no Linear key is saved or that Linear rejected the key, or the command isn't there | Read the card and write the section with the Linear tools instead, in the same form, with the heading `>>> ## Plan` and a closing `>>>`. Say so in `flags` |
+| `ocnus linear` says it could not reach Linear | Run it once more. It checks the card before it writes, so it can't add the section twice. If it then says the card already has a Plan, the first try got through |
+| `ocnus linear section` says the text above the section changed | Put it back from what you read at the start of this run, with the Linear tools, and tell the human |
 | The collapsed section shows as plain `>>>` text | Leave the content as it is and tell the human. Don't keep reformatting it |
 | A repo named in the space's doc is missing, or the fetch fails | Tell the human, and ask whether to plan from what is on disk |
 | You can't tell which repo the work belongs in | Ask the human. Don't guess paths |
@@ -183,7 +183,7 @@ If something fails that isn't on this list, stop and tell the human what happene
 **Written to the card**
 
 ```
-entourage linear section ABC-122 Plan <<'EOF'
+ocnus linear section ABC-122 Plan <<'EOF'
 **Approach:** Add a CSV response to the existing orders list endpoint, and a button on the orders page that calls it with the filters currently applied. This follows the invoice export, which already streams a CSV the same way. A separate export endpoint was rejected because it would duplicate the list endpoint's filtering.
 
 **Changes:**

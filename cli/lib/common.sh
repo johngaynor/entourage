@@ -1,12 +1,12 @@
-# Helpers every part of the CLI uses. Sourced by cli/entourage.
+# Helpers every part of the CLI uses. Sourced by cli/ocnus.
 
 # A git clone updates with `git pull`; an npm install updates through npm.
 is_clone() { [ -e "$REPO/.git" ]; }
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'entourage: %s\n' "$*" >&2; exit 1; }
+die() { printf 'ocnus: %s\n' "$*" >&2; exit 1; }
 
-# Run from inside a Claude Code session, as an agent runs it, entourage has
+# Run from inside a Claude Code session, as an agent runs it, ocnus has
 # that session's variables, such as CLAUDECODE and CLAUDE_CODE_CHILD_SESSION.
 # Any hc command starts herdr-core when it is not running, and herdr-core
 # keeps the environment of the command that started it for every terminal it
@@ -14,7 +14,7 @@ die() { printf 'entourage: %s\n' "$*" >&2; exit 1; }
 # saves no transcript, so `claude --continue` there has nothing to resume.
 # So hc and herdr-app run without any variable whose name starts with
 # CLAUDE, apart from CLAUDE_CONFIG_DIR, which says where Claude Code's folder
-# is for them as it does for entourage. Call it in a subshell: it unsets them
+# is for them as it does for ocnus. Call it in a subshell: it unsets them
 # for the rest of the shell it runs in.
 without_claude_session() {
   local name
@@ -95,7 +95,7 @@ require_herdr() {
 herdr_opened() { [ -d "$APP_HOME" ]; }
 
 # What install and update say, once, before Herdr's first run.
-HERDR_WAITS='mods and layouts: Herdr has not been opened yet. Open it once, then run: entourage update'
+HERDR_WAITS='mods and layouts: Herdr has not been opened yet. Open it once, then run: ocnus update'
 
 # Print a string as the inside of a JSON string. Most strings have nothing to
 # escape and are printed as they are, with no program started. For the rest,
@@ -111,10 +111,10 @@ json_str() {
     awk 'BEGIN { ORS = "" } NR > 1 { print "\\n" } { print }'
 }
 
-# --- entourage's env file ---------------------------------------------------
+# --- ocnus's env file ---------------------------------------------------
 #
 # The keys the human saves, Linear's with `linear key` and Anthropic's with
-# `billing key`, are lines of entourage's env file, $ENV_FILE. These are the
+# `billing key`, are lines of ocnus's env file, $ENV_FILE. These are the
 # rules both commands save a key by.
 
 # Print the top folder of the git repo a folder is in, through any links on
@@ -132,7 +132,7 @@ git_repo_around() {
   printf '%s\n' "$dir"
 }
 
-# Stop before a key is asked for when the env file is not one entourage may
+# Stop before a key is asked for when the env file is not one ocnus may
 # write a key into, so that nobody pastes one for nothing. $1 is the name of
 # the key's line, which the message tells the human to add by hand.
 #   env_file_writable <name>
@@ -141,14 +141,14 @@ env_file_writable() {
   # A linked env file is often kept in a dotfiles repo. Replacing the link
   # would cut it loose, and writing through it would put the key in that
   # repo, so it is left alone, as trust.sh leaves a linked Claude Code file.
-  # (Anything else there that is not a file has stopped cli/entourage already.)
+  # (Anything else there that is not a file has stopped cli/ocnus already.)
   [ ! -L "$ENV_FILE" ] ||
-    die "$ENV_FILE is a link, so entourage left it alone and saved no key. Add the line $name=<your key> to the file it links to yourself, or put a plain file in its place and run this again."
+    die "$ENV_FILE is a link, so ocnus left it alone and saved no key. Add the line $name=<your key> to the file it links to yourself, or put a plain file in its place and run this again."
   # The same goes for a plain file in a git repo, where the key could be
   # committed and pushed. GNU Stow, for one, links a whole folder into a
-  # dotfiles repo when it can, so entourage's folder may lead into one.
+  # dotfiles repo when it can, so ocnus's folder may lead into one.
   if repo=$(git_repo_around "$ENT_HOME"); then
-    die "$ENT_HOME is in the git repo at $repo, where a saved key could be committed and pushed, so entourage saved no key. Add the line $name=<your key> to $ENV_FILE yourself if that repo ignores the file, or move $ENT_HOME out of the repo and run this again."
+    die "$ENT_HOME is in the git repo at $repo, where a saved key could be committed and pushed, so ocnus saved no key. Add the line $name=<your key> to $ENV_FILE yourself if that repo ignores the file, or move $ENT_HOME out of the repo and run this again."
   fi
 }
 
@@ -181,7 +181,7 @@ read_secret() {
 }
 
 # Write the line <name>=<value> into the env file, in place of every line
-# the loader in cli/entourage would read as that name, one that starts with
+# the loader in cli/ocnus would read as that name, one that starts with
 # the mark some editors put at the start of a file included. The file is the
 # human's too: every other line of it is kept. It is written beside itself
 # and moved into place whole, so a run cut short leaves the old file or the
@@ -192,7 +192,7 @@ env_file_put() {
   local name=$1 value=$2 tmp
   local line=$'^(\357\273\277)?[[:space:]]*(export[[:space:]]+)?'"$name"'[[:space:]]*='
   mkdir -p "$ENT_HOME" 2>/dev/null || return 1
-  tmp=$ENV_FILE.entourage.$$
+  tmp=$ENV_FILE.ocnus.$$
   # grep -a: a file with a NUL or another odd byte in it is still text here.
   # Without it grep calls the file binary and prints a note in place of its
   # lines. LC_ALL=C: macOS grep in a UTF-8 locale does not match that mark

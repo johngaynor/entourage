@@ -1,7 +1,7 @@
 # Tests for hand-offs: `task handoff`, `task log` and the store behind them.
 # They run against the real sqlite3. Sourced by test/run.sh.
 
-STORE() { printf '%s\n' "${ENTOURAGE_HOME:-$HOME/.config/entourage}/entourage.db"; }
+STORE() { printf '%s\n' "${OCNUS_HOME:-$HOME/.config/ocnus}/ocnus.db"; }
 # Run one query against the store and print its answer.
 q() { sqlite3 "$(STORE)" "$1" 2>/dev/null; }
 rows() { q 'select count(*) from handoffs' || true; }
@@ -167,7 +167,7 @@ handoff_refuses_an_empty_block() {
 handoff_refuses_unknown_space_and_bad_card() {
   demo
   if out=$(printf '%s\n' "$DONE_BLOCK" | "$E" task handoff nope ABC-122 2>&1); then fail "accepted an unknown space"; fi
-  case $out in *"no entourage space called 'nope'"*'not recorded'*) ;; *) fail "unhelpful message: $out" ;; esac
+  case $out in *"no ocnus space called 'nope'"*'not recorded'*) ;; *) fail "unhelpful message: $out" ;; esac
   case $out in *"space new"*) fail "invites the agent to make a space: $out" ;; esac
   if out=$(printf '%s\n' "$DONE_BLOCK" | "$E" task handoff demo not-a-card 2>&1); then fail "accepted a bad card"; fi
   case $out in *'not a card ID'*) ;; *) fail "unhelpful message: $out" ;; esac
@@ -198,17 +198,17 @@ handoff_takes_a_lowercase_card() {
   [ "$(q 'select card from handoffs')" = ABC-122 ] || fail "did not record the card's usual form"
 }
 
-handoff_honors_entourage_home() {
-  export ENTOURAGE_HOME=$TMP/elsewhere
+handoff_honors_ocnus_home() {
+  export OCNUS_HOME=$TMP/elsewhere
   demo
   hand "$DONE_BLOCK" >/dev/null || fail "task handoff exited non-zero"
-  [ -f "$TMP/elsewhere/entourage.db" ] || fail "the store is not in ENTOURAGE_HOME"
-  [ ! -e "$HOME/.config/entourage/entourage.db" ] || fail "made a store in the default folder too"
+  [ -f "$TMP/elsewhere/ocnus.db" ] || fail "the store is not in OCNUS_HOME"
+  [ ! -e "$HOME/.config/ocnus/ocnus.db" ] || fail "made a store in the default folder too"
 }
 
 handoff_without_sqlite_says_so() {
   demo
-  export ENTOURAGE_SQLITE=no-such-sqlite3
+  export OCNUS_SQLITE=no-such-sqlite3
   if out=$(hand "$DONE_BLOCK" 2>&1); then fail "claimed to record without sqlite3"; fi
   case $out in *'not recorded'*) ;; *) fail "does not say the hand-off was not recorded: $out" ;; esac
   # A block that breaks the rules is still refused for that, so the agent hears it.
@@ -236,7 +236,7 @@ task_new_records_the_start() {
 
 task_new_starts_without_sqlite() {
   started_demo
-  export ENTOURAGE_SQLITE=no-such-sqlite3
+  export OCNUS_SQLITE=no-such-sqlite3
   out=$("$E" task new demo ABC-122) || fail "task new exited non-zero without sqlite3"
   grep -q '^do tab\.new ' "$TMP/herdr-calls.log" || fail "did not open the tab"
   case $out in *sqlite3*) ;; *) fail "did not say hand-offs are not recorded: $out" ;; esac
@@ -249,7 +249,7 @@ status_notes_missing_sqlite() {
   printf '# demo\n' > "$P/demo/SPACE.md"
   out=$("$E" status) || true
   case $out in *sqlite3*) fail "noted sqlite3 though it is installed: $out" ;; esac
-  export ENTOURAGE_SQLITE=no-such-sqlite3
+  export OCNUS_SQLITE=no-such-sqlite3
   out=$("$E" status) || true
   case $out in *'sqlite3 is not installed'*) ;; *) fail "no note about sqlite3: $out" ;; esac
 }
@@ -288,8 +288,8 @@ options: yes | write a new one' >/dev/null
 # it takes when given what it does not.
 log_fails_when_the_store_cannot_be_read() {
   demo
-  mkdir -p "$HOME/.config/entourage"
-  echo 'not a database' > "$HOME/.config/entourage/entourage.db"
+  mkdir -p "$HOME/.config/ocnus"
+  echo 'not a database' > "$HOME/.config/ocnus/ocnus.db"
   local card json
   for card in ABC-122 ''; do
     for json in '' --json; do
@@ -307,14 +307,14 @@ log_fails_when_the_store_cannot_be_read() {
 
 handoff_says_when_it_cannot_write() {
   demo
-  mkdir -p "$HOME/.config/entourage/entourage.db"
+  mkdir -p "$HOME/.config/ocnus/ocnus.db"
   if out=$(hand "$DONE_BLOCK" 2>&1); then fail "claimed to record into a folder"; fi
   case $out in *'not recorded'*) ;; *) fail "does not say the hand-off was not recorded: $out" ;; esac
 }
 
 task_new_starts_when_the_store_cannot_be_written() {
   started_demo
-  mkdir -p "$HOME/.config/entourage/entourage.db"
+  mkdir -p "$HOME/.config/ocnus/ocnus.db"
   out=$("$E" task new demo ABC-122) || fail "task new exited non-zero with a store it cannot write"
   grep -q '^do tab\.new ' "$TMP/herdr-calls.log" || fail "did not open the tab"
   case $out in *'could not record'*) ;; *) fail "did not say the start was not recorded: $out" ;; esac
@@ -618,7 +618,7 @@ answer: merged on GitHub, seen by the watch'
 # The rows of ABC-122 in demo that record its merge.
 merges_of() { q "select count(*) from handoffs where space = 'demo' and card = 'ABC-122' and status = 'done' and next = 'merged'"; }
 
-# Once the merge is recorded, by the agent or by entourage's watch, the card's
+# Once the merge is recorded, by the agent or by ocnus's watch, the card's
 # run is over: a second answer, a second merge, or any other block for it is
 # refused, saying the merge is recorded already, and the store keeps one
 # merge. Linear is asked nothing more.
@@ -713,8 +713,8 @@ handoff_records_the_merge_when_the_parent_cannot_be_moved() {
 
 # The settings file, with "archive" set to $1 (true or false).
 archiving() {
-  mkdir -p "$HOME/.config/entourage"
-  printf '{"archive": %s}\n' "$1" > "$HOME/.config/entourage/settings.json"
+  mkdir -p "$HOME/.config/ocnus"
+  printf '{"archive": %s}\n' "$1" > "$HOME/.config/ocnus/settings.json"
 }
 # The demo space, with the Linear teams given (ABC when none is), archiving
 # on, and the move to Done answered: the card goes from In Review to Done.
@@ -807,7 +807,7 @@ handoff_archives_nothing_with_no_key_saved() {
   stub_linear
   merge_recorded
   [ "$(curl_count)" = 0 ] || fail "asked Linear with no key: $(curl_calls)"
-  said 'ABC-122 was not archived in Linear: no Linear key is saved, so entourage cannot read Linear'
+  said 'ABC-122 was not archived in Linear: no Linear key is saved, so ocnus cannot read Linear'
   said 'The other closed cards were not archived in Linear: archiving stopped at ABC-122, and the next merge tries again'
 }
 
@@ -885,17 +885,17 @@ handoff_archives_nothing_from_an_unreadable_answer() {
   merge_recorded
   [ -z "$(archives_sent)" ] || fail "archived a card from an answer that cannot be read: $(archives_sent)"
   said 'ABC-122 was not archived in Linear: it is in In Review, which is not closed'
-  said "The other closed cards of ABC were not archived in Linear: Linear's answer was not one entourage can read"
+  said "The other closed cards of ABC were not archived in Linear: Linear's answer was not one ocnus can read"
 }
 
 # Settings that cannot be read archive nothing, and say why.
 handoff_archives_nothing_when_the_settings_are_broken() {
   archive_demo
-  printf '{"archive": "yes"}\n' > "$HOME/.config/entourage/settings.json"
+  printf '{"archive": "yes"}\n' > "$HOME/.config/ocnus/settings.json"
   linear_for_archive
   merge_recorded
   [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not 2: $(curl_calls)"
-  said "ABC-122 was not archived in Linear: $HOME/.config/entourage/settings.json is not valid settings: its \"archive\" is \"yes\", which is not true or false"
+  said "ABC-122 was not archived in Linear: $HOME/.config/ocnus/settings.json is not valid settings: its \"archive\" is \"yes\", which is not true or false"
 }
 
 # --- a sliced card is archived with its slices, once all are closed ----------
@@ -995,7 +995,7 @@ Archived 4 other closed cards of ABC in Linear' ] || fail "did not say what happ
 
 # A family is archived only when it is a parent and its slices, one level
 # deep, all of which Linear has listed: a slice with sub-issues of its own, a
-# parent with more sub-issues than entourage reads, and a parent that is a
+# parent with more sub-issues than ocnus reads, and a parent that is a
 # sub-issue itself each leave the family as it is.
 handoff_archives_a_family_only_one_level_deep() {
   archive_demo
@@ -1008,7 +1008,7 @@ handoff_archives_a_family_only_one_level_deep() {
   [ "$(curl_count)" = 8 ] || fail "asked Linear $(curl_count) times, not 8: $(curl_calls)"
   [ "$(archived_ids)" = id-ABC-122 ] || fail "archived a family it could not read whole: $(archived_ids)"
   said 'ABC-7 was not archived in Linear: it has a slice with sub-issues of its own (ABC-8)'
-  said 'ABC-20 was not archived in Linear: it has more than 50 sub-issues, more than entourage reads'
+  said 'ABC-20 was not archived in Linear: it has more than 50 sub-issues, more than ocnus reads'
   said 'ABC-41 was not archived in Linear: its parent ABC-40 is itself a sub-issue of ABC-39'
   said 'Archived 0 other closed cards of ABC in Linear'
 }
@@ -1237,17 +1237,17 @@ summary: Approved as one piece; the human starts the build phase later.'; do
   [ ! -s "$TMP/herdr-calls.log" ] || fail "asked the app something: $(cat "$TMP/herdr-calls.log")"
 }
 
-# The step after breakdown is called start, as the row `entourage task start`
+# The step after breakdown is called start, as the row `ocnus task start`
 # records is. Breakdown hands on to it, but only that command records it.
 handoff_takes_start_only_as_next() {
   demo
   refused 'step: start
 status: done
 next: build
-summary: Started.' 'entourage task start'
+summary: Started.' 'ocnus task start'
   refused 'step: start
 status: failed
-reason: Could not start.' 'entourage task start'
+reason: Could not start.' 'ocnus task start'
   hand 'step: breakdown
 status: done
 next: start
@@ -1267,7 +1267,7 @@ next: start
 summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
 approved: setting'
 # The line task log prints under the row it is on.
-SETTING_LINE='    approved: by the setting (entourage approval --breakdown off), not the human'
+SETTING_LINE='    approved: by the setting (ocnus approval --breakdown off), not the human'
 
 # Does the log in $out have the setting's approval line, as it is?
 log_has_setting_line() {
@@ -1392,7 +1392,7 @@ log_reads_a_store_from_before_the_approved_line() {
 # nothing is recorded.
 handoff_refuses_the_settings_approval_while_the_approval_is_on() {
   demo
-  local settings=$HOME/.config/entourage/settings.json
+  local settings=$HOME/.config/ocnus/settings.json
   rm -f "$settings"
   refused "$SETTING_BLOCK" 'the breakdown approval is on'
   refused "$SETTING_BLOCK" 'the human approves the card'
@@ -1876,7 +1876,7 @@ log_shows_a_blocked_agent() {
     j_is .state 'define done, then plan'
     # Only the card's own tab, in its space, is asked about, besides
     # herdr-core's list of the space's terminals.
-    [ -z "$(hc_calls | grep -v '^get t1 --json$' | grep -vxF 'ls --json --label entourage.space=demo')" ] ||
+    [ -z "$(hc_calls | grep -v '^get t1 --json$' | grep -vxF 'ls --json --label ocnus.space=demo')" ] ||
       fail "asked hc about another terminal: $(hc_calls)"
   done
 }
@@ -1947,7 +1947,7 @@ log_looks_at_the_tab_of_the_step_under_way() {
   log_has '^ABC-122 +agent stopped without handing off +for 2m [0-5][0-9]s$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
   j_is .agent.state stopped; j_is .agent.tab abc-122-fix-it
-  [ -z "$(hc_calls | grep -v '^get t2 --json$' | grep -vxF 'ls --json --label entourage.space=demo')" ] ||
+  [ -z "$(hc_calls | grep -v '^get t2 --json$' | grep -vxF 'ls --json --label ocnus.space=demo')" ] ||
     fail "asked hc about a terminal other than the task's: $(hc_calls)"
   # The task's tab is not taken for another card's whose ID it starts with.
   put_for ABC-12 2026-01-01T11:00:00Z start done build
@@ -2088,7 +2088,7 @@ log_without_herdr_shows_as_today() {
   out=$("$E" task log demo | untimed); [ "$out" = "$today" ] || fail "with herdr-app ls failing, the list changed: $out"
   out=$("$E" task log demo --json); j_is "$CARD | .agent" null
   grep -q '^ls' "$TMP/herdr-calls.log" || fail "never asked Herdr for its tabs"
-  [ -z "$(hc_calls | grep -vxF 'ls --json --label entourage.space=demo')" ] ||
+  [ -z "$(hc_calls | grep -vxF 'ls --json --label ocnus.space=demo')" ] ||
     fail "asked hc about a terminal with neither herdr-core nor Herdr listing the tabs: $(hc_calls)"
   # herdr-core lists the agent's terminal, labelled with its tab, so the
   # agent shows with Herdr not running, and with Herdr unable to list its tabs.
@@ -2165,7 +2165,7 @@ log_reads_agents_from_herdr_core() {
     closed_has "^ABC-122 +$label +for \(time\)$"
     closed_has "^    now: $label, for \(time\)$"
   done
-  hc_calls | grep -qx 'ls --json --label entourage.space=demo' ||
+  hc_calls | grep -qx 'ls --json --label ocnus.space=demo' ||
     fail "never asked herdr-core for the space's terminals: $(hc_calls)"
   ! hc_calls | grep -Eq '(^| )ty( |$)' || fail "asked hc about another space's terminal: $(hc_calls)"
   # Stopped, or working, as in log_shows_an_agent_that_stopped.
@@ -2218,7 +2218,7 @@ log_reads_agents_from_herdr_core() {
 
 # While the Herdr app is open, its tabs in the space are read as well, so an
 # agent in a tab whose terminals have no labels, as one opened before
-# entourage labelled them, is still seen. An unlabelled terminal in the same
+# ocnus labelled them, is still seen. An unlabelled terminal in the same
 # tab as a labelled one counts too, and a terminal both list counts once.
 log_reads_an_unlabelled_tab_while_the_app_is_open() {
   planning
@@ -2285,7 +2285,7 @@ WEB8=https://github.com/acme/web/pull/8
 
 # ABC-122's pull requests wait on the human: its latest hand-off is the pr
 # step's question. herdr-core is running, and the task's tab is closed. What
-# entourage's watch saw is for each case to write, with merges_alive and
+# ocnus's watch saw is for each case to write, with merges_alive and
 # merges_file.
 pr_waits() {
   demo; make_store
@@ -2376,9 +2376,9 @@ log_names_a_pull_request_with_no_agent_to_wake() {
   pr_as_today 'an idle agent, in conflict'
 }
 
-# While ABC-122's pull requests wait on the human, and entourage's watch
+# While ABC-122's pull requests wait on the human, and ocnus's watch
 # cannot watch them, the log says that nothing is watching
-# them, and why: entourage's watch is not running, gh could not ask GitHub,
+# them, and why: ocnus's watch is not running, gh could not ask GitHub,
 # herdr-core is not running, or hc is not installed. That holds with the
 # task's tab closed, and with the agent idle in it. Before this change, each
 # showed only that the card waits on the human.
@@ -2386,14 +2386,14 @@ log_says_when_nothing_watches_the_pull_requests() {
   pr_waits
   local tab what
   for tab in closed idle; do
-    rm -rf "$HOME/.config/entourage/merges" "$TMP/core-stopped"
+    rm -rf "$HOME/.config/ocnus/merges" "$TMP/core-stopped"
     pr_tab "$tab"
     what="tab $tab"
-    says_of_pr unwatched "nothing watching its pull requests: entourage's watch not running" "$what, no watch has run"
+    says_of_pr unwatched "nothing watching its pull requests: ocnus's watch not running" "$what, no watch has run"
     pr_is "$what" '.agent.pulls | length' 0
     merges_alive 600
     merges_file demo ABC-122 600 open
-    says_of_pr unwatched "nothing watching its pull requests: entourage's watch not running" "$what, the watch stopped"
+    says_of_pr unwatched "nothing watching its pull requests: ocnus's watch not running" "$what, the watch stopped"
     merges_alive 10
     merges_file demo ABC-122 10 'failed api: HTTP 401: Bad credentials (https://api.github.com/graphql)'
     says_of_pr unwatched 'nothing watching its pull requests: api: HTTP 401: Bad credentials (https://api.github.com/graphql)' \
@@ -2407,10 +2407,10 @@ log_says_when_nothing_watches_the_pull_requests() {
   pr_is 'no hc' .agent.tab null
 }
 
-# While entourage's watch watches the card and saw no pull request closed or
+# While ocnus's watch watches the card and saw no pull request closed or
 # in conflict, the card shows as today, unless its agent is blocked or hit an
-# error. A process that runs `entourage task watch` for the card, as one
-# started before this change may, changes nothing: what entourage's watch
+# error. A process that runs `ocnus task watch` for the card, as one
+# started before this change may, changes nothing: what ocnus's watch
 # saw is said. So does a card that waits on the human at another step, and,
 # with no jq, a card nothing watches.
 log_shows_a_watched_pull_request_as_today() {
@@ -2421,13 +2421,13 @@ log_shows_a_watched_pull_request_as_today() {
     merges_file demo ABC-122 10 "$what"
     pr_as_today "the watch saw $what"
   done
-  rm -f "$HOME/.config/entourage/merges/demo/ABC-122"
+  rm -f "$HOME/.config/ocnus/merges/demo/ABC-122"
   pr_as_today 'the watch has not seen the card yet'
   merges_file demo ABC-122 600 "conflict $API7"
   pr_as_today 'the watch saw a conflict long ago'
-  # A task watch in ps: what entourage's watch saw is said all the same.
+  # A task watch in ps: what ocnus's watch saw is said all the same.
   merges_file demo ABC-122 10 "conflict $API7"
-  stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/entourage task watch demo abc-122'
+  stub_ps 'sleep 60' '/bin/bash /Users/a/.local/bin/ocnus task watch demo abc-122'
   says_of_pr conflict 'acme/api#7 in conflict, no agent running' 'a task watch in ps, in conflict'
   : > "$TMP/core-stopped"
   says_of_pr unwatched 'nothing watching its pull requests: herdr-core not running' 'a task watch in ps, herdr-core stopped'
@@ -2468,7 +2468,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_refuses_what_it_does_not_know handoff_refuses_a_line_that_does_not_belong
   handoff_refuses_a_value_on_two_lines handoff_refuses_a_repeated_or_empty_line
   handoff_refuses_an_empty_block handoff_refuses_unknown_space_and_bad_card
-  handoff_keeps_awkward_text handoff_takes_a_lowercase_card handoff_honors_entourage_home
+  handoff_keeps_awkward_text handoff_takes_a_lowercase_card handoff_honors_ocnus_home
   handoff_without_sqlite_says_so task_new_records_the_start task_new_starts_without_sqlite
   status_notes_missing_sqlite log_lists_a_cards_handoffs_in_order
   log_says_when_nothing_is_recorded log_fails_when_the_store_cannot_be_read

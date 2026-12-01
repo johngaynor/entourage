@@ -1,4 +1,4 @@
-# The top-level commands: install, update, status. Sourced by cli/entourage.
+# The top-level commands: install, update, status. Sourced by cli/ocnus.
 
 # What install and update link, and where. Before Herdr's first run that is
 # the skills and the profiles, and the mods and layouts wait.
@@ -21,9 +21,9 @@ cmd_install() {
 
   # npm already put the command on PATH; a clone has to do it itself.
   if is_clone; then
-    say "Putting entourage on your PATH"
+    say "Putting ocnus on your PATH"
     mkdir -p "$BIN_DIR"
-    local me=$REPO/cli/entourage dst=$BIN_DIR/entourage
+    local me=$REPO/cli/ocnus dst=$BIN_DIR/ocnus
     case $(state_of "$me" "$dst") in
       linked) say "  already at $dst" ;;
       missing) ln -s "$me" "$dst"; say "  linked   $dst" ;;
@@ -31,10 +31,10 @@ cmd_install() {
     esac
     case ":$PATH:" in
       *":$BIN_DIR:"*) ;;
-      *) say "  note: $BIN_DIR is not on your PATH; add it to run 'entourage' from anywhere" ;;
+      *) say "  note: $BIN_DIR is not on your PATH; add it to run 'ocnus' from anywhere" ;;
     esac
   fi
-  # What brings entourage's watch on the merges back after a restart.
+  # What brings ocnus's watch on the merges back after a restart.
   merges_launchd
 
   # Before Herdr's first run there is no app to refresh, and nothing linked
@@ -59,9 +59,9 @@ cmd_update() {
   if [ "$pull" = 1 ] && ! is_clone; then
     # Installed by npm: reinstall, then hand over to the new copy to relink.
     command -v npm >/dev/null 2>&1 || die "npm is needed to update this install, and it is not on your PATH."
-    say "Updating entourage with npm ($NPM_SPEC)"
+    say "Updating ocnus with npm ($NPM_SPEC)"
     npm install -g "$NPM_SPEC" || die "npm install failed; nothing was changed in Herdr."
-    exec entourage update --no-pull
+    exec ocnus update --no-pull
   fi
   if is_clone; then before=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo none); fi
   if [ "$pull" = 1 ]; then
@@ -76,7 +76,7 @@ cmd_update() {
   herdr_opened || say "  waiting  $HERDR_WAITS"
   settings_init
   write_review_profiles
-  # What brings entourage's watch on the merges back after a restart, written
+  # What brings ocnus's watch on the merges back after a restart, written
   # again when it has changed, such as with another PATH.
   merges_launchd
 
@@ -88,7 +88,7 @@ cmd_update() {
       say "  nothing changed"
     fi
   fi
-  # entourage's watch on the merges, for a card that waits on one, such as
+  # ocnus's watch on the merges, for a card that waits on one, such as
   # one that waited before the watch was there.
   # Only while herdr-core runs: an update never starts it (merges.sh).
   merges_wake
@@ -113,7 +113,7 @@ cmd_status() {
     printf '  %-10s %s\n' herdr-core running
   else
     core=down
-    printf '  %-10s %s\n' herdr-core "not running; entourage starts it when a task needs it"
+    printf '  %-10s %s\n' herdr-core "not running; ocnus starts it when a task needs it"
   fi
   # Before Herdr's first run the mods and layouts wait for its folder, which
   # is in order.
@@ -128,7 +128,7 @@ cmd_status() {
     printf '  %-10s %s\n' "$s" "$(label "$dst")"
   done < <(wanted)
   # The settings file, which stops task new and task build when it is not
-  # valid settings. Without it read, a review subagent entourage wrote cannot
+  # valid settings. Without it read, a review subagent ocnus wrote cannot
   # be compared with what it would write now.
   if ! settings_load; then
     say "  problem    $SETTINGS_WHY"
@@ -145,8 +145,8 @@ cmd_status() {
       printf '  %-10s %s\n' "$s" "$(label "$dst")"
     done
   fi
-  [ "$problems" = 0 ] || say "$problems not linked or not up to date. Run: entourage update"
-  herdr_opened || say "Herdr has not been opened yet, so the mods and layouts wait. Open it once, then run: entourage update"
+  [ "$problems" = 0 ] || say "$problems not linked or not up to date. Run: ocnus update"
+  herdr_opened || say "Herdr has not been opened yet, so the mods and layouts wait. Open it once, then run: ocnus update"
   say "Spaces: $SPACES"
   local space_problems=0
   check_spaces || space_problems=$?
@@ -157,13 +157,13 @@ cmd_status() {
   if ! have_sqlite && [ -n "$(ls -d "$SPACES"/*/ 2>/dev/null)" ]; then
     say "  note       $SQLITE is not installed, so hand-offs are not recorded."
   fi
-  # entourage's watch on the merges, and the launchd agent that brings it
+  # ocnus's watch on the merges, and the launchd agent that brings it
   # back after a restart (merges.sh). It only reads: it starts neither.
   local merges_problems=0
   merges_status "$core" || merges_problems=$?
   # The Linear key, asked of Linear itself. A key Linear rejects, one that is
   # no key at all, and one that works but cannot change cards are problems.
-  # With none saved the rest of entourage still works, and a key that could
+  # With none saved the rest of ocnus still works, and a key that could
   # not be checked may work too.
   local key_problems=0 key_rc=0 key_out writes_rc=0 writes_out
   if [ -n "$KEY_EXPORTED" ]; then say "Linear key: LINEAR_API_KEY, exported in your environment"
@@ -180,10 +180,10 @@ cmd_status() {
             key_problems=1 ;;
          *) printf '  %-10s %s\n' note "whether the key can change cards was not checked${writes_out:+: $writes_out}" ;;
        esac ;;
-    1) key_out=${key_out#entourage: }
+    1) key_out=${key_out#ocnus: }
        printf '  %-10s %s\n' problem "${key_out%%$'\n'*}"
        key_problems=1 ;;
-    2) printf '  %-10s %s\n' note "no Linear key is saved, and task ls and the Cards panel need one, as does task start unless it is given the card's type and title. Make one in $KEY_PLACE, then save it with: entourage linear key" ;;
+    2) printf '  %-10s %s\n' note "no Linear key is saved, and task ls and the Cards panel need one, as does task start unless it is given the card's type and title. Make one in $KEY_PLACE, then save it with: ocnus linear key" ;;
     # Only the first sentence of why, as task new gives it: the rest of
     # linear_ask's message is advice for a command that stops.
     *) key_out=$(first_sentence "$key_out")
@@ -204,7 +204,7 @@ cmd_status() {
     if [ -n "$SAVED_ANTHROPIC_KEY" ]; then
       printf '  %-10s %s\n' key "an Anthropic API key is saved in $ENV_FILE"
     elif [ "$SET_BILLING" = api ]; then
-      printf '  %-10s %s\n' problem "no Anthropic API key is saved, so task new and task build stop before an agent starts. Save one with: entourage billing key, or go back to the subscription with: entourage billing subscription"
+      printf '  %-10s %s\n' problem "no Anthropic API key is saved, so task new and task build stop before an agent starts. Save one with: ocnus billing key, or go back to the subscription with: ocnus billing subscription"
       billing_problems=1
     else
       printf '  %-10s %s\n' key "no Anthropic API key is saved, and the subscription needs none"

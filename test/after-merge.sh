@@ -1,5 +1,5 @@
 # Tests for scripts/after-merge, the dev script that cleans up once a pull
-# request on entourage merges: it removes a Claude Code worktree under
+# request on ocnus merges: it removes a Claude Code worktree under
 # .claude/worktrees/ and its branch, and updates the live checkout. Each case
 # makes the throwaway $REPO a real clone, with a bare origin that stands in
 # for GitHub, and merges through a second clone. Sourced by test/run.sh.
@@ -11,7 +11,7 @@ g() { git -c user.name=t -c user.email=t@t "$@"; }
 live_git() { g -C "$REPO" "$@"; }
 origin_main() { git -C "$TMP/origin.git" rev-parse main; }
 
-# Make $REPO a clone of entourage, as the live checkout is: what `setup`
+# Make $REPO a clone of ocnus, as the live checkout is: what `setup`
 # copied, the script and the repo's .gitignore, committed on main and pushed
 # to a bare origin that main tracks.
 live_clone() {
@@ -82,12 +82,12 @@ has_worktree() {
 has_branch() { live_git rev-parse -q --verify "refs/heads/$1" >/dev/null || fail "the branch $1 is gone"; }
 
 # Fail unless the worktree $1 and its branch $2 are as they were, the live
-# checkout's HEAD is still $3, and entourage update never ran.
+# checkout's HEAD is still $3, and ocnus update never ran.
 changed_nothing() {
   has_worktree "$1"
   has_branch "$2"
   [ "$(live_git rev-parse HEAD)" = "$3" ] || fail "the live checkout's HEAD moved"
-  [ ! -e "$TMP/herdr-calls.log" ] || fail "entourage update ran: $(cat "$TMP/herdr-calls.log")"
+  [ ! -e "$TMP/herdr-calls.log" ] || fail "ocnus update ran: $(cat "$TMP/herdr-calls.log")"
 }
 
 worktree_is_gone() {
@@ -101,8 +101,8 @@ branch_is_gone() { ! live_git rev-parse -q --verify "refs/heads/$1" >/dev/null |
 # --- a merged worktree goes in one call -------------------------------------
 
 # It removes the worktree and its branch. Then, with the live checkout on a
-# clean main that can fast-forward, it pulls, runs entourage update and
-# entourage status.
+# clean main that can fast-forward, it pulls, runs ocnus update and
+# ocnus status.
 after_merge_removes_a_merged_worktree_and_its_branch() {
   stub_core
   live_clone
@@ -114,8 +114,8 @@ after_merge_removes_a_merged_worktree_and_its_branch() {
   out_has 'Removed the worktree .claude/worktrees/w1'
   out_has 'Deleted branch feat/w1'
   [ "$(live_git rev-parse HEAD)" = "$(origin_main)" ] || fail "the live checkout is not at origin/main"
-  grep -q 'layout.switch' "$TMP/herdr-calls.log" 2>/dev/null || fail "entourage update did not refresh Herdr"
-  # What entourage update and entourage status print.
+  grep -q 'layout.switch' "$TMP/herdr-calls.log" 2>/dev/null || fail "ocnus update did not refresh Herdr"
+  # What ocnus update and ocnus status print.
   out_has "Pulling $REPO"
   out_has "Repo:  $REPO"
   out_has 'Everything is in order.'
@@ -255,7 +255,7 @@ after_merge_leaves_a_live_checkout_off_main_alone() {
   exited 0
   [ "$(live_git rev-parse HEAD)" = "$head" ] || fail "the live checkout's HEAD moved"
   [ "$(live_git symbolic-ref --short HEAD)" = other ] || fail "the live checkout is no longer on other"
-  [ ! -e "$TMP/herdr-calls.log" ] || fail "entourage update ran"
+  [ ! -e "$TMP/herdr-calls.log" ] || fail "ocnus update ran"
   out_has 'on other, not main'
   worktree_is_gone w1
   # main was not pulled, so git branch -d keeps the branch, and the script
@@ -273,7 +273,7 @@ after_merge_leaves_a_live_checkout_with_changes_alone() {
   exited 0
   [ "$(live_git rev-parse HEAD)" = "$head" ] || fail "the live checkout's HEAD moved"
   [ "$(cat "$REPO/herdr/layouts/default.json")" = '{"edited":1}' ] || fail "the edit is gone"
-  [ ! -e "$TMP/herdr-calls.log" ] || fail "entourage update ran"
+  [ ! -e "$TMP/herdr-calls.log" ] || fail "ocnus update ran"
   out_has 'changes'
   out_has 'herdr/layouts/default.json'
   worktree_is_gone w1
@@ -287,7 +287,7 @@ after_merge_leaves_a_live_main_that_cannot_fast_forward_alone() {
   after_merge w1
   exited 0
   [ "$(live_git rev-parse HEAD)" = "$head" ] || fail "the live checkout's HEAD moved"
-  [ ! -e "$TMP/herdr-calls.log" ] || fail "entourage update ran"
+  [ ! -e "$TMP/herdr-calls.log" ] || fail "ocnus update ran"
   out_has 'cannot fast-forward'
   out_has 'local only'
   worktree_is_gone w1

@@ -1,8 +1,8 @@
 # Tests for each agent profile's model and effort: the settings file and the
-# `entourage profile` command (cli/lib/settings.sh), and the settings button
+# `ocnus profile` command (cli/lib/settings.sh), and the settings button
 # that shows and changes them in Herdr. Sourced by test/run.sh.
 
-settings() { printf '%s' "$HOME/.config/entourage/settings.json"; }
+settings() { printf '%s' "$HOME/.config/ocnus/settings.json"; }
 
 # Every value in the settings file, one profile to a line: its name, model
 # and effort.
@@ -12,7 +12,7 @@ all_values() {
 
 # A settings file holding the JSON given.
 settings_file() {
-  mkdir -p "$HOME/.config/entourage"
+  mkdir -p "$HOME/.config/ocnus"
   printf '%s\n' "$1" > "$(settings)"
 }
 
@@ -34,8 +34,8 @@ profile_ls_shows_each_profile() {
   out=$("$E" profile ls) || fail "profile ls exited non-zero: $out"
   printf '%s\n' "$out" | grep -Eq '^write-up +opus +xhigh +task new$' || fail "no line for the write-up: $out"
   printf '%s\n' "$out" | grep -Eq '^build +opus +xhigh +task build$' || fail "no line for the build: $out"
-  printf '%s\n' "$out" | grep -Eq '^reviewer +opus +xhigh +the entourage-reviewer subagent$' || fail "no line for the reviewer: $out"
-  printf '%s\n' "$out" | grep -Eq '^verifier +opus +xhigh +the entourage-verifier subagent$' || fail "no line for the verifier: $out"
+  printf '%s\n' "$out" | grep -Eq '^reviewer +opus +xhigh +the ocnus-reviewer subagent$' || fail "no line for the reviewer: $out"
+  printf '%s\n' "$out" | grep -Eq '^verifier +opus +xhigh +the ocnus-verifier subagent$' || fail "no line for the verifier: $out"
   [ "$(printf '%s\n' "$out" | grep -c '')" = 4 ] || fail "expected four lines: $out"
 }
 
@@ -47,7 +47,7 @@ profile_ls_json_lists_profiles_models_and_efforts() {
     .file == $f
     and ([.profiles[] | .name] == ["write-up", "build", "reviewer", "verifier"])
     and ([.profiles[] | .model + " " + .effort] | unique == ["opus xhigh"])
-    and ([.profiles[] | .for] == ["task new", "task build", "the entourage-reviewer subagent", "the entourage-verifier subagent"])
+    and ([.profiles[] | .for] == ["task new", "task build", "the ocnus-reviewer subagent", "the ocnus-verifier subagent"])
     and .models == ["fable", "opus", "sonnet", "haiku"]
     and .efforts == ["low", "medium", "high", "xhigh", "max"]' >/dev/null ||
     fail "the JSON does not list the profiles, models and efforts: $out"
@@ -57,7 +57,7 @@ profile_ls_json_lists_profiles_models_and_efforts() {
 profile_ls_defaults_with_no_file() {
   out=$("$E" profile ls) || fail "profile ls exited non-zero: $out"
   [ "$(printf '%s\n' "$out" | grep -Ec '^[a-z-]+ +opus +xhigh ')" = 4 ] || fail "not every profile is on opus at xhigh: $out"
-  case $out in *"no $(settings)"*"entourage update"*) ;; *) fail "did not say there is no file: $out" ;; esac
+  case $out in *"no $(settings)"*"ocnus update"*) ;; *) fail "did not say there is no file: $out" ;; esac
   out=$("$E" profile ls --json) || fail "profile ls --json exited non-zero: $out"
   printf '%s' "$out" | jq -e '[.profiles[] | .model + " " + .effort] == ["opus xhigh", "opus xhigh", "opus xhigh", "opus xhigh"]' >/dev/null ||
     fail "the JSON does not give the defaults: $out"
@@ -152,12 +152,12 @@ profile_set_refuses_an_unknown_model() {
 profile_set_refuses_an_unknown_profile() {
   "$E" install >/dev/null
   local p
-  for p in planner Build '' 'write-up build' entourage-build; do
+  for p in planner Build '' 'write-up build' ocnus-build; do
     refuses_set 'write-up, build, reviewer or verifier' "$p" effort high
   done
   refuses_set 'model or effort' build temperature high
-  refuses_set 'usage: entourage profile set' build effort
-  refuses_set 'usage: entourage profile set' build effort high extra
+  refuses_set 'usage: ocnus profile set' build effort
+  refuses_set 'usage: ocnus profile set' build effort high extra
 }
 
 # A broken file is not mended by a change on top of it.
@@ -172,14 +172,14 @@ profile_set_rewrites_the_reviewer() {
   stub_core
   "$E" install >/dev/null
   local ag=$HOME/.claude/agents verifier
-  verifier=$(cat "$ag/entourage-verifier.md")
+  verifier=$(cat "$ag/ocnus-verifier.md")
   out=$("$E" profile set reviewer model sonnet) || fail "profile set exited non-zero: $out"
-  grep -qx 'model: sonnet' "$ag/entourage-reviewer.md" || fail "the reviewer is not on sonnet: $(cat "$ag/entourage-reviewer.md")"
-  grep -qx 'effort: xhigh' "$ag/entourage-reviewer.md" || fail "the reviewer's effort changed: $(cat "$ag/entourage-reviewer.md")"
-  [ "$(cat "$ag/entourage-verifier.md")" = "$verifier" ] || fail "the verifier was changed"
-  case $out in *"wrote    agents/entourage-reviewer.md (sonnet, xhigh effort)"*) ;; *) fail "did not say it wrote the reviewer: $out" ;; esac
+  grep -qx 'model: sonnet' "$ag/ocnus-reviewer.md" || fail "the reviewer is not on sonnet: $(cat "$ag/ocnus-reviewer.md")"
+  grep -qx 'effort: xhigh' "$ag/ocnus-reviewer.md" || fail "the reviewer's effort changed: $(cat "$ag/ocnus-reviewer.md")"
+  [ "$(cat "$ag/ocnus-verifier.md")" = "$verifier" ] || fail "the verifier was changed"
+  case $out in *"wrote    agents/ocnus-reviewer.md (sonnet, xhigh effort)"*) ;; *) fail "did not say it wrote the reviewer: $out" ;; esac
   "$E" profile set verifier effort max >/dev/null || fail "profile set of the verifier exited non-zero"
-  grep -qx 'effort: max' "$ag/entourage-verifier.md" || fail "the verifier is not at max: $(cat "$ag/entourage-verifier.md")"
+  grep -qx 'effort: max' "$ag/ocnus-verifier.md" || fail "the verifier is not at max: $(cat "$ag/ocnus-verifier.md")"
   "$E" status >/dev/null || fail "status exited non-zero after the changes"
 }
 
@@ -266,9 +266,9 @@ linear_archive_refuses_anything_else() {
   "$E" install >/dev/null
   local v
   for v in yes true ON On 1 '' 'on off' --on; do refuses_archive 'on or off' "$v"; done
-  refuses_archive 'usage: entourage linear archive' on --json
-  refuses_archive 'usage: entourage linear archive' --json on
-  refuses_archive 'usage: entourage linear archive' on off
+  refuses_archive 'usage: ocnus linear archive' on --json
+  refuses_archive 'usage: ocnus linear archive' --json on
+  refuses_archive 'usage: ocnus linear archive' on off
   "$E" linear archive on >/dev/null
   refuses_archive 'on or off' yes
   [ "$(jq -c '.archive' "$(settings)")" = true ] || fail "a refusal undid the setting: $(cat "$(settings)")"
@@ -307,7 +307,7 @@ linear_archive_needs_jq() {
 
 # --- how test runs use the processors ---------------------------------------
 
-# Whether `entourage tests` and its --json form both say the test runs $1:
+# Whether `ocnus tests` and its --json form both say the test runs $1:
 # share or queue, the JSON naming the settings file.
 tests_says() {
   local want out
@@ -384,10 +384,10 @@ tests_refuses_anything_else() {
   "$E" install >/dev/null
   local v
   for v in Share QUEUE one-at-a-time on true '' 'share queue' --share --JSON json; do refuses_tests 'share or queue' "$v"; done
-  refuses_tests 'usage: entourage tests [share|queue|--json]' share queue
-  refuses_tests 'usage: entourage tests [share|queue|--json]' queue --json
-  refuses_tests 'usage: entourage tests [share|queue|--json]' --json queue
-  refuses_tests 'usage: entourage tests [share|queue|--json]' --json --json
+  refuses_tests 'usage: ocnus tests [share|queue|--json]' share queue
+  refuses_tests 'usage: ocnus tests [share|queue|--json]' queue --json
+  refuses_tests 'usage: ocnus tests [share|queue|--json]' --json queue
+  refuses_tests 'usage: ocnus tests [share|queue|--json]' --json --json
   "$E" tests queue >/dev/null
   refuses_tests 'share or queue' yes
   [ "$(jq -c '.tests' "$(settings)")" = '"queue"' ] || fail "a refusal undid the setting: $(cat "$(settings)")"
@@ -614,13 +614,13 @@ refuses_billing() {
 # keeps its other lines, an older key's line going, and is readable by its
 # owner alone. It is never printed.
 billing_key_saves_the_key() {
-  mkdir -p "$HOME/.config/entourage"
-  printf '%s\n' '# mine' "LINEAR_API_KEY=$KEY" 'ANTHROPIC_API_KEY=sk-ant-old' 'ENTOURAGE_HARNESS=codex' > "$(env_file)"
+  mkdir -p "$HOME/.config/ocnus"
+  printf '%s\n' '# mine' "LINEAR_API_KEY=$KEY" 'ANTHROPIC_API_KEY=sk-ant-old' 'OCNUS_HARNESS=codex' > "$(env_file)"
   chmod 644 "$(env_file)"
   out=$(printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key 2>&1) || fail "billing key exited non-zero: $out"
   case $out in *"$ANTHROPIC_KEY"*) fail "printed the key: $out" ;; esac
   case $out in *"$(env_file)"*) ;; *) fail "did not say where the key was saved: $out" ;; esac
-  want=$(printf '%s\n' '# mine' "LINEAR_API_KEY=$KEY" 'ENTOURAGE_HARNESS=codex' "ANTHROPIC_API_KEY=$ANTHROPIC_KEY")
+  want=$(printf '%s\n' '# mine' "LINEAR_API_KEY=$KEY" 'OCNUS_HARNESS=codex' "ANTHROPIC_API_KEY=$ANTHROPIC_KEY")
   [ "$(cat "$(env_file)" 2>&1)" = "$want" ] || fail "the env file holds: $(cat "$(env_file)" 2>&1)"
   case $(ls -l "$(env_file)" 2>&1) in
     -rw-------*) ;;
@@ -655,7 +655,7 @@ billing_key_refuses_an_argument() {
 # _. Anything else is refused, and the file is left as it was.
 billing_key_refuses_what_is_not_a_key() {
   local k before
-  mkdir -p "$HOME/.config/entourage"
+  mkdir -p "$HOME/.config/ocnus"
   printf '%s\n' "ANTHROPIC_API_KEY=$ANTHROPIC_KEY" > "$(env_file)"
   before=$(cksum < "$(env_file)")
   for k in '' '   ' 'sk-ant-' "$KEY" 'sk-proj-abc' 'two words' 'sk-ant-two words' 'sk-ant-quote"d' "sk-ant-it's" \
@@ -672,12 +672,12 @@ billing_key_refuses_what_is_not_a_key() {
 # A linked env file is left alone, as `linear key` leaves it, before the key
 # is asked for.
 billing_key_leaves_a_linked_env_file_alone() {
-  mkdir -p "$HOME/.config/entourage" "$TMP/dotfiles"
-  echo 'ENTOURAGE_HARNESS=codex' > "$TMP/dotfiles/env"
+  mkdir -p "$HOME/.config/ocnus" "$TMP/dotfiles"
+  echo 'OCNUS_HARNESS=codex' > "$TMP/dotfiles/env"
   ln -s "$TMP/dotfiles/env" "$(env_file)"
   out=$(printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key 2>&1) && fail "exited zero for a linked env file"
   is_link_to "$(env_file)" "$TMP/dotfiles/env" || fail "the link was replaced"
-  [ "$(cat "$TMP/dotfiles/env")" = 'ENTOURAGE_HARNESS=codex' ] ||
+  [ "$(cat "$TMP/dotfiles/env")" = 'OCNUS_HARNESS=codex' ] ||
     fail "the file it links to holds: $(cat "$TMP/dotfiles/env")"
   case $out in *"is a link"*"ANTHROPIC_API_KEY=<your key>"*) ;; *) fail "did not say the env file is a link, and the line to add: $out" ;; esac
   case $out in *"$ANTHROPIC_KEY"*) fail "printed the key: $out" ;; esac
@@ -709,7 +709,7 @@ billing_api_and_subscription_keep_the_rest() {
   before=$(jq -c '{profiles, archive, tests, approval}' "$(settings)")
   out=$("$E" billing api) || fail "billing api exited non-zero: $out"
   case $out in "Billing is on the API now."*) ;; *) fail "billing api did not say it is on the API: $out" ;; esac
-  case $out in *"entourage billing key"*) ;; *) fail "billing api did not say how to save the key it needs: $out" ;; esac
+  case $out in *"ocnus billing key"*) ;; *) fail "billing api did not say how to save the key it needs: $out" ;; esac
   [ "$(jq -c '.billing' "$(settings)")" = '"api"' ] || fail "the file does not hold \"billing\": \"api\": $(cat "$(settings)")"
   [ "$(jq -c '{profiles, archive, tests, approval}' "$(settings)")" = "$before" ] || fail "billing api changed the rest: $(cat "$(settings)")"
   billing_says api
@@ -721,7 +721,7 @@ billing_api_and_subscription_keep_the_rest() {
   # With a key saved, api does not ask for one.
   printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null || fail "could not save a key"
   out=$("$E" billing api) || fail "billing api exited non-zero with a key saved: $out"
-  case $out in *"entourage billing key"*) fail "billing api asked for a key with one saved: $out" ;; esac
+  case $out in *"ocnus billing key"*) fail "billing api asked for a key with one saved: $out" ;; esac
   case $out in *"$ANTHROPIC_KEY"*) fail "billing api printed the key: $out" ;; esac
   billing_says api true
   "$E" profile ls >/dev/null || fail "profile ls exited non-zero after the changes"
@@ -745,11 +745,11 @@ billing_refuses_anything_else() {
   "$E" install >/dev/null
   local takes='api or subscription' v
   for v in API Api Subscription sub claude console on off true '' --api --JSON json 'api subscription'; do refuses_billing "$takes" "$v"; done
-  refuses_billing 'usage: entourage billing' api subscription
-  refuses_billing 'usage: entourage billing' api --json
-  refuses_billing 'usage: entourage billing' --json api
-  refuses_billing 'usage: entourage billing' --json --json
-  refuses_billing 'usage: entourage billing' subscription extra
+  refuses_billing 'usage: ocnus billing' api subscription
+  refuses_billing 'usage: ocnus billing' api --json
+  refuses_billing 'usage: ocnus billing' --json api
+  refuses_billing 'usage: ocnus billing' --json --json
+  refuses_billing 'usage: ocnus billing' subscription extra
   "$E" billing api >/dev/null
   refuses_billing "$takes" yes
   [ "$(jq -c '.billing' "$(settings)")" = '"api"' ] || fail "a refusal undid the setting: $(cat "$(settings)")"
@@ -809,7 +809,7 @@ billing_key_print_ignores_the_mode() {
   "$E" install >/dev/null
   out=$("$E" billing key --print 2>"$TMP/err") && fail "billing key --print exited zero with no key saved: $out"
   [ -z "$out" ] || fail "billing key --print printed something with no key saved: $out"
-  grep -qF 'entourage billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
+  grep -qF 'ocnus billing key' "$TMP/err" || fail "did not say how to save a key: $(cat "$TMP/err")"
   printf '%s\n' "$ANTHROPIC_KEY" | "$E" billing key >/dev/null || fail "could not save a key"
   local mode
   for mode in api subscription; do
@@ -845,16 +845,16 @@ layouts_place_agent_settings() {
       and ($rows[0].children[1] | .id == "agent-settings" and .type == "block" and (.size.px > 0))
       and ([nodes | select(.content.mod? == "tabs" or .content.mod? == "agent-settings")] | length) == 2' \
     "$ROOT/herdr/layouts/default.json" >/dev/null || fail "default.json does not put agent-settings beside tabs in a 42px row"
-  jq -e '.place == "none" and .title == "Entourage settings"' "$ROOT/herdr/mods/agent-settings/mod.json" >/dev/null 2>&1 ||
+  jq -e '.place == "none" and .title == "Ocnus settings"' "$ROOT/herdr/mods/agent-settings/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/agent-settings/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/agent-settings/mod.json" 2>&1)"
   [ -f "$ROOT/herdr/mods/agent-settings/main.js" ] || fail "there is no herdr/mods/agent-settings/main.js"
 }
 
-# The mod holds no rules: it reads what entourage lists, choices included,
+# The mod holds no rules: it reads what ocnus lists, choices included,
 # and the breakdown approval, archiving, the tests setting and billing, each
-# with its own --json, and changes a value with entourage. It reads no file: the
-# settings file is entourage's to read and write.
-agent_settings_mod_asks_entourage() {
+# with its own --json, and changes a value with ocnus. It reads no file: the
+# settings file is ocnus's to read and write.
+agent_settings_mod_asks_ocnus() {
   local f=$ROOT/herdr/mods/agent-settings/main.js want
   [ -f "$f" ] || { fail "there is no herdr/mods/agent-settings/main.js"; return; }
   for want in '"profile", "ls", "--json"' '"profile", "set"' '.models' '.efforts' \
@@ -869,21 +869,21 @@ agent_settings_mod_asks_entourage() {
   local code
   code=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$f")
   for want in '"xhigh"' '"opus"' '"write-up"' 'claude-' 'settings.json' 'readTextFile' 'writeTextFile' 'watchFolder'; do
-    case $code in *"$want"*) fail "main.js names $want outside its sample: that is entourage's to say" ;; esac
+    case $code in *"$want"*) fail "main.js names $want outside its sample: that is ocnus's to say" ;; esac
   done
-  # It runs a command only in entourage(): entourage, and readlink to find
+  # It runs a command only in ocnus(): ocnus, and readlink to find
   # the copy it is linked from, and nothing else.
   local runner rest runs
-  runner=$(printf '%s\n' "$code" | awk '/^  async entourage\(args\) \{/{ on = 1 } on { print } on && /^  }/{ exit }')
-  [ -n "$runner" ] || { fail "main.js has no entourage(args)"; return; }
-  rest=$(printf '%s\n' "$code" | awk '/^  async entourage\(args\) \{/{ on = 1 } !on { print } on && /^  }/{ on = 0 }')
-  case $rest in *'exec('*) fail "main.js runs a command outside entourage(): $(printf '%s\n' "$rest" | grep -F 'exec(')" ;; esac
+  runner=$(printf '%s\n' "$code" | awk '/^  async ocnus\(args\) \{/{ on = 1 } on { print } on && /^  }/{ exit }')
+  [ -n "$runner" ] || { fail "main.js has no ocnus(args)"; return; }
+  rest=$(printf '%s\n' "$code" | awk '/^  async ocnus\(args\) \{/{ on = 1 } !on { print } on && /^  }/{ on = 0 }')
+  case $rest in *'exec('*) fail "main.js runs a command outside ocnus(): $(printf '%s\n' "$rest" | grep -F 'exec(')" ;; esac
   runs=$(printf '%s\n' "$runner" | grep -o 'exec([^,]*' | grep -vx 'exec(tried' | grep -vx 'exec(this\.cmd' | grep -vx 'exec("readlink"')
-  [ -z "$runs" ] || fail "entourage() runs something other than entourage: $runs"
+  [ -z "$runs" ] || fail "ocnus() runs something other than ocnus: $runs"
 }
 
 # The button is a cog, not the word "Agents": an SVG of the mod's own, with
-# a tooltip and a label for a screen reader saying it opens entourage's
+# a tooltip and a label for a screen reader saying it opens ocnus's
 # settings. The popup is titled as the mod is.
 agent_settings_button_is_a_cog() {
   local dir=$ROOT/herdr/mods/agent-settings
@@ -892,17 +892,17 @@ agent_settings_button_is_a_cog() {
   button=$(awk '/^  button\(\) \{/{ on = 1 } on { print } on && /^  }/{ exit }' "$dir/main.js")
   [ -n "$button" ] || { fail "main.js has no button()"; return; }
   case $button in *'svg("mods/agent-settings/cog.svg")'*) ;; *) fail "button() does not draw mods/agent-settings/cog.svg: $button" ;; esac
-  case $button in *'.tooltip("'*"entourage's settings"*) ;; *) fail "button()'s tooltip does not say it opens entourage's settings: $button" ;; esac
-  case $button in *'.accessibility_label("'*"entourage's settings"*) ;; *) fail "button() has no accessibility_label naming entourage's settings: $button" ;; esac
+  case $button in *'.tooltip("'*"ocnus's settings"*) ;; *) fail "button()'s tooltip does not say it opens ocnus's settings: $button" ;; esac
+  case $button in *'.accessibility_label("'*"ocnus's settings"*) ;; *) fail "button() has no accessibility_label naming ocnus's settings: $button" ;; esac
   local code
   code=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$dir/main.js")
   case $code in *'"Agents"'*) fail "main.js still draws the word \"Agents\"" ;; esac
   [ -f "$dir/cog.svg" ] || { fail "there is no herdr/mods/agent-settings/cog.svg"; return; }
   grep -q '<svg ' "$dir/cog.svg" && grep -q 'currentColor' "$dir/cog.svg" ||
     fail "cog.svg is not an SVG drawn in currentColor: $(cat "$dir/cog.svg")"
-  jq -e '.title == "Entourage settings"' "$dir/mod.json" >/dev/null 2>&1 ||
-    fail "mod.json is not titled Entourage settings: $(cat "$dir/mod.json" 2>&1)"
-  grep -qF '"Entourage settings"' "$dir/main.js" || fail "the popup's header does not read Entourage settings"
+  jq -e '.title == "Ocnus settings"' "$dir/mod.json" >/dev/null 2>&1 ||
+    fail "mod.json is not titled Ocnus settings: $(cat "$dir/mod.json" 2>&1)"
+  grep -qF '"Ocnus settings"' "$dir/main.js" || fail "the popup's header does not read Ocnus settings"
 }
 
 CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_efforts
@@ -924,4 +924,4 @@ CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_e
   billing_api_and_subscription_keep_the_rest billing_api_makes_a_missing_file
   billing_refuses_anything_else billing_says_a_broken_value billing_needs_jq
   billing_key_print_ignores_the_mode
-  layouts_place_agent_settings agent_settings_mod_asks_entourage agent_settings_button_is_a_cog"
+  layouts_place_agent_settings agent_settings_mod_asks_ocnus agent_settings_button_is_a_cog"

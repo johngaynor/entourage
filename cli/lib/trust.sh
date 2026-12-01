@@ -1,9 +1,9 @@
-# Folders Claude Code starts in without asking. Sourced by cli/entourage.
+# Folders Claude Code starts in without asking. Sourced by cli/ocnus.
 
 # Claude Code asks "do you trust this folder?" the first time it starts in one,
 # and keeps the answer in its own file, $CLAUDE_STATE, as
 #   .projects["<the folder's real path>"].hasTrustDialogAccepted
-# A folder cannot answer for itself. entourage answers for the folders it made
+# A folder cannot answer for itself. ocnus answers for the folders it made
 # itself (a space's folder), so that an agent `task new` starts there is not
 # left waiting on the question. It never answers for a repo.
 #
@@ -30,7 +30,7 @@ trust_note() { say "  note      Claude Code may ask to trust $1: $2"; }
 trust_folder() {
   local dir=$1 file=$CLAUDE_STATE lock tmp tries=0 ok=0
   lock=$file.lock
-  tmp=$file.entourage.$$
+  tmp=$file.ocnus.$$
   if [ ! -e "$file" ] && [ ! -L "$file" ]; then trust_note "$dir" "there is no $file yet"; return 0; fi
   if ! command -v jq >/dev/null 2>&1; then trust_note "$dir" "jq is not installed"; return 0; fi
   # Reading is harmless, through a link too, so this comes before anything

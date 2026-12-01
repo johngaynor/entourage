@@ -1,11 +1,11 @@
 # The model and effort each agent profile runs on, whether a merged card is
-# archived, how the runs of entourage's own tests use the processors,
+# archived, how the runs of ocnus's own tests use the processors,
 # whether breakdown asks the human to approve a card, and which account the
-# agents run on, kept in entourage's settings file. Sourced by cli/entourage.
+# agents run on, kept in ocnus's settings file. Sourced by cli/ocnus.
 
-# The file is $SETTINGS, ~/.config/entourage/settings.json, beside the
+# The file is $SETTINGS, ~/.config/ocnus/settings.json, beside the
 # spaces. It is JSON, not lines of the env file: the settings button in
-# Herdr, the agent-settings mod, reads and changes it through `entourage
+# Herdr, the agent-settings mod, reads and changes it through `ocnus
 # profile`, `approval`, `linear archive` and `tests`, and the env file holds
 # the keys.
 #   {"profiles": {"write-up": {"model": "opus", "effort": "xhigh"}, ...},
@@ -15,25 +15,25 @@
 # that is there. A profile or a value the file leaves out is the default.
 # "archive" is true or false, and off when the file leaves it out; neither
 # `install` nor `update` writes it, so archiving is on only once the human
-# turns it on with `entourage linear archive on` (archive.sh). "tests" is
+# turns it on with `ocnus linear archive on` (archive.sh). "tests" is
 # share or queue, and share when the file leaves it out; neither writes it
 # either, so the test runs go one at a time only once the human sets it with
-# `entourage tests queue` (tests.sh). test/run.sh reads it with jq alone.
+# `ocnus tests queue` (tests.sh). test/run.sh reads it with jq alone.
 # "approval" is an object holding true or false for each approval there is,
 # which today is breakdown alone, and an approval it leaves out is on;
 # neither writes it, so breakdown approves a card by itself only once the
-# human sets it with `entourage approval --breakdown off` (approval.sh).
+# human sets it with `ocnus approval --breakdown off` (approval.sh).
 # "billing" is subscription or api, and subscription when the file leaves it
 # out; neither writes it, so the agents run on an Anthropic API key only once
-# the human sets it with `entourage billing api` (billing.sh). Any other
+# the human sets it with `ocnus billing api` (billing.sh). Any other
 # value makes the file not valid settings.
 #
 # Each profile's values reach claude in their own way:
 #   write-up, build     `task new` and `task build` start claude with
 #                       --model= and --effort=, which beat the profile's own
 #                       model and the human's own Claude Code settings
-#   reviewer, verifier  written into the frontmatter of the entourage-reviewer
-#                       and entourage-verifier subagents in $AGENTS_HOME, on a
+#   reviewer, verifier  written into the frontmatter of the ocnus-reviewer
+#                       and ocnus-verifier subagents in $AGENTS_HOME, on a
 #                       clone: a subagent runs on the model and effort its own
 #                       file names (write_review_profiles below)
 
@@ -81,8 +81,8 @@ profile_for() {
   case $1 in
     write-up) say "task new" ;;
     build) say "task build" ;;
-    reviewer) say "the entourage-reviewer subagent" ;;
-    verifier) say "the entourage-verifier subagent" ;;
+    reviewer) say "the ocnus-reviewer subagent" ;;
+    verifier) say "the ocnus-verifier subagent" ;;
   esac
 }
 
@@ -153,7 +153,7 @@ settings_load() {
   for p in $PROFILES; do SET_MODELS+=("$DEFAULT_MODEL"); SET_EFFORTS+=("$DEFAULT_EFFORT"); done
   if [ ! -e "$SETTINGS" ] && [ ! -L "$SETTINGS" ]; then SETTINGS_LOADED=1; return 0; fi
   if [ ! -f "$SETTINGS" ]; then
-    SETTINGS_WHY="$SETTINGS is not a file, and entourage reads each profile's model and effort from a file there. Move it aside, then run: entourage update"
+    SETTINGS_WHY="$SETTINGS is not a file, and ocnus reads each profile's model and effort from a file there. Move it aside, then run: ocnus update"
     return 1
   fi
   if [ ! -r "$SETTINGS" ]; then
@@ -253,7 +253,7 @@ settings_default() {
 # Make the settings file when there is none. One that is there is the
 # human's, so it is never changed, even when it is not valid settings.
 settings_init() {
-  local tmp=$SETTINGS.entourage.$$
+  local tmp=$SETTINGS.ocnus.$$
   [ ! -e "$SETTINGS" ] && [ ! -L "$SETTINGS" ] || return 0
   mkdir -p "${SETTINGS%/*}"
   if settings_default > "$tmp" && mv -f "$tmp" "$SETTINGS"; then
@@ -266,10 +266,10 @@ settings_init() {
 
 need_jq() {
   command -v jq >/dev/null 2>&1 ||
-    die "jq is not installed, and entourage reads and changes $SETTINGS with it. Install it, then run this again."
+    die "jq is not installed, and ocnus reads and changes $SETTINGS with it. Install it, then run this again."
 }
 
-# entourage profile ls [--json]: each profile's model and effort, and what
+# ocnus profile ls [--json]: each profile's model and effort, and what
 # starts on it. --json prints them as one line for programs, with the models
 # and efforts there are to choose from; the agent-settings mod reads it.
 profile_ls() {
@@ -279,14 +279,14 @@ profile_ls() {
     '') ;;
     *) die "unknown option for profile ls: $1" ;;
   esac
-  [ "$#" -le 1 ] || die "usage: entourage profile ls [--json]"
+  [ "$#" -le 1 ] || die "usage: ocnus profile ls [--json]"
   need_jq
   settings_check
   if [ "$json" = 0 ]; then
     for p in $PROFILES; do
       printf '%-9s %-8s %-7s %s\n' "$p" "$(profile_model "$p")" "$(profile_effort "$p")" "$(profile_for "$p")"
     done
-    [ -e "$SETTINGS" ] || say "(no $SETTINGS, so these are the defaults; entourage update makes the file)"
+    [ -e "$SETTINGS" ] || say "(no $SETTINGS, so these are the defaults; ocnus update makes the file)"
     return
   fi
   printf '{"file":"%s","profiles":[' "$(json_str "$SETTINGS")"
@@ -304,24 +304,24 @@ profile_ls() {
   printf ']}\n'
 }
 
-# entourage profile set <profile> <model|effort> <value>: change one value in
+# ocnus profile set <profile> <model|effort> <value>: change one value in
 # the settings file. Everything is checked before the file is touched, and the
 # new file is checked before it takes the old one's place, so a refusal or a
 # failure leaves the file as it was.
 profile_set() {
   local p=${1:-} field=${2:-} value=${3:-} tmp ok=0
   [ "$#" -eq 3 ] ||
-    die "usage: entourage profile set <profile> <model|effort> <value>, like: entourage profile set build effort high"
+    die "usage: ocnus profile set <profile> <model|effort> <value>, like: ocnus profile set build effort high"
   is_profile "$p" || die "'$p' is not a profile. It takes $TAKES_PROFILE."
   case $field in
     model) is_model "$value" || die "'$value' is not a model. A model is $TAKES_MODEL." ;;
     effort) is_effort "$value" || die "'$value' is not an effort. An effort is $TAKES_EFFORT." ;;
-    *) die "'$field' is not something a profile sets. It takes model or effort, like: entourage profile set $p effort high" ;;
+    *) die "'$field' is not something a profile sets. It takes model or effort, like: ocnus profile set $p effort high" ;;
   esac
   need_jq
   settings_check
   mkdir -p "${SETTINGS%/*}"
-  tmp=$SETTINGS.entourage.$$
+  tmp=$SETTINGS.ocnus.$$
   # With no file yet, the new one starts from the defaults, so that it names
   # every profile.
   if { if [ -e "$SETTINGS" ]; then cat "$SETTINGS"; else settings_default; fi; } |
@@ -335,35 +335,35 @@ profile_set() {
   settings_check
   say "The $p profile's $field is $value now."
   case $p in
-    write-up) say "The next entourage task new starts with it." ;;
-    build) say "The next entourage task build starts with it." ;;
+    write-up) say "The next ocnus task new starts with it." ;;
+    build) say "The next ocnus task build starts with it." ;;
     *) if is_clone; then write_review_profiles "$p"
-       else say "Only a clone of entourage has the review subagents, so nothing else was changed."
+       else say "Only a clone of ocnus has the review subagents, so nothing else was changed."
        fi ;;
   esac
 }
 
 # --- the review subagents ---------------------------------------------------
 
-# The subagents for work on entourage itself, entourage-reviewer and
-# entourage-verifier, are .claude/profiles/<name>.md in the repo. They are
+# The subagents for work on ocnus itself, ocnus-reviewer and
+# ocnus-verifier, are .claude/profiles/<name>.md in the repo. They are
 # written into $AGENTS_HOME with the model and effort the settings file names,
 # rather than linked as the other profiles are: a subagent runs on the model
 # and effort of its own frontmatter, the Agent tool takes no effort, and the
 # files in the repo are the same in every checkout and worktree. They are out
 # of .claude/agents/, because Claude Code prefers the agent of the repo it
 # runs in to a person's of the same name. Only a clone writes them, since only a clone
-# works on entourage.
+# works on ocnus.
 REVIEW_SOURCES=$REPO/.claude/profiles
-# The comment that marks a file in $AGENTS_HOME as one entourage wrote,
-# followed by the file it was written from. entourage replaces, and removes,
+# The comment that marks a file in $AGENTS_HOME as one ocnus wrote,
+# followed by the file it was written from. ocnus replaces, and removes,
 # only a file with this line in its frontmatter.
-REVIEW_MARK='# Written by entourage from '
+REVIEW_MARK='# Written by ocnus from '
 
-# The settings profile of a source: entourage-reviewer.md is the reviewer's.
-review_profile_of() { local n=${1##*/}; n=${n%.md}; printf '%s' "${n#entourage-}"; }
+# The settings profile of a source: ocnus-reviewer.md is the reviewer's.
+review_profile_of() { local n=${1##*/}; n=${n%.md}; printf '%s' "${n#ocnus-}"; }
 
-# The text entourage writes for a source: the source, with model:, effort:
+# The text ocnus writes for a source: the source, with model:, effort:
 # and the mark after its tools: line, or at the end of its frontmatter.
 #   $1 the source   $2 the model   $3 the effort
 review_text() {
@@ -372,7 +372,7 @@ review_text() {
       print "model: " ENVIRON["MODEL"]
       print "effort: " ENVIRON["EFFORT"]
       print ENVIRON["MARK"] ENVIRON["SRC"]
-      print "# Change its model and effort with: entourage profile set " ENVIRON["P"] " model|effort <value>"
+      print "# Change its model and effort with: ocnus profile set " ENVIRON["P"] " model|effort <value>"
       done = 1
     }
     NR == 1 { print; head = ($0 == "---"); next }
@@ -383,8 +383,8 @@ review_text() {
   ' "$1"
 }
 
-# The source a file in $AGENTS_HOME says entourage wrote it from, or nothing
-# when entourage did not write it: a link, or a file with no mark in its
+# The source a file in $AGENTS_HOME says ocnus wrote it from, or nothing
+# when ocnus did not write it: a link, or a file with no mark in its
 # frontmatter, is someone else's.
 review_source_of() {
   [ -f "$1" ] && [ ! -L "$1" ] || return 0
@@ -396,7 +396,7 @@ review_source_of() {
 }
 
 # written | stale | missing | skipped (someone else's file is there). With
-# $3 set, the settings could not be read, so a file of entourage's is taken
+# $3 set, the settings could not be read, so a file of ocnus's is taken
 # as written without comparing it.
 review_state() {
   local src=$1 dst=$2 unread=${3:-} p
@@ -412,7 +412,7 @@ review_state() {
 }
 
 # Write each review subagent into $AGENTS_HOME, or only the profile named,
-# where it is missing or stale, and remove one entourage wrote whose source
+# where it is missing or stale, and remove one ocnus wrote whose source
 # is no longer in the repo. A file of someone else's is left alone. Nothing is
 # written when the settings cannot be read, and none of it stops the command
 # it is part of.
@@ -435,7 +435,7 @@ write_review_profiles() {
       written) [ -z "$only" ] || say "  written  $(label "$dst") ($model, $effort effort)" ;;
       missing | stale)
         mkdir -p "$AGENTS_HOME"
-        tmp=$dst.entourage.$$
+        tmp=$dst.ocnus.$$
         if review_text "$src" "$model" "$effort" > "$tmp" && mv -f "$tmp" "$dst"; then
           say "  wrote    $(label "$dst") ($model, $effort effort)"
         else
@@ -443,7 +443,7 @@ write_review_profiles() {
           say "  skipped  $(label "$dst") (it could not be written)"
         fi
         ;;
-      skipped) say "  skipped  $(label "$dst") (a file of your own is there; move it aside to use entourage's)" ;;
+      skipped) say "  skipped  $(label "$dst") (a file of your own is there; move it aside to use ocnus's)" ;;
     esac
   done
   [ -z "$only" ] || return 0
@@ -460,6 +460,6 @@ cmd_profile() {
   case ${1:-} in
     ls | list) shift; profile_ls "$@" ;;
     set) shift; profile_set "$@" ;;
-    *) die "usage: entourage profile ls [--json], or: entourage profile set <profile> <model|effort> <value> (see: entourage help)" ;;
+    *) die "usage: ocnus profile ls [--json], or: ocnus profile set <profile> <model|effort> <value> (see: ocnus help)" ;;
   esac
 }
