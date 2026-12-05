@@ -96,10 +96,13 @@ which is above Memory and CPU, the Layout dropdown and the settings button.
 Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
-`vibe` too: three columns for steering every agent without reading code,
-with no files, diffs or split terminals, and the dropdown again, to come
-back to `default`. The `layouts/vibe.json` row in
-[herdr/README.md](herdr/README.md#whats-here) says what each column holds.
+`showcase` and `vibe` too. `showcase` places every mod ocnus ships, each in
+a block of its own, so that you can see each one working before you choose
+what to put in a layout of your own. `vibe` is three columns for steering
+every agent without reading code, with no files, diffs or split terminals,
+and the dropdown again, to come back to `default`. The `layouts/vibe.json`
+row in [herdr/README.md](herdr/README.md#whats-here) says what each column
+holds.
 
 In a terminal, `ocnus install` and `ocnus help`, which `ocnus` with no
 command is too, open with a banner: OCNUS in block letters beside Ocnus on
@@ -422,9 +425,9 @@ than making a second one.
 
 In Herdr, the `+` at the top of the Ocnus spaces panel does the same
 without a terminal: choose a repo's folder, name the space in the New space
-dialog, and it opens. The panel is the `ocnus-spaces` mod, on both of
-ocnus's layouts, `default` and `vibe`; Herdr's own list of spaces is its
-`spaces` mod.
+dialog, and it opens. The panel is the `ocnus-spaces` mod, on all three of
+ocnus's layouts, `default`, `showcase` and `vibe`; Herdr's own list of
+spaces is its `spaces` mod.
 
 Your spaces live in `~/.config/ocnus/spaces`, outside this repo, so
 they are never published and survive updates.

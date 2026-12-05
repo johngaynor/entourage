@@ -1,6 +1,8 @@
 // Gives the spaces and tabs the Herdr app took in from herdr-core the names
-// ocnus gave them. It draws nothing: a layout places it only so that it
-// runs.
+// ocnus gave them. A layout places it only so that it runs: on `default`,
+// in a block 1px wide, where it draws nothing. Where its block's props have
+// `note`, as on the `showcase` layout, a blank block would say nothing, so
+// it draws a note saying what it does. `herdr-app check` draws the note too.
 //
 // An agent that `ocnus task new` or `task start` started while the app
 // was closed runs in a herdr-core terminal with Herdr's own labels,
@@ -16,7 +18,11 @@
 // space or tab given Herdr's own name again keeps it. It holds no rules of
 // ocnus's: the names are the labels ocnus put on the terminals.
 import { View, div } from "gpui-kit";
-import { checking, run, spaces, terminals } from "herdr";
+import { v_flex } from "gpui-base";
+import { checking, props, run, spaces, terminals, theme } from "herdr";
+
+// What the note says the mod does.
+const NOTE = "Draws nothing. It gives the spaces and tabs the app takes in from herdr-core the names ocnus gave them.";
 
 // A label's value, when it is a name: a string that is not empty.
 function label(labels, key) {
@@ -64,6 +70,18 @@ export default class Names extends View {
         run(command, { id, name });
       }
     }
-    return div();
+    // Nothing to see, unless the layout asks for the note.
+    return checking() || props()?.note ? this.note() : div();
+  }
+
+  // The note: the mod's name, then what it does, wrapping, in a block like
+  // the Usage section's, and with its line height, so that three lines fit
+  // the 64px the showcase gives its row.
+  note() {
+    const t = theme();
+    return v_flex().size_full().px(14).py(6).gap(2).justify_center().line_height(1.25).overflow_hidden()
+      .bg(t.chrome).border_t(1).border_color(t.border).text_size(11)
+      .child(div().flex_none().text_color(t.muted).child("names"))
+      .child(div().whitespace_normal().text_color(t.dim).child(NOTE));
   }
 }

@@ -247,21 +247,43 @@ vibe_layout_places_ocnus_mods() {
     *) fail "herdr/layouts/vibe.svg does not open with <svg: $(head -c 40 "$ROOT/herdr/layouts/vibe.svg")" ;; esac
 }
 
-# ocnus has two layouts, default and vibe, and vibe's picture for Herdr's
-# Settings. The package ships herdr/ whole, so what the repo holds is what
-# the package holds, and install links those three alone.
+# ocnus has three layouts: default; showcase, which places every mod ocnus
+# links; and vibe, with its picture for Herdr's Settings. The package ships
+# herdr/ whole, so what the repo holds is what the package holds, and install
+# links those four files alone. status lists each as linked, as Herdr's Layout
+# dropdown lists each layout Herdr holds.
 the_repo_ships_its_layouts() {
-  local want='default.json vibe.json vibe.svg ' f
+  local want='default.json showcase.json vibe.json vibe.svg ' f out
   [ "$(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')" = "$want" ] ||
-    fail "herdr/layouts does not hold default.json, vibe.json and vibe.svg alone: $(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')"
+    fail "herdr/layouts does not hold default.json, showcase.json, vibe.json and vibe.svg alone: $(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')"
   rm -rf "$REPO/herdr/layouts"
   cp -R "$ROOT/herdr/layouts" "$REPO/herdr/layouts"
   "$E" install >/dev/null || fail "install exited non-zero"
   [ "$(ls -A "$APP/layouts" | tr '\n' ' ')" = "$want" ] ||
-    fail "install did not leave default.json, vibe.json and vibe.svg alone in Herdr's layouts: $(ls -A "$APP/layouts" | tr '\n' ' ')"
+    fail "install did not leave default.json, showcase.json, vibe.json and vibe.svg alone in Herdr's layouts: $(ls -A "$APP/layouts" | tr '\n' ' ')"
+  out=$("$E" status 2>&1)
   for f in $want; do
     is_link_to "$APP/layouts/$f" "$REPO/herdr/layouts/$f" || fail "layouts/$f is not linked"
+    grep -qx "  linked     layouts/$f" <<<"$out" || fail "status does not list layouts/$f as linked: $out"
   done
+}
+
+# A machine installed before the showcase, with default alone, gets its link
+# from the next update, as it would any new layout, and keeps default's.
+update_links_the_showcase() {
+  local out
+  [ -f "$ROOT/herdr/layouts/showcase.json" ] || { fail "there is no herdr/layouts/showcase.json"; return; }
+  rm -rf "$REPO/herdr/layouts"
+  mkdir "$REPO/herdr/layouts"
+  cp "$ROOT/herdr/layouts/default.json" "$REPO/herdr/layouts/default.json"
+  "$E" install >/dev/null || fail "install exited non-zero"
+  [ ! -e "$APP/layouts/showcase.json" ] || fail "install linked a showcase the repo did not hold yet"
+  # What the update brings.
+  cp "$ROOT/herdr/layouts/showcase.json" "$REPO/herdr/layouts/showcase.json"
+  out=$("$E" update --no-pull 2>&1) || fail "update exited non-zero: $out"
+  is_link_to "$APP/layouts/showcase.json" "$REPO/herdr/layouts/showcase.json" || fail "update did not link the showcase layout: $out"
+  case $out in *"  linked   layouts/showcase.json"*) ;; *) fail "update did not say it linked layouts/showcase.json: $out" ;; esac
+  is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "update left default unlinked: $out"
 }
 
 # A layout's picture, the .svg its "preview" names, is beside it in
@@ -312,21 +334,26 @@ install_says_to_pick_default() {
     *) fail "install's last line with Herdr running does not say to pick default, with ctrl-shift-l from Herdr's own layout: $last" ;; esac
 }
 
-# The READMEs describe ocnus's layouts, default and vibe, and not the test
-# layout, which is gone. Their set-up steps send the human to default, and
-# herdr/README.md's table of what is here has a row for vibe that names what
-# its columns hold: the Ocnus spaces panel, and the places for the card list,
-# Brainstorm and Needs you. A phrase may wrap onto the next line, so each
-# file is read as one.
+# The READMEs describe ocnus's layouts, default, showcase and vibe: nothing
+# says ocnus has one layout, and nothing names the test layout, which is gone.
+# Their set-up steps send the human to default. herdr/README.md's table of
+# what is here has a row for the showcase that says it places every mod, and
+# a row for vibe that names what its columns hold: the Ocnus spaces panel, and
+# the places for the card list, Brainstorm and Needs you. A phrase may wrap
+# onto the next line, so each file is read as one.
 readmes_name_the_layouts() {
   local f row want
-  : >"$TMP/test-layout"
+  : >"$TMP/wrong-layouts"
   for f in "$ROOT/README.md" "$ROOT/herdr/README.md"; do
     tr '\n' ' ' <"$f" |
-      grep -o -i -E '.{0,30}(test\.json|`test` +layout).{0,30}' |
-      sed "s#^#${f#"$ROOT"/}: #" >>"$TMP/test-layout"
+      grep -o -i -E '.{0,30}(test\.json|`test` +layout|a +layout +\(a +whole-window|the +layout +we +own|its +own +mods +and +layout([^s]|$)).{0,30}' |
+      sed "s#^#${f#"$ROOT"/}: #" >>"$TMP/wrong-layouts"
   done
-  [ ! -s "$TMP/test-layout" ] || fail "these passages name the test layout:"$'\n'"$(cat "$TMP/test-layout")"
+  [ ! -s "$TMP/wrong-layouts" ] ||
+    fail "these passages name the test layout, or say ocnus has one layout:"$'\n'"$(cat "$TMP/wrong-layouts")"
+  row=$(grep -F '| `layouts/showcase.json` |' "$ROOT/herdr/README.md") || row=
+  [ -n "$row" ] || fail "herdr/README.md's table has no row for layouts/showcase.json"
+  case $row in '' | *'every mod'*) ;; *) fail "herdr/README.md's row for layouts/showcase.json does not say it places every mod: $row" ;; esac
   # No pipe: grep -q stops at its match, and under pipefail the cut pipe fails the case.
   grep -qF '`default`' <<<"$(awk '/^## / { on = ($0 == "## Set up a clean machine") } on' "$ROOT/herdr/README.md")" ||
     fail "herdr/README.md's Set up a clean machine does not name the default layout"
@@ -443,6 +470,188 @@ default_layout_places_names() {
   jq -e '.place == "none"' "$ROOT/herdr/mods/names/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/names/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/names/mod.json" 2>&1)"
   [ -f "$ROOT/herdr/mods/names/main.js" ] || fail "there is no herdr/mods/names/main.js"
+}
+
+# --- the showcase layout ----------------------------------------------------
+
+# jq's `shown`: the blocks of a layout that show as it opens, those not
+# hidden, under no hidden node, and not under a child of a stack other than
+# its active one. A floating block is none of them: it covers what is under
+# it, and may peek from its edge.
+SHOWN_JQ='
+  def shown_from($on):
+    ($on and (.hidden | not)) as $on
+    | if .type == "block" then select($on)
+      elif .type == "stack" then .active as $active | .children[]? | shown_from($on and .id == $active)
+      else .children[]? | shown_from($on)
+      end;
+  def shown: shown_from(true);'
+
+# What the showcase layout of the herdr folder $1 leaves out: each folder
+# under $1/mods that holds a mod.json, which is what is_linkable in
+# cli/lib/links.sh links, and is not the mod of exactly one shown block of
+# $1/layouts/showcase.json. Prints one message that names each such mod and
+# says to add a block for it, or nothing when there is none.
+showcase_misses() {
+  local m placed missing='' why=''
+  placed=$(jq -r "$SHOWN_JQ"' [shown | .content.mod? | strings] | group_by(.) | map(select(length == 1) | .[0]) | .[]' \
+    "$1/layouts/showcase.json" 2>&1) || { why=", which could not be read ($placed),"; placed=; }
+  for m in "$1"/mods/*/; do
+    m=${m%/}
+    [ -f "$m/mod.json" ] || continue
+    grep -qxF "${m##*/}" <<<"$placed" || missing="$missing${missing:+, }${m##*/}"
+  done
+  [ -z "$missing" ] ||
+    printf '%s\n' "herdr/layouts/showcase.json$why does not show these mods, which ocnus install links, each in a block of its own: $missing. Add a block for each to herdr/layouts/showcase.json, one that shows as the layout opens: not hidden, under no hidden node, not behind another child of a stack, and the only one for its mod."
+}
+
+# The showcase places every mod ocnus install links, each in a block of its
+# own that shows as the layout opens, so a card that adds a mod has to add it
+# there too. $1 is the herdr folder to look at: the repo's own when the case
+# runs, and a copy when showcase_names_a_mod_it_does_not_place runs it.
+showcase_places_every_mod() {
+  local out
+  out=$(showcase_misses "${1:-$ROOT/herdr}")
+  [ -z "$out" ] || fail "$out"
+}
+
+# The mods showcase_misses names in its message $1, sorted, a line each.
+showcase_named() {
+  sed -n 's/.* each in a block of its own: \(.*\)\. Add a block for each to .*/\1/p' <<<"$1" | tr ',' '\n' | tr -d ' ' | sort
+}
+
+# showcase_misses on the copy of herdr in $TMP/herdr, once its showcase is
+# $TMP/showcase.json changed by the jq program $2: fails unless it names the
+# mods $1, each followed by a space, and no other.
+showcase_names_with() {
+  local out
+  jq "$2" "$TMP/showcase.json" >"$TMP/herdr/layouts/showcase.json" || { fail "could not change the copy with: $2"; return; }
+  out=$(showcase_misses "$TMP/herdr")
+  [ "$(showcase_named "$out" | tr '\n' ' ')" = "$1" ] ||
+    fail "with the copy changed by $2, showcase_misses does not name ${1:-no mod}, and only that: $out"
+}
+
+# showcase_misses names each mod the showcase does not show: one it does not
+# place, one whose block is hidden or under a hidden node, one behind a
+# stack's other child, and one placed twice. It does not name a folder with
+# no mod.json, which install does not link, nor a mod in a stack's active
+# child. Its one message says to add a block to herdr/layouts/showcase.json,
+# and showcase_places_every_mod fails with it. It runs on a copy of herdr in
+# the case's own folder, its showcase changed in one place at a time.
+showcase_names_a_mod_it_does_not_place() {
+  local h=$TMP/herdr out got
+  [ -f "$ROOT/herdr/layouts/showcase.json" ] || { fail "there is no herdr/layouts/showcase.json"; return; }
+  mkdir "$h"
+  cp -R "$ROOT/herdr/mods" "$ROOT/herdr/layouts" "$h/"
+  cp "$h/layouts/showcase.json" "$TMP/showcase.json"
+  out=$(showcase_misses "$h")
+  [ -z "$out" ] || { fail "the copy of herdr misses a mod before it is changed: $out"; return; }
+
+  mkdir "$h/mods/made-up-mod" "$h/mods/no-mod-json"
+  echo x >"$h/mods/made-up-mod/main.js"
+  echo '{}' >"$h/mods/made-up-mod/mod.json"
+  echo '{}' >"$h/mods/no-mod-json/jsconfig.json"
+  out=$(showcase_misses "$h")
+  [ "$(showcase_named "$out")" = made-up-mod ] ||
+    fail "showcase_misses does not name the made-up mod alone, the folder with no mod.json left out: $out"
+  case $out in *'Add a block for each to herdr/layouts/showcase.json'*) ;;
+    *) fail "showcase_misses does not say to add a block to herdr/layouts/showcase.json: $out" ;; esac
+  [ "$(wc -l <<<"$out" | tr -d ' ')" = 1 ] || fail "showcase_misses printed more than one message: $out"
+  got=$(case_name=showcase_places_every_mod; showcase_places_every_mod "$h")
+  [ "$got" = "FAIL: showcase_places_every_mod: $out" ] ||
+    fail "showcase_places_every_mod does not fail with what showcase_misses prints: $got"
+  rm -rf "$h/mods/made-up-mod"
+
+  # The cpu mod's block hidden, then under a hidden node.
+  showcase_names_with 'cpu ' 'walk(if type == "object" and .content.mod? == "cpu" then . + {hidden: true} else . end)'
+  showcase_names_with 'cpu ' 'walk(if type == "object" and .content.mod? == "cpu"
+    then {id: "cpu-hider", type: "column", hidden: true, children: [.]} else . end)'
+  # The memory mod's block behind a stack's active child, then the active one.
+  showcase_names_with 'memory ' 'walk(if type == "object" and .content.mod? == "memory"
+    then {id: "memory-stack", type: "stack", active: "memory-front",
+      children: [{id: "memory-front", type: "block", content: {mod: "files"}}, .]} else . end)'
+  showcase_names_with '' 'walk(if type == "object" and .content.mod? == "memory"
+    then {id: "memory-stack", type: "stack", active: "memory",
+      children: [{id: "memory-back", type: "block", content: {mod: "files"}}, .]} else . end)'
+  # The cpu mod placed twice, in two shown blocks.
+  showcase_names_with 'cpu ' 'walk(if type == "object" and (.children | type) == "array" and any(.children[]; .content.mod? == "cpu")
+    then .children += [.children[] | select(.content.mod? == "cpu") | .id = "cpu-again"] else . end)'
+}
+
+# The showcase is default's look with ocnus's mods themselves on it, each
+# running on this machine's data: no block gives one of ocnus's mods props,
+# but names its note. Herdr's tabs are on it, and a block of the active tab,
+# where a card's Open shows its tab. The Layout dropdown is on it, to go back
+# by. Each node has an id of its own, and each mod it names is ocnus's, with
+# a mod.json, or one of Herdr's that default places. The sidebar keeps its id
+# and default's width, so ocnus's lists, which find it by its id and draw a
+# rail when it is narrow, draw what they draw on default.
+showcase_layout_shows_the_mods_working() {
+  local layout=$ROOT/herdr/layouts/showcase.json default=$ROOT/herdr/layouts/default.json out m props
+  [ -f "$layout" ] || { fail "there is no herdr/layouts/showcase.json"; return; }
+  jq -e 'type == "object"' "$layout" >/dev/null 2>&1 ||
+    { fail "herdr/layouts/showcase.json is not a layout: $(jq -c . "$layout" 2>&1 | head -c 300)"; return; }
+  jq -n -e --slurpfile s "$layout" --slurpfile d "$default" '
+    [$s[0], $d[0]] | map({id, type, background, terminal_padding, divider, titlebar, traffic_lights}) | .[0] == .[1]' >/dev/null ||
+    fail "herdr/layouts/showcase.json's root does not look as default.json's does"
+  ! jq -e 'has("cloned_from")' "$layout" >/dev/null || fail "herdr/layouts/showcase.json says it is a clone Herdr made"
+
+  out=$(jq -r 'def nodes: ., ((.children[]?, .floating[]?) | nodes);
+    [nodes | .id] as $ids
+    | ([$ids[] | select(type != "string")] | length) as $none
+    | ([$ids[] | strings] | group_by(.) | map(select(length > 1) | .[0])) as $twice
+    | (if $none > 0 then ["\($none) with no id"] else [] end) + $twice | join(", ")' "$layout")
+  [ -z "$out" ] || fail "herdr/layouts/showcase.json does not give each node an id of its own: $out"
+
+  for m in $(jq -r '[.. | objects | .mod? | strings] | unique | .[]' "$layout"); do
+    [ -f "$ROOT/herdr/mods/$m/mod.json" ] || grep -qxF "$m" <<<"$(jq -r '.. | objects | .mod? | strings' "$default")" ||
+      fail "herdr/layouts/showcase.json names the mod $m, which is neither ocnus's nor one of Herdr's that default.json places"
+  done
+
+  while IFS=$'\t' read -r m props; do
+    [ -f "$ROOT/herdr/mods/$m/mod.json" ] || continue
+    [ "$m" = names ] && [ "$props" = '{"note":true}' ] && continue
+    fail "herdr/layouts/showcase.json gives the $m mod the props $props, though only names is given one, its note"
+  done <<<"$(jq -r '.. | objects | select(.content.props? != null) | [.content.mod // "", (.content.props | tojson)] | @tsv' "$layout")"
+
+  jq -e "$SHOWN_JQ"' [shown | select(.content.mod? == "tabs")] | length == 1' "$layout" >/dev/null ||
+    fail "herdr/layouts/showcase.json does not place Herdr's tabs once, in a shown block"
+  jq -e "$SHOWN_JQ"' [shown | select(.content.tab? == "active")] | length == 1' "$layout" >/dev/null ||
+    fail "herdr/layouts/showcase.json has no shown block of the active tab, where a card's Open shows its tab"
+  jq -e "$SHOWN_JQ"' [shown | select(.content.mod? == "layout-switch")] | length == 1' "$layout" >/dev/null ||
+    fail "herdr/layouts/showcase.json does not place the Layout dropdown once, in a shown block"
+
+  jq -n -e --slurpfile s "$layout" --slurpfile d "$default" '
+    [$s[0] | .. | objects | select(.id? == "sidebar")] as $side
+    | ($side | length) == 1 and $side[0].type == "column"
+      and $side[0].size == ([$d[0] | .. | objects | select(.id? == "sidebar")][0].size)
+      and ([$side[0] | .. | objects | .content.mod? | strings] | contains(["ocnus-spaces", "cards", "steps"]))' >/dev/null ||
+    fail "herdr/layouts/showcase.json has no sidebar of default.json's width, under the id sidebar, holding the Ocnus spaces, Cards and Steps panels"
+}
+
+# Where the showcase places names, which draws nothing on default, it draws a
+# note saying so, and what the mod does, in place of a blank block: its block
+# is shown, is given the prop note, and is more than 1px. The mod reads its
+# props, holds the note's words, and renames before it chooses what to draw,
+# so that it names the spaces and tabs on either layout.
+showcase_says_what_names_does() {
+  local layout=$ROOT/herdr/layouts/showcase.json f=$ROOT/herdr/mods/names/main.js code render ran chose
+  [ -f "$layout" ] || { fail "there is no herdr/layouts/showcase.json"; return; }
+  jq -e "$SHOWN_JQ"' [shown | select(.content.mod? == "names")] as $b
+    | ($b | length) == 1 and $b[0].content.props == {note: true} and ($b[0].size.px // 2) > 1' "$layout" >/dev/null 2>&1 ||
+    fail "herdr/layouts/showcase.json does not place names once, in a shown block more than 1px that gives it the prop note: $(jq -c '[.. | objects | select(.content.mod? == "names")]' "$layout" 2>&1)"
+  [ -f "$f" ] || { fail "there is no herdr/mods/names/main.js"; return; }
+  # Its code, without its comments.
+  code=$(grep -v '^ *//' "$f")
+  case $code in *'props()'*) ;; *) fail "herdr/mods/names/main.js does not read its props" ;; esac
+  case $code in *'"Draws nothing. It gives the spaces and tabs the app takes in from herdr-core the names ocnus gave them."'*) ;;
+    *) fail "herdr/mods/names/main.js does not hold the note's words" ;; esac
+  render=$(awk '/^  render\(\) \{/{ on = 1 } on { print } on && /^  }/{ exit }' <<<"$code")
+  [ -n "$render" ] || { fail "herdr/mods/names/main.js has no render()"; return; }
+  ran=$(grep -n -m 1 'run(' <<<"$render" | cut -d: -f1)
+  chose=$(grep -n -m 1 'props()' <<<"$render" | cut -d: -f1)
+  [ -n "$ran" ] && [ -n "$chose" ] && [ "$ran" -lt "$chose" ] ||
+    fail "render() in herdr/mods/names/main.js does not rename before it chooses what to draw: $render"
 }
 
 update_leaves_other_links_alone() {
@@ -1394,10 +1603,11 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_ocnus_spaces default_layout_places_ocnus_panels
   vibe_layout_places_ocnus_mods
-  the_repo_ships_its_layouts install_links_a_layouts_picture
+  the_repo_ships_its_layouts update_links_the_showcase install_links_a_layouts_picture
   install_says_to_pick_default readmes_name_the_layouts
   readme_opens_with_the_banner
-  default_layout_places_names update_leaves_other_links_alone
+  default_layout_places_names showcase_places_every_mod showcase_names_a_mod_it_does_not_place
+  showcase_layout_shows_the_mods_working showcase_says_what_names_does update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr
   fails_without_herdr install_before_herdr_first_run update_before_herdr_first_run
   update_links_mods_with_the_app_closed install_links_mods_with_the_app_closed

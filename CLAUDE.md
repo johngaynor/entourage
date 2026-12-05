@@ -52,7 +52,11 @@ pattern the recipe does not print.
 The CLI is `cli/ocnus`, which sets the paths and sources the files in
 `cli/lib/`. A new file in `cli/lib/` must be added to the list in
 `cli/ocnus`; a new test case must be added to `CASES` in its test file; a
-new test area must be added to `AREAS` in `test/run.sh`.
+new test area must be added to `AREAS` in `test/run.sh`. A new mod in
+`herdr/mods/` must be given a block of its own in
+`herdr/layouts/showcase.json`, the layout that places every mod ocnus
+links: `showcase_places_every_mod` in `test/install.sh` fails, naming the
+mod, until it is.
 
 ## Words
 
