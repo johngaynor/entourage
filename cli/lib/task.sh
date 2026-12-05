@@ -48,18 +48,23 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # not read. Each flag holds its value after an =, because --mcp-config takes
 # several values and would take the first message as one of them. --model=
 # and --effort= beat the profile's own model and the human's own Claude Code
-# settings; only CLAUDE_CODE_EFFORT_LEVEL beats --effort=. While recording
-# is on, --settings= gives claude the hooks that mark the time of the agent
-# of that card's phase (host_hooks, in host.sh); when they cannot be given,
-# the agent starts without them.
+# settings; only CLAUDE_CODE_EFFORT_LEVEL beats --effort=.
 #
-# On the subscription, --settings= also gives claude a statusLine: the
+# One --settings= holds everything else claude is given, as one object. It
+# always has the hook behind the agent's permission prompts (ask_hooks, in
+# asks.sh), which lets the human see a prompt with `task asks` and answer it
+# with `task answer`. While recording is on, it has the hooks that mark the
+# time of the agent of that card's phase too (host_hooks, in host.sh), the
+# permission hook beside theirs; when they cannot be given, the agent starts
+# without them. They are put together with jq, which those hooks need
+# anyway; the rest needs no jq, so an agent starts on a machine that has
+# none.
+#
+# On the subscription, the object also gives claude a statusLine: the
 # command Claude Code hands the subscription's usage limits to each time it
 # updates the status line, `ocnus usage record` (usage.sh), which saves
-# them for the Usage section and prints nothing. With hooks, it goes in their
-# object, put together with jq, which the hooks need anyway; without, in an
-# object of its own, which needs no jq. It overrides a statusLine of the
-# human's own, for ocnus's agents alone.
+# them for the Usage section and prints nothing. It overrides a statusLine
+# of the human's own, for ocnus's agents alone.
 #
 # It also leaves in AGENT_ENV the words claude is started after, which run it
 # without ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN, so that the agent runs
@@ -73,8 +78,8 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # Another harness gets no words, and starts as it always has.
 #
 # With billing on api (billing.sh), the agent runs on the Anthropic API key
-# the human saved instead: claude also gets --settings= holding an
-# apiKeyHelper, the command it runs to get the key, which comes before the
+# the human saved instead: the object holds an apiKeyHelper in the
+# statusLine's place, the command claude runs to get the key, which comes before the
 # /login sign-in in Claude Code's order. The key itself is in no argument and
 # in no environment, and env's words still drop the exported variables,
 # which would come before the helper. With no key saved it stops, before an
@@ -84,7 +89,7 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 #   $3 the space     $4 the card   $5 the phase, write-up or build
 PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
-  local profile=$1 settings=$2 hooks line both
+  local profile=$1 settings=$2 hooks ask more both
   PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
@@ -92,21 +97,26 @@ profile_args() {
   settings_check
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
-  hooks=$(host_hooks "$3" "$4" "$5") || hooks=''
-  if [ "$SET_BILLING" != api ]; then
-    line=$(usage_status_line)
-    if [ -z "$hooks" ]; then
-      hooks="{\"statusLine\":$line}"
-    elif both=$(jq -c --argjson line "$line" '.statusLine = $line' <<< "$hooks" 2>/dev/null) && [ -n "$both" ]; then
-      hooks=$both
-    fi
-  fi
-  [ -z "$hooks" ] || PROFILE_ARGS+=("--settings=$hooks")
   AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
   if [ "$SET_BILLING" = api ]; then
     [ -n "$SAVED_ANTHROPIC_KEY" ] || die "$BILLING_NO_KEY"
-    PROFILE_ARGS+=("--settings={\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\"}")
+    more="{\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\"}"
+  else
+    more="{\"statusLine\":$(usage_status_line)}"
   fi
+  ask=$(ask_hooks "$3" "$4") || ask=''
+  hooks=$(host_hooks "$3" "$4" "$5") || hooks=''
+  if [ -n "$hooks" ] && both=$(jq -c --argjson ask "${ask:-null}" --argjson more "$more" '
+      (if $ask == null then . else .hooks.PermissionRequest += $ask.hooks.PermissionRequest end) + $more' \
+      <<< "$hooks" 2>/dev/null) && [ -n "$both" ]; then
+    hooks=$both
+  elif [ -n "$ask" ]; then
+    # Each is one object on a line, so the two are joined as one, without jq.
+    hooks="${ask%\}},${more#\{}"
+  else
+    hooks=$more
+  fi
+  PROFILE_ARGS+=("--settings=$hooks")
 }
 
 # Stop if Linear has no such card, before an agent is started on it: a
@@ -892,6 +902,11 @@ cmd_task() {
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json] (see: ocnus help)" ;;
+    asks) shift; task_asks "$@" ;;
+    answer) shift; task_answer "$@" ;;
+    # The hook behind a permission prompt, which Claude Code runs (asks.sh).
+    # It decides nothing when anything goes wrong, so it never fails.
+    hold) shift; task_hold "$@" || true ;;
+    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json], or: ocnus task asks <space> [--json], or: ocnus task answer <space> <card> <question> <answer> (see: ocnus help)" ;;
   esac
 }

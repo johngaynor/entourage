@@ -668,6 +668,13 @@ EOF
 ocnus task log <space> [<card>]
 ```
 
+You see what waits on you, and answer it, with two more:
+
+```sh
+ocnus task asks <space> [--json]
+ocnus task answer <space> <card> <question> <answer>
+```
+
 - **The command holds the rules.** It refuses a block with a missing line, an
   unknown status or step, a line that doesn't belong to that status, or a
   value that runs onto a second line, and says what to fix. A block from an
@@ -777,6 +784,130 @@ ocnus task log <space> [<card>]
   waited on you as a line of its own, counted in no step. A question with no
   answer yet shows how long it has been waiting. A step that followed a
   question with no recorded answer is marked as including the wait.
+- **`task asks` lists the questions that wait on you,** oldest first, for a
+  space: what a board needs to show each one as buttons. A question has one
+  of four kinds:
+
+  | Kind | What it is | Its options |
+  |---|---|---|
+  | `approval` | A `needs-human` hand-off of the breakdown step whose first option starts with `approve`: `sdlc-breakdown` asking you to approve the card | The skill's: `approve`, `change breakdown`, `change plan`, `change specification` |
+  | `merge` | A `needs-human` hand-off of the pr step whose first option is `merged`: `sdlc-pr` waiting for you to merge the card's pull requests | `merge`, in that option's place, then the skill's: `a change you want made`, `stop here` |
+  | `choice` | Any other `needs-human` hand-off: the agent's own list | The ones the agent recorded |
+  | `permission` | Claude Code asking to allow a tool, in the tab of an agent `task new` or `task build` started | `allow`, `refuse` and, when the prompt came with suggestions for it, `allow from now on` |
+
+  The first three are a card's latest hand-off, for as long as that is
+  `needs-human`, read from the store as `task log` reads it, and the
+  question's id is that row's number. So an answer the agent records, or a
+  newer question, makes the id stale. A permission prompt's id is `p` and
+  eight hex digits. Each line of the list has the card, the kind, the id and
+  when it was asked, then, indented, the text, a `summary:` when the agent
+  recorded one, `pull requests:` for a merge, and `options:`, separated by
+  ` | `. A question whose agent is not running ends its line with
+  `agent not running`. With none waiting it says so. `--json` prints one
+  line, `{"space": "<space>", "questions": [...]}`, the list empty when none
+  waits, each question with:
+
+  | Field | What it holds |
+  |---|---|
+  | `id` | The question's id, a string: what `task answer` takes |
+  | `card`, `kind`, `text` | The card, one of the four kinds, and what is asked. A permission prompt's text names the tool and what it would do, such as `Allow Bash to run: npm test` or `Allow Edit on the file: /repo/app.ts` |
+  | `options` | The options, a list of strings |
+  | `at`, `seconds` | When it was asked, in UTC, and how many seconds ago |
+  | `summary` | The summary the agent recorded with the question, or null |
+  | `words` | Whether it can be answered in your own words: false for a permission prompt |
+  | `running` | Whether the card's agent is running, in its tab: false with the tab closed, or its own shell alone in it |
+  | `pulls` | For a merge only: the links of its open pull requests, one in conflict among them, as ocnus's watch last saw them (`~/.config/ocnus/merges/<space>/<card>.pulls`), or before its first pass the links in the question's own text |
+  | `tool` | For a permission prompt only: the tool's name |
+
+  It reads the store, those files and Herdr, and changes nothing, so a
+  worktree's copy of ocnus runs it. It needs `sqlite3` and `jq`.
+- **`task answer` answers one question,** the one the list showed under
+  that id, with no one typing in the agent's tab. How depends on the kind:
+
+  | Kind | An option | Your own words |
+  |---|---|---|
+  | `approval`, `choice` | Sent to the card's agent with `hc send`, as if typed in its tab | Sent the same way |
+  | `merge` | `merge` merges each open pull request on GitHub; any other option is sent to the agent | Sent to the agent |
+  | `permission` | Left for the prompt's hook, which closes the prompt with it | Refused, naming the options |
+
+  An answer sent to the agent goes to the terminal of the card's tab whose
+  turn has ended, the write-up phase's tab until the work starts, then the
+  task's. An agent still ending its turn is waited for, for 30 seconds. The
+  agent then records the answer itself, as when you answer in the tab, and
+  `task answer` records nothing. Words after the first are joined, and any
+  control character but a line break is refused. For `merge`, one
+  `gh api graphql` call asks, for the branch of each of the task's
+  worktrees, its newest pull request's state, GitHub's `mergeStateStatus`
+  for it, the commit at its head, and the repo's `viewerDefaultMergeMethod`,
+  the method GitHub's merge button would use for you there. Only when every
+  open one is `CLEAN`, `HAS_HOOKS` or `UNSTABLE` is each merged, with one
+  `mergePullRequest` each, by that method and only at that commit; then the
+  watch is woken, which records the merge and finishes the task as it does
+  when you merge on GitHub. One that is `DIRTY` (in conflict), `BLOCKED` (a
+  required check or review), `BEHIND`, a draft, closed without merging, or
+  not worked out yet stops it with none merged, and it names each and why.
+  It never forces a merge past what protects a branch and never turns on
+  auto-merge. A repo with no pull request on the task's branch, or one
+  already merged, is passed over. It exits zero only once the agent has
+  taken the answer (`hc` has sent it and the terminal shows the agent
+  working, or at a prompt it has come to since), the hook has taken the
+  option, or every open pull request has merged. It sends and merges
+  nothing, says why and exits non-zero when:
+
+  | When | What it says |
+  |---|---|
+  | The question was answered already, in the tab or by an earlier answer | that it no longer waits |
+  | The agent has asked another question since | the same, with the newer question's id |
+  | The agent is not running: its tab is closed, or holds its own shell alone | that an answer goes to a running agent. `merge` still merges |
+  | The agent is at a prompt in its tab, hit an error, runs a program that reports no status, or is still working after 30 seconds | which |
+  | `hc` refuses the send, or the agent does not start on the answer within 15 seconds | that; in the second case the text may still be in its prompt box |
+  | A permission prompt's terminal is no longer blocked, or its hook has gone | that it no longer waits |
+  | A permission prompt's hook does not take the option within 15 seconds | that the option was withdrawn, so nothing is allowed or refused later |
+  | It is run from inside the session of an agent ocnus started | that only you answer |
+
+  An agent's session is one whose `CLAUDE_CODE_AGENT` names one of the phase
+  profiles, or that has `OCNUS_SPACE` or `OCNUS_CARD`, which `task build`
+  sets and the env file cannot. A worktree's copy of ocnus refuses it,
+  as it does `task hold`.
+- **A permission prompt is seen through a Claude Code hook.** `task new` and
+  `task build` start `claude` with a `PermissionRequest` hook for every
+  tool, in the one `--settings=` they give it: the command
+  `ocnus task hold <space> <card>`, with a week to wait. Claude Code runs
+  it beside the prompt, with the tool and its input on stdin, and takes the
+  decision it prints as the prompt's answer. The hook writes the question to
+  `~/.config/ocnus/asks/<space>/<card>/<id>.json`: its id, the card, when
+  it was asked, the tool, the text, whether the prompt came with suggestions
+  for allowing it from now on, its own process and its terminal, from
+  `HC_TERMINAL_ID`. Nothing else of what it was handed is kept, and the
+  file is readable by you alone, since the text copies a command. Then it
+  looks every second: at `hc`, for whether its terminal is still blocked,
+  and for an answer. `task answer` leaves the option beside the question, as
+  `<id>.answer`. The hook takes it, by renaming it, and prints `allow`,
+  `allow` with the prompt's own suggestions as `updatedPermissions`, or
+  `deny` with a message that you refused it, and no `interrupt`, so the
+  agent goes on with its turn. Once its terminal is no longer blocked, the
+  prompt was answered in the tab or the agent has gone: the hook ends with no
+  decision and removes its file. So the list shows a prompt only while its
+  file is there, its hook is alive and `hc` says its terminal is blocked. A
+  hook that was killed leaves its file, which is not listed, and the card's
+  next hook removes it. Whatever goes wrong, the hook prints nothing and
+  exits zero, which leaves the prompt in the tab as it was. It presses no
+  keys in the tab: a key would answer whatever prompt is there by then. What
+  the hook cannot see:
+
+  | Prompt | Why |
+  |---|---|
+  | `AskUserQuestion`, a question the agent asks mid-step, and `ExitPlanMode`, a plan to approve | Claude Code takes no answer to them from a hook, so the hook leaves them alone |
+  | Any other prompt of Claude Code's, such as a sign-in | It runs no such hook for them |
+  | A prompt of a harness other than `claude` | It has no such hook |
+  | A prompt of an agent started before the hook was given, or not by `task new` or `task build` | It has no hook until one of them starts it again |
+  | A prompt in a terminal that is not herdr-core's, or on a machine without `jq` or `hc` | The hook cannot ask about its terminal, so it ends at once |
+
+  `task log` still says that such an agent waits in its tab. When an agent
+  has two permission prompts at once, each has a hook and a question of its
+  own. One of them answered in the tab stays listed until the terminal is
+  no longer blocked, and an answer to it does nothing, since Claude Code has
+  closed that prompt already.
 - **It records when the setting approved a card, not you.** With the
   breakdown approval off (see [The breakdown approval](#the-breakdown-approval)),
   breakdown's `done` block with `start` next ends with `approved: setting`
@@ -840,7 +971,10 @@ ocnus task log <space> [<card>]
   before. `task log` learns what ocnus's watch saw from the files
   each pass leaves: `~/.config/ocnus/merges/.alive`, the time its
   latest pass began, and `~/.config/ocnus/merges/<space>/<card>`, the
-  time and what it saw of the card's pull requests. Beside them, a pass
+  time and what it saw of the card's pull requests. For `task asks`, a pass
+  also keeps each pull request it saw, a line each, its state then its link,
+  in `~/.config/ocnus/merges/<space>/<card>.pulls`, which goes with the
+  others once the card no longer waits. Beside them, a pass
   whose call to GitHub failed leaves `~/.config/ocnus/merges/.gh`, for
   `ocnus status`: the time, `sign-in` when `gh` needs signing in or else
   `failed`, and `gh`'s words. The next pass whose call works, or that asks
@@ -2327,7 +2461,7 @@ shell, or written as a `NAME=value` line in ocnus's env file,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
   `--json`), `tests` (alone or with `--json`), `billing` (alone or with
   `--json`), `usage` (alone or with `--json`), `task ls`, `task log`,
-  `host` and `host report`. Any other command stops
+  `task asks`, `host` and `host report`. Any other command stops
   before it changes anything, and says to run plain `ocnus` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `OCNUS_LIVE=1 ./cli/ocnus …`. Plain `ocnus` is never

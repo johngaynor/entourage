@@ -51,7 +51,16 @@ Usage:
   ocnus task log <space> [<card>] [--json]
                                        list a card's hand-offs and how long each step took,
                                        or with no card the cards that have hand-offs and where each stands
-  ocnus linear key                     save your Linear API key, so ocnus can read and write Linear cards
+  ocnus task asks <space> [--json]     list the questions that wait on you in the space, each with
+                                       its card, its kind, its options and when it was asked: an
+                                       approval, a merge, an agent's own question or a Claude Code
+                                       permission prompt (--json for programs)
+  ocnus task answer <space> <card> <question> <answer>
+                                       answer one of them with no one typing in its agent's tab:
+                                       with one of its options or, for any kind but a permission
+                                       prompt, your own words; merge merges the card's open pull
+                                       requests on GitHub
+  ocnus linear key                    save your Linear API key, so ocnus can read and write Linear cards
                                        (it says when the key can read cards but not change them)
   ocnus linear read <card> [--json]    print a card whole: its head, with the cards that block it
                                        and that it blocks, description, comments and sub-issues
@@ -256,6 +265,31 @@ and for how long: a card whose pull requests have merged stands at merged.
 With --json it prints the same view as one line, for
 programs: the Steps panel in Herdr draws it. Run
 `ocnus task handoff <space> <card>` with no block to see the rules.
+`task asks` lists what waits on you in a space, oldest first: each question
+with its card, its kind, its id, when it was asked, its text and its
+options. A question is an approval, which sdlc-breakdown asks for; a merge,
+sdlc-pr's wait for you to merge the card's pull requests, listed with the
+links of those still open; a choice, any other question an agent handed off
+with options of its own; or a permission, a Claude Code prompt to allow a
+tool, naming the tool and what it would do. One whose agent is not running
+says so. With --json it prints the same as one line, for programs.
+`task answer` answers one, named by its card and its id, with no one typing
+in the agent's tab: with one of its options, or for any kind but a
+permission prompt with your own words, which the agent gets as if you had
+typed them. A permission prompt takes allow, refuse or, where the prompt
+offers it, allow from now on. Answering a merge with merge merges each of
+the card's open pull requests on GitHub, by the method GitHub's merge button
+would use for you in that repo, and only when GitHub would merge every one
+of them as it stands: when it would not, none is merged, nothing is forced,
+no auto-merge is turned on, and it names the pull request and why. An answer
+is for that one question: when it was answered already, in the tab or by an
+earlier answer, when its agent has asked another since, or when its agent is
+not running, nothing is sent and it says why; a merge alone needs no agent
+running. It exits zero only once the agent has taken the answer or the pull
+requests have merged. Only you answer: run from inside the session of an
+agent ocnus started, it sends nothing and merges nothing. A permission
+prompt is seen through a hook that `task new` and `task build` give every
+claude they start, `task hold`, which Claude Code runs beside the prompt.
 
 `host on` turns on a record of how hard this machine, the host, works while
 ocnus's agents are open, and `host off` turns it off and deletes every
@@ -468,7 +502,7 @@ The copy of ocnus in a git worktree of the ocnus repo, run as
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
 --json, approval alone or with --json, billing alone or with --json, usage
-alone or with --json, task ls and task log. Every other command
+alone or with --json, task ls, task log and task asks. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 OCNUS_LIVE=1, set for that one run, runs it for real. The installed
 ocnus is never stopped, whatever folder it is run from.
@@ -623,7 +657,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff asks host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null

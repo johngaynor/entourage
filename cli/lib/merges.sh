@@ -74,7 +74,11 @@
 # for `ocnus status`, which says whether the watch runs (merges_status).
 # As a pass begins it writes the time to merges/.alive, and after each card's
 # turn it writes merges/<space>/<card>: on one line, the time, then what it
-# saw (merges_saw). A pass whose call to GitHub failed as a whole writes
+# saw (merges_saw). A card's turn also keeps the pull requests it saw in
+# merges/<space>/<card>.pulls, a line each, its state then its URL, for `task
+# asks`, which lists the open ones with the card's question (asks.sh). A pass
+# that could ask GitHub about none of them leaves the file as the last pass
+# that could wrote it. A pass whose call to GitHub failed as a whole writes
 # merges/.gh: the time, sign-in when gh needs signing in or else failed, then
 # gh's words. A pass whose call worked, or that asked GitHub nothing, removes
 # it. All of them go once no card waits, as the watch ends then. They are
@@ -406,9 +410,10 @@ woke_keep() {
   if [ -n "$kept" ]; then printf '%s' "$kept" > "$woke"; else woke_forget "$woke"; fi
 }
 
-# Remove the .woke file, and the file of what the watch saw, of each card
-# that no longer waits on its merge. With none waiting, the watch ends, so
-# .alive and .gh go too, then each folder left with nothing in it.
+# Remove the .woke file, the .pulls file, and the file of what the watch
+# saw, of each card that no longer waits on its merge. With none waiting,
+# the watch ends, so .alive and .gh go too, then each folder left with
+# nothing in it.
 #   merges_tidy <the cards that wait, as merges_waiting prints them>
 merges_tidy() {
   local waiting=$1 f space card sep=$'\x1f'
@@ -417,6 +422,7 @@ merges_tidy() {
     card=${f##*/}
     case $card in
       *.woke) card=${card%.woke} ;;
+      *.pulls) card=${card%.pulls} ;;
       *.*) continue ;;
     esac
     space=${f%/*} space=${space##*/}
@@ -748,6 +754,8 @@ merges_check() {
   [ -s "$pulls" ] || return 0
   merges_pulls "$pulls" > "$scratch/check"
   merges_saw "$scratch/check"
+  # The pull requests seen, for `task asks`.
+  [ ! -s "$scratch/check" ] || merges_write "$space/$card.pulls" "$(cat "$scratch/check")"
   woke_keep "$woke" "$scratch/check"
   if [ "$CHECK_CLOSED" -gt 0 ] || [ "$CHECK_CONFLICT" -gt 0 ]; then
     merge_wake_agent "$space" "$card" "$scratch/check" "$woke"

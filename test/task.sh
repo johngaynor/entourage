@@ -16,22 +16,25 @@ tab_calls() { cat "$TMP/herdr-calls.log" 2>/dev/null | grep -c '^do tab\.new ' |
 # How many agents herdr-core was asked to start.
 hc_runs() { hc_calls | grep -c '^run ' || true; }
 # The --settings= claude is given on the subscription while the host is not
-# recorded: the statusLine alone, whose command saves the usage limits
-# Claude Code hands it (usage.sh), as the case's copy of ocnus, told where
-# the case's ocnus folder is.
+# recorded, for the card $1 of the space demo: the hook behind its
+# permission prompts, `task hold` for that card (asks.sh), and the
+# statusLine, whose command saves the usage limits Claude Code hands it
+# (usage.sh). Each runs the case's copy of ocnus, told where the case's
+# ocnus folder is.
+#   usage_settings <card>
 usage_settings() {
-  printf -- '--settings={"statusLine":{"type":"command","command":"OCNUS_HOME=%s %s usage record"}}' \
-    "'$HOME/.config/ocnus'" "'$REPO/cli/ocnus'"
+  printf -- '--settings={"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"OCNUS_HOME=%s %s task hold demo %s","timeout":604800}]}]},"statusLine":{"type":"command","command":"OCNUS_HOME=%s %s usage record"}}' \
+    "'$HOME/.config/ocnus'" "'$REPO/cli/ocnus'" "$1" "'$HOME/.config/ocnus'" "'$REPO/cli/ocnus'"
 }
 # The same, as a string in JSON.
-usage_settings_json() { printf '"%s"' "$(usage_settings | sed 's/"/\\"/g')"; }
+usage_settings_json() { printf '"%s"' "$(usage_settings "$1" | sed 's/"/\\"/g')"; }
 
 task_new_starts_an_agent() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   call=$(last_call)
   case $call in
-    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json)],\"task\":\""*"\"}") ;;
+    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json ABC-122)],\"task\":\""*"\"}") ;;
     *) fail "wrong last call: $call" ;;
   esac
   # The first message has several lines; the call must still be one line of JSON.
@@ -185,10 +188,10 @@ task_new_starts_in_herdr_core() {
   hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "herdr.space is not an id of Herdr's form: $opts"
   hc_run_label herdr.tab | grep -Eqx "tb$HEX32" || fail "herdr.tab is not an id of Herdr's form: $opts"
   # The wrapper Herdr's tab.new puts around an argv, then env's words, the
-  # harness, its profile's flags, the statusLine and the first message, as
+  # harness, its profile's flags, the settings and the first message, as
   # task_new_starts_an_agent has them.
   want=$(jq -cn --arg mcp "--mcp-config=$REPO/agents/linear-mcp.json" --arg msg "$(first_message ABC-122)" \
-    --arg usage "$(usage_settings)" \
+    --arg usage "$(usage_settings ABC-122)" \
     '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh",
       "env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN",
       "claude", "--agent=ocnus-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh", $usage, $msg]')
@@ -1535,14 +1538,18 @@ hooks_in() {
   sed -n 's/^--settings=//p' | jq -r '.hooks | to_entries[] | .key as $e | .value[]
     | (.matcher // "-") as $m | .hooks[] | "\($e) \($m) \(.type) \(.command)"' 2>&1
 }
-# The hooks that mark an agent's time in the marks file $1, as hooks_in
-# prints them.
+# The hooks an agent starts with while recording is on, as hooks_in prints
+# them: the ones that mark its time in the marks file $1, and beside the one
+# that marks a permission prompt, the hook behind the prompt, `task hold` for
+# the card the marks file is named after (asks.sh).
 want_hooks() {
-  local m="'$REPO/cli/host-mark'" f="'$1'"
+  local m="'$REPO/cli/host-mark'" f="'$1'" card=${1##*/}
+  card=${card%.*}
   printf '%s\n' "SessionStart startup|resume command $m start $f" "UserPromptSubmit - command $m prompt $f" \
     "PreToolUse * command $m pre $f" "PostToolUse * command $m post $f" "PostToolUseFailure * command $m post $f" \
-    "PermissionRequest * command $m ask $f" "Stop - command $m stop $f" "StopFailure - command $m stop $f" \
-    "SessionEnd - command $m stop $f"
+    "PermissionRequest * command $m ask $f" \
+    "PermissionRequest * command OCNUS_HOME='$HOME/.config/ocnus' '$REPO/cli/ocnus' task hold demo $card" \
+    "Stop - command $m stop $f" "StopFailure - command $m stop $f" "SessionEnd - command $m stop $f"
 }
 # The marks file of the card $1 of the space demo, in the phase $2.
 marks_file() { printf '%s' "$HOME/.config/ocnus/host/marks/demo/$1.$2"; }
@@ -1555,7 +1562,8 @@ agent_args() {
 # While recording is on, the write-up agent starts with hooks that mark its
 # time in its card's write-up marks file, each running host-mark, in the tab
 # the app opens and in the terminal herdr-core starts. Each hook's command
-# runs as a shell runs it, and writes its mark.
+# runs as a shell runs it, and writes its mark; the hook behind a permission
+# prompt, which is beside them, writes none.
 task_new_marks_the_agents_time_while_recording() {
   card_demo; host_recording_on
   local f c
@@ -1597,19 +1605,21 @@ task_build_marks_the_agents_time_while_recording() {
   [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] || fail "the hooks are not before --continue: $(agent_args)"
 }
 
-# While recording is off, the agent starts with no hooks, and no marks
-# folder is made.
+# While recording is off, the agent starts with none of the hooks that mark
+# its time, only the one behind its permission prompts, and no marks folder
+# is made.
 task_new_adds_no_hooks_while_off() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
-  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings)" ] || fail "the agent started with hooks: $(tab_argv)"
+  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings ABC-122)" ] || fail "the agent started with hooks that mark its time: $(tab_argv)"
   [ ! -e "$HOME/.config/ocnus/host" ] || fail "made the host folder: $(find "$HOME/.config/ocnus/host")"
   agent_stub claude
   WT=$P/demo/tasks/abc-1-x/api
   mkdir -p "$WT"
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || fail "the build agent did not start"
-  [ "$(agent_args | grep -e --settings)" = "$(usage_settings)" ] || fail "the build agent started with hooks: $(agent_args)"
+  [ "$(agent_args | grep -e --settings)" = "$(usage_settings ABC-1)" ] ||
+    fail "the build agent started with hooks that mark its time: $(agent_args)"
 }
 
 # Another harness has no Claude Code hooks, so its agent starts with none,
@@ -1827,13 +1837,13 @@ task_new_starts_with_the_write_up_settings() {
   local mcp="--mcp-config=$REPO/agents/linear-mcp.json"
   rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero with no settings file"
-  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json)]" ] ||
+  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json ABC-122)]" ] ||
     fail "with no settings file the write-up did not start on opus at xhigh: $(tab_argv)"
   "$E" profile set write-up model sonnet >/dev/null && "$E" profile set write-up effort high >/dev/null &&
     "$E" profile set build model haiku >/dev/null && "$E" profile set build effort low >/dev/null ||
     fail "could not set the profiles"
   "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero"
-  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=sonnet\",\"--effort=high\",$(usage_settings_json)]" ] ||
+  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=sonnet\",\"--effort=high\",$(usage_settings_json ABC-123)]" ] ||
     fail "the write-up did not start on sonnet at high: $(tab_argv)"
 }
 
@@ -1865,8 +1875,8 @@ task_new_needs_jq_only_for_a_settings_file() {
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
   rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with no settings file and no jq: $(cat "$TMP/err")"
-  # The statusLine is put together without jq too.
-  case $(last_call) in *'"--model=opus","--effort=xhigh",'"$(usage_settings_json)]"*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
+  # The permission hook and the statusLine are put together without jq too.
+  case $(last_call) in *'"--model=opus","--effort=xhigh",'"$(usage_settings_json ABC-122)]"*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
 }
 
 PROFILE_CASES="task_new_starts_with_the_write_up_settings task_new_stops_on_a_broken_settings_file
@@ -1888,14 +1898,16 @@ export_other_keys() { export ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUT
 # nothing when it has none.
 settings_arg() { jq -r '[.[] | strings | select(startswith("--settings="))] | .[0] // empty | ltrimstr("--settings=")'; }
 
-# Fail unless the JSON $1 is {"apiKeyHelper": <command>}, whose command names
+# Fail unless the JSON $1 is {"apiKeyHelper": <command>} beside the hook
+# behind the agent's permission prompts, and no more, whose command names
 # the case's copy of ocnus and not the key, and, run with sh -c as
 # claude runs it, prints the saved key, while another key is exported. $2
 # says which run it was.
 helper_prints_the_key() {
   local helper out
-  helper=$(printf '%s' "$1" | jq -er 'select(type == "object" and keys == ["apiKeyHelper"]) | .apiKeyHelper | strings' 2>/dev/null) ||
-    { fail "the --settings= JSON is not an apiKeyHelper alone ($2): $1"; return; }
+  helper=$(printf '%s' "$1" | jq -er 'select(type == "object" and keys == ["apiKeyHelper", "hooks"]
+    and (.hooks | keys) == ["PermissionRequest"]) | .apiKeyHelper | strings' 2>/dev/null) ||
+    { fail "the --settings= JSON is not an apiKeyHelper and the permission hook alone ($2): $1"; return; }
   case $helper in *"$REPO/cli/ocnus"*) ;; *) fail "the apiKeyHelper does not run the case's ocnus ($2): $helper" ;; esac
   case $helper in *"$SAVED_ANTHROPIC"*) fail "the apiKeyHelper holds the key ($2): $helper" ;; esac
   out=$(ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUTH_TOKEN=made-up-token sh -c "$helper" 2>&1) ||
@@ -1917,7 +1929,7 @@ key_seen_nowhere() {
 
 # With billing on api, the write-up agent runs on the saved key: claude
 # starts through env's words, with the profile's flags as on the
-# subscription, and a --settings= whose apiKeyHelper asks ocnus for the
+# subscription, and one --settings= whose apiKeyHelper asks ocnus for the
 # key. Neither the key nor an exported one is in an argument, or the
 # environment, of hc, herdr-app or claude. With the app open, the tab's argv
 # says so; with it closed, the argv herdr-core runs is run from env on, as
@@ -1991,8 +2003,8 @@ task_build_runs_on_the_api_key() {
 }
 
 # On the subscription, a saved key changes nothing: the one --settings= is
-# the statusLine alone, with no apiKeyHelper, and the key is nowhere the
-# agents see, for task build or task new.
+# the permission hook and the statusLine alone, with no apiKeyHelper, and the
+# key is nowhere the agents see, for task build or task new.
 task_build_leaves_the_key_out_on_the_subscription() {
   build_demo
   stub_core
@@ -2001,16 +2013,16 @@ task_build_leaves_the_key_out_on_the_subscription() {
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || { fail "the agent did not start"; return; }
   [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
-  [ "$(agent_args | grep -c -e '^--settings')" = 1 ] && [ "$(agent_arg 6)" = "$(usage_settings)" ] ||
-    fail "the agent was not given the statusLine alone: $(agent_args)"
+  [ "$(agent_args | grep -c -e '^--settings')" = 1 ] && [ "$(agent_arg 6)" = "$(usage_settings ABC-1)" ] ||
+    fail "the agent was not given the permission hook and the statusLine alone: $(agent_args)"
   case $(agent_args) in *apiKeyHelper*) fail "the agent was given an apiKeyHelper: $(agent_args)" ;; esac
   [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
     fail "the agent was started with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
   key_seen_nowhere "task build"
   : > "$TMP/herdr-calls.log"
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
-  [ "--settings=$(tab_argv | settings_arg)" = "$(usage_settings)" ] ||
-    fail "task new gave claude more than the statusLine on the subscription: $(tab_argv)"
+  [ "--settings=$(tab_argv | settings_arg)" = "$(usage_settings ABC-122)" ] ||
+    fail "task new gave claude more than the permission hook and the statusLine on the subscription: $(tab_argv)"
   [ "$(tab_argv | jq -c 'length')" = 12 ] || fail "task new's tab does not start claude as on the subscription: $(tab_argv)"
   key_seen_nowhere "task new"
 }
@@ -2076,12 +2088,12 @@ status_line_saves_the_usage() {
 task_new_gives_the_agent_the_usage_status_line() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
-  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings)" ] && [ "$(tab_argv | jq -r '.[-2]')" = --effort=xhigh ] ||
+  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings ABC-122)" ] && [ "$(tab_argv | jq -r '.[-2]')" = --effort=xhigh ] ||
     fail "the agent did not start with the statusLine after its profile's flags: $(tab_argv)"
   status_line_saves_the_usage "$(tab_argv | settings_arg)" "the app open"
   app_closed
   "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
-  jq -e --arg usage "$(usage_settings)" '.[-2] == $usage and .[-3] == "--effort=xhigh"' <<< "$(hc_run_argv)" >/dev/null ||
+  jq -e --arg usage "$(usage_settings ABC-123)" '.[-2] == $usage and .[-3] == "--effort=xhigh"' <<< "$(hc_run_argv)" >/dev/null ||
     fail "herdr-core did not start the agent with the statusLine before its first message: $(hc_run_argv)"
   status_line_saves_the_usage "$(hc_run_argv | settings_arg)" "the app closed"
 }
@@ -2092,10 +2104,10 @@ task_build_gives_the_agent_the_usage_status_line() {
   build_demo
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || { fail "the agent did not start"; return; }
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the agent did not start with the statusLine: $(agent_args)"
+  [ "$(agent_arg 6)" = "$(usage_settings ABC-1)" ] || fail "the agent did not start with the statusLine: $(agent_args)"
   status_line_saves_the_usage "$(agent_arg 6 | sed 's/^--settings=//')" "task build"
   (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the continued agent did not have the statusLine: $(agent_args)"
+  [ "$(agent_arg 6)" = "$(usage_settings ABC-1)" ] || fail "the continued agent did not have the statusLine: $(agent_args)"
 }
 
 # While the host is recorded, the hooks and the statusLine are in one
@@ -2119,7 +2131,9 @@ task_agents_get_the_hooks_and_the_status_line_in_one_settings() {
 }
 
 # On the API there are no usage limits to read, so neither agent gets a
-# statusLine, whether the host is recorded or not.
+# statusLine, whether the host is recorded or not. Each still gets one
+# --settings=, the apiKeyHelper beside its hooks: Claude Code reads only the
+# last one it is given.
 task_agents_get_no_status_line_on_api() {
   build_demo; stub_core
   save_anthropic_key
@@ -2130,8 +2144,18 @@ task_agents_get_no_status_line_on_api() {
     : > "$TMP/herdr-calls.log"
     "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero, recording $rec: $(cat "$TMP/err")"
     case $(tab_argv) in *statusLine*) fail "task new gave claude a statusLine on the API, recording $rec: $(tab_argv)" ;; esac
+    [ "$(tab_argv | jq '[.[] | select(startswith("--settings="))] | length')" = 1 ] &&
+      tab_argv | settings_arg | jq -e 'keys == ["apiKeyHelper", "hooks"]' >/dev/null ||
+      fail "task new did not give claude one --settings= with the apiKeyHelper and its hooks, recording $rec: $(tab_argv)"
     (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero, recording $rec"
     case $(agent_args) in *statusLine*) fail "task build gave claude a statusLine on the API, recording $rec: $(agent_args)" ;; esac
+    [ "$(agent_args | grep -c -e '^--settings=')" = 1 ] &&
+      agent_args | sed -n 's/^--settings=//p' | jq -e 'keys == ["apiKeyHelper", "hooks"]' >/dev/null ||
+      fail "task build did not give claude one --settings= with the apiKeyHelper and its hooks, recording $rec: $(agent_args)"
+    if [ "$rec" = on ]; then
+      [ "$(agent_args | hooks_in)" = "$(want_hooks "$(marks_file ABC-1 build)")" ] ||
+        fail "task build's agent on the API lost its hooks while recording: $(agent_args)"
+    fi
   done
 }
 
@@ -2477,14 +2501,14 @@ task_build_starts_the_agent() {
   [ "$(cat "$TMP/agent-folder")" = "$WT" ] || fail "the agent started in $(cat "$TMP/agent-folder")"
   local msg want d
   # The build profile, the Linear server alone, the build's model and
-  # effort, the statusLine, then the first message last.
+  # effort, the settings, then the first message last.
   [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
   [ "$(agent_arg 1)" = --agent=ocnus-build ] || fail "the first argument is '$(agent_arg 1)'"
   [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
   [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the sixth argument is not the statusLine: $(agent_arg 6)"
+  [ "$(agent_arg 6)" = "$(usage_settings ABC-1)" ] || fail "the sixth argument is not the settings: $(agent_arg 6)"
   msg=$(cat "$TMP/agent-message")
   [ "$(agent_arg 7)" = "$msg" ] || fail "the first message is not the last argument"
   for want in "Linear card ABC-1" "ocnus space \`demo\`" sdlc-build sdlc-review sdlc-pr "ocnus task handoff demo ABC-1"; do
@@ -2519,7 +2543,7 @@ task_build_continues_the_agents_last_session() {
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
   [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the sixth argument is '$(agent_arg 6)', not the statusLine"
+  [ "$(agent_arg 6)" = "$(usage_settings ABC-1)" ] || fail "the sixth argument is '$(agent_arg 6)', not the settings"
   [ "$(agent_arg 7)" = --continue ] || fail "the seventh argument is '$(agent_arg 7)', not --continue"
   [ "$(agent_arg 8)" = msg ] || fail "the last argument is '$(agent_arg 8)', not the message"
   [ "$(cat "$TMP/agent-env" 2>/dev/null)" = 'demo|ABC-1' ] ||

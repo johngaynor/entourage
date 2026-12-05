@@ -120,8 +120,10 @@ guard_refuses_linear_changes() {
 
 # Starting a card, starting its task, putting its write-up session away,
 # recording a hand-off, which leaves the store with the one it started with,
-# ocnus's watch on the merges, which records them, and starting the
-# task's agent, from the task's folder, as its tab does.
+# ocnus's watch on the merges, which records them, answering a question,
+# which types into an agent's terminal or merges on GitHub, the hook behind a
+# permission prompt, which writes its question, and starting the task's
+# agent, from the task's folder, as its tab does.
 guard_refuses_task_changes() {
   guard_machine
   refused task new demo ABC-122
@@ -131,6 +133,13 @@ guard_refuses_task_changes() {
   refused task merges
   refused task merges --once
   refused task merges --wake
+  refused task answer demo ABC-122 1 approve
+  refused task answer demo ABC-122 1 merge
+  refused task answer demo ABC-122 p0a1b2c3d allow
+  refused task answer
+  HC_TERMINAL_ID=t1 refused task hold demo ABC-122 \
+    <<< '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm test"}}'
+  refused task hold
   [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
   mkdir -p "$P/demo/tasks/abc-122-insert-task-here"
   cd "$P/demo/tasks/abc-122-insert-task-here" || return
@@ -261,11 +270,13 @@ task ls demo --json
 task log demo
 task log demo --json
 task log demo ABC-122
-task log demo ABC-122 --json'
+task log demo ABC-122 --json
+task asks demo
+task asks demo --json'
 
 # Run every read, and print what each printed and how it exited. How long a
-# card has stood where it is, and how old the usage reading is, count on
-# from now, so they are left out.
+# card has stood where it is, how old the usage reading is, and how long ago
+# a question was asked, count on from now, so they are left out.
 all_reads() {
   local r code
   while IFS= read -r r; do
@@ -275,7 +286,10 @@ all_reads() {
     printf '[exit %s]\n' "$code"
   done <<< "$READS" |
     sed -E -e 's/ for [0-9][0-9dhms ]*$/ for (time)/' -e 's/"for":"[^"]*","seconds":[0-9]+/"for":(time)/g' \
-      -e 's/read [0-9][0-9dhms ]* ago/read (time) ago/' -e 's/"age":"[^"]*"/"age":(time)/'
+      -e 's/read [0-9][0-9dhms ]* ago/read (time) ago/' -e 's/"age":"[^"]*"/"age":(time)/' \
+      -e 's/(asked [0-9TZ:-]+, )[0-9][0-9dhms ]* ago/\1(time) ago/' \
+      -e 's/("at":"[^"]*","seconds":)[0-9]+(,"summary")/\1(time)\2/g' \
+      -e 's/"waiting":"waiting on the human for [^"]*"/"waiting":(time)/g'
 }
 
 # They print what the usual copy prints, and leave the machine exactly as it
@@ -291,6 +305,12 @@ guard_runs_the_reads_and_changes_nothing() {
   local now
   now=$(date +%s)
   status_json 12 $((now + 3600)) 34 $((now + 86400)) | "$E" usage record || fail "could not save a usage reading to start from"
+  # A question that waits on the human, for `task asks` to list.
+  "$E" task handoff demo ABC-7 >/dev/null <<< 'step: build
+status: needs-human
+question: The export has two formats. Which one?
+options: CSV | JSON' || fail "could not record a question to start from"
+  rm -f "$TMP"/*-calls.log
   local usual worktree before
   usual=$(all_reads)
   as_worktree
@@ -307,6 +327,9 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'$ ocnus approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
   case $usual in *'$ ocnus billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
   case $usual in *'$ ocnus usage'$'\n''Claude usage limits, read (time) ago:'$'\n''  five-hour  12% used'*'"used":34'*) ;; *) fail "usage did not give the reading: $usual" ;; esac
+  case $usual in *'ABC-7  choice  '*'asked '*', (time) ago, agent not running'*'    options: CSV | JSON'*'"kind":"choice","text":"The export has two formats. Which one?","options":["CSV","JSON"]'*) ;;
+    *) fail "task asks did not list the question: $usual" ;;
+  esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing, and `status` asks herdr-core whether it is

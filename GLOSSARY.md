@@ -85,6 +85,27 @@ question as what is happening now. A brief is in the session only. It is
 never a hand-off and never an answer to a question, and it never stops a run.
 The `brief` skill is not a step, so it is the one skill not named `sdlc-…`.
 
+## Question
+
+Something an agent waits on the human for, which `ocnus task asks` lists
+and `ocnus task answer` answers. A question has an id, a text, options,
+and one of four kinds:
+
+- **An approval**: `sdlc-breakdown` asking the human to approve the card.
+- **A merge**: `sdlc-pr` waiting for the human to merge the card's pull
+  requests.
+- **A choice**: any other question an agent asks with a `needs-human`
+  hand-off, with a list of options of its own.
+- **A permission prompt**: Claude Code asking to allow a tool before it runs
+  it, in the tab of an agent ocnus started. Its kind is written
+  `permission`.
+
+The first three are a card's latest hand-off, for as long as that is
+`needs-human`. What an agent asks in its tab alone is not one of the four,
+and `task asks` does not list it: a question it asks mid-step with Claude
+Code's own list of options, a plan to approve, or a sign-in. `task log`
+says that such an agent is waiting in its tab.
+
 ## Phase profile and dev profile
 
 A profile is a Claude Code agent definition: a file that gives a session its

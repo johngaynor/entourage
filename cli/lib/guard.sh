@@ -33,7 +33,11 @@ is_worktree_copy() {
 # read. Each of these leaves the machine as it was, the hand-off store
 # included; `task ls` asks Linear, and only reads. `task merges` asks
 # GitHub, but it records the merges it sees and moves their cards in Linear,
-# so it is not a read and is not here.
+# so it is not a read and is not here. `task asks` reads the questions that
+# wait on the human, from the store, the files beside it and hc. `task
+# answer` types into an agent's terminal or merges pull requests on GitHub,
+# and `task hold`, the hook behind a permission prompt, writes its question
+# and can allow a tool, so neither is a read.
 # `profile ls` reads the settings file; `profile set` changes it,
 # and the review subagents in Claude Code's agents folder. `linear archive`
 # alone, or with --json, reads whether archiving is on; with on or off it
@@ -93,7 +97,7 @@ is_read() {
       ;;
     task)
       case ${2:-} in
-        ls | list | log) return 0 ;;
+        ls | list | log | asks) return 0 ;;
         *) return 1 ;;
       esac
       ;;
@@ -128,7 +132,7 @@ guard_worktree() {
   [ "${OCNUS_LIVE:-}" != 1 ] || return 0
   GUARDED=1
   ! is_read "$@" || return 0
-  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, usage, task ls, task log, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
+  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, usage, task ls, task log, task asks, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
   - For the card's own steps, such as recording a hand-off, run plain \`ocnus\`: the copy this machine runs, not this one.
   - To try a command that changes the machine, write a test case for it, in test/.
   - To run it on this machine for real, only when that is wanted:

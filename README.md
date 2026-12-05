@@ -489,6 +489,128 @@ the card's own log and in the Steps and Cards panels, which draw what
 request is closed or in conflict, the card shows as waiting on you, as
 before.
 
+`task asks` lists every question that waits on you in a space, oldest first,
+so that you, or a board, can see what each agent is asking without opening
+its tab:
+
+```sh
+ocnus task asks my-space
+```
+
+```
+Questions waiting on you in 'my-space', oldest first
+ABC-122  approval  41  asked 2026-12-04T10:41:53Z, 12m 05s ago
+    Approve ABC-122 as specified, planned and broken down, and start its build phase?
+    options: approve | change breakdown | change plan | change specification
+ABC-98  permission  p3f9a12c4  asked 2026-12-04T10:52:10Z, 1m 48s ago
+    Allow Bash to run: npm test -- orders
+    options: allow | refuse | allow from now on
+ABC-77  merge  38  asked 2026-12-04T10:53:40Z, 18s ago, agent not running
+    Merge https://github.com/acme/api/pull/7. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+    pull requests: https://github.com/acme/api/pull/7
+    options: merge | a change you want made | stop here
+```
+
+Each line names the card, the question's kind, its id, and when it was
+asked. Under it come the question's text, any summary the agent recorded,
+and its options. With none waiting it says so. A question has one of four
+kinds:
+
+| Kind | What is asking | Its options |
+|---|---|---|
+| `approval` | sdlc-breakdown, for your approval of the card | the skill's own: `approve`, or the section to change |
+| `merge` | sdlc-pr, waiting for you to merge the card's pull requests. It comes with the links of those still open, as ocnus's watch last saw them, or as the question names them before its first pass | `merge`, a change you want made, or to stop |
+| `choice` | any other question an agent handed off as `needs-human`, such as which way to settle a conflict | the agent's own list |
+| `permission` | Claude Code, before it runs a tool. The text names the tool and what it would do: the command, the file or the address | `allow`, `refuse` and, where the prompt offers it, `allow from now on` |
+
+The first three are a card's latest hand-off, while that is `needs-human`,
+and the id is its number in the store. A permission prompt's id starts with
+`p`. `--json` prints the same as one line, for a program:
+`{"space": …, "questions": […]}`, the list empty when none waits. Each
+question has its `id`, `card`, `kind`, `text`, `options` (a list), `at` (when
+it was asked, in UTC), `seconds` (how long ago), `summary` (or `null`),
+`words` (whether it can be answered in your own words) and `running`
+(whether its agent is running, to take an answer). A merge also has `pulls`,
+the links of its open pull requests, and a permission prompt `tool`, the
+tool's name.
+
+`task answer` answers one of them, named by its card and its id, with no one
+typing in the agent's tab:
+
+```sh
+ocnus task answer my-space ABC-122 41 approve
+ocnus task answer my-space ABC-122 41 change plan: keep the old exporter
+ocnus task answer my-space ABC-98 p3f9a12c4 allow
+ocnus task answer my-space ABC-77 38 merge
+```
+
+- **An approval, a choice or a merge** takes one of its options, or your own
+  words in place of one. Either goes to the card's agent as if you had typed
+  it in its tab, and the agent goes on as it does when you answer there: it
+  records your answer and carries on. Words after the first are joined, so
+  they need no quotes.
+- **A permission prompt** takes only one of its options. `allow` and `refuse`
+  close the prompt as the same choice in the tab does, and a refusal does not
+  interrupt the agent. `allow from now on` allows it with the rules the
+  prompt itself suggested, and is an option only of a prompt that suggested
+  some. Nothing is typed into the tab for it.
+- **A merge answered with `merge`** is not sent to the agent. It merges each
+  of the card's open pull requests on GitHub, by the method GitHub's own
+  merge button would use for you in that repo (a merge commit, a squash or a
+  rebase), and only at the commit GitHub was asked about. ocnus's watch
+  then records the merge and finishes the task, as it does when you merge on
+  GitHub. When GitHub would not merge one of them as it stands, such as one
+  in conflict, with a required check not passed, behind its base branch or a
+  draft, none is merged: the command names that pull request and why, and
+  exits non-zero. Nothing is forced, and no auto-merge is turned on. It needs
+  `gh`, signed in. In a repo whose method is a squash or a rebase, the watch
+  records the merge and leaves the task for you to finish, as when you merge
+  that way on GitHub (see `task finish`, below).
+
+An answer is for one question, the one the list showed. When that question
+no longer waits, because it was answered in the tab or by an earlier answer,
+or the agent has asked another since, nothing is sent or merged, and the
+command says why and exits non-zero. The same goes for a question whose
+agent is not running, with its tab closed or its own shell in the
+foreground, which the list marks with `agent not running`: an answer goes
+to a running agent, so start it again in its tab first. A merge answered
+with `merge` needs no agent. An agent still ending its turn is waited for,
+for half a minute. The command exits zero only once the agent has taken the
+answer, which is once Herdr shows it working again, once the hook of a
+permission prompt has taken the option, or once the pull requests have
+merged.
+
+Only you answer. Run from inside the session of an agent ocnus started,
+`task answer` sends nothing and merges nothing, and says so; `task asks`
+lists there as anywhere.
+
+A permission prompt is seen through a Claude Code hook, which `task new` and
+`task build` give every `claude` they start: `ocnus task hold <space>
+<card>`. Claude Code runs it beside the prompt. It writes the question to
+`~/.config/ocnus/asks/<space>/<card>/<id>.json`, the tool and what it
+would do and nothing else of the session, and waits. `task answer` leaves
+the option beside that file, and the hook prints the decision that closes
+the prompt. Once the prompt is answered in the tab, the hook sees that its
+terminal is no longer blocked and ends without deciding, and its file goes.
+So the list shows a prompt only while its hook waits and Herdr says its
+terminal is blocked. What it cannot see:
+
+- A prompt only the person in the tab can answer: a question the agent asks
+  mid-step with its own options (`AskUserQuestion`), and a plan to approve
+  (`ExitPlanMode`). The hook leaves both alone.
+- Any other prompt of Claude Code's, such as a sign-in, and the prompts of a
+  harness other than `claude`. `task log` still says the agent is waiting in
+  its tab.
+- The prompts of an agent that was started before this hook was there, or
+  not by `task new` or `task build`, until it is started again by one.
+- A prompt on a machine without `jq` or Herdr's `hc`, or of an agent whose
+  terminal is not one of herdr-core's.
+
+When an agent has two prompts at once, both are listed, and each is answered
+by its own id. One of them answered in the tab stays in the list until the
+other is answered too, since the terminal stays blocked until then, and an
+answer to it does nothing.
+
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
 space, opens a tab for it, and starts the agent there that runs the build
@@ -663,8 +785,9 @@ team with one started status the card stays in it. When the card cannot be
 moved, it says so, and why, and goes on.
 
 Then it asks you to merge them, as `needs-human` with their links, and
-waits, running no watch of its own. Merge each one on GitHub yourself; you
-don't have to tell the agent. ocnus's watch on the merges (see below)
+waits, running no watch of its own. Merge each one on GitHub yourself, or
+have `ocnus task answer <space> <card> <question> merge` merge them (see
+above); you don't have to tell the agent. ocnus's watch on the merges (see below)
 asks GitHub every minute, however long the pull requests have been open,
 whatever the agent is doing, so a merge is seen within a minute or so. Once
 every one has merged, it records the merge, as your answer, so `task log`
@@ -786,13 +909,16 @@ What it woke each card's agent for is kept in
 `~/.config/ocnus/merges/<space>/<card>.woke` while the card waits.
 For `task log`, each pass also leaves when it began, in
 `~/.config/ocnus/merges/.alive`, and what it saw of each card's pull
-requests, in `~/.config/ocnus/merges/<space>/<card>`. For
+requests, in `~/.config/ocnus/merges/<space>/<card>`. For `task asks`,
+it keeps each pull request it saw, with its state, in
+`~/.config/ocnus/merges/<space>/<card>.pulls`. For
 `ocnus status`, a pass whose call to GitHub failed leaves when, whether
 `gh` needs signing in, and `gh`'s words, in
 `~/.config/ocnus/merges/.gh`, which the next pass whose call works, or
 that asks GitHub nothing, removes. All of them go once no card waits.
 
-To have something changed instead of merging, say what in the tab. The agent
+To have something changed instead of merging, say what in the tab, or with
+`task answer` in your own words. The agent
 makes the change on the task's branch, with its test, runs the whole test
 suite, then commits and pushes it, never forced, so the pull request shows
 it, and adds it to the pull request's description. Then it asks you again,
@@ -855,7 +981,7 @@ Its `./cli/ocnus` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
 with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
 `--json`), `billing` (alone or with `--json`), `usage` (alone or with
-`--json`), `task ls`, `task log`, `host` and `host report`.
+`--json`), `task ls`, `task log`, `task asks`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `OCNUS_LIVE=1 ./cli/ocnus …`, for that one run. The installed `ocnus` is never stopped, whatever folder

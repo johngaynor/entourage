@@ -40,8 +40,11 @@ setup() {
   # A key exported in the shell that runs the tests must not reach a case.
   unset CLAUDE_CONFIG_DIR OCNUS_HARNESS OCNUS_SETUP OCNUS_SQLITE LINEAR_API_KEY
   # Nor may a run asking a worktree's copy to act on the real machine, nor
-  # the card and space `task build` names to the agent running the tests.
-  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD
+  # the card and space `task build` names to the agent running the tests, nor
+  # the profile Claude Code names to it: `task answer` refuses to run in the
+  # session of an agent ocnus started, and a build agent running the tests
+  # is not the agent in a case.
+  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD CLAUDE_CODE_AGENT
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset OCNUS_HOME
@@ -754,7 +757,8 @@ curl_count() { curl_calls | grep -c '' || true; }
 
 # --- GitHub -----------------------------------------------------------------
 
-# A stand-in for `gh`, for tests of ocnus's watch on the merges. It
+# A stand-in for `gh`, for tests of ocnus's watch on the merges, and of
+# an answer that merges a card's pull requests. It
 # answers from the files the case writes for each repo, by its name, one
 # answer per call that names the repo: the repo's Nth call gets
 # $TMP/gh/<repo>/N.json, or the last answer there is, and a repo with no
@@ -773,6 +777,28 @@ curl_count() { curl_calls | grep -c '' || true; }
 # line of gh-calls.log: graphql, then <owner>/<name>:<branch> for each
 # repository() of the query, in its order. Any other command is logged as it
 # is, and fails.
+#
+# A query that asks for mergeStateStatus is the one `task answer` makes
+# before it merges. It is answered the same way, and logged as graphql
+# mergeable, then its repos. Each pull request then has an id,
+# PR_<repo>_<number>, from its URL; its mergeStateStatus, the answer's own
+# (pr_merge_state), else DIRTY for one in conflict and CLEAN for any other;
+# and its headRefOid, the answer's own, else head-of-<id>. Each repo has its
+# viewerDefaultMergeMethod: what $TMP/gh/<repo>/method says (gh_method), or
+# MERGE.
+#
+# A mergePullRequest mutation merges one pull request, named by that id, and
+# is logged as: graphql merge <id> <method> <head commit>. From then on,
+# every answer of its repo shows it as MERGED. It is refused, as GitHub
+# refuses one, with gh exiting 1, when the head commit given is not the pull
+# request's, when the pull request is not open, or with what
+# $TMP/gh/<repo>/merge.err says while that file is there (gh_merge_refused).
+# With $TMP/gh/<repo>/merge.queued, GitHub takes the merge and the pull
+# request stays open, as in a repo with a merge queue. With
+# $TMP/gh/<repo>/merge.head, the pull request's head commit is what that file
+# says by the time of the merge, as after a push since GitHub was asked
+# (gh_head_moved). The text of every query and mutation goes on a line of
+# gh-queries.log.
 stub_gh() {
   mkdir -p "$TMP/gh"
   { printf '#!/usr/bin/env bash\nTMP=%q\n' "$TMP"; cat <<'EOF'
@@ -815,6 +841,46 @@ while [ $# -gt 0 ]; do
   [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "gh stand-in: bad variable $k" >&2; exit 2; }
   printf -v "var_$k" '%s' "$v"
 done
+printf '%s\n' "$query" >> "$TMP/gh-queries.log"
+# A merge of one pull request, whose id, method and head commit are variables.
+re='mergePullRequest\(input: \{pullRequestId: \$([A-Za-z0-9_]+), mergeMethod: \$([A-Za-z0-9_]+), expectedHeadOid: \$([A-Za-z0-9_]+)\}\)'
+if [[ $query =~ $re ]]; then
+  iv=var_${BASH_REMATCH[1]} mv=var_${BASH_REMATCH[2]} ov=var_${BASH_REMATCH[3]}
+  id=${!iv-} method=${!mv-} oid=${!ov-}
+  printf 'graphql merge %s %s %s\n' "$id" "$method" "$oid" >> "$TMP/gh-calls.log"
+  repo=${id#PR_} number=${id##*_}
+  repo=${repo%_*}
+  d=$TMP/gh/$repo
+  # Refuse the merge with GitHub's words, as gh does: the answer, then exit 1.
+  refuse() {
+    jq -cn --arg m "$1" '{data: {mergePullRequest: null},
+      errors: [{type: "UNPROCESSABLE", path: ["mergePullRequest"], message: $m}]}'
+    echo "gh: $1" >&2
+    exit 1
+  }
+  [ ! -f "$d/merge.err" ] || refuse "$(cat "$d/merge.err")"
+  pr=$(answer_at "$repo" "$(cat "$d/count" 2>/dev/null || echo 1)" |
+    jq -c --arg n "$number" 'first(.[] | select(.url | endswith("/pull/" + $n))) // empty')
+  [ -n "$pr" ] || refuse "Could not resolve to a node with the global id of '$id'"
+  [ "$(printf '%s' "$pr" | jq -r '.state')" = OPEN ] || refuse 'Pull Request is not mergeable'
+  head=$(cat "$d/merge.head" 2>/dev/null) ||
+    head=$(printf '%s' "$pr" | jq -r --arg id "$id" '.headRefOid // ("head-of-" + $id)')
+  [ "$oid" = "$head" ] || refuse 'Head branch was modified. Review and try the merge again.'
+  state=OPEN
+  if [ ! -f "$d/merge.queued" ]; then
+    state=MERGED
+    for f in "$d"/*.json; do
+      jq -c --arg n "$number" 'map(if (.url | endswith("/pull/" + $n)) then .state = "MERGED" else . end)' "$f" > "$f.new" &&
+        mv "$f.new" "$f"
+    done
+  fi
+  printf '%s' "$pr" | jq -c --arg s "$state" '{data: {mergePullRequest: {pullRequest: {url: .url, state: $s}}}}'
+  exit 0
+fi
+
+# Whether the query asks what a merge needs, as `task answer` does.
+mergeable=0
+case $query in *mergeStateStatus*) mergeable=1 ;; esac
 first=null order=''
 re='first: ([0-9]+)'
 [[ $query =~ $re ]] && first=${BASH_REMATCH[1]}
@@ -828,6 +894,7 @@ while [[ $rest =~ $re ]]; do
   rest=${rest#*"${BASH_REMATCH[0]}"}
 done
 log=graphql
+[ "$mergeable" = 0 ] || log='graphql mergeable'
 for ((i = 0; i < ${#aliases[@]}; i++)); do log="$log ${owners[i]}/${names[i]}:${branches[i]}"; done
 printf '%s\n' "$log" >> "$TMP/gh-calls.log"
 # Each repo named counts this call once; then any of them may fail it.
@@ -846,12 +913,20 @@ for ((i = 0; i < ${#aliases[@]}; i++)); do
         error: {type: "NOT_FOUND", path: [$a], message: "Could not resolve to a Repository with the name \u0027\($r)\u0027."}}')")
     continue
   fi
+  method=$(cat "$TMP/gh/${names[i]}/method" 2>/dev/null || echo MERGE)
   entries+=("$(answer_at "${names[i]}" "$n" |
     jq -c --arg a "${aliases[i]}" --arg b "${branches[i]}" --arg order "$order" --argjson first "$first" \
-      '{alias: $a, data: {pullRequests: {nodes: (map(select((.headRefName // $b) == $b))
+      --argjson mergeable "$mergeable" --arg method "$method" \
+      '{alias: $a, data: ({pullRequests: {nodes: (map(select((.headRefName // $b) == $b))
         | (if $order == "" then . else sort_by(.createdAt) | (if $order == "DESC" then reverse else . end) end)
         | (if $first == null then . else .[:$first] end)
-        | map({url, state, mergeable: (.mergeable // "MERGEABLE")}))}}}')")
+        | map(if $mergeable == 0 then {url, state, mergeable: (.mergeable // "MERGEABLE")}
+            else ("PR_" + (.url | capture("/(?<r>[^/]+)/pull/(?<n>[0-9]+)$") | "\(.r)_\(.n)")) as $id
+              | {id: $id, url, state,
+                 mergeStateStatus: (.mergeStateStatus // (if .mergeable == "CONFLICTING" then "DIRTY" else "CLEAN" end)),
+                 headRefOid: (.headRefOid // ("head-of-" + $id))}
+            end))}}
+        + (if $mergeable == 0 then {} else {viewerDefaultMergeMethod: $method} end))}')")
 done
 body=$(printf '%s\n' "${entries[@]}" |
   jq -cs '{data: (map({(.alias): .data}) | add)} + (map(.error // empty) | if length > 0 then {errors: .} else {} end)')
@@ -904,7 +979,7 @@ gh_no_repo_at() { mkdir -p "$TMP/gh/$1"; : > "$TMP/gh/$1/$2.missing"; }
 
 # Forget every call to gh and to sleep, and every answer given so far, for a
 # second pass in the same case.
-gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
+gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/gh-queries.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
 
 # GitHub's answer for one pull request: state $1 (OPEN, MERGED or
 # CLOSED), URL $2, opened $3 seconds ago, and whether it can be merged, $4
@@ -920,6 +995,29 @@ pr_answer() {
 pr_on() { printf '%s' "$2" | jq -c --arg b "$1" 'map(. + {headRefName: $b})'; }
 # The answers given, as pr_answer and pr_on make them, as one answer.
 pr_all() { printf '%s\n' "$@" | jq -cs 'add'; }
+
+# The answer $1, as pr_answer makes it, with what GitHub says of merging it:
+# its mergeStateStatus $2, such as CLEAN, UNSTABLE, DIRTY or BLOCKED, and its
+# head commit $3, when one is given.
+#   pr_merge_state <answer> <mergeStateStatus> [<head commit>]
+pr_merge_state() {
+  printf '%s' "$1" | jq -c --arg s "$2" --arg o "${3:-}" \
+    'map(. + {mergeStateStatus: $s} + (if $o == "" then {} else {headRefOid: $o} end))'
+}
+# The method GitHub's merge button would use for the human in the repo $1:
+# MERGE, SQUASH or REBASE.
+#   gh_method <repo> <method>
+gh_method() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$2" > "$TMP/gh/$1/method"; }
+# GitHub refuses every merge in the repo $1, with the words $2.
+#   gh_merge_refused <repo> <GitHub's words>
+gh_merge_refused() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$2" > "$TMP/gh/$1/merge.err"; }
+# A push reaches the repo $1's pull request after GitHub is asked about it
+# and before it is merged: its head commit is $2 by then.
+#   gh_head_moved <repo> <head commit>
+gh_head_moved() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$2" > "$TMP/gh/$1/merge.head"; }
+# The merges asked of GitHub, a line each: its pull request's id, the method
+# and the head commit.
+gh_merges() { gh_calls | sed -n 's/^graphql merge //p'; }
 
 # Every call made to gh, one line each, and how many there were.
 gh_calls() { cat "$TMP/gh-calls.log" 2>/dev/null; }
@@ -967,6 +1065,16 @@ EOF
 merges_file() {
   mkdir -p "$HOME/.config/ocnus/merges/$1"
   printf '%s %s\n' "$(($(date +%s) - $3))" "$4" > "$HOME/.config/ocnus/merges/$1/$2"
+}
+# The pull requests ocnus's watch last saw for the card $2 of the space
+# $1, as a pass leaves them in the card's .pulls file: a line each, its state,
+# open, conflict, merged or closed, then its URL.
+#   merges_pulls_file <space> <card> <line>...
+merges_pulls_file() {
+  local space=$1 card=$2
+  shift 2
+  mkdir -p "$HOME/.config/ocnus/merges/$space"
+  printf '%s\n' "$@" > "$HOME/.config/ocnus/merges/$space/$card.pulls"
 }
 # The watch last began a pass $1 seconds ago.
 #   merges_alive <age>
