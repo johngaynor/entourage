@@ -166,7 +166,7 @@ In the worktree of each repo whose pull request is in conflict, on the task's br
 
 1. Run `git fetch origin`, then `git merge origin/<default branch>`, with the default branch section 2 found. git stops with the files in conflict, and `git status` lists them. Note them: the hand-off and the pull request name them. When git merges it with no conflict, as it does when the default branch has moved again since GitHub looked, it commits the merge itself: go on to item 3.
 2. Resolve each one, keeping both what the card's work does and what the default branch has done since. `git log HEAD..origin/<default branch> -- <file>` lists the commits that changed it there.
-3. Run the repo's whole test suite through `ocnus tests run`, as section 6 does. If a test fails, other than one the human let stand, find out why and fix it. Change a test only when the default branch changed what that test checks. The review step that follows in this session relies on this run, so the suite runs once on the merge.
+3. Run the repo's whole test suite through `ocnus tests run`, as section 6 does. Just before the run, note the tree it tests with `git add -A && git write-tree`, as the build step does. If a test fails, other than one the human let stand, find out why and fix it, then note the tree again and run the suite again. Change a test only when the default branch changed what that test checks. The review step that follows relies on this run, so the suite runs once on the merge: it uses the run when the merge commit holds the tree it passed on.
 4. Commit the merge with `git commit`, by the repo's rules for commits. Where they say nothing of a merge, keep the message git wrote for it, with `git commit --no-edit`. Don't skip its commit hooks. A fix the tests needed goes in the merge, or in a commit after it. `git status` shows no changes after.
 5. Push nothing yet. The review step checks the merge first, and section 4 pushes it once the review step has passed the work again.
 
@@ -191,7 +191,7 @@ ocnus task handoff <space> <card ID> <<'EOF'
 step: pr
 status: done
 next: review
-summary: <the pull request brought up to date, the merge commit, the files that conflicted and what the fix changed, and that the tests pass>
+summary: <the pull request brought up to date, the merge commit, the files that conflicted and what the fix changed, and the tree the tests passed on>
 EOF
 ```
 
