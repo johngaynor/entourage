@@ -447,18 +447,28 @@ log_read() {
 # them: a card whose pull requests have merged stands on no step.
 COUNT_STEPS='define plan breakdown start build review pr'
 
+# SQL for the step a card stands on, from the columns of its latest hand-off:
+# the step that comes next when that hand-off is done, with setup, start's
+# old name, counted as start, and that hand-off's own step otherwise: the
+# step that asked, was answered or failed. A card whose next step is merged
+# stands on no step, and this is null for it. The counts and the card list
+# both place a card by it, as the column stand of the table latest
+# (log_cards), so a card's dot in the Step counts section and its row in the
+# card list are on the same step.
+stand_sql() {
+  printf '%s' "case when status = 'done'
+      then case next when 'setup' then 'start' when 'merged' then null else next end
+    else step end"
+}
+
 # How many of the space's cards stand on each of COUNT_STEPS, and how each
 # card's agent is doing, for the list's JSON: its counts, which the Step
 # counts section in Herdr draws, holding no rules of its own. It prints the
 # SQL for the table counted (step, nth, count, marks), a row for each step,
 # with nth its place among them. It reads the tables latest, each card's
-# latest row, and agents, what Herdr and ocnus's watch say of each card
-# (agents.sh), so it follows them in the query.
-#
-# A card stands on the step that comes next when its latest hand-off is
-# done, with setup, start's old name, counted as start, and on that
-# hand-off's own step otherwise: the step that asked, was answered or
-# failed. So a card whose next step is merged stands on no step.
+# latest row with the step it stands on (stand_sql), and agents, what Herdr
+# and ocnus's watch say of each card (agents.sh), so it follows them in the
+# query. A card whose next step is merged stands on no step.
 #
 # count is how many cards stand on the step, and marks is a JSON list with a
 # mark for each of them. A card's mark is the first of these that holds:
@@ -482,9 +492,7 @@ counts_sql() {
   done
   printf "steps (step, nth) as (values %s),
     placed as (
-      select status, json_extract(agent, '\$.state') as doing, coalesce(ready, 0) as ready,
-        case when status = 'done' then case when next = 'setup' then 'start' else next end
-          else step end as stand
+      select status, json_extract(agent, '\$.state') as doing, coalesce(ready, 0) as ready, stand
       from latest left join agents using (card)),
     marked as (
       select stand,
@@ -516,36 +524,97 @@ counts_none() {
   printf '[%s]' "$out"
 }
 
+# What the card list in Herdr shows of each card, for the list's JSON: SQL
+# for the table shows (card, stand, running, word, mark, need), a row for
+# each card. It reads the tables latest and agents, as counts_sql does, and
+# the card list draws it, holding no rules of its own.
+#
+# stand is the step the card stands on (stand_sql). running is 1 while a tab
+# ocnus opened for the card is open for the phase going on: the tab its
+# agent is looked for in (card_seen, in agents.sh), the write-up tab until
+# the work starts and then the task's tab, is open (the agents table's seen
+# is not closed), and the card stands on a step, so not once it has merged.
+# At start the card is approved, and its write-up agent's turn there is over
+# but for the `task start` it runs, so only an agent working, blocked or with
+# an error counts there.
+#
+# word is the card's status in the list, the first of these that holds, with
+# its mark, the colour the counts give it, and its need, its place in the
+# order of need, from 0, the most urgent:
+#   Stuck       stuck        0  its agent has any state but blocked, as the
+#                               log says it, or its step failed
+#   Permission  needs-human  1  its agent is blocked on a permission prompt
+#   Approve?    needs-human  1  breakdown asks the human to approve the card
+#   Asking      needs-human  1  its agent is blocked otherwise, or it asks
+#                               any other question but for the merge
+#   Merge?      needs-human  2  its pull requests wait on the human to merge
+#               or ready           them: ready once ocnus's watch says they
+#                               are ready (the agents table's ready)
+#   Working     working      3  it is running
+# A card none of these holds for is not running, and its word, mark and need
+# are null. An approval and a merge are told as `task asks` tells them
+# (ask_kind_sql, in asks.sh).
+cards_sql() {
+  printf "shows as (
+      select card, stand, running, word,
+        case when word is null then null when word = 'Stuck' then 'stuck'
+          when word = 'Working' then 'working' when word = 'Merge?' and ready = 1 then 'ready'
+          else 'needs-human' end as mark,
+        case word when 'Stuck' then 0 when 'Permission' then 1 when 'Approve?' then 1
+          when 'Asking' then 1 when 'Merge?' then 2 when 'Working' then 3 end as need
+      from (
+        select *,
+          case when (doing is not null and doing <> 'blocked') or status = 'failed' then 'Stuck'
+            when doing = 'blocked' and prompt = 'permission' then 'Permission'
+            when asked = 'approval' then 'Approve?'
+            when doing = 'blocked' or asked = 'choice' then 'Asking'
+            when asked = 'merge' then 'Merge?'
+            when running then 'Working' end as word
+        from (
+          select latest.card as card, stand, status, coalesce(ready, 0) as ready,
+            json_extract(agent, '\$.state') as doing, json_extract(agent, '\$.kind') as prompt,
+            case when status = 'needs-human' then %s end as asked,
+            coalesce(seen, 'closed') <> 'closed' and stand is not null
+              and (stand <> 'start' or seen in ('working', 'blocked', 'error')) as running
+          from latest left join agents using (card))))" "$(ask_kind_sql step options)"
+}
+
 # The space's cards that have hand-offs, newest first by their latest row:
 # where each stands and how long it has stood there, or what its agent is
 # doing when Herdr says it is stuck or has stopped, then what the card's
 # agents have used in all, or that it is not recorded. With --json, the same
 # as one line of JSON, with the agent beside where the card stands, and the
 # card's total as tokens and cost, each null when nothing is recorded, and
-# partial, true when a step of the card is not recorded; and then counts:
-# the seven steps in order, each with how many cards stand on it, a mark for
-# each card and its text (counts_sql).
+# partial, true when a step of the card is not recorded; what the card list
+# in Herdr shows of it, its stand, running, word, mark and need (cards_sql);
+# and then counts: the seven steps in order, each with how many cards stand
+# on it, a mark for each card and its text (counts_sql).
 #   log_cards <space> <json: 1 or 0> <view>
 log_cards() {
   local name=$1 json=$2 list
-  # Each card's latest row is the one with nothing after it.
+  # Each card's latest row is the one with nothing after it, with the step
+  # the card stands on.
   list="$3, latest as (
-      select *, max(cast(strftime('%s', 'now') - strftime('%s', at) as integer), 0) as since
+      select *, max(cast(strftime('%s', 'now') - strftime('%s', at) as integer), 0) as since,
+        $(stand_sql) as stand
       from shown where after is null), $AGENTS_SQL"
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
       printf '{"space":"%s","cards":[],"counts":%s}\n' "$(json_str "$name")" "$(counts_none)"
       return
     fi
-    log_read "$name" "$list, $(counts_sql)" "
+    log_read "$name" "$list, $(counts_sql), $(cards_sql)" "
       select json_object('space', $(sql_str "$name"),
         'cards', (select json_group_array(json(c)) from (
           select json_object('card', latest.card, 'at', at, 'state', state,
             'waiting', nullif(waiting, ''), 'for', $(sql_took since), 'seconds', since,
             'run', run, 'step', latest.step, 'status', status, 'next', next,
             'agent', json(agent), 'tokens', json(t.tokens), 'cost', json(t.cost),
-            'partial', json(case when t.missing > 0 then 'true' else 'false' end)) as c
+            'partial', json(case when t.missing > 0 then 'true' else 'false' end),
+            'stand', s.stand, 'running', json(case when s.running then 'true' else 'false' end),
+            'word', s.word, 'mark', s.mark, 'need', s.need) as c
           from latest left join agents using (card) join told t on t.part = 2 and t.card = latest.card
+            join shows s on s.card = latest.card
           order by at desc, latest.id desc)),
         'counts', (select json_group_array(json(c)) from (
           select json_object('step', step, 'count', count, 'marks', json(marks),

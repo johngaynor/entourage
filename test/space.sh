@@ -739,13 +739,14 @@ project_is_not_a_command() {
   [ ! -s "$TMP/herdr-calls.log" ] || fail "the project word asked Herdr: $(cat "$TMP/herdr-calls.log")"
 }
 
-# The Ocnus spaces, Cards and Steps panels get their spaces from `space
-# ls --json`, under its key spaces, and the Ocnus spaces panel opens and
-# makes one with `space open` and `space new`. None of them runs `ocnus
-# project`, which is no command, or reads a key called project or projects.
+# The Ocnus spaces, Cards and Steps panels and the card list get their
+# spaces from `space ls --json`, under its key spaces, and the Ocnus spaces
+# panel opens and makes one with `space open` and `space new`. None of them
+# runs `ocnus project`, which is no command, or reads a key called project
+# or projects.
 the_panels_run_space() {
   local mod f want
-  for mod in ocnus-spaces cards steps; do
+  for mod in ocnus-spaces cards steps card-list; do
     f=$ROOT/herdr/mods/$mod/main.js
     [ -f "$f" ] || { fail "there is no herdr/mods/$mod/main.js"; continue; }
     grep -qF '["space", "ls", "--json"]' "$f" || fail "the $mod mod does not list the spaces with space ls --json"

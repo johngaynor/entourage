@@ -98,7 +98,9 @@ its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
 `vibe` too: three columns for steering every agent without reading code,
 with no files, diffs or split terminals, and the dropdown again, to come
-back to `default`. The `layouts/vibe.json` row in
+back to `default`. Its middle column starts with the card list, the cards
+that are running and every open card of the space that is showing. The
+`layouts/vibe.json` row in
 [herdr/README.md](herdr/README.md#whats-here) says what each column holds.
 
 In a terminal, `ocnus install` and `ocnus help`, which `ocnus` with no
@@ -647,6 +649,19 @@ or that a pull request of the card's is closed, in conflict or unwatched.
 not yet started. The section draws what `task log <space> --json` counts,
 and updates on its own. See
 [herdr/README.md](herdr/README.md#the-step-counts-section).
+
+On the `vibe` layout, the card list, at the top of the middle column, shows
+the cards of the space that is showing in two views. Agents lists the cards
+that are running, those whose tab ocnus opened is open with their phase
+still going on, the ones that need you first: Stuck, then Permission,
+Approve? and Asking, then Merge?, then Working. Each row has the card's
+parent, a bar for its seven steps, its status, how long it has been so and
+the tokens its agents have used. Linear lists every open card under its
+parent card, with Start for a card not approved yet, Held and what it waits
+on for one that is held, and the rest as `task log` has them. A click on a
+running card opens its agent on the right. It draws what `task ls` and
+`task log` give, and updates on its own. See
+[herdr/README.md](herdr/README.md#the-card-list).
 
 `task asks` lists every question that waits on you in a space, oldest first,
 so that you, or a board, can see what each agent is asking without opening

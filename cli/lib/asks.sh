@@ -280,6 +280,19 @@ ask_kind() {
   esac
 }
 
+# The same kind as SQL, for the list's JSON (cards_sql, in handoff.sh): merge,
+# approval or choice, from the columns that hold the hand-off's step and its
+# options. The first option is the text before the first " | ", without the
+# spaces around it, as ask_kind takes it, and GLOB, unlike LIKE, minds the
+# case, as `case` does. A change to one is a change to both.
+#   ask_kind_sql <step column> <options column>
+ask_kind_sql() {
+  local first="trim(substr($2, 1, instr($2 || ' | ', ' | ') - 1))"
+  printf "case when %s = 'pr' and %s = 'merged' then 'merge'
+    when %s = 'breakdown' and %s glob 'approve*' then 'approval' else 'choice' end" \
+    "$1" "$first" "$1" "$first"
+}
+
 # The links of the open pull requests of a card that waits on its merge, a
 # line each: the ones ocnus's watch on the merges last saw open, one in
 # conflict among them, from the card's .pulls file (merges_check, in

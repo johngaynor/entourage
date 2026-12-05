@@ -113,8 +113,10 @@
       "children": [
         {
           "id": "card-list",
-          "type": "column",
-          "children": []
+          "type": "block",
+          "content": {
+            "mod": "card-list"
+          }
         },
         {
           "id": "brainstorm",

@@ -92,6 +92,20 @@ waits, whatever freed it: `ocnus task ready <space>`, which the watch runs
 for every space each half hour. A **held** card is one `task start` made
 nothing for, because a card that blocks it is not done yet.
 
+## Running
+
+Said of a card, not of an agent: a tab ocnus opened for the card is open,
+and the phase that tab is for is still going on. That is its write-up tab
+until the card is approved and its agent's turn there has ended, then its
+task's tab, from when `task start` records the start until the card's pull
+requests have merged. So a held card whose write-up tab is still open is not
+running once its agent's turn there has ended, and neither is a merged card
+whose tab has not closed yet, nor a card whose tab was closed with its step
+under way. A running card's agent
+may still be stuck, as when it has exited in a tab that is open. The card
+list's Agents view lists the running cards, and `task log <space> --json`
+says which they are.
+
 ## Brief
 
 The short catch-up the `brief` skill gives in a Claude Code session, in no
