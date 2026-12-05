@@ -176,6 +176,93 @@ readmes_name_one_layout() {
     fail "README.md's Setting up a machine does not name the default layout"
 }
 
+# The value of the attribute $2 in the tag $1, or nothing when the tag has none.
+tag_attr() { printf '%s\n' "$1" | sed -n "s/.*[[:space:]]$2=\"\([^\"]*\)\".*/\1/p"; }
+
+# How many frames the GIF $1 holds, counted from its own blocks: the header,
+# the screen descriptor and its colour table, then extensions and images, each
+# ending in a run of sub-blocks, up to the trailer. For a file that is not a
+# whole GIF89a, why it is not.
+gif_frames() {
+  od -An -v -tu1 "$1" | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    END {
+      if (b[0] " " b[1] " " b[2] " " b[3] " " b[4] " " b[5] != "71 73 70 56 57 97") {
+        print "it does not start with GIF89a"
+        exit
+      }
+      p = 13
+      if (b[10] >= 128) p += 3 * 2 ^ (b[10] % 8 + 1)
+      while (p < n && b[p] != 59) {
+        if (b[p] == 33) p += 2
+        else if (b[p] == 44) {
+          frames++
+          flags = b[p + 9]
+          p += 10
+          if (flags >= 128) p += 3 * 2 ^ (flags % 8 + 1)
+          p++
+        } else break
+        while (p < n && b[p] > 0) p += b[p] + 1
+        p++
+      }
+      if (p != n - 1 || b[p] != 59) {
+        print "its blocks stop making sense at byte " p " of " n
+        exit
+      }
+      print frames + 0
+    }'
+}
+
+# README.md opens with the banner of Ocnus and his donkey, above its title and
+# everything else: a <picture> whose <source>s give GitHub the dark GIF for a
+# reader on a dark theme and the light GIF for one on a light theme. Their
+# paths are relative, so GitHub shows the GIFs of the branch it is showing.
+# npmjs.com shows the README too, and the package leaves the GIFs out
+# (package_leaves_out_the_banner in test/release.sh), so the <img>, which is
+# what is left where the <source>s are dropped, names the light GIF by where
+# GitHub serves it from main. The banner moves, so each GIF has more than one
+# frame. The <img>'s alt text is what a screen reader gets of the banner, and
+# a reader whose images do not load.
+readme_opens_with_the_banner() {
+  local readme=$ROOT/README.md top tags names theme tag gif frames img repo want
+  grep -qx '# ocnus' "$readme" || { fail "README.md has no '# ocnus' title"; return; }
+  # All that is above the title, as one line, then its tags, a line each.
+  top=$(awk '$0 == "# ocnus" { exit } { print }' "$readme" | tr '\n' ' ')
+  tags=$(printf '%s\n' "$top" | grep -o '<[^>]*>')
+  names=$(printf '%s\n' "$tags" | sed 's/^<\([^[:space:]>]*\).*/\1/' | tr '\n' ' ' | sed 's/ $//')
+  [ "$names" = 'p picture source source img /picture /p' ] ||
+    fail "README.md does not open with the banner, a <picture> of two <source>s and an <img> inside a <p>: the tags above its title are '$names'"
+  [ -z "$(printf '%s\n' "$top" | sed 's/<[^>]*>//g' | tr -d '[:space:]')" ] ||
+    fail "README.md has more than the banner above its title: $top"
+
+  for theme in dark light; do
+    tag=$(printf '%s\n' "$tags" | grep '^<source ' | grep -F "media=\"(prefers-color-scheme: $theme)\"")
+    [ "$(tag_attr "$tag" srcset)" = "assets/banner-$theme.gif" ] ||
+      fail "README.md's banner does not give a reader on a $theme theme assets/banner-$theme.gif, in one <source> of its own: $(printf '%s\n' "$tags" | grep '^<source ' | tr '\n' ' ')"
+    gif=$ROOT/assets/banner-$theme.gif
+    [ -f "$gif" ] || { fail "there is no assets/banner-$theme.gif"; continue; }
+    frames=$(gif_frames "$gif")
+    case $frames in
+      '' | *[!0-9]*) fail "assets/banner-$theme.gif is not a whole GIF: $frames" ;;
+      0 | 1) fail "assets/banner-$theme.gif does not move: it has no second frame" ;;
+    esac
+  done
+
+  img=$(printf '%s\n' "$tags" | grep '^<img ')
+  [ -n "$(tag_attr "$img" alt | tr -d '[:space:]')" ] ||
+    fail "README.md's banner has no alt text to say what it shows: $img"
+  repo=$(jq -r '.repository.url' "$ROOT/package.json")
+  repo=${repo#git+}
+  repo=${repo%.git}
+  case $repo in
+    https://github.com/*/*) ;;
+    *) fail "package.json's repository is not a repo on GitHub: $repo"; return ;;
+  esac
+  want=https://raw.githubusercontent.com/${repo#https://github.com/}/main/assets/banner-light.gif
+  [ "$(tag_attr "$img" src)" = "$want" ] ||
+    fail "README.md's banner <img> does not name the light GIF by where GitHub serves it from main, $want, which npmjs.com needs: $img"
+}
+
 # The default layout places the names mod, which runs only while a layout
 # places it: once, as a block in the tab bar's row beside agent-settings, as
 # small as a block can be, since it draws nothing. Only a layout places it.
@@ -1142,6 +1229,7 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_ocnus_spaces default_layout_places_ocnus_panels
   the_repo_ships_one_layout install_says_to_pick_default readmes_name_one_layout
+  readme_opens_with_the_banner
   default_layout_places_names update_leaves_other_links_alone
   real_file_is_never_replaced update_refreshes_herdr
   fails_without_herdr install_before_herdr_first_run update_before_herdr_first_run
