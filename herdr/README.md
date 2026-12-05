@@ -1,7 +1,7 @@
 # herdr
 
 Shared setup for the [Herdr](https://herdr.dev) desktop app: mods (panels) and
-a layout (a whole-window arrangement of mods).
+layouts (each a whole-window arrangement of mods).
 
 ## What's here
 
@@ -16,8 +16,9 @@ a layout (a whole-window arrangement of mods).
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/step-counts/` | The Step counts section, right above Usage and about as small: the seven steps, each with a dot for every card of the space that is showing that stands on it, coloured by how the card's agent is doing, and how many there are. See [The Step counts section](#the-step-counts-section). |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
-| `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
+| `mods/names/` | Draws nothing but a note saying what it does, and that only where a layout asks for it, as `showcase` does. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
 | `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section, the Memory mod and the CPU mod in the sidebar, with the Step counts right above Usage, Usage above Memory and CPU, and Memory right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/showcase.json` | For seeing each mod working before you choose what to put in a layout of your own: it places every mod ocnus ships, each in a block of its own that shows as soon as the layout opens, and each is the mod itself, on this machine's own data, as on `default`. It is `default` with two changes: the Usage section, the Memory mod and the CPU mod leave the sidebar for a row along the bottom, under the terminals, and `names` sits at the end of that row, where it draws a note saying that it draws nothing, and what it does. `npm test` fails, naming the mod, when a mod in `mods/` is not on it, so a card that adds a mod adds it here too. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -29,7 +30,7 @@ profiles in [../agents/](../agents/), into `~/.claude/agents`: the ones
 ## How it works
 
 Herdr reads its whole interface from files in `~/.config/herdr-app`. This repo
-holds the mods and the layout we own, and each machine symlinks them into that
+holds the mods and the layouts we own, and each machine symlinks them into that
 folder. The linked files are the tracked files, so a `git pull` is all it
 takes to update a machine.
 
@@ -62,7 +63,7 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
 
 2. Open Herdr once and sign in, now or after the next two steps. The first
    start creates `~/.config/herdr-app` and fills it with Herdr's own mods
-   and layouts. ocnus links its own mods and layout into that folder, so
+   and layouts. ocnus links its own mods and layouts into that folder, so
    they wait until it is there.
 
 3. Install ocnus (needs Node):
@@ -101,6 +102,11 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
    press `ctrl-shift-l` until it shows. Herdr starts on its own layout, which
    has no Layout dropdown; on `default` the dropdown is at the top of the
    sidebar.
+
+   The dropdown lists `showcase` too, ocnus's other layout. It places every
+   mod ocnus ships, each in a block of its own, so that you can see each one
+   working before you choose what to put in a layout of your own. It has the
+   dropdown as well, where picking `default` goes back.
 
 ## Keeping a machine up to date
 
@@ -390,9 +396,10 @@ ocnus task new <space> <card>
     It renames only a space or tab nobody has named, so a name you give
     stays, and asks for each name once while it runs, so one you give
     Herdr's own name again keeps it. It runs while a layout places it, and
-    the `default` layout does, in the tab bar. The Cards panel finds a
-    card's tab in the Herdr space whose folder is the space's, as it always
-    has.
+    both of ocnus's do: `default` in the tab bar, in a block 1px wide, and
+    `showcase` in its bottom row, where it draws a note saying what it does.
+    The Cards panel finds a card's tab in the Herdr space whose folder is
+    the space's, as it always has.
   - **Closing or quitting the app stops no agent.** herdr-core keeps the
     terminal running, and opening the app again shows the tab again, in the
     same space.

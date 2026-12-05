@@ -93,7 +93,10 @@ and Steps panels, the Step counts section right above the Usage section,
 which is above Memory and CPU, the Layout dropdown and the settings button.
 Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
-`ctrl-shift-l`, pressed until `default` shows.
+`ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
+`showcase` too, which places every mod ocnus ships, each in a block of its
+own, so that you can see each one working before you choose what to put in a
+layout of your own.
 
 Neither `install` nor `update` needs the Herdr app open, or even opened
 before. The mods and layouts go in Herdr's folder, `~/.config/herdr-app`,
