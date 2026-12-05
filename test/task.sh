@@ -3085,10 +3085,10 @@ finish_demo() {
 
 # Give a repo made by task_demo a .gitignore and a justfile on its default
 # branch, here and on its origin, before its task is started. $2 is the
-# justfile's text.
+# justfile's text, and $3, if given, more lines for the .gitignore.
 give_ignores() {
   local repo=$HOME/Dev/$1
-  printf 'node_modules/\n.env\ndocs/\n' > "$repo/.gitignore"
+  printf 'node_modules/\n.env\ndocs/\n%b' "${3:-}" > "$repo/.gitignore"
   printf '%b' "$2" > "$repo/justfile"
   git -C "$repo" add .gitignore justfile
   git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m ignores
@@ -3118,6 +3118,15 @@ herdr_check_wrote() {
     echo '{}' > "$1/herdr/mods/$mod/jsconfig.json"
     echo 'export {};' > "$1/herdr/mods/$mod/gpui-kit.d.ts"
   done
+}
+
+# Write what gpui-shell writes into the folder $1 of a mod it runs: a
+# gpui-kit.d.ts and a jsconfig.json, each starting as gpui-shell's do.
+gpui_shell_ran() {
+  mkdir -p "$1"
+  printf '%s\n' '// Auto-generated — add `gpui-kit.d.ts` to your .gitignore.' 'export {};' > "$1/gpui-kit.d.ts"
+  printf '%s\n' '{' '  "// why": [' '    "Written once by gpui-shell, then yours: an existing jsconfig.json or"' \
+    '  ],' '  "compilerOptions": { "checkJs": true }' '}' > "$1/jsconfig.json"
 }
 
 task_finish_removes_the_task() {
@@ -3241,6 +3250,42 @@ task_finish_without_just_keeps_ignored_files() {
   case $out in *api*"node_modules/pkg/index.js"*) ;; *) fail "did not name the ignored file: $out" ;; esac
   case $out in *"just is not installed"*) ;; *) fail "did not say why every ignored file counts: $out" ;; esac
   [ -f "$wt/node_modules/pkg/index.js" ] || fail "removed the ignored file"
+}
+
+# What gpui-shell writes into each mod folder it runs a mod from is not work
+# in any repo, even with no just to ask, so a task that ran its mods finishes,
+# and says nothing of those files.
+task_finish_removes_what_gpui_shell_writes() {
+  task_demo api
+  give_ignores api 'made-by-setup:\n\t@echo node_modules/\n' 'gpui-kit.d.ts\njsconfig.json\n'
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  local wt=$T/abc-1-x/api out
+  gpui_shell_ran "$wt/mods/one"; gpui_shell_ran "$wt"
+  out=$("$E" task finish demo ABC-1 2>&1) || fail "task finish exited non-zero: $out"
+  [ ! -e "$T/abc-1-x" ] || fail "the task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
+  has_branch "$API" feat/abc-1-x && fail "the branch is still there"
+  case $out in *jsconfig.json* | *gpui-kit.d.ts*) fail "named what gpui-shell writes: $out" ;; esac
+}
+
+# Only what gpui-shell wrote goes: another ignored file is still work, and so
+# is a jsconfig.json that is the repo's own, with no gpui-kit.d.ts beside it
+# or no longer as gpui-shell wrote it.
+task_finish_keeps_other_ignored_files_beside_gpui_shells() {
+  task_demo api
+  give_ignores api 'made-by-setup:\n\t@echo node_modules/\n' 'gpui-kit.d.ts\njsconfig.json\n'
+  "$E" task start demo ABC-1 >/dev/null || fail "task start exited non-zero"
+  local wt=$T/abc-1-x/api out
+  gpui_shell_ran "$wt/mods/one"; gpui_shell_ran "$wt/mods/two"
+  echo '{"compilerOptions": {}}' > "$wt/mods/two/jsconfig.json"
+  mkdir -p "$wt/web"; cp "$wt/mods/one/jsconfig.json" "$wt/web/jsconfig.json"
+  echo secret > "$wt/.env"
+  out=$("$E" task finish demo ABC-1 2>&1) && fail "finished a task with ignored files that are work"
+  case $out in *api*".env"*) ;; *) fail "did not name api and .env: $out" ;; esac
+  case $out in *"mods/two/jsconfig.json"*) ;; *) fail "did not name the jsconfig.json that was changed: $out" ;; esac
+  case $out in *"web/jsconfig.json"*) ;; *) fail "did not name the jsconfig.json with no gpui-kit.d.ts: $out" ;; esac
+  case $out in *gpui-kit.d.ts* | *"mods/one/jsconfig.json"*) fail "named what gpui-shell writes: $out" ;; esac
+  [ "$(cat "$wt/.env" 2>/dev/null)" = secret ] || fail "the ignored file is gone"
+  [ -f "$wt/mods/one/gpui-kit.d.ts" ] || fail "removed what gpui-shell writes before refusing"
 }
 
 # ocnus's own repo says that what `herdr-app check` writes into a mod
@@ -5715,6 +5760,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_removes_a_branch_with_no_commits task_finish_refuses_uncommitted_changes
   task_finish_refuses_unmerged_commits task_finish_refuses_ignored_files
   task_finish_removes_what_setup_makes task_finish_without_just_keeps_ignored_files
+  task_finish_removes_what_gpui_shell_writes task_finish_keeps_other_ignored_files_beside_gpui_shells
   task_finish_removes_what_herdr_check_writes task_finish_keeps_other_ignored_files_of_ocnus
   task_finish_knows_every_pattern_herdr_ignores
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing

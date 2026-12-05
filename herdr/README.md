@@ -1619,6 +1619,12 @@ ocnus task finish <space> <card>
   removed with the worktree without a word. Without `just`, or in a repo with
   no `made-by-setup` recipe, every ignored file counts as work, and it says
   why.
+- **What gpui-shell writes into a mod's folder goes too**, in any repo, with
+  or without `just`: each ignored `gpui-kit.d.ts`, which gpui-shell rewrites
+  on every run, and an ignored `jsconfig.json` while it is still the one
+  gpui-shell wrote, saying so, with a `gpui-kit.d.ts` beside it. gpui-shell
+  writes that one only once and leaves it to you after, so a `jsconfig.json`
+  you wrote or changed is still counted as work.
 - **It forces nothing.** `git worktree remove` keeps git's own refusal, and
   the branch is deleted only while it is still on the commit that was
   checked.
