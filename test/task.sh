@@ -5054,12 +5054,21 @@ start_answers() {
 }
 # The flags of ABC-1's merge, which `task log` shows under it.
 merged_flags() { store_q "select coalesce(flags, '') from handoffs where card = 'ABC-1' and next = 'merged'"; }
-# How many start rows the card $1 has.
-start_rows() { store_q "select count(*) from handoffs where card = '$1' and step = 'start'"; }
+# How many start rows the card $1 has: the rows `task start` records, done
+# with build next. The question ocnus's watch asks about a card it could not
+# start is no start.
+start_rows() { store_q "select count(*) from handoffs where card = '$1' and step = 'start' and status = 'done'"; }
+# Every row of the card $1, a line each, oldest first.
+rows_of() { store_q "select step || ' ' || status || ' ' || coalesce(next, '') from handoffs where card = '$1' order by id"; }
+# Fail if Linear was asked to remove or change a relation between two cards:
+# nothing does, whatever the chain finds. $1 says what the case is.
+no_relation_changed() {
+  [ -z "$(relations_changed)" ] || fail "$1: asked Linear to remove or change a relation: $(relations_changed)"
+}
 # Fail unless the card $1 was started: its task, $2, has a worktree of the
 # repo $5, api when left out, on its branch, in the space $4, demo when left
-# out, a tab that runs its build step, and a start row. $3 says what the case
-# is.
+# out, a tab that runs its build step, and a start row. No relation in Linear
+# was removed or changed. $3 says what the case is.
 chain_started() {
   local card=$1 task=$2 what=$3 space=${4:-demo} repo=${5:-api} folder
   folder=$P/$space/tasks/$task/$repo
@@ -5068,10 +5077,11 @@ chain_started() {
   grep -qxF "$(start_tab "$task" "$folder" "ocnus task build $space $card")" "$TMP/herdr-calls.log" 2>/dev/null ||
     fail "$what: no tab was opened for $card: $(grep '^do ' "$TMP/herdr-calls.log" 2>&1)"
   [ "$(start_rows "$card")" = 1 ] || fail "$what: $card has $(start_rows "$card") start rows, not one"
+  no_relation_changed "$what"
 }
 # Fail if anything was started for the card $1: a task folder in any space, a
-# branch, a tab, a terminal in herdr-core, a start row or a change in Linear.
-# $2 says what the case is.
+# branch, a tab, a terminal in herdr-core, a start row or a change in Linear;
+# or if a relation in Linear was removed or changed. $2 says what the case is.
 chain_left() {
   local card=$1 what=$2 low
   low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
@@ -5082,6 +5092,7 @@ chain_left() {
   ! grep -qi "task build [a-z]* $card\"" "$TMP/hc-runs.jsonl" 2>/dev/null || fail "$what: started $card in herdr-core"
   [ "$(start_rows "$card")" = 0 ] || fail "$what: recorded a start for $card"
   case $(changes_sent) in *"id-$card\""*) fail "$what: asked Linear to change $card: $(changes_sent)" ;; esac
+  no_relation_changed "$what"
 }
 # Fail unless the flags of ABC-1's merge, and what the watch said, hold $1.
 flag_says() {
@@ -5092,12 +5103,14 @@ flag_says() {
 flag_leaves_out() {
   case $(merged_flags) in *"$1"*) fail "the merge's flags name $1: $(merged_flags)" ;; esac
 }
-# One pass of the watch, which records ABC-1's merge. $1 says what the case is.
+# One pass of the watch, which records ABC-1's merge, and removes or changes no
+# relation in Linear. $1 says what the case is.
 chain_pass() {
   merges --once
   [ "$MERGES_CODE" = 0 ] || fail "$1: exited $MERGES_CODE: $MERGES_OUT"
   merge_recorded_once "$1"
   [ ! -e "$T/abc-1-x" ] || fail "$1: the merged card's task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
+  no_relation_changed "$1"
 }
 
 # Once ABC-1's merge is recorded and its task finished, the watch asks Linear
@@ -5154,7 +5167,8 @@ task_merges_starts_the_cards_the_merge_frees() {
 # a card that a card not done yet still blocks, itself or the card it was
 # sliced from, a canceled blocker among them. A card that is started, done or
 # canceled already does not wait, so it is not named. Linear is asked nothing
-# more than the one question.
+# more than the one question, and a comment on each card another card still
+# holds, which the cases after this one look at.
 task_merges_names_each_card_it_does_not_start() {
   local card done='{"ABC-1":"Done"}'
   chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Backlog "$done"),
@@ -5165,7 +5179,7 @@ task_merges_names_each_card_it_does_not_start() {
     $(waiting_card ABC-12 Todo "$done" both ABC-200 '{"ABC-4":"Canceled"}'),
     $(waiting_card ABC-13 Triage "$done"),
     $(waiting_card ABC-14 'In Progress' "$done"), $(waiting_card ABC-15 Done "$done"),
-    $(waiting_card ABC-16 Canceled "$done")]")"
+    $(waiting_card ABC-16 Canceled "$done")]")" "$(comment_answer ABC-11)" "$(comment_answer ABC-12)"
   chain_pass 'cards that are not ready'
   for card in ABC-5 ABC-6 ABC-7 ABC-8 ABC-9 XYZ-10 ABC-11 ABC-12 ABC-13 ABC-14 ABC-15 ABC-16 ABC-998; do
     chain_left "$card" "a card that is not ready, $card"
@@ -5176,14 +5190,164 @@ task_merges_names_each_card_it_does_not_start() {
   flag_says 'ABC-8 was not started: it has no Specification and no Plan'
   flag_says 'ABC-9 was not started: it has no Specification and no Plan'
   flag_says 'XYZ-10 was not started: its team, XYZ, is in the teams of no space'
-  flag_says 'ABC-11 was not started: ABC-2, in In Progress, still blocks it, and ABC-3, in Todo, still blocks it'
-  flag_says 'ABC-12 was not started: ABC-4, in Canceled, still blocks ABC-200, the card it was sliced from'
+  flag_says 'ABC-11 was not started: ABC-2, in In Progress, still blocks it, and ABC-3, in Todo, still blocks it (a comment on it in Linear says so)'
+  flag_says 'ABC-12 was not started: ABC-4, in Canceled, still blocks ABC-200, the card it was sliced from (a comment on it in Linear asks you what to do, and task log shows it waiting on you)'
   flag_says 'ABC-13 was not started: it is in Triage, so it is not approved yet'
   for card in ABC-14 ABC-15 ABC-16 ABC-998 ABC-999; do flag_leaves_out "$card"; done
-  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  [ "$(curl_count)" = 5 ] || fail "asked Linear $(curl_count) times, not 5: once for the cards, and a comment on each of two: $(curl_calls)"
+  [ "$(comments_sent | cut -f 1 | tr '\n' ' ')" = 'ABC-11 ABC-12 ' ] ||
+    fail "did not comment on the two cards another card still holds alone: $(comments_sent)"
   case $("$E" task log demo ABC-1 2>&1) in
     *'ABC-5 was not started: it is in Backlog'*) ;;
     *) fail "task log does not show the cards that were not started: $("$E" task log demo ABC-1 2>&1)" ;;
+  esac
+}
+
+# A card the merge frees in part, which a card not done yet still blocks,
+# itself or the card it was sliced from, gets a comment from the watch in
+# Linear: it names each card that still blocks it, and says the watch starts
+# it once they are done. The merge's flags say a comment was left. Nothing
+# is started and nothing is recorded for the card, since the watch starts it
+# by itself, and no relation is removed. A comment Linear does not make is a
+# note on the flags, with why, and the merge stays recorded. Before this
+# change only the merge's flags named such a card.
+task_merges_comments_on_a_card_still_blocked() {
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-11 Todo '{"ABC-1":"Done","ABC-2":"In Progress"}'),
+    $(waiting_card ABC-12 Todo '{"ABC-1":"Done"}' both ABC-200 '{"ABC-3":"Todo"}')]")" \
+    "$(comment_answer ABC-11)" "$(comment_answer ABC-12)"
+  chain_pass 'cards another card still blocks'
+  chain_left ABC-11 'a card another card still blocks'
+  chain_left ABC-12 'a card another card still blocks through the card it was sliced from'
+  [ "$(comments_sent)" = "ABC-11	ABC-1 has merged, but ocnus's watch did not start ABC-11: ABC-2, in In Progress, still blocks it. ocnus's watch starts ABC-11 once every card that blocks it is done.
+ABC-12	ABC-1 has merged, but ocnus's watch did not start ABC-12: ABC-3, in Todo, still blocks ABC-200, the card it was sliced from. ocnus's watch starts ABC-12 once every card that blocks it, or the card it was sliced from, is done." ] ||
+    fail "did not comment on each card, naming what still blocks it: $(comments_sent)"
+  [ "$(curl_count)" = 5 ] ||
+    fail "asked Linear $(curl_count) times, not 5: two for the move, one for the cards ABC-1 blocks, one for each comment: $(curl_calls)"
+  [ "$(curl_calls | sed -n 4,5p | grep -c commentCreate)" = 2 ] || fail "the comments were not the last two questions: $(curl_calls)"
+  flag_says 'ABC-11 was not started: ABC-2, in In Progress, still blocks it (a comment on it in Linear says so)'
+  flag_says 'ABC-12 was not started: ABC-3, in Todo, still blocks ABC-200, the card it was sliced from (a comment on it in Linear says so)'
+  [ "$(store_q "select count(*) from handoffs where card in ('ABC-11', 'ABC-12')")" = 0 ] ||
+    fail "recorded something for a card the watch starts by itself: $(rows_of ABC-11) $(rows_of ABC-12)"
+
+  # Linear does not make the comment: the key cannot write.
+  chain_again "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-11 Todo '{"ABC-1":"Done","ABC-2":"In Progress"}')]")" "$NO_WRITE"
+  linear_status_at 4 400
+  chain_pass 'a comment Linear does not make'
+  flag_says 'ABC-11 was not started: ABC-2, in In Progress, still blocks it (the comment on it in Linear was not made: Linear answered with an error: Invalid scope: `write` required)'
+  chain_left ABC-11 'a card whose comment was not made'
+  [ "$(store_q "select count(*) from handoffs where card = 'ABC-11'")" = 0 ] || fail "recorded something for ABC-11: $(rows_of ABC-11)"
+}
+
+# A card the merge frees in part, which a canceled card blocks, can never
+# start by itself, since a canceled card is never done. So the watch asks the
+# human what to do about it. A comment on it in Linear names each canceled
+# card, says the card cannot start while that relation stays, names each
+# card not done yet that blocks it too, and says what to do: remove the
+# relation in Linear, then start the card, through its first open slice when
+# it was sliced, or cancel it. No relation is removed. The same question is
+# recorded as a hand-off of the card's, start needs-human, so that `task log`
+# shows the card waiting on the human, its JSON gives the question as an
+# agent state the Cards panel marks, and `task asks` lists it. The merge's
+# flags say both. A later merge that frees it in part again comments again,
+# and says when Linear does not make the comment, but does not record the
+# question twice. Before this change only the merge's flags named such a
+# card.
+task_merges_asks_about_a_card_whose_blocker_was_canceled() {
+  local q12 q13 q14 out card ask12
+  q12='ABC-4, which blocks ABC-12, was canceled, so ABC-12 cannot start while that relation stays. What should happen to ABC-12?'
+  q13='ABC-5, which blocks ABC-200, the card ABC-13 was sliced from, was canceled, so ABC-13 cannot start while that relation stays. What should happen to ABC-13?'
+  q14='ABC-7, which blocks ABC-14, and ABC-8, which blocks ABC-14, were canceled, so ABC-14 cannot start while those relations stay. What should happen to ABC-14?'
+  ask12='remove the relation in Linear, then start ABC-12 with: ocnus task start demo ABC-12 | cancel ABC-12 in Linear'
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-12 Todo '{"ABC-1":"Done","ABC-4":"Canceled"}'),
+    $(waiting_card ABC-13 Todo '{"ABC-1":"Done"}' both ABC-200 '{"ABC-5":"Duplicate","ABC-6":"In Progress"}'),
+    $(waiting_card ABC-14 Todo '{"ABC-1":"Done","ABC-7":"Canceled","ABC-8":"Canceled"}' both '' '' \
+      '[["ABC-141","Done","both",1],["ABC-142","Todo","both",2]]')]")" \
+    "$(comment_answer ABC-12)" "$(comment_answer ABC-13)" "$(comment_answer ABC-14)"
+  chain_pass 'cards a canceled card blocks'
+  for card in ABC-12 ABC-13 ABC-14 ABC-142; do chain_left "$card" "a card a canceled card holds, $card"; done
+  [ "$(comments_sent)" = "ABC-12	ABC-1 has merged, but ocnus's watch did not start ABC-12: ${q12% What should*} What should happen to ABC-12? Remove the relation in Linear, then start ABC-12 with: \`ocnus task start demo ABC-12\`. Or cancel ABC-12.
+ABC-13	ABC-1 has merged, but ocnus's watch did not start ABC-13: ${q13% What should*} ABC-6, in In Progress, still blocks ABC-200, the card it was sliced from, too. What should happen to ABC-13? Remove the relation in Linear, then start ABC-13 with: \`ocnus task start demo ABC-13\`. Or cancel ABC-13.
+ABC-14	ABC-1 has merged, but ocnus's watch did not start ABC-14: ${q14% What should*} What should happen to ABC-14? Remove those relations in Linear, then start ABC-142, its first open slice, with: \`ocnus task start demo ABC-142\`. Or cancel ABC-14." ] ||
+    fail "did not ask the human about each card, naming what was canceled: $(comments_sent)"
+  [ "$(curl_count)" = 6 ] ||
+    fail "asked Linear $(curl_count) times, not 6: two for the move, one for the cards ABC-1 blocks, one for each comment: $(curl_calls)"
+  flag_says 'ABC-12 was not started: ABC-4, in Canceled, still blocks it (a comment on it in Linear asks you what to do, and task log shows it waiting on you)'
+  flag_says 'ABC-13 was not started: ABC-5, in Duplicate, still blocks ABC-200, the card it was sliced from, and ABC-6, in In Progress, still blocks ABC-200, the card it was sliced from (a comment on it in Linear asks you what to do, and task log shows it waiting on you)'
+  flag_says 'ABC-14 was not started: ABC-7, in Canceled, still blocks it, and ABC-8, in Canceled, still blocks it (a comment on it in Linear asks you what to do, and task log shows it waiting on you)'
+  # The question, recorded once for each card, as the comment asks it.
+  for card in ABC-12 ABC-13 ABC-14; do
+    [ "$(rows_of "$card")" = 'start needs-human ' ] || fail "did not record one question for $card: $(rows_of "$card")"
+  done
+  [ "$(store_q "select question || '|' || options || '|' || summary || '|' || coalesce(next, '')
+      from handoffs where card = 'ABC-12'")" = "$q12|$ask12|ABC-1 has merged, but ocnus's watch did not start ABC-12: ABC-4, in Canceled, still blocks it. Recorded by ocnus's watch. A comment on ABC-12 in Linear asks the same.|" ] ||
+    fail "the question recorded for ABC-12 is not the one the comment asks: $(store_q "select * from handoffs where card = 'ABC-12'")"
+  [ "$(store_q "select question from handoffs where card = 'ABC-13'")" = "$q13" ] ||
+    fail "the question recorded for ABC-13 is not the one the comment asks: $(store_q "select question from handoffs where card = 'ABC-13'")"
+  [ "$(store_q "select question || '|' || options from handoffs where card = 'ABC-14'")" = \
+    "$q14|remove those relations in Linear, then start ABC-142, its first open slice, with: ocnus task start demo ABC-142 | cancel ABC-14 in Linear" ] ||
+    fail "the question recorded for ABC-14 is not the one the comment asks: $(store_q "select question, options from handoffs where card = 'ABC-14'")"
+  # task log shows the card waiting on the human, with the question.
+  out=$("$E" task log demo 2>&1) || fail "task log exited non-zero: $out"
+  printf '%s\n' "$out" | grep -F "waiting on the human: $q12 for " | grep -q '^ABC-12 ' ||
+    fail "task log does not show ABC-12 waiting on the human, with the question: $out"
+  out=$("$E" task log demo --json 2>&1) || fail "task log --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '.cards[] | select(.card == "ABC-12")
+      | [.state, .step, .status, .agent.state, .agent.label, .agent.kind, .agent.tab, .agent.pulls]')" = \
+    "$(jq -cn --arg q "waiting on the human: $q12" '["waiting on the human", "start", "needs-human", "asked", $q, null, null, []]')" ] ||
+    fail "task log --json does not show ABC-12 waiting on the human, with the question as its agent's label: $out"
+  out=$("$E" task log demo ABC-12 2>&1) || fail "task log for ABC-12 exited non-zero: $out"
+  printf '%s\n' "$out" | grep -Eq '^[0-9TZ:-]+  start +needs-human$' || fail "the card's log does not show the question's row: $out"
+  printf '%s\n' "$out" | grep -qxF "    question: $q12" || fail "the card's log does not give the question: $out"
+  printf '%s\n' "$out" | grep -qxF "    options: $ask12" || fail "the card's log does not give the options: $out"
+  printf '%s\n' "$out" | grep -q '^    waiting on the human for ' || fail "the card's log does not say it waits on the human: $out"
+  printf '%s\n' "$out" | tail -n 1 | grep -qF "    now: waiting on the human: $q12, for " ||
+    fail "the card's log does not end with the question: $out"
+  out=$("$E" task asks demo --json 2>&1) || fail "task asks exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '.questions[] | select(.card == "ABC-12") | [.kind, .text, .options, .running]')" = \
+    "$(jq -cn --arg q "$q12" '["choice", $q, ["remove the relation in Linear, then start ABC-12 with: ocnus task start demo ABC-12", "cancel ABC-12 in Linear"], true]')" ] ||
+    fail "task asks does not list the question about ABC-12: $out"
+
+  # A later merge frees ABC-12 in part again, and Linear does not make the
+  # comment: the question waits already, so it is not recorded again.
+  chain_again "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-12 Todo '{"ABC-1":"Done","ABC-4":"Canceled"}')]")" "$NO_WRITE"
+  linear_status_at 4 400
+  chain_pass 'a later merge that frees it in part again'
+  [ "$(comments_sent | cut -f 1)" = ABC-12 ] || fail "did not comment on ABC-12 again: $(comments_sent)"
+  flag_says 'ABC-12 was not started: ABC-4, in Canceled, still blocks it (the comment on it in Linear was not made: Linear answered with an error: Invalid scope: `write` required, but task log shows it waiting on you)'
+  [ "$(rows_of ABC-12)" = 'start needs-human ' ] || fail "recorded the question about ABC-12 again: $(rows_of ABC-12)"
+  chain_left ABC-12 'a card a canceled card holds, at a later merge'
+}
+
+# The wait on the human that the watch's question begins ends once the card
+# starts: here the human removes the relation in Linear, then starts the card
+# with `task start`, as the question says, which records its start. `task
+# log` shows the card started, with no agent state of the question's, `task
+# asks` no longer lists it, and the card's log keeps the question before the
+# start.
+task_merges_question_waits_until_the_card_starts() {
+  local out
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-12 Todo '{"ABC-1":"Done","ABC-4":"Canceled"}')]")" \
+    "$(comment_answer ABC-12)"
+  chain_pass 'a card a canceled card holds'
+  [ "$(rows_of ABC-12)" = 'start needs-human ' ] || fail "the watch did not ask about ABC-12: $(rows_of ABC-12) $MERGES_OUT"
+  STARTS=()
+  start_answers ABC-12 'Held card' '{"ABC-1":"Done"}'
+  ready_answers "${STARTS[@]}"
+  out=$("$E" task start demo ABC-12 2>&1) || fail "task start exited non-zero once the relation was removed: $out"
+  chain_started ABC-12 abc-12-held-card 'the card the human started'
+  [ "$(rows_of ABC-12)" = 'start needs-human '$'\n''start done build' ] || fail "the question and the start are not ABC-12's rows: $(rows_of ABC-12)"
+  out=$("$E" task log demo 2>&1) || fail "task log exited non-zero: $out"
+  printf '%s\n' "$out" | grep -Eq '^ABC-12 +started +for ' || fail "task log does not show ABC-12 started: $out"
+  out=$("$E" task log demo --json 2>&1) || fail "task log --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '.cards[] | select(.card == "ABC-12") | [.state, .waiting, (.agent.state // "none") != "asked"]')" = \
+    '["started",null,true]' ] || fail "task log --json still shows ABC-12 waiting on the human: $out"
+  out=$("$E" task asks demo --json 2>&1) || fail "task asks exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '[.questions[] | select(.card == "ABC-12")]')" = '[]' ] ||
+    fail "task asks still lists the question about ABC-12: $out"
+  out=$("$E" task log demo ABC-12 2>&1) || fail "task log for ABC-12 exited non-zero: $out"
+  case $out in
+    *'  start      needs-human'*'question: '*'  start      done, then build'*) ;;
+    *) fail "the card's log does not keep the question before the start: $out" ;;
   esac
 }
 
@@ -5371,11 +5535,14 @@ ready_answers() {
 }
 # Run `task ready` with the arguments given, leaving what it printed on
 # stdout in READY_OUT, all it said in READY_ALL and its exit code in
-# READY_CODE.
+# READY_CODE. It fails if a relation in Linear was removed or changed, or a
+# comment made: only a merge comments on a card.
 ready() {
   READY_CODE=0
   READY_OUT=$("$E" task ready "$@" 2>"$TMP/ready.err") || READY_CODE=$?
   READY_ALL=$READY_OUT$'\n'$(cat "$TMP/ready.err")
+  no_relation_changed "task ready $*"
+  [ -z "$(comments_sent)" ] || fail "task ready $*: commented on a card: $(comments_sent)"
 }
 # The questions that asked Linear for the cards that wait, a line each.
 waiting_asked() { curl_calls | grep -F 'query($teams' || true; }
@@ -5587,12 +5754,14 @@ ready_noted() { cat "$HOME/.config/ocnus/merges/.ready" 2>/dev/null || true; }
 # merge to see, and notes when it looked, so the next pass does not look
 # again. With no note, as on a machine that has never looked, it looks. A
 # card it leaves is said in the watch's terminal, and nothing is recorded for
-# it.
+# it, or said on it in Linear, whatever holds it: only a merge tells the
+# human about a card, so that a card that waits is not told the same every
+# half hour.
 task_merges_looks_for_ready_cards_each_half_hour() {
   STARTS=()
   start_answers ABC-5 'Next slice' '{"ABC-4":"Done"}'
   catch_up_demo "$(waiting_page "[$(waiting_card ABC-5 Todo '{"ABC-4":"Done"}'),
-    $(waiting_card ABC-6 Todo '{"ABC-2":"In Progress"}')]")" "${STARTS[@]}"
+    $(waiting_card ABC-6 Todo '{"ABC-2":"In Progress"}'), $(waiting_card ABC-7 Todo '{"ABC-3":"Canceled"}')]")" "${STARTS[@]}"
   local before
   before=$(abc1_rows)
   ready_ran 1740
@@ -5607,12 +5776,14 @@ task_merges_looks_for_ready_cards_each_half_hour() {
   [ "$(waiting_asked | grep -c '')" = 1 ] || fail "did not ask once for the cards that wait, half an hour after the last look: $(curl_calls)"
   chain_started ABC-5 abc-5-next-slice 'a ready card, half an hour after the last look'
   chain_left ABC-6 'a card that is still blocked'
+  chain_left ABC-7 'a card a canceled card holds'
   case $MERGES_OUT in
-    *"Looking for the cards of 'demo' that are ready to start"*'ABC-5 was started'*'ABC-6 was not started: ABC-2, in In Progress, still blocks it'*) ;;
+    *"Looking for the cards of 'demo' that are ready to start"*'ABC-5 was started'*'ABC-6 was not started: ABC-2, in In Progress, still blocks it'*'ABC-7 was not started: ABC-3, in Canceled, still blocks it'*) ;;
     *) fail "the watch did not say what it found: $MERGES_OUT" ;;
   esac
   [ $(($(date +%s) - $(ready_noted))) -lt 60 ] || fail "did not note when it looked: '$(ready_noted)'"
-  [ "$(store_q "select count(*) from handoffs where card = 'ABC-6'")" = 0 ] || fail "recorded something for a card it left"
+  [ "$(store_q "select count(*) from handoffs where card in ('ABC-6', 'ABC-7')")" = 0 ] || fail "recorded something for a card it left"
+  [ -z "$(comments_sent)" ] || fail "the watch's look commented on a card it left: $(comments_sent)"
   [ "$(abc1_rows)" = "$before" ] || fail "a pass that looked for ready cards recorded something for the card that waits: $(abc1_rows)"
 
   catch_up_answers "$(waiting_page '[]')"
@@ -5732,6 +5903,8 @@ READY_CASES="task_ready_starts_each_card_that_is_ready task_ready_leaves_what_th
   task_merges_looks_in_every_space"
 
 CHAIN_CASES="task_merges_starts_the_cards_the_merge_frees task_merges_names_each_card_it_does_not_start
+  task_merges_comments_on_a_card_still_blocked task_merges_asks_about_a_card_whose_blocker_was_canceled
+  task_merges_question_waits_until_the_card_starts
   task_merges_frees_what_the_card_it_closed_blocks task_merges_says_when_a_start_stops
   task_merges_says_when_linear_cannot_say_what_the_merge_frees task_merges_starts_nothing_it_cannot_be_sure_of
   task_merges_starts_each_card_in_the_space_of_its_team task_merges_starts_no_card_with_the_chain_off

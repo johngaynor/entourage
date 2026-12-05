@@ -1125,6 +1125,79 @@ answer: stop here'
   [ ! -e "$HOME/.config/ocnus/merges" ] || fail "the pull requests' file was not removed: $(find "$HOME/.config/ocnus/merges")"
 }
 
+# The question ocnus's watch asks about a card it could not start, as the
+# watch records it (chain.sh): ABC-12, which a canceled card blocks, waits on
+# the human at start, with the question and its options.
+#   watch_asks <card> <minutes ago>
+watch_asks() {
+  local card=$1 q
+  q="ABC-4, which blocks $card, was canceled, so $card cannot start while that relation stays. What should happen to $card?"
+  store_q "insert into handoffs (at, space, card, step, status, summary, question, options)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-$2 minutes'), 'demo', '$card', 'start', 'needs-human',
+      'ABC-1 has merged, but ocnus''s watch did not start $card: ABC-4, in Canceled, still blocks it. Recorded by ocnus''s watch.',
+      '$q', 'remove the relation in Linear, then start $card with: ocnus task start demo $card | cancel $card in Linear');" >/dev/null
+  [ "$(store_q "select step || ' ' || status from handoffs where card = '$card' order by id desc limit 1")" = 'start needs-human' ] ||
+    fail "could not put the watch's question about $card in the store"
+}
+
+# The watch's question has no agent: the card has no task yet. So `task asks`
+# lists it as running, whatever tab is open, and `task answer` sends it
+# nothing: it records the answer as the card's start answered, an option or
+# the human's own words, made one line, which ends the wait. `task asks` no
+# longer lists it, and `task log` shows the card answered, with no agent
+# state. A second answer is refused, and so is an answer once the card has
+# started. Before this change `task answer` refused it, with no agent running.
+answer_records_an_answer_to_the_watchs_question() {
+  asks_demo
+  choice_waits
+  watch_asks ABC-12 5
+  local id out q='ABC-4, which blocks ABC-12, was canceled, so ABC-12 cannot start while that relation stays. What should happen to ABC-12?'
+  id=$(row_id ABC-12)
+  asks_json
+  [ "$(ask_of ABC-12 '[.kind, .id, .text, .options, .running]')" = "$(jq -cn --arg id "$id" --arg q "$q" \
+      '["choice", $id, $q, ["remove the relation in Linear, then start ABC-12 with: ocnus task start demo ABC-12", "cancel ABC-12 in Linear"], true]')" ] ||
+    fail "the list does not give the watch's question as one that can be answered: $ASKS"
+  [ "$(ask_of ABC-2 .running)" = false ] || fail "the list marks ABC-2's agent as running, with no tab open: $ASKS"
+  out=$("$E" task asks demo 2>&1) || fail "task asks exited non-zero: $out"
+  printf '%s\n' "$out" | grep -Eq "^ABC-12  choice  $id  asked .* ago\$" || fail "the list's text marks the watch's question as having no agent running: $out"
+  answer demo ABC-12 "$id" 'cancel ABC-12 in Linear'
+  [ "$CODE" = 0 ] || fail "task answer exited $CODE: $OUT"
+  case $OUT in *"Recorded your answer to ABC-12's question: cancel ABC-12 in Linear"*) ;; *) fail "did not say the answer was recorded: $OUT" ;; esac
+  case $OUT in *'what it says is yours to do'*) ;; *) fail "did not say the answer is the human's to carry out: $OUT" ;; esac
+  [ "$(card_rows ABC-12)" = 'start needs-human '$'\n''start answered ' ] || fail "did not record the answer as start answered: $(card_rows ABC-12)"
+  [ "$(store_q "select answer from handoffs where card = 'ABC-12' order by id desc limit 1")" = 'cancel ABC-12 in Linear' ] ||
+    fail "did not record the answer given: $(store_q "select * from handoffs where card = 'ABC-12'")"
+  [ -z "$(hc_typed)" ] || fail "typed the answer into a terminal: $(hc_typed)"
+  [ ! -e "$ASKS_HOME" ] || fail "the answer left a file: $(asks_files)"
+  asks_json
+  [ -z "$(ask_of ABC-12 .id)" ] || fail "the list still gives the answered question: $ASKS"
+  out=$("$E" task log demo --json 2>&1) || fail "task log --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '.cards[] | select(.card == "ABC-12") | [.state, .agent]')" = '["answered",null]' ] ||
+    fail "task log does not show ABC-12 answered, with no agent state: $out"
+  # A second answer to it.
+  answer demo ABC-12 "$id" 'cancel ABC-12 in Linear'
+  refused_with 'a second answer' "ABC-12's question $id no longer waits"
+  [ "$(card_rows ABC-12 | grep -c '')" = 2 ] || fail "a refused answer was recorded: $(card_rows ABC-12)"
+
+  # Asked again, then answered in the human's own words, across two lines.
+  watch_asks ABC-12 1
+  id=$(row_id ABC-12)
+  answer demo ABC-12 "$id" 'I removed it in Linear.
+Start it now.'
+  [ "$CODE" = 0 ] || fail "task answer exited $CODE for the human's own words: $OUT"
+  [ "$(store_q "select answer from handoffs where card = 'ABC-12' order by id desc limit 1")" = 'I removed it in Linear. Start it now.' ] ||
+    fail "did not record the human's own words on one line: $(store_q "select answer from handoffs where card = 'ABC-12' order by id desc limit 1")"
+
+  # Asked again, then the card starts before the answer.
+  watch_asks ABC-12 1
+  id=$(row_id ABC-12)
+  store_q "insert into handoffs (at, space, card, step, status, next)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'demo', 'ABC-12', 'start', 'done', 'build');" >/dev/null
+  answer demo ABC-12 "$id" 'cancel ABC-12 in Linear'
+  refused_with 'a card started since' "ABC-12's question $id no longer waits"
+  [ "$(card_rows ABC-12 | tail -n 1)" = 'start done build' ] || fail "an answer was recorded after the start: $(card_rows ABC-12)"
+}
+
 # Every claude that `task new` and `task build` start is given the hook, in
 # its one --settings=: a command that runs this copy of ocnus as `task hold`
 # for its space and card, for every tool, with a week for Claude Code to let
@@ -1181,4 +1254,5 @@ CASES="asks_says_when_none_waits asks_checks_its_arguments asks_lists_each_quest
   answer_merges_the_pull_requests answer_merges_only_the_open_ones answer_merges_nothing_github_would_not
   answer_merge_needs_gh answer_refuses_a_question_that_no_longer_waits answer_is_not_sent_twice
   answer_needs_a_running_agent answer_refuses_a_prompt_that_no_longer_waits answer_refuses_inside_an_agents_session
-  asks_lists_the_open_pull_requests_the_watch_saw agents_start_with_the_permission_hook"
+  asks_lists_the_open_pull_requests_the_watch_saw agents_start_with_the_permission_hook
+  answer_records_an_answer_to_the_watchs_question"

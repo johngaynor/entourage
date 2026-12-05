@@ -34,6 +34,25 @@
 # merge, each start and each card not started goes on the merge's flags, so
 # that `task log` shows them (merge_record).
 #
+# At a merge, the watch also tells the human, on the card in Linear, about a
+# card the merge freed in part that another card still holds (chain_tell):
+#
+#   - A card that a card not done yet still blocks, itself or the card it was
+#     sliced from, gets a comment naming each one, and saying the watch starts
+#     it once they are done.
+#   - A card that a canceled card blocks can never start by itself, since a
+#     canceled card is never done. The comment asks the human what to do:
+#     remove the relation in Linear, then start the card, or cancel it. The
+#     same question is recorded as a hand-off of the card's, start
+#     needs-human, so that `task log`, `task asks` and the Cards panel show
+#     the card waiting on the human (agents.sh). The card starting, which
+#     records its start, or the human's answer, which `task answer` records
+#     as start answered (asks.sh), ends the wait.
+#
+# Nothing removes a relation: ocnus has no way to. The catch-up comments on
+# nothing and records nothing, so that a card that waits is not told the same
+# every half hour.
+#
 # The chain is on unless the settings file says "chain": false (settings.sh),
 # which `ocnus chain off` writes. Off, the watch starts no card, at a merge
 # or at a catch-up. `task ready` starts the ready cards whatever the setting
@@ -130,15 +149,25 @@ chain_teams() {
 # Judge each card that waits, from {cards}, as linear_blocks and
 # linear_waiting print them (CHAIN_DEFS in linear.sh), on stdin. $teams is
 # what chain_teams prints, and $home the space to start a card in when its
-# teams hold the card's team, or '' when there is none. It prints a line for
-# each card that is ready and each that is not, its fields separated by the
-# unit separator:
+# teams hold the card's team, or '' when there is none. $merged is the card
+# whose merge freed them, or '' at the catch-up. It prints a line for each
+# card that is ready and each that is not, its fields separated by the unit
+# separator:
 #   start <card> <the card to start> <its space>
 #   skip  <card> <>                  <>          <why it was not started>
+#   skip  <card> <>                  <its space> <why> <held> <comment> <question> <options>
 # The card to start is the card itself, or its first open slice when it was
 # sliced. A card that is started, done or canceled already does not wait, so
 # it gets no line; neither does a sliced card with every slice started or
 # closed.
+#
+# A card that another card still blocks is held: open when each of them is
+# not done yet, and canceled when one of them was canceled, which no merge
+# will ever make done. At a merge, a held card's line has what chain_tell
+# says of it, each on one line: the comment to make on it, and for a card
+# a canceled card holds, the question to ask the human and its options. They
+# name the command that starts it once the relation is gone: `task start`,
+# of the card itself, or of its first open slice when it was sliced.
 #
 # The space is $home when its teams hold the card's team, or else the one
 # space that lists the team. A card's team is what its ID starts with. The
@@ -159,7 +188,28 @@ CHAIN_VERDICTS='
   def over: .type == "started" or .type == "completed" or .type == "canceled";
   def blocks($card): "\(.id), \(in_status), still blocks "
     + (if .of == $card then "it" else "\(.of), the card it was sliced from" end);
-  def sliced: ([.subs[] | select(over | not)] | .[0]) as $sub
+  def first_open: [.subs[] | select(over | not)] | .[0];
+  def still($c; $why): "\($merged) has merged, but \($watch) did not start \($c.id): \($why). "
+    + "\($watch) starts \($c.id) once every card that blocks it"
+    + (if $c.parent == null then "" else ", or the card it was sliced from," end) + " is done.";
+  def asking($c; $space; $gone; $open):
+    $c.id as $id
+    | ($gone | length) as $n
+    | (if $n == 1 then "the relation" else "those relations" end) as $rel
+    | (($gone | map("\(.id), which blocks "
+          + (if .of == $id then $id else "\(.of), the card \($id) was sliced from" end)) | join(", and "))
+        + ", \(if $n == 1 then "was" else "were" end) canceled, so \($id) cannot start while "
+        + (if $n == 1 then "that relation stays." else "those relations stay." end)) as $why
+    | "What should happen to \($id)?" as $ask
+    | ($c | first_open) as $sub
+    | (if $sub == null then "start \($id)" else "start \($sub.id), its first open slice," end) as $how
+    | "ocnus task start \($space) \($sub.id // $id)" as $cmd
+    | {question: "\($why) \($ask)",
+       options: "remove \($rel) in Linear, then \($how) with: \($cmd) | cancel \($id) in Linear",
+       comment: ("\($merged) has merged, but \($watch) did not start \($id): \($why) "
+         + (if ($open | length) > 0 then ($open | map(blocks($id)) | join(", and ")) + ", too. " else "" end)
+         + "\($ask) Remove \($rel) in Linear, then \($how) with: `\($cmd)`. Or cancel \($id).")};
+  def sliced: first_open as $sub
     | if $sub == null then empty
       elif $sub.type != "unstarted" then
         {kind: "skip", why: "its first open slice, \($sub.id), is \($sub | in_status), so it is not approved yet"}
@@ -174,13 +224,20 @@ CHAIN_VERDICTS='
      elif ($spaces | length) == 1 then $spaces[0]
      else null end) as $space
   | [.blockers[] | select(.type != "completed")] as $open
+  | [$open[] | select(.type == "canceled")] as $gone
+  | [$open[] | select(.type != "canceled")] as $waits
   | (if over then empty
      elif .type != "unstarted" then {kind: "skip", why: "it is \(in_status), so it is not approved yet"}
      elif lacks != null then {kind: "skip", why: "it has \(lacks)"}
      elif ($spaces | length) == 0 then {kind: "skip", why: "its team, \($team), is in the teams of no space"}
      elif $space == null then
        {kind: "skip", why: "its team, \($team), is in the teams of more than one space (\($spaces | join(", "))), so ocnus cannot tell which one to start it in"}
-     elif ($open | length) > 0 then {kind: "skip", why: ($open | map(blocks($c.id)) | join(", and "))}
+     elif ($open | length) > 0 then
+       {kind: "skip", why: ($open | map(blocks($c.id)) | join(", and ")),
+        held: (if ($gone | length) > 0 then "canceled" else "open" end)}
+       | if $merged == "" then .
+         elif .held == "canceled" then . + asking($c; $space; $gone; $waits)
+         else . + {comment: still($c; .why)} end
      elif .cut then
        {kind: "skip", why: "it, or the card it was sliced from, has more relations in Linear than ocnus reads, so a card that blocks it may be among the rest"}
      elif .subsCut then
@@ -188,7 +245,8 @@ CHAIN_VERDICTS='
      elif (.subs | length) > 0 then sliced
      else {kind: "start", start: .id}
      end) as $v
-  | [$v.kind, .id, ($v.start // ""), (if $v.kind == "start" then $space else "" end), ($v.why // "")]
+  | [$v.kind, .id, ($v.start // ""), (if $v.kind == "start" or $v.held != null then $space else "" end),
+     ($v.why // ""), ($v.held // ""), ($v.comment // ""), ($v.question // ""), ($v.options // "")]
   | join("\u001f")'
 
 # Whether a card has a task in a space already: a folder for it under the
@@ -217,6 +275,9 @@ chain_merged() {
 #   ABC-123 was started
 #   ABC-131 was started, the first open slice of ABC-130
 #   ABC-124 was not started: ABC-122, in In Review, still blocks it
+# Given the card whose merge freed them, it tells the human about each card
+# another card still holds (chain_tell), and says so at the end of its line:
+#   ABC-124 was not started: ABC-122, in In Review, still blocks it (a comment on it in Linear says so)
 # A card is started with `task start <space> <card>`, run as its own command,
 # as the human would run it, so that a start that stops does not stop this.
 # All it prints goes to stderr, for whoever is watching, and a start that
@@ -231,25 +292,33 @@ chain_merged() {
 #
 # CHAIN_FAILED is 1 when a card that was ready could not be started.
 #   chain_start <the cards, as linear_blocks or linear_waiting prints them> <the home space, or ''>
+#               [<the card whose merge freed them>]
 CHAIN_FAILED=0
 chain_start() {
-  local found=$1 home=$2 teams lines sep=$'\x1f' kind card start space why of dir out rc line held stopped tried=' '
-  local left=' '
+  local found=$1 home=$2 merged=${3:-} teams lines sep=$'\x1f' kind card start space why of dir out rc line held stopped
+  local tried=' ' left=' ' hold comment question options
   CHAIN_FAILED=0
   teams=$(chain_teams) || teams='{}'
-  if ! lines=$(printf '%s' "$found" |
-      jq -r --argjson teams "$teams" --arg home "$home" "$CHAIN_VERDICTS" 2>/dev/null); then
+  if ! lines=$(printf '%s' "$found" | jq -r --argjson teams "$teams" --arg home "$home" \
+      --arg merged "$merged" --arg watch "ocnus's watch" "$CHAIN_VERDICTS" 2>/dev/null); then
     CHAIN_FAILED=1
     say "no card was started: what Linear said of the cards that wait is not something ocnus can read"
     return 0
   fi
   # The cards that are not ready, each of which has a line of its own.
-  while IFS=$sep read -r kind card start space why; do
+  while IFS=$sep read -r kind card start space why hold comment question options; do
     [ "$kind" != skip ] || left+="$card "
   done <<< "$lines"
-  while IFS=$sep read -r kind card start space why; do
+  while IFS=$sep read -r kind card start space why hold comment question options; do
     case $kind in
-      skip) say "$card was not started: $why"; continue ;;
+      skip)
+        if [ -n "$merged" ] && [ -n "$hold" ] && [ -n "$comment" ]; then
+          say "$card was not started: $why$(chain_tell "$merged" "$space" "$card" "$why" "$hold" "$comment" "$question" "$options")"
+        else
+          say "$card was not started: $why"
+        fi
+        continue
+        ;;
       start) ;;
       *) continue ;;
     esac
@@ -307,11 +376,80 @@ chain_start() {
 
 # --- at a merge -------------------------------------------------------------
 
+# Tell the human about a card that the merge of $1 freed in part, which
+# another card still holds, and print what came of it, for the end of the
+# card's line: a comment on it in Linear, and for a card a canceled card
+# holds, the question recorded too (chain_ask). Neither stops anything: what
+# could not be done is said instead.
+#   chain_tell <the merged card> <the card's space> <card> <why it was not started>
+#              <open|canceled> <the comment> <the question> <its options>
+chain_tell() {
+  local merged=$1 space=$2 card=$3 why=$4 held=$5 comment=$6 question=$7 options=$8 out made=0 told summary
+  # In a subshell of its own: it stops, as die does, when Linear cannot make
+  # the comment.
+  if out=$(linear_comment "$card" "$comment" 2>&1); then
+    made=1
+  else
+    out=$(first_sentence "$out")
+    [ -n "$out" ] || out='linear_comment stopped without saying why'
+  fi
+  if [ "$held" != canceled ]; then
+    if [ "$made" = 1 ]; then printf ' (a comment on it in Linear says so)'
+    else printf ' (the comment on it in Linear was not made: %s)' "$out"
+    fi
+    return 0
+  fi
+  told='a comment on it in Linear asks you what to do'
+  summary="$merged has merged, but ocnus's watch did not start $card: $why. Recorded by ocnus's watch."
+  if [ "$made" = 1 ]; then
+    summary+=" A comment on $card in Linear asks the same."
+  else
+    told="the comment on it in Linear was not made: $out"
+    summary+=" The comment on $card in Linear that asks the same was not made: $out."
+  fi
+  if chain_ask "$space" "$card" "$summary" "$question" "$options"; then
+    if [ "$made" = 1 ]; then printf ' (%s, and task log shows it waiting on you)' "$told"
+    else printf ' (%s, but task log shows it waiting on you)' "$told"
+    fi
+  elif [ "$made" = 1 ]; then
+    printf ' (%s, but the question could not be recorded, so task log does not show it)' "$told"
+  else
+    printf ' (%s, and the question could not be recorded, so task log does not show it)' "$told"
+  fi
+}
+
+# Record the question ocnus's watch asks about a card a canceled card holds
+# as a hand-off of the card's, step start and status needs-human, so that it
+# waits on the human until the card starts or the human answers it. Only the
+# watch records a start that is not done: `task handoff` refuses step start
+# (handoff.sh). Each line is cut to fit HANDOFF_LINE_MAX. Nothing is recorded
+# when the card's latest hand-off is the same question already, as when a
+# later merge frees it in part again, or is its merge. It fails when the
+# question is not waiting once it is done.
+#   chain_ask <space> <card> <summary> <question> <options>
+chain_ask() {
+  local space=$1 card=$2 v id lines=()
+  for v in "$3" "$4" "$5"; do
+    v=$(plain_note "$v")
+    [ "${#v}" -le "$HANDOFF_LINE_MAX" ] || v="${v:0:$((HANDOFF_LINE_MAX - 3))}..."
+    lines+=("$v")
+  done
+  have_sqlite && store_ready || return 1
+  [ "$(store "$STORE" "select coalesce((select step = 'start' and status = 'needs-human'
+      and question is $(sql_str "${lines[1]}") from handoffs
+    where space = $(sql_str "$space") and card = $(sql_str "$card") order by id desc limit 1), 0);")" != 1 ] ||
+    return 0
+  id=$(store_handoff --unless-merged "$space" "$card" start needs-human '' "${lines[0]}" '' "${lines[1]}" "${lines[2]}" '' '' '') ||
+    return 1
+  case $id in '' | *[!0-9]*) return 1 ;; esac
+}
+
 # Start the cards that the card $2, whose merge was just recorded in the
 # space $1, was blocking, and print a line for each card started and each
 # card not started, as chain_start does, for the merge's flags. It asks
-# Linear once. It never stops what called it: what it could not do is a line
-# too, and the catch-up starts what it missed.
+# Linear once for the cards, and once more for each comment on a card another
+# card still holds. It never stops what called it: what it could not do is a
+# line too, and the catch-up starts what it missed.
 #
 # With the chain off, it does nothing. With no Linear key saved, it does
 # nothing either, and says nothing: Linear is not used on this machine, which
@@ -333,7 +471,7 @@ merge_chain() {
   found=${found##*$'\n'}
   [ "$(printf '%s' "$found" | jq -r '.cut' 2>/dev/null)" != true ] ||
     say "$card blocks more cards in Linear than ocnus reads at once, so some were not looked at"
-  chain_start "$found" "$space"
+  chain_start "$found" "$space" "$card"
 }
 
 # --- the catch-up -----------------------------------------------------------

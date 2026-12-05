@@ -345,7 +345,11 @@ sql_dollars() {
 # rows, had its first reading in the row's run and no later than the row. A
 # new or start row goes by the row after it, so by the write-up's session and
 # the build's, and the step the card is in by any session of its phase in
-# the run. What is not recorded has null in tokens and cost, never 0, and
+# the run. The question ocnus's watch asks about a card it could not start,
+# and the human's answer to it, come between the write-up phase and the
+# build phase, with no agent of their own: what the write-up agent said after
+# the approval is on them, as on a start row, so they go by the write-up's
+# session. What is not recorded has null in tokens and cost, never 0, and
 # adds nothing to its card's total.
 #
 # tokens and cost are JSON, as `task log --json` gives them:
@@ -383,9 +387,10 @@ cost_view() {
       from shown),
     phased as (
       select *,
-        case when step in ('new', 'define', 'plan', 'breakdown') then 'write-up'
+        case when step in ('new', 'define', 'plan', 'breakdown') or (step = 'start' and status <> 'done')
+            then 'write-up'
           when step in ('start', 'build', 'review', 'pr') then 'build' end as phase,
-        case when step in ('new', 'start') then next_at else at end as until,
+        case when step = 'new' or (step = 'start' and status = 'done') then next_at else at end as until,
         case when status = 'done' and next is not null then next else step end as stands
       from spans),
     units as (

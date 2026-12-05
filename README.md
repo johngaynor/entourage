@@ -623,6 +623,12 @@ and as the last line of the card's own log. It is read from herdr-core each
 time and never stored, so it shows with the Herdr app closed too. See
 [herdr/README.md](herdr/README.md#hand-offs).
 
+A card that ocnus's watch asked you about, because a canceled card holds it
+(see the chain, below), has no agent: its question shows in place of where it
+stands, as `waiting on the human:` and the question, in the list, in the
+card's own log and in the Steps and Cards panels, until the card starts or
+you answer it.
+
 While a card's pull requests wait on you to merge them, `task log` also
 says when what should happen for them cannot. When one is closed without merging, or in conflict with
 its default branch, and the card has no agent running to wake, since its
@@ -682,7 +688,7 @@ kinds:
 |---|---|---|
 | `approval` | sdlc-breakdown, for your approval of the card | the skill's own: `approve`, or the section to change |
 | `merge` | sdlc-pr, waiting for you to merge the card's pull requests. It comes with the links of those still open, as ocnus's watch last saw them, or as the question names them before its first pass | `merge`, a change you want made, or to stop |
-| `choice` | any other question an agent handed off as `needs-human`, such as which way to settle a conflict | the agent's own list |
+| `choice` | any other question an agent handed off as `needs-human`, such as which way to settle a conflict, or the one ocnus's watch asks about a card a canceled card holds (see the chain, below) | the agent's own list, or the watch's |
 | `permission` | Claude Code, before it runs a tool. The text names the tool and what it would do: the command, the file or the address | `allow`, `refuse` and, where the prompt offers it, `allow from now on` |
 
 The first three are a card's latest hand-off, while that is `needs-human`,
@@ -692,7 +698,8 @@ and the id is its number in the store. A permission prompt's id starts with
 question has its `id`, `card`, `kind`, `text`, `options` (a list), `at` (when
 it was asked, in UTC), `seconds` (how long ago), `summary` (or `null`),
 `words` (whether it can be answered in your own words) and `running`
-(whether its agent is running, to take an answer). A merge also has `pulls`,
+(whether its agent is running, to take an answer; always `true` for the
+watch's question, which needs none). A merge also has `pulls`,
 the links of its open pull requests, and a permission prompt `tool`, the
 tool's name.
 
@@ -728,6 +735,11 @@ ocnus task answer my-space ABC-77 38 merge
   `gh`, signed in. In a repo whose method is a squash or a rebase, the watch
   records the merge and leaves the task for you to finish, as when you merge
   that way on GitHub (see `task finish`, below).
+- **The watch's question** about a card it could not start has no agent to
+  take an answer: the card has no task yet. Your answer, one of its options
+  or your own words, is recorded as the card's `start` `answered`, which
+  ends its wait in `task log`, and nothing is sent. What it says, such as
+  removing a relation in Linear and starting the card, is yours to do.
 
 An answer is for one question, the one the list showed. When that question
 no longer waits, because it was answered in the tab or by an earlier answer,
@@ -736,11 +748,12 @@ command says why and exits non-zero. The same goes for a question whose
 agent is not running, with its tab closed or its own shell in the
 foreground, which the list marks with `agent not running`: an answer goes
 to a running agent, so start it again in its tab first. A merge answered
-with `merge` needs no agent. An agent still ending its turn is waited for,
-for half a minute. The command exits zero only once the agent has taken the
-answer, which is once Herdr shows it working again, once the hook of a
-permission prompt has taken the option, or once the pull requests have
-merged.
+with `merge` needs no agent, and nor does the watch's question. An agent
+still ending its turn is waited for, for half a minute. The command exits
+zero only once the agent has taken the answer, which is once Herdr shows it
+working again, once the hook of a permission prompt has taken the option,
+once the pull requests have merged, or, for the watch's question, once the
+answer is recorded.
 
 Only you answer. Run from inside the session of an agent ocnus started,
 `task answer` sends nothing and merges nothing, and says so; `task asks`
@@ -1155,7 +1168,7 @@ them under the merge:
 ```
 2026-03-02T10:14:09Z  pr         done, then merged      0s
     summary: Merged on GitHub: https://github.com/acme/api/pull/7. Recorded by ocnus's watch.
-    flags: ABC-123 was started; ABC-124 was not started: ABC-121, in In Review, still blocks it; ABC-125 was not started: it has no Plan
+    flags: ABC-123 was started; ABC-124 was not started: ABC-121, in In Review, still blocks it (a comment on it in Linear says so); ABC-125 was not started: it has no Plan
 ```
 
 A card it leaves because it cannot be sure of it is named too: one whose
@@ -1164,6 +1177,29 @@ in Linear than it reads, one that has a task on this machine already, and one
 `task start` stopped on, with what `task start` said. When Linear cannot be
 asked, the flags say that the cards were not looked for. With no Linear key
 saved, it looks for none and says nothing.
+
+At a merge, it also tells you, on the card in Linear, about each card the
+merge freed in part that another card still holds:
+
+- **A card that a card not done yet still blocks**, itself or the card it
+  was sliced from, gets a comment that names each of them, and says the
+  watch starts it once they are done. Nothing is needed from you.
+- **A card that a canceled card blocks** can never start by itself, since a
+  canceled card is never done. The comment names the canceled card, and asks
+  you what should happen: remove the relation in Linear, then start the card
+  with `ocnus task start`, through its first open slice when it was
+  sliced, or cancel it. Nothing removes a relation for you. The watch also
+  records the question as the card's hand-off, `start` `needs-human`, so
+  that `task log`, `task asks` and the Steps and Cards panels show the card
+  waiting on you, with the question. It waits until the card starts, which
+  records its start, or until you answer it with `task answer`. A later
+  merge that frees it in part again comments again, and does not record the
+  question twice.
+
+The merge's flags say which, as for ABC-124 above, and say so when Linear
+did not make a comment, with why. The merge stays recorded either way. The
+catch-up below comments on nothing and records nothing, so that a card that
+waits is not told the same every half hour.
 
 A start can be missed at the merge: `task start` stopped, Linear could not be
 asked, the chain was off, or the last blocker was closed some other way, such

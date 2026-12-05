@@ -831,6 +831,21 @@ NO_SUCH_CARD='{"errors":[{"message":"Entity not found: Issue","path":["issueUpda
 # The calls that asked Linear to change a card, one line each.
 changes_sent() { curl_calls | grep issueUpdate || true; }
 
+# Linear's answer to a comment made on the card $1: the comment, on that card.
+comment_answer() {
+  jq -cn --arg card "$1" '{data: {commentCreate: {success: true,
+    comment: {id: "comment-1", body: "What the comment says.", issue: {identifier: $card}}}}}'
+}
+# The comments Linear was asked to make, one line each: the card the comment
+# is on, a tab, then its text.
+comments_sent() {
+  curl_calls | grep -F commentCreate | sed 's/.*--data-binary \(.*\) --write-out .*/\1/' |
+    jq -r '.variables.input | "\(.issueId)\t\(.body)"' 2>/dev/null || true
+}
+# The calls that asked Linear to remove or change a relation between two
+# cards, one line each. Nothing in ocnus does either.
+relations_changed() { curl_calls | grep -E 'issueRelation(Delete|Update)' || true; }
+
 # --- the chain --------------------------------------------------------------
 
 # A card that waits to start, as the chain's questions list it: the card $1,
