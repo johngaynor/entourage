@@ -11,13 +11,36 @@
 #   - commits on the branch that are not in the remote's default branch, even
 #     pushed ones, such as a fix pushed after the pull request merged;
 #   - ignored files that the repo's setup does not make again (setup_makes,
-#     in recipes.sh), which `git worktree remove` deletes without a word;
+#     in recipes.sh), which `git worktree remove` deletes without a word,
+#     other than what gpui-shell writes into a mod's folder (gpui_shells);
 #   - anything in the task folder outside its worktrees.
 # scripts/after-merge makes the same checks for Claude Code's own worktrees.
 # A task that would lose work is still removed by hand.
 
 # Lines on stdin, indented under a heading: at most 20, then how many more.
 listed() { awk 'NR <= 20 { print "    " $0 } END { if (NR > 20) print "    and " NR - 20 " more" }'; }
+
+# Print the lines on stdin, paths in the worktree $1, that are not what
+# gpui-shell wrote. gpui-shell, which runs Herdr's mods, writes two files into
+# the folder of each mod it runs, in any repo and whatever its setup says:
+# gpui-kit.d.ts, which it rewrites on every run, and jsconfig.json, which it
+# writes once, when there is none, and which is then the user's. So any
+# gpui-kit.d.ts goes, but a jsconfig.json goes only while it is still
+# gpui-shell's: it says it was written by gpui-shell, and a gpui-kit.d.ts is
+# beside it. A jsconfig.json of the repo's own is still work.
+gpui_shells() {
+  local wt=$1 f
+  while IFS= read -r f; do
+    case /$f in
+      */gpui-kit.d.ts) continue ;;
+      */jsconfig.json)
+        [ -f "$wt/${f%jsconfig.json}gpui-kit.d.ts" ] &&
+          grep -qF 'Written once by gpui-shell' "$wt/$f" 2>/dev/null && continue
+        ;;
+    esac
+    printf '%s\n' "$f"
+  done
+}
 
 # Print the folder of a card's task, or stop when it has none on this
 # machine: tasks/<card>-<short name>, or tasks/<card> for a title with no
@@ -118,8 +141,10 @@ check_worktree() {
   fi
 
   # Ignored files, file by file: each counts as work unless it is, or is in,
-  # something the patterns that setup_makes prints match. git quotes an odd
-  # name the same way in both lists, so they can be compared line by line.
+  # something the patterns that setup_makes prints match, or is what
+  # gpui-shell wrote (gpui_shells). git quotes an odd name the same way in
+  # both lists, so they can be compared line by line; a quoted name is never
+  # taken for gpui-shell's, so it counts as work.
   if ! git -C "$wt" ls-files --others --ignored --exclude-standard > "$scratch/ignored" 2>/dev/null; then
     add_problem "  git could not list its ignored files, so what removing it would lose is not known"
   elif [ -s "$scratch/ignored" ]; then
@@ -130,7 +155,8 @@ check_worktree() {
     else
       why=$(head -n 1 "$scratch/why"); : > "$scratch/made"
     fi
-    out=$(awk 'FILENAME == ARGV[1] { made[$0]; next } !($0 in made)' "$scratch/made" "$scratch/ignored")
+    out=$(awk 'FILENAME == ARGV[1] { made[$0]; next } !($0 in made)' "$scratch/made" "$scratch/ignored" |
+      gpui_shells "$wt")
     if [ -n "$out" ]; then
       if [ -n "$why" ]; then add_problem "  ignored files, all of them counted as work since $why:"
       else add_problem "  ignored files that its setup does not make again:"
