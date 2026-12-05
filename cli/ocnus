@@ -53,8 +53,9 @@ Usage:
                                        or with no card the cards that have hand-offs and where each stands
   ocnus linear key                     save your Linear API key, so ocnus can read and write Linear cards
                                        (it says when the key can read cards but not change them)
-  ocnus linear read <card> [--json]    print a card whole: its head, description, comments and
-                                       sub-issues (--json for programs)
+  ocnus linear read <card> [--json]    print a card whole: its head, with the cards that block it
+                                       and that it blocks, description, comments and sub-issues
+                                       (--json for programs)
   ocnus linear type <card> <feat|fix|chore>
                                        set a card's type, its label in the Type group
   ocnus linear section <card> <Specification|Plan|Breakdown|Review> [--replace]
@@ -62,6 +63,9 @@ Usage:
   ocnus linear slices <card>           make a card's slices as its sub-issues, each with the card's
                                        type and blocked by the one before; the slices on stdin,
                                        and a run again makes only the ones still missing
+  ocnus linear block <card> <blocker>...
+                                       record in Linear that each blocker blocks the card, skipping
+                                       one it has already; it removes none
   ocnus linear move <card> <approved|started|review|done>
                                        move a card forward in Linear: to its team's first
                                        not-started status (Todo) with its sub-issues, its first
@@ -82,6 +86,9 @@ Usage:
                                        or on an Anthropic API key, or set it (--json for programs)
   ocnus billing key                    save the Anthropic API key the agents run on with billing
                                        on api
+  ocnus usage [--json]                 say how much of your Claude subscription's five-hour and
+                                       weekly usage limits is used, and when each resets, as the
+                                       agents ocnus starts last read it (--json for programs)
   ocnus host                           say whether how hard this machine works is recorded
   ocnus host on                        record it every 10 seconds while an agent is open
   ocnus host off                       stop recording, and delete every reading
@@ -109,8 +116,8 @@ status. It needs two things set once. `linear key` asks for a Linear API key
 and saves it (make one in Linear, under Settings, Account, Security & access,
 Personal API keys; Read permission is enough to list cards and for
 `linear read`, which the card skills read a card with, and the card skills'
-writes, `linear type`, `linear section`, `linear slices` and `linear move`,
-need Write too).
+writes, `linear type`, `linear section`, `linear slices`, `linear block` and
+`linear move`, need Write too).
 `linear key` and `status` check whether the key can change cards, by asking
 Linear to change a card that cannot exist, which changes nothing. A key that
 can read cards but not change them is still saved, and `linear key` says
@@ -435,6 +442,15 @@ harness starts as it always has. A Claude Code signed in with /login to a
 Console API key uses that key whatever is set. The settings button switches
 it with `billing api` and `billing subscription`; the key is saved in a
 terminal.
+`usage` says how much of your Claude subscription's five-hour and weekly
+usage limits is used, and when each resets. On the subscription, claude
+starts with a statusLine, given with --settings=, that runs
+`usage record`, which saves the limits Claude Code hands it to usage.json
+in ocnus's folder; it prints nothing, so the agents' status line is blank.
+So the reading is as fresh as the last turn of an agent ocnus started, and
+says how old it is; a limit whose reset has passed since is shown as reset.
+Claude Code sessions you start yourself are not read. The Usage section,
+above CPU in Herdr's sidebar, shows the same with `usage --json`.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/ocnus/.env, which
@@ -465,8 +481,8 @@ The copy of ocnus in a git worktree of the ocnus repo, run as
 ./cli/ocnus, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
---json, approval alone or with --json, billing alone or with --json, task ls
-and task log. Every other command
+--json, approval alone or with --json, billing alone or with --json, usage
+alone or with --json, task ls and task log. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 OCNUS_LIVE=1, set for that one run, runs it for real. The installed
 ocnus is never stopped, whatever folder it is run from.
@@ -621,7 +637,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard banner links recipes trust settings space linear archive tests approval billing task finish close agents github merges handoff host commands; do
+for part in common guard banner links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -644,6 +660,7 @@ case ${1:-help} in
   tests) shift; cmd_tests "$@" ;;
   approval) shift; cmd_approval "$@" ;;
   billing) shift; cmd_billing "$@" ;;
+  usage) shift; cmd_usage "$@" ;;
   host) shift; cmd_host "$@" ;;
   help | -h | --help) banner; usage ;;
   *) usage >&2; exit 2 ;;

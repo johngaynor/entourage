@@ -228,7 +228,7 @@ breakdown_approves_by_the_setting_when_it_is_off() {
   section_says 'Ask the human to approve' "$(breakdown_section '### Ask the human to approve')" \
     'Read it when you get to the approval, not before' \
     "**\`\"breakdown\": false\`, and you have no doubt to raise**: don't ask. The setting approves the card, which starts it as the human's approval does." \
-    'When the card is sliced, go on to part 2, then hand off.' \
+    'When the card is sliced, go on to part 2 and part 3, then hand off.' \
     'there is no answer to record'
   section_says 'Part 2' "$(breakdown_section '## Part 2: Create the sub-issues')" \
     'only when the card has been approved in this session, by the human or by the setting'
@@ -285,6 +285,60 @@ breakdown_still_asks_a_doubt_with_the_approval_off() {
     ! grep -qiE 'ocnus approval|breakdown approval' "$REPO/skills/$s/SKILL.md" ||
       fail "$s mentions the breakdown approval, which is breakdown's alone"
   done
+}
+
+# Breakdown finds every other card that the card, or one of its slices,
+# depends on, a slice of another card too, from the card and from the open
+# cards of the space's teams, and names them in the Breakdown under the slice
+# they block. Once the card is approved, one piece or sliced, and before it
+# hands off, so before task start reads them, it records each with
+# `ocnus linear block`; nothing is recorded before the approval. The reverse
+# too: a card already approved and in Todo that needs this card first gets
+# this card, or its first slice that it needs, recorded as its blocker, and
+# the summary the human approves from names it. A blocker that cannot be
+# recorded has a row in If something goes wrong, with the Linear tools as the
+# fallback, as for the other writes.
+breakdown_records_blockers_across_parents() {
+  local skill=$REPO/skills/sdlc-breakdown/SKILL.md before order row
+  section_says 'Find the cards it depends on' "$(breakdown_section '### Find the cards it depends on')" \
+    'ocnus task ls <space> --json' 'Its description, Specification and Plan' \
+    'A dependency can be a slice of another card' 'name that slice, by its own ID, not the card it was sliced from' \
+    'cards already approved and not started that need this card first' '`"type": "unstarted"`' \
+    'the first of its slices whose work the other card needs' \
+    'A card in Backlog is not approved yet' 'You record them once the card is approved, in part 3.'
+  section_says 'Write it to the card' "$(breakdown_section '### Write it to the card')" \
+    'Blocked by: <ID and title of each other card it depends on>' \
+    '   - Blocked by: <ID and title of each other card this slice depends on>' \
+    'A dependency of the whole card goes on its first slice.'
+  section_says 'Ask the human to approve' "$(breakdown_section '### Ask the human to approve')" \
+    'The other cards it depends on, by ID and title, for the card or for each slice' \
+    'and the cards in Todo that need it first, which it will be recorded as blocking' \
+    'When the card is sliced, go on to part 2 and part 3, then hand off. When it is one piece, go on to part 3, then hand off.' \
+    "a card you can't tell whether to record as a blocker"
+  section_says 'Part 3' "$(breakdown_section '## Part 3: Record the blockers')" \
+    'Do this once the card is approved in this session, by the human or by the setting, whether it is one piece or sliced' \
+    'ocnus linear block <card ID> <blocker ID>...' \
+    'ocnus linear block <other card ID> <card ID or slice ID>' \
+    'A dependency of the whole card goes on its first slice.' \
+    'A blocker that is a slice of another card is given by that slice' \
+    'Record nothing before the approval'
+  # Nothing is recorded before the approval: the command is shown nowhere
+  # above the parts that run once the card is approved.
+  before=$(awk '$0 == "## Part 2: Create the sub-issues" { exit } { print }' "$skill")
+  case $before in *'ocnus linear block'*) fail "sdlc-breakdown shows ocnus linear block before the card is approved" ;; esac
+  # The blockers are recorded after the slices are made, which gives the
+  # slices' IDs, and before the hand-off, which task start follows.
+  order=$(grep -x -e '## Part 2: Create the sub-issues' -e '## Part 3: Record the blockers' -e '## Hand off' "$skill" | tr '\n' '|')
+  [ "$order" = '## Part 2: Create the sub-issues|## Part 3: Record the blockers|## Hand off|' ] ||
+    fail "sdlc-breakdown does not record the blockers between making the slices and handing off: $order"
+  section_says 'Hand off' "$(breakdown_section '## Hand off')" 'each blocker you recorded'
+  row=$(grep -E '^\| `ocnus linear block` ' "$skill")
+  case $row in
+    *'Linear tools'*'`flags`'*) ;;
+    *) fail "sdlc-breakdown has no row for a blocker it cannot record, with the Linear tools as the fallback: $row" ;;
+  esac
+  row=$(grep -E '^\| `ocnus linear` says no Linear key is saved' "$skill")
+  case $row in *'record the blockers'*) ;; *) fail "sdlc-breakdown does not record the blockers with the Linear tools when ocnus cannot: $row" ;; esac
 }
 
 # The build's agent starts from prompts/task-build.md, which drives build,
@@ -691,20 +745,23 @@ review_pushes_nothing() {
   grep -qF 'changes no code' "$skill" || fail "sdlc-review does not say it changes no code"
 }
 
-# The review step runs the whole suite unless its own session saw it pass on
-# what the worktree holds now, in the build step's last run or the pr step's
-# after a conflict merge. A run in another session it does not take on trust.
-review_runs_the_suite_unless_this_session_saw_it_pass() {
+# The review step runs the whole suite unless a step saw it pass on exactly
+# what the worktree holds now: the build step's last run, or the pr step's
+# after a conflict merge, in any session. The hand-off names the tree the run
+# passed on, and the review step compares it with the tree of HEAD, so a file
+# changed after the run, by a fix or a commit hook, means it runs again.
+review_runs_the_suite_unless_the_tree_passed() {
   local second want
   second=$(awk '/^## / { if (on) exit } /^## 2\. Run the tests/ { on = 1 } on' "$REPO/skills/sdlc-review/SKILL.md")
   [ -n "$second" ] || { fail "sdlc-review has no section 2 that runs the tests"; return; }
-  for want in "Run the repo's whole test suite in each worktree with commits, unless this session has already seen it pass on exactly what that worktree holds now. That is so only when all of these hold:" \
-      "This session ran the build step, or the pr step after a conflict merge, and that step's last whole run passed" \
-      'Nothing changed a file in the worktree after that run' 'every commit since the run is one that step made' \
-      'A commit hook that refused a commit, so that a file was fixed after the run, means the run no longer counts.' \
-      'The repo runs no commit hook that can change what is committed' '`git status` shows no changes.' \
+  for want in "Run the repo's whole test suite in each worktree with commits, unless a step has already seen it pass on exactly what that worktree holds now." \
+      'take the last `done` hand-off from the build step, or from the pr step after a conflict merge' \
+      'git rev-parse --short HEAD^{tree}' 'whichever session ran the tests' \
+      'by a fix or by a commit hook, gives another tree and means the run no longer counts' \
+      '`git status` shows no changes.' \
       "Then don't run it again, and say so on the Review's round line" \
-      "When the build step ran in another session, when anything changed after that run, or when you can't tell, run it yourself: the review step is what shows it." \
+      "When no hand-off names a tree, when the trees differ, or when you can't tell, run it yourself: the review step is what shows it." \
+      'every file the task'"'"'s commits change is documentation' \
       'When you run it, run it once, and keep what it prints'; do
     case $second in
       *"$want"*) ;;
@@ -713,7 +770,31 @@ review_runs_the_suite_unless_this_session_saw_it_pass() {
   done
   case $second in
     *'though the build step said it passed'*) fail "sdlc-review's section 2 still runs the suite whatever its session saw" ;;
+    *'This session ran the build step'*) fail "sdlc-review's section 2 still trusts only its own session's run" ;;
   esac
+}
+
+# The build step names the tree its last whole run passed on, so the review
+# step can use that run, and a change to docs alone runs only the tests that
+# read the files it changes. A skill or a prompt is not docs.
+build_names_the_tree_and_runs_less_for_docs_alone() {
+  local third want
+  third=$(build_section 3)
+  for want in '`git add -A && git write-tree`' "say in the hand-off's \`summary\` which tree it passed on" \
+      'gives another tree, and the review step runs the suite again' \
+      '**A change to docs alone.**' 'Documentation is a file nothing runs or loads' \
+      'A Markdown file a program loads or an agent follows, such as a skill, a prompt or a template, is not documentation.' \
+      'search the repo'"'"'s tests for its path and its name with `git grep -l`' \
+      'or the whole suite when the repo can'"'"'t run less'; do
+    case $third in
+      *"$want"*) ;;
+      *) fail "sdlc-build's section 3 does not say: $want" ;;
+    esac
+  done
+  grep -qF 'the tree the tests passed on' "$REPO/skills/sdlc-build/SKILL.md" ||
+    fail "sdlc-build's done hand-off does not name the tree the tests passed on"
+  grep -qF 'the tree the tests passed on' "$REPO/skills/sdlc-pr/SKILL.md" ||
+    fail "sdlc-pr's done hand-off for a merge does not name the tree the tests passed on"
 }
 
 # A review that finds every Done when item met hands on to the pull request.
@@ -1490,7 +1571,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   build_phase_runs_its_tests_through_ocnus
   a_test_the_human_let_stand_does_not_stop_the_work
   build_takes_a_later_round_from_the_review
-  review_pushes_nothing review_runs_the_suite_unless_this_session_saw_it_pass
+  review_pushes_nothing review_runs_the_suite_unless_the_tree_passed build_names_the_tree_and_runs_less_for_docs_alone
   review_sends_what_is_not_met_back_to_build
   review_asks_the_human_after_one_send_back review_writes_what_it_found_on_the_card
   pr_opens_nothing_unless_the_review_met_every_item pr_pushes_only_the_worktrees_with_commits
@@ -1517,6 +1598,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   breakdown_says_when_the_write_up_session_is_put_away
   breakdown_asks_while_the_approval_is_on breakdown_approves_by_the_setting_when_it_is_off
   breakdown_still_asks_a_doubt_with_the_approval_off breakdown_hands_off_the_settings_approval
+  breakdown_records_blockers_across_parents
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_ocnus_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief

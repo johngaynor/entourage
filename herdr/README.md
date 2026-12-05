@@ -8,13 +8,14 @@ a layout (a whole-window arrangement of mods).
 | Path | What it is |
 |---|---|
 | `mods/cpu/` | Live CPU usage with a scrolling history. macOS only (reads `/usr/bin/top`). |
+| `mods/usage/` | The Usage section, right above CPU and as small: how much of your Claude subscription's five-hour and weekly usage limits is used, as a percentage and a bar each, and when each resets, as the agents ocnus starts last read them. See [The Usage section](#the-usage-section). |
 | `mods/layout-switch/` | A dropdown that shows the current layout and switches to another. |
 | `mods/ocnus-spaces/` | The Ocnus spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels and the CPU mod in the sidebar; and the settings button beside the tabs. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Usage section and the CPU mod in the sidebar, with Usage right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -170,7 +171,7 @@ opened, and links them with the app open or closed once it has.
   | It says | When | Its exit code |
   |---|---|---|
   | `writes`, that the key can change cards | Linear said there is no such card. | not changed |
-  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `ocnus linear key`. | non-zero |
+  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices`, `linear block` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `ocnus linear key`. | non-zero |
   | `note`, that this was not checked, and why | Linear went out of reach, something between this machine and Linear answered for it, or Linear's answer said neither. It does not say the key cannot change cards. | not changed |
 
   The key itself is never shown.
@@ -394,10 +395,12 @@ ocnus task new <space> <card>
   --agent=ocnus-write-up --strict-mcp-config
   --mcp-config=<repo>/agents/linear-mcp.json --model=opus --effort=xhigh`.
   `env` keeps the two variables out, so the agent runs on your Claude
-  subscription (see [ocnus's variables](#ocnuss-variables)). With
-  billing on `api`, `--settings=` and an `apiKeyHelper` come after
-  `--effort=`, and the agent runs on the Anthropic API key you saved instead
-  (see [Billing](#billing)).
+  subscription (see [ocnus's variables](#ocnuss-variables)), and
+  `--settings=` with a `statusLine` comes after `--effort=`, which saves
+  the subscription's usage limits for the Usage section (see
+  [The Usage section](#the-usage-section)). With billing on `api`, that
+  `--settings=` holds an `apiKeyHelper` instead, and the agent runs on the
+  Anthropic API key you saved (see [Billing](#billing)).
   The profile gives the session only the tools the write-up phase uses, the
   MCP config gives it Linear's server alone, whatever your own sessions have,
   and the model and effort are the ones `~/.config/ocnus/settings.json`
@@ -423,6 +426,22 @@ ocnus task new <space> <card>
   runs `task start` as for your approval (see
   [The breakdown approval](#the-breakdown-approval)). Edit that file to change
   what the agent is told.
+- **Breakdown records the cards a card waits on.** `sdlc-breakdown` looks
+  for every other card that the card, or one of its slices, needs merged
+  first: in the card's description, Specification and Plan, and among the
+  open cards of the space's teams (`task ls`), a slice of another card too.
+  The Breakdown names them under the slice they block, or below a card of
+  one piece; one the whole card needs goes on its first slice. It also
+  looks for cards already approved and not started, in Todo, that need this
+  card's work first, and the summary you approve from names both kinds.
+  Nothing is recorded before you approve. Once you do, before the approval
+  is recorded and `task start` runs, it records each with
+  `ocnus linear block` (see the table below): the card's own blockers on
+  the card, or on the slice they block, and this card, or its first slice
+  that the other card needs, as a blocker of each card in Todo that needs
+  it. Since `task start` holds a card while a card that blocks it is not
+  done, that keeps the work in the order it needs. `ocnus linear read`
+  shows a card's blockers, and the cards it blocks.
 - **Your approval moves the card.** Once you approve it, and its sub-issues
   exist when it was sliced, the agent records the approval, and recording it
   moves the card in Linear to its team's first not-started status (Todo in
@@ -478,32 +497,36 @@ ocnus task new <space> <card>
   not asked, and when Linear cannot be asked (the network, a rejected key, no
   `curl` or `jq`), the card starts as before, with a note saying why.
 - **The skills read and write the card through ocnus.** The agent reads
-  the card with one ocnus command, and sets the type, writes each section
-  and makes a sliced card's sub-issues with three more, so the read and the
-  writes go the same way on every run. A fifth, which `sdlc-pr` runs once its
-  pull requests are open, moves the card (see [Hand-offs](#hand-offs)). The
-  agent's own Linear tools are for when ocnus cannot read or write the
-  card, and for other reads, such as a related card:
+  the card with one ocnus command, and sets the type, writes each section,
+  makes a sliced card's sub-issues and records the cards that block a card
+  with four more, so the read and the writes go the same way on every run. A
+  sixth, which `sdlc-pr` runs once its pull requests are open, moves the
+  card (see [Hand-offs](#hand-offs)). The agent's own Linear tools are for
+  when ocnus cannot read or write the card, and for other reads, such as a
+  related card:
 
   | Command | What it does |
   |---|---|
-  | `ocnus linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels, parent and Linear project (each when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title, oldest first, in the order they were made, which is the order `linear slices` makes a card's slices in. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "project": {"name"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type`, `parent` and the Linear project are `null` when the card has none. A card with more than 100 comments, 50 sub-issues or 100 labels is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
+  | `ocnus linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels and parent, a line for each card that blocks it, `Blocked by: <ID>  <status>  <title>`, and for each card it blocks, `Blocks: <ID>  <status>  <title>`, done or not, then its Linear project (each when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title, oldest first, in the order they were made, which is the order `linear slices` makes a card's slices in. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "blockedBy": [{"id", "title", "status": {"name", "type"}}], "blocks": [{"id", "title", "status": {"name", "type"}}], "project": {"name"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type`, `parent` and the Linear project are `null` when the card has none. `blockedBy` and `blocks` come from the card's relations of the kind blocks alone, so a card only related to another is in neither. A card with more than 100 comments, 50 sub-issues, 100 labels, or 50 relations to other cards or from them, is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
   | `ocnus linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
   | `ocnus linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
   | `ocnus linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
+  | `ocnus linear block <card> <blocker>...` | Records in Linear that each blocker given blocks the card: a relation of the kind blocks, from the blocker to the card, as `linear slices` makes between slices. Every card is read first, so an ID Linear does not have records nothing. A blocker the card has already is skipped, one given twice is recorded once, and nothing is ever removed. It prints a line for each blocker, `<card> is now blocked by <blocker>` or `<card> is blocked by <blocker> already`. A run that stopped partway says what it recorded and why it stopped, and is finished by running it again with the same cards. It records nothing when a card ID is not one, or when a blocker is the card itself. `sdlc-breakdown` runs it once the card is approved, for the cards a card or its slices depend on, and for a card in Todo that needs this one first. |
   | `ocnus linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. For a slice, `started` and `done` move the card it was sliced from after it the same way: `started` as `task start` does, and `done` as the merge does, only once the slice is closed and every other sub-issue of that card is closed too, done, canceled or a duplicate. While any is open the parent stays where it is, and the command names the open ones, as `ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)`, and exits zero. A parent with more than 50 sub-issues is not moved, since one it did not read may be open, and neither is the parent of a slice that was not moved. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
 
-  The four that write read back what Linear saved before they say they are
+  The five that write read back what Linear saved before they say they are
   done: one type, the one asked for; the section there once, and the text
   above it as it was; each slice made a sub-issue of the card, with the
-  slice's name and the card's type, and each blocker added; the card in the
-  status it was moved to. All four need your key to have Write permission.
+  slice's name and the card's type, and each blocker added; each blocker
+  `linear block` records, from the blocker to the card; the card in the
+  status it was moved to. All five need your key to have Write permission.
   With no key saved, or a key Linear rejects, the skills read the card, and
-  write the type and the sections and make the slices, with the agent's
-  Linear tools instead, and say so in the hand-off's flags; the card is not
-  moved then, and `sdlc-pr` says so. `sdlc-review` writes the Review with
-  them, and `sdlc-breakdown` the Breakdown and the slices, when Linear answers
-  the write with an error too, as it does for a key without Write permission.
+  write the type and the sections, make the slices and record the blockers,
+  with the agent's Linear tools instead, and say so in the hand-off's flags;
+  the card is not moved then, and `sdlc-pr` says so. `sdlc-review` writes
+  the Review with them, and `sdlc-breakdown` the Breakdown, the slices and
+  the blockers, when Linear answers the write with an error too, as it does
+  for a key without Write permission.
 
 ### The Cards panel
 
@@ -1550,6 +1573,56 @@ ocnus billing key
   as the installed copy does; `api`, `subscription`, `key` and `key --print`
   are refused.
 
+### The Usage section
+
+On the `default` layout, the Usage section sits in the sidebar right above
+CPU, and is as small: how much of your Claude subscription's usage limits is
+used, and when each resets, so you can pace the agents without leaving
+Herdr.
+
+```sh
+ocnus usage [--json]
+```
+
+- **Two rows, one for each limit**: `5-hour` and `Weekly`, each with how much
+  of it is used, as a percentage and a bar, and when it resets, in this
+  machine's time: the clock alone on the same day, as `3:40pm`, the weekday
+  too within six days, as `Tue 9am`, and the date further away. A bar
+  changes colour from 75% used, and again from 90%.
+- **The reading comes from the agents ocnus starts.** Claude Code hands a
+  status line command the subscription's limits each time it updates the
+  status line, which it does as the agent works. With billing on the
+  subscription, `task new` and `task build` start `claude` with a
+  `statusLine` in `--settings=` that runs `ocnus usage record`, which
+  saves the two limits, and when it read them, to
+  `~/.config/ocnus/usage.json`. It prints nothing, so the agents' status
+  line is blank, and it takes the place of a status line of your own in
+  those agents alone. A status line with no limits in it, as before an
+  agent's first answer, leaves the last reading as it was.
+- **So it is as fresh as the last turn of an agent ocnus started**, and
+  matches Claude Code's own `/usage` then. While no agent works it ages: a
+  reading older than ten minutes says how old it is, as `read 12m ago`, and
+  a limit whose reset has passed since shows no number, and when it reset.
+  Claude Code sessions you start yourself are not read, since their settings
+  are your own.
+- **With no reading, one line says so** in place of the numbers: no reading
+  yet, as before the first agent on the subscription has answered, a file
+  that cannot be read, or both limits reset since the last reading. The rest
+  of the sidebar works as before.
+- **On `api` there is none**: an agent on an Anthropic API key has no usage
+  limits, so it gets no `statusLine`, and the section keeps the last
+  reading, ageing. `ocnus usage` says billing is on the API.
+- **It reads every 30 seconds** while the window can be seen, with
+  `ocnus usage --json`, and works nothing out itself: each reset time, the
+  reading's age and the line to show with no numbers come from the command.
+  When `ocnus` is not on Herdr's `PATH`, it runs the copy the mod is linked
+  from. `--json` prints one line for programs:
+  `{"file":"…/usage.json","read_at":…,"age":"3m","stale":false,"five_hour":{"used":42,"resets_at":…,"reset":false,"resets":"3:40pm"},"seven_day":{…},"note":null}`.
+- **It needs `jq`.** Without it `ocnus usage` stops and says so, and an
+  agent's `usage record` saves nothing.
+- **In a worktree**, `./cli/ocnus usage`, alone or with `--json`, reads as
+  the installed copy does; `usage record` is refused.
+
 ## Recording the host
 
 ocnus can keep a record of how hard the host, the machine it runs on,
@@ -1627,9 +1700,11 @@ ocnus tests run <command>     # run a test command, and record the test run
   for before every reading, so it asks hc for nothing more. A tab that
   holds its shell alone is not open, so it is neither, whatever its status.
 - **Each agent's time, split in three.** While recording is on, `task new`
-  and `task build` start `claude` with one more flag, `--settings=`, which
-  holds Claude Code hooks that mark the agent's time, for the first start
-  and for `task build --continue`. Each hook runs
+  and `task build` start `claude` with Claude Code hooks in `--settings=`,
+  which mark the agent's time, for the first start and for
+  `task build --continue`. On the subscription they are in the one
+  `--settings=` that holds the agent's `statusLine` (see
+  [The Usage section](#the-usage-section)); on `api`, in one of their own. Each hook runs
   `cli/host-mark <mark> <file>`, which appends one line, `<mark> <time>`, to
   the file, with the time in seconds since 1970, to the millisecond, from
   `perl`'s `Time::HiRes`. The file is
@@ -2251,7 +2326,8 @@ shell, or written as a `NAME=value` line in ocnus's env file,
   repo, runs only the commands that read: `help`, `status`, `space ls`,
   `space team <name>`, `profile ls`, `linear archive` (alone or with
   `--json`), `tests` (alone or with `--json`), `billing` (alone or with
-  `--json`), `task ls`, `task log`, `host` and `host report`. Any other command stops
+  `--json`), `usage` (alone or with `--json`), `task ls`, `task log`,
+  `host` and `host report`. Any other command stops
   before it changes anything, and says to run plain `ocnus` for a card's
   own steps, to write a test case to try the command, or to run it for real
   with `OCNUS_LIVE=1 ./cli/ocnus …`. Plain `ocnus` is never

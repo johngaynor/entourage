@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.gif">
+    <img src="https://raw.githubusercontent.com/johngaynor/ocnus-ai/main/assets/banner-light.gif" width="822" alt="OCNUS in block letters, beside Ocnus on his rock plaiting a rope that his donkey eats as fast as he makes it">
+  </picture>
+</p>
+
 # ocnus
 
 A software factory: agent skills, and the Herdr setup to run them, that take a
@@ -16,7 +24,7 @@ Six skills do the work, one for each step an agent runs, and a seventh,
 |---|---|
 | `sdlc-define` | The define step: sets a card's type and writes its Specification |
 | `sdlc-plan` | The plan step: reads the card and the code, and writes the Plan |
-| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it, unless you have turned that approval off |
+| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it, unless you have turned that approval off, and once it is approved records in Linear the other cards it waits on, and the cards in Todo that wait on it |
 | `sdlc-build` | The build step: builds an approved card in its task, making the change the Plan describes, running the tests and committing, pushing nothing |
 | `sdlc-review` | The review step: checks the build step's work against the card's Done when, writes what it found on the card as its Review, and sends what is not met back to the build step |
 | `sdlc-pr` | The pr step: pushes a reviewed card's branch, opens its pull requests, moves the card to In Review and waits while you merge them, running no watch of its own: ocnus's watch records the merge and finishes the task. It never merges |
@@ -80,7 +88,8 @@ and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds ocnus's panels: the Ocnus spaces panel, the Cards
-and Steps panels, the Layout dropdown and the settings button. Herdr starts on
+and Steps panels, the Usage section right above CPU, the Layout dropdown and
+the settings button. Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
 
@@ -307,6 +316,26 @@ In Herdr, the settings button shows which is set and switches it with a
 click, through `billing subscription` and `billing api`; the key is saved in a
 terminal, with `billing key`.
 
+On the subscription, the Usage section, right above CPU in the `default`
+layout's sidebar, shows how much of your Claude subscription's five-hour and
+weekly usage limits is used, as a percentage and a bar each, and when each
+resets.
+
+```sh
+ocnus usage          # say the same in words (--json for programs, which the section reads every 30 seconds)
+```
+
+The reading comes from the agents ocnus starts: on the subscription,
+`claude` starts with a `statusLine` in `--settings=` that runs
+`ocnus usage record`, which saves the limits Claude Code hands it to
+`~/.config/ocnus/usage.json` and prints nothing, so the agents' status line
+is blank. So it is as fresh as the last turn of such an agent. Older than ten
+minutes, it says how old it is, and a limit whose reset has passed since
+shows no number. With no reading, or one that cannot be read, the section
+shows one line saying so. Claude Code sessions you start yourself are not
+read, and an agent on `api` has no limits to read. See
+[herdr/README.md](herdr/README.md#the-usage-section).
+
 ## Spaces
 
 A space groups the repos that belong together, with a `SPACE.md` saying
@@ -370,9 +399,9 @@ lists a key Linear rejects as a problem, which makes `status` exit non-zero.
 For a key that works, it also checks whether the key can change cards, by
 asking Linear to change a card that cannot exist, which changes nothing. A
 key with Read permission alone lists cards, so `task ls` and the Cards panel
-work with it, but `linear type`, `linear section`, `linear slices` and
-`linear move` fail with it, and the card skills fall back to the agent's own
-Linear tools.
+work with it, but `linear type`, `linear section`, `linear slices`,
+`linear block` and `linear move` fail with it, and the card skills fall
+back to the agent's own Linear tools.
 `status` lists such a key as a problem too, and exits non-zero. `linear key`
 checks the same before it saves a key: it saves one that cannot change cards,
 then says so. Either way, the fix is a key with Write permission, saved with
@@ -398,6 +427,17 @@ stops no agent, and opening it again shows them again. When herdr-core is not
 running, `task new` starts it, without the variables of a Claude Code session
 it was run from, so that a `claude` in its terminals still saves its
 transcript. See [herdr/README.md](herdr/README.md#writing-the-card-up).
+
+Before it asks you to approve, breakdown looks for the cards this one waits
+on: every other card that the card, or one of its slices, needs merged
+first, a slice of another card too, and any card already approved and in
+Todo that needs this one first. The Breakdown and the summary you approve
+from name them. Nothing is recorded before you approve. Once you do, the
+agent records them in Linear with `ocnus linear block`, before `task start`
+runs: each blocker on the card, or on the slice it blocks, and this card as
+a blocker of each card in Todo that needs it, so that one is not started
+first. `ocnus linear read <card>` shows the cards that block a card and
+the cards it blocks, each with its status.
 
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a
@@ -836,8 +876,8 @@ ocnus's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/ocnus` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
 with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
-`--json`), `billing` (alone or with `--json`), `task ls`, `task log`,
-`host` and `host report`.
+`--json`), `billing` (alone or with `--json`), `usage` (alone or with
+`--json`), `task ls`, `task log`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `OCNUS_LIVE=1 ./cli/ocnus …`, for that one run. The installed `ocnus` is never stopped, whatever folder
