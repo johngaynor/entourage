@@ -19,6 +19,8 @@
 # under a terminal labelled with a space, apart from everything else on the
 # host, which is one number each, and the recorder's own CPU apart from both.
 # A process outside those terminals is never written down, not even its pid.
+# `host report` sums those numbers up for a period, as totals, averages and
+# peaks, and how long each state lasted, and judges none of them.
 #
 # With each reading go the shares of those terminals, one each: the CPU and
 # memory of every process under it, the commands its agent started included,
@@ -1209,13 +1211,14 @@ host_day() {
   [ "$ok" = 1 ] && [ -n "$DAY_START" ] && [ -n "$DAY_END" ]
 }
 
-# How the CPU, memory and disk were, over a period: how much of the time it
-# was recorded, and how much of that each was at its limit. Time with no
-# reading is shown as missing, never as idle. Then come the steps, phases
-# and test runs that used the most (host_ranks_sql), and it ends with where
-# the steps' time went (host_split_sql).
+# How the host worked over a period, in its numbers alone: how much of the
+# period was recorded, in all and on each day, with time with no reading
+# shown as missing, never as idle (host_report_sql). Then the host's numbers
+# summed up (host_numbers_sql), the steps, phases and test runs that used the
+# most (host_ranks_sql), and it ends with where the steps' time went
+# (host_split_sql).
 host_report() {
-  local period=${1:-7d} now start end n first last row works splits
+  local period=${1:-7d} now start end n first last row have ranks=0 works=0 splits=0
   # A card's readings, as JSON, are a form of their own.
   for n in "$@"; do
     case $n in --card | --json) host_card "$@"; return ;; esac
@@ -1259,21 +1262,19 @@ host_report() {
     say "Recording is on, and takes a reading every $HOST_EVERY seconds while an ocnus agent is open."
     return 0
   fi
-  # A store the recorder has not opened since the cores, the shares, the
-  # test runs and the splits came has none of them: one digit each, 1 for
-  # what it has. The report only reads the store, so it never adds them, and
-  # leaves out what is missing.
-  row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'test_runs')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'splits');") || row=
-  works=0 splits=0
-  case $row in ?1??) works=1 ;; esac
-  case $row in ?1?1) splits=1 ;; esac
-  case $row in 111?) row=1 ;; *) row=0 ;; esac
-  store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
-    die "could not read $HOST_DB"
-  if [ "$row" = 1 ]; then
+  # A store the recorder has not opened since a table or a column came has
+  # none of it, and the report only reads the store, so it never adds them.
+  # A number whose column the store lacks is not read. The lists of what
+  # used the most need the readings' cores, the shares and the test runs,
+  # and where the steps' time went needs the shares, and the splits to split
+  # it.
+  have=$(host_columns) || have=' '
+  case $have in *' shares.'*) works=1 ;; esac
+  case $have in *' splits.'*) splits=$works ;; esac
+  case $have in *' readings.cores '*) case $have in *' test_runs.'*) ranks=$works ;; esac ;; esac
+  store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period")" || die "could not read $HOST_DB"
+  store "$HOST_DB" "$(host_numbers_sql "$start" "$end" "$have")" || die "could not read $HOST_DB"
+  if [ "$ranks" = 1 ]; then
     store "$HOST_DB" "$(host_ranks_sql "$start" "$end")" || die "could not read $HOST_DB"
   else
     say ''
@@ -1282,17 +1283,19 @@ host_report() {
   store "$HOST_DB" "$(host_split_sql "$start" "$end" "$works" "$splits")" || die "could not read $HOST_DB"
 }
 
-# The report's query, for the period from $1 to $2, named $3. A reading
-# covers the secs before its at, so each one counts for the part of that
-# which falls in the period, and in each day. With $4 as 1, the store has
-# test runs and the readings their cores, and what watching the test runs
-# that started in the period used counts as recording's own CPU, as a share
-# of the cores the readings counted over the recorded time.
+# The tables and the columns the readings' store has, each column as its
+# table and its name, like readings.cores, between spaces, from one query.
+host_columns() {
+  store "$HOST_DB" "select ' ' || coalesce(group_concat(m.name || '.' || p.name, ' '), '') || ' '
+    from sqlite_master m join pragma_table_info(m.name) p where m.type = 'table';"
+}
+
+# The top of the report, for the period from $1 to $2, named $3: how much of
+# it was recorded and how much is missing, then the same for each day. A
+# reading covers the secs before its at, so each one counts for the part of
+# that which falls in the period, and in each day.
 host_report_sql() {
-  local s=$1 e=$2 name=$3 watch=0
-  [ "${4:-0}" != 1 ] ||
-    watch="coalesce(100.0 * (select sum(watch_secs) from test_runs where started >= $s and started < $e)
-      / (select nullif(max(cores), 0) from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e), 0)"
+  local s=$1 e=$2 name=$3
   cat <<EOF
 with recursive
   days(day, ds, de) as (
@@ -1304,44 +1307,156 @@ with recursive
       cast(strftime('%s', date(day, '+1 day'), 'utc') as integer),
       min($e, cast(strftime('%s', date(day, '+2 days'), 'utc') as integer))
     from days where de < $e),
-  parts(day, len, d, cpu_busy, mem_pressure, disk_free_pct, cpu_self) as (
-    select days.day, days.de - days.ds,
-      max(0, min(at, days.de) - max(at - secs, days.ds)), cpu_busy, mem_pressure, disk_free_pct, cpu_self
+  parts(day, len, d) as (
+    select days.day, days.de - days.ds, max(0, min(at, days.de) - max(at - secs, days.ds))
     from days left join readings on at > days.ds and at < days.de + $HOST_GAP and at - secs < days.de),
-  byday(day, len, rec, cpu, mem, disk, self_time, self_d) as (
-    select day, len, cast(coalesce(sum(d), 0) as integer),
-      cast(coalesce(sum(case when cpu_busy >= 90 then d end), 0) as integer),
-      cast(coalesce(sum(case when mem_pressure >= 2 then d end), 0) as integer),
-      cast(coalesce(sum(case when disk_free_pct < 10 then d end), 0) as integer),
-      coalesce(sum(cpu_self * d), 0), coalesce(sum(case when cpu_self is not null then d end), 0)
-    from parts group by day),
-  total(len, rec, cpu, mem, disk, self) as (
-    select $e - $s, sum(rec), sum(cpu), sum(mem), sum(disk),
-      case when sum(self_d) > 0 then (sum(self_time) + $watch) / sum(self_d) end
-    from byday),
-  shown(len, rec, missing, cpu, mem, disk, self) as (
-    select len, rec, max(0, len - rec), cpu, mem, disk, self from total),
+  byday(day, len, rec) as (
+    select day, len, cast(coalesce(sum(d), 0) as integer) from parts group by day),
+  total(len, rec) as (
+    select $e - $s, sum(rec) from byday),
+  shown(len, rec, missing) as (
+    select len, rec, max(0, len - rec) from total),
   lines(n, k, line) as (
     select 1, '', 'The host from ' || strftime('%Y-%m-%d %H:%M', $s, 'unixepoch', 'localtime') || ' to '
       || strftime('%Y-%m-%d %H:%M', $e, 'unixepoch', 'localtime') || ' ($name)' from shown
     union all select 2, '', '  recorded   ' || $(sql_took rec) || ' of ' || $(sql_took len) from shown
     union all select 3, '', '  missing    ' || $(sql_took missing) || ', shown as missing, not idle: no reading was taken then' from shown
-    union all select 4, '', '  CPU        at its limit ' || $(sql_took cpu) || ', ' || printf('%.1f%%', 100.0 * cpu / rec)
-      || ' of the recorded time (at least 90% busy across all cores)' from shown
-    union all select 5, '', '  memory     at its limit ' || $(sql_took mem) || ', ' || printf('%.1f%%', 100.0 * mem / rec)
-      || ' of the recorded time (memory pressure at warning or critical)' from shown
-    union all select 6, '', '  disk       at its limit ' || $(sql_took disk) || ', ' || printf('%.1f%%', 100.0 * disk / rec)
-      || ' of the recorded time (under 10% free on the disk holding the home folder)' from shown
-    union all select 7, '', '  recording  ' || case when self is null then 'its own use of the CPU was not read'
-      else 'used ' || printf('%.2f%%', self) || ' of the CPU, all cores together, on average' end from shown
-    union all select 8, '', '' union all select 9, '', 'By day:'
-    union all select 10, day, '  ' || day || '  recorded ' || $(sql_took rec) || ', missing ' || $(sql_took "max(0, len - rec)")
-        || case when rec > 0 then '; at its limit: CPU ' || printf('%.1f%%', 100.0 * cpu / rec)
-          || ', memory ' || printf('%.1f%%', 100.0 * mem / rec) || ', disk ' || printf('%.1f%%', 100.0 * disk / rec)
-          else '' end
+    union all select 4, '', '' union all select 5, '', 'By day:'
+    union all select 6, day, '  ' || day || '  recorded ' || $(sql_took rec) || ', missing ' || $(sql_took "max(0, len - rec)")
       from byday)
 select line from lines order by n, k;
 EOF
+}
+
+# The numbers a reading holds of the host, in the order the report gives
+# them: CPU, memory, disk, network, and power and heat.
+HOST_NUMBERS='cpu_busy cpu_system cpu_agents cpu_rest cpu_self cpu_p cpu_e
+  mem_pressure mem_used_mb mem_agents_mb mem_rest_mb compressed_mb swap_used_mb swap_ins swap_outs
+  disk_read_kb disk_write_kb disk_free_pct
+  net_in_kb net_out_kb net_wifi net_resent_pct wifi_rssi wifi_noise
+  on_battery low_power thermal'
+
+# The host's numbers from $1 to $2, under five headings: CPU, memory, disk,
+# network, and power and heat. They are read from r, the readings in the
+# period, each with d, the part of its secs in the period, as the report
+# counts a reading. Each number is summed up as what it is:
+#   a level    its average, each reading weighed by its d, over the readings
+#              that hold it, and its highest in one reading, or its lowest
+#              for the disk's free space and the Wi-Fi's signal (host_level)
+#   an amount  its total: the recorder writes what it grew by in each
+#              reading, and one on the period's edge counts in proportion to
+#              its d, as host_split_sql counts a split (host_amount)
+#   a state    how long each value lasted, and how long it was not read when
+#              that is more than nothing (host_state)
+# A number no reading in the period holds says not read in place of its
+# figures, as SQLite's printf would print a null as 0, and sql_took of a
+# null is null. $3 lists the store's tables and columns, as host_columns
+# gives them, and a column the store lacks is read as null, so that its
+# number says not read too. Every line is worked out in one pass over the
+# readings, into one array, which gives them in its order.
+#
+# Recording's average adds what watching the test runs that started in the
+# period used, as a share of the cores the readings counted, over the time
+# its own CPU was read. No reading holds that, so its most in one reading
+# is the recorder's own.
+host_numbers_sql() {
+  local s=$1 e=$2 have=$3 c cols='' watch=''
+  for c in $HOST_NUMBERS; do
+    case $have in *" readings.$c "*) cols="$cols, $c" ;; *) cols="$cols, null as $c" ;; esac
+  done
+  case $have in
+    *' readings.cores '*)
+      case $have in
+        *' test_runs.watch_secs '*)
+          watch="coalesce(100.0 * (select sum(watch_secs) from test_runs where started >= $s and started < $e)
+            / (select nullif(max(cores), 0) from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e), 0)"
+          ;;
+      esac
+      ;;
+  esac
+  cat <<EOF
+with
+  r as (
+    select max(0, min(at, $e) - max(at - secs, $s)) as d, secs$cols from readings
+    where at > $s and at < $e + $HOST_GAP and at - secs < $e and secs > 0),
+  numbers(lines) as (
+    select json_array(
+      '', 'CPU, as a share of all cores'' time:',
+      $(host_level busy cpu_busy '%.1f%%'),
+      $(host_level system cpu_system '%.1f%%'),
+      $(host_level 'the agents' cpu_agents '%.1f%%'),
+      $(host_level 'the rest' cpu_rest '%.1f%%'),
+      $(host_level recording cpu_self '%.2f%%' '' most "$watch"),
+      $(host_level 'performance cores' cpu_p '%.1f%%' 'busy on average'),
+      $(host_level 'efficiency cores' cpu_e '%.1f%%' 'busy on average'),
+      '', 'Memory:',
+      $(host_state pressure mem_pressure 'not read' normal '< 2' warning 'between 2 and 3' critical '>= 4'),
+      $(host_level used mem_used_mb '%.0f MB'),
+      $(host_level 'the agents' mem_agents_mb '%.0f MB'),
+      $(host_level 'the rest' mem_rest_mb '%.0f MB'),
+      $(host_level compressed compressed_mb '%.0f MB'),
+      $(host_level 'swap used' swap_used_mb '%.0f MB'),
+      $(host_amount 'swapped in' swap_ins '%.0f pages'),
+      $(host_amount 'swapped out' swap_outs '%.0f pages'),
+      '', 'Disk:',
+      $(host_amount read disk_read_kb '%.1f MB' 1024),
+      $(host_amount written disk_write_kb '%.1f MB' 1024),
+      $(host_level free disk_free_pct '%.1f%%' '' lowest),
+      '', 'Network:',
+      $(host_amount received net_in_kb '%.1f MB' 1024),
+      $(host_amount sent net_out_kb '%.1f MB' 1024),
+      $(host_state interface net_wifi 'offline or not read' Wi-Fi '= 1' another '= 0'),
+      $(host_level 'sent again' net_resent_pct '%.1f%%' 'of TCP bytes on average'),
+      $(host_level 'Wi-Fi signal' wifi_rssi '%.0f dBm' '' lowest),
+      $(host_level 'Wi-Fi noise' wifi_noise '%.0f dBm'),
+      '', 'Power and heat:',
+      $(host_state power on_battery 'not read' 'on battery' '= 1' 'on power' '= 0'),
+      $(host_state 'Low Power Mode' low_power 'not read' on '= 1' off '= 0'),
+      $(host_state 'thermal state' thermal 'not read' nominal '= 0' fair '= 1' serious '= 2' critical '= 3'))
+    from r)
+select value from numbers, json_each(numbers.lines) order by key;
+EOF
+}
+
+# SQL for a line of the host's numbers on a level, over the readings r: the
+# label $1, then the average of the column $2, with the words $4 after it,
+# or "on average", and its highest in one reading, or its lowest with $5 as
+# lowest. $3 is the printf format of each figure. $6, when given, is added
+# to the readings' sum before it is divided by their seconds.
+host_level() {
+  local peak="max($2)" most='at most'
+  [ "${5:-}" != lowest ] || peak="min($2)" most='at the lowest'
+  printf '%s' "'  ' || printf('%-19s', '$1') || case when count($2) = 0 then 'not read'
+      else printf('$3', (sum(1.0 * $2 * d)${6:+ + $6}) / sum(case when $2 is not null then d end))
+        || ' ${4:-on average}, ' || printf('$3', $peak) || ' $most' end"
+}
+
+# SQL for a line of the host's numbers on an amount, over the readings r:
+# the label $1, then the total of the column $2, divided by $4 when it is
+# given, in the printf format $3. Each reading counts what it grew by for
+# its d in proportion to its secs.
+host_amount() {
+  printf '%s' "'  ' || printf('%-19s', '$1') || case when count($2) = 0 then 'not read'
+      else printf('$3', sum(1.0 * $2 * d / secs)${4:+ / $4}) end"
+}
+
+# SQL for a line of the host's numbers on a state, over the readings r: the
+# label $1, then how long the column $2 held each value, $4 onward, each a
+# name and the SQL that tests the column for it, like normal '< 2'. Then,
+# when it is more than nothing, how long it held none of them, which $3
+# names.
+host_state() {
+  local label=$1 col=$2 none=$3 shown='' left='sum(d)' v
+  shift 3
+  while [ "$#" -ge 2 ]; do
+    v="sum(case when $col $2 then d else 0 end)"
+    [ -z "$shown" ] || shown="$shown || ', ' || "
+    shown="$shown'$1 ' || $(sql_took "$v")"
+    left="$left - $v"
+    shift 2
+  done
+  printf '%s' "'  ' || printf('%-19s', '$label') || case when count($col) = 0 then 'not read'
+      else $shown || case when $left > 0 then ', $none ' || $(sql_took "($left)") else '' end end"
 }
 
 # The steps and the phases that used the most CPU time, and that held the

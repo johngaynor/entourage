@@ -121,11 +121,11 @@ Usage:
   ocnus host                           say whether how hard this machine works is recorded
   ocnus host on                        record it every 10 seconds while an agent is open
   ocnus host off                       stop recording, and delete every reading
-  ocnus host report [<period>]         how often CPU, memory and disk were at their limit, the
-                                       steps, phases and test runs that used the most CPU and
-                                       memory, and where the steps' time went: <n>d or <n>h back
-                                       from now (7d when none is given), a day YYYY-MM-DD, or
-                                       <day>..<day>
+  ocnus host report [<period>]         the host's CPU, memory, disk, network, and power and heat,
+                                       summed up, the steps, phases and test runs that used the
+                                       most CPU and memory, and where the steps' time went: <n>d
+                                       or <n>h back from now (7d when none is given), a day
+                                       YYYY-MM-DD, or <day>..<day>
   ocnus host report --card <space> <card> --json
                                        what the host recorded while each of a card's steps ran, as
                                        one line of JSON for programs: each step's start and end,
@@ -381,14 +381,20 @@ run's command is kept only as a fingerprint, a number the same for the same
 command, from which its text cannot be read back. It needs no admin rights,
 and is never sent off the machine. Readings are kept for 90 days, in
 ~/.config/ocnus/host/readings.db. `host report` says, for a period, how
-much of it was recorded and how much of that CPU, memory and disk were each
-at their limit: CPU at least 90% busy across all cores, memory pressure at
-warning or critical, and under 10% of the home folder's disk free. Time with
-no reading, such as when no agent was open, is shown as missing, never as
-idle. It also says how much of the CPU recording used, watching the test
-runs included. Then it lists the 10 steps and the 10 phases, each one
-card's own, that used the most CPU time, and that held the most memory at
-once, then the 10 test runs that did.
+much of it was recorded, in all and on each day. Time with no reading, such
+as when no agent was open, is shown as missing, never as idle. Then it sums
+up each number the readings hold of the host, and judges none of them: a
+total for an amount, such as the bytes read from the disk; an average and
+the most in one reading for a level, such as how busy the CPU was, or the
+least for the disk's free space and the Wi-Fi's signal; and how long each
+state lasted, such as each level of memory pressure. An average weighs each
+reading by its seconds in the period. One of the levels is how much of the
+CPU recording used, its average with watching the test runs included. A
+number that no reading in the period holds, as on a Mac without it or in
+readings from before it was recorded, is shown as not read, never as 0.
+Then it lists the 10 steps and the 10 phases, each one card's own, that
+used the most CPU time, and that held the most memory at once, then the 10
+test runs that did.
 
 While the host is recorded, `task new` and `task build` also start claude
 with hooks that mark when its agent starts and stops, is given a prompt,
