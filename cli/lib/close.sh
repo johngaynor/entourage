@@ -2,8 +2,10 @@
 # Sourced by cli/ocnus.
 
 # Once `task start` has opened a card's build tab, the write-up agent, in the
-# tab `task new` named after the card, has nothing left to do. `task start`
-# starts `task close` for it (start_close), detached in herdr-core, so that it
+# tab `task new` named after the card, has nothing left to do. Nor has it
+# once `task start` has held the card for a card that blocks it: the card
+# waits in Linear, and the chain opens its build tab later (chain.sh). `task
+# start` starts `task close` for it (start_close), detached in herdr-core, so that it
 # outlives the turn of the agent that ran `task start`. `task close` waits for
 # that turn to end, ends the agent's Claude session with /exit, waits for the
 # tab's own shell to come back, then closes the tab, as `task finish` closes a
@@ -160,7 +162,7 @@ task_close() {
 }
 
 # Start `task close` for a card's write-up session, from `task start` once the
-# build tab is open: detached in herdr-core, so that it outlives the turn of
+# build tab is open, or once it has held the card: detached in herdr-core, so that it outlives the turn of
 # the agent that ran `task start`, and in the space's folder, which stays. Its
 # terminal has none of ocnus's or Herdr's labels, so the Herdr app does
 # not show it and `host` does not count it as an agent; no parent, so it goes

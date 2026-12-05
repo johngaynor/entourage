@@ -40,8 +40,14 @@ setup() {
   # A key exported in the shell that runs the tests must not reach a case.
   unset CLAUDE_CONFIG_DIR OCNUS_HARNESS OCNUS_SETUP OCNUS_SQLITE LINEAR_API_KEY
   # Nor may a run asking a worktree's copy to act on the real machine, nor
-  # the card and space `task build` names to the agent running the tests.
-  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD
+  # the card and space `task build` names to the agent running the tests, nor
+  # the profile Claude Code names to it: `task answer` refuses to run in the
+  # session of an agent ocnus started, and a build agent running the tests
+  # is not the agent in a case.
+  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD CLAUDE_CODE_AGENT
+  # Nor may what the banner reads: a case sets its own, for the terminal
+  # in_terminal gives it.
+  unset NO_COLOR TERM
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset OCNUS_HOME
@@ -522,6 +528,63 @@ status_json() {
 # The usage reading `usage record` saves, in the case's ocnus folder.
 usage_file() { printf '%s' "$HOME/.config/ocnus/usage.json"; }
 
+# --- what a card's agents used ----------------------------------------------
+
+# The cost file `usage record` adds to, in the case's ocnus folder.
+cost_file() { printf '%s' "$HOME/.config/ocnus/cost.db"; }
+# One statement against it, and its answer.
+cost_q() { sqlite3 -init /dev/null -batch "$(cost_file)" "$1" 2>&1; }
+
+# The transcript Claude Code keeps of the session $1, in the case's folder,
+# and that of the subagent $2 the session started.
+transcript() { printf '%s' "$TMP/claude/$1.jsonl"; }
+subagent() { printf '%s' "$TMP/claude/$1/subagents/agent-$2.jsonl"; }
+
+# One line of a model turn, added to the transcript file $1 as Claude Code
+# writes it: the message $2, written at $3, a time in UTC as a hand-off's is,
+# with what the turn used: $4 input tokens, $5 output tokens, $6 read from the
+# cache and $7 written to it. Claude Code writes a line for each part of a
+# message, all with the same usage, so a message of three parts is this three
+# times over.
+#   turn_line <file> <message ID> <time> <input> <output> <cache read> <cache write>
+turn_line() {
+  mkdir -p "${1%/*}"
+  jq -cn --arg id "$2" --arg at "${3%Z}.250Z" --argjson i "$4" --argjson o "$5" --argjson r "$6" --argjson w "$7" '{
+    parentUuid: null, isSidechain: false, type: "assistant", timestamp: $at, sessionId: "0b1c2d3e",
+    message: {id: $id, type: "message", role: "assistant", model: "claude-opus-5-5",
+      content: [{type: "text", text: "Done."}], stop_reason: "end_turn",
+      usage: {input_tokens: $i, output_tokens: $o, cache_read_input_tokens: $r,
+        cache_creation_input_tokens: $w, service_tier: "standard"}}}' >> "$1"
+}
+
+# A status line JSON, on one line, as Claude Code hands one to a statusLine
+# command: the session $1, whose transcript is the file $2 and which has cost
+# $3 dollars so far at API prices. It has no usage limits in it.
+session_json() {
+  jq -cn --arg s "$1" --arg t "$2" --argjson c "$3" '{
+    session_id: $s, transcript_path: $t, cwd: "/tmp",
+    model: {id: "claude-opus-5-5", display_name: "Opus"},
+    workspace: {current_dir: "/tmp", project_dir: "/tmp"}, version: "2.1.337",
+    cost: {total_cost_usd: $c, total_duration_ms: 1000}}'
+}
+
+# One reading of an agent's session, as its status line runs it: the agent of
+# the card $1 of demo, in the phase $2, on the account $3, whose session $4
+# has cost $5 dollars so far. Its transcript is transcript's file for the
+# session. It must exit zero and print nothing.
+#   reading <card> <phase> <account> <session> <cost so far>
+reading() {
+  local out
+  out=$(session_json "$4" "$(transcript "$4")" "$5" | "$E" usage record demo "$1" "$2" "$3" 2>&1) ||
+    fail "usage record exited non-zero for the session $4: $out"
+  [ -z "$out" ] || fail "usage record printed something for the session $4, which would show in the agent's status line: $out"
+}
+# Date the first reading of the session $1 at $2, a time in UTC as a
+# hand-off's is. A case puts its hand-offs in at set times in the past, and a
+# row's figures are recorded only when a session of its agent was first read
+# in the row's run and no later than the row, so the case says when that was.
+first_read() { cost_q "update sessions set first_at = '$2' where id = '$1';" >/dev/null; }
+
 # A machine where the key is already saved, as `linear key` leaves it.
 saved_key() {
   mkdir -p "$HOME/.config/ocnus"
@@ -692,6 +755,78 @@ NO_SUCH_CARD='{"errors":[{"message":"Entity not found: Issue","path":["issueUpda
 # The calls that asked Linear to change a card, one line each.
 changes_sent() { curl_calls | grep issueUpdate || true; }
 
+# --- the chain --------------------------------------------------------------
+
+# A card that waits to start, as the chain's questions list it: the card $1,
+# in Lab's status named $2, blocked by the cards $3, given with their
+# statuses, as JSON in Linear's order, like {"ABC-1":"Done"}, or by none when
+# empty. $4 says which sections its description has: both, when left out,
+# spec or plan for that one alone, none, shown for both in the form Linear's
+# own tools write, with \r at the end of each line, or fenced for both inside
+# a code block alone, which are the card's text and no sections. $5 is the
+# card it was sliced from, or none when empty, blocked by the cards $6, given
+# as $3 is. $7 is its sub-issues, a JSON list in the order Linear sends them,
+# each [<ID>, <status>, <sections>, <n>]: n is its place in the order they
+# were made, 1 when left out, and its sections both when left out. $8, when
+# it is cut, says Linear has more of the card's relations than it sent. Each
+# card is also related to ABC-999, which is not done, as a card that does not
+# block it.
+waiting_card() {
+  local none='{}'
+  jq -cn --arg card "$1" --arg now "$2" --argjson blockers "${3:-$none}" --arg sections "${4:-both}" \
+    --arg parent "${5:-}" --argjson above "${6:-$none}" --argjson subs "${7:-[]}" --arg cut "${8:-}" \
+    --argjson states "$LAB_STATUSES" '
+    def status($name): $states[] | select(.name == $name) | {name, type};
+    def text($s): "What is wanted.\n\n" + (
+      if $s == "both" then "+++ ## Specification\n\n**Why:** x\n\n+++\n\n+++ ## Plan\n\n**Approach:** y\n\n+++"
+      elif $s == "spec" then "+++ ## Specification\n\n**Why:** x\n\n+++"
+      elif $s == "plan" then "+++ ## Plan\n\n**Approach:** y\n\n+++"
+      elif $s == "shown" then ">>> ## Specification\r\n\r\n**Why:** x\r\n\r\n>>>\r\n\r\n>>> ## Plan\r\n\r\n**Approach:** y\r\n\r\n>>>\r"
+      elif $s == "fenced" then "```\n+++ ## Specification\n+++\n+++ ## Plan\n+++\n```"
+      else "" end) + "\n\n## Breakdown\n\nOne piece.";
+    def relations($by; $more): {nodes: ([{type: "related", issue: {identifier: "ABC-999", state: status("Todo")}}]
+        + [$by | to_entries[] | {type: "blocks", issue: {identifier: .key, state: status(.value)}}]),
+      pageInfo: {hasNextPage: $more}};
+    {identifier: $card, description: text($sections), state: status($now),
+     inverseRelations: relations($blockers; $cut == "cut"),
+     parent: (if $parent == "" then null else {identifier: $parent, inverseRelations: relations($above; false)} end),
+     children: {nodes: [$subs[] | {identifier: .[0], state: status(.[1]), description: text(.[2] // "both"),
+         createdAt: ("2026-01-0\(.[3] // 1)T00:00:00.000Z")}],
+       pageInfo: {hasNextPage: false}}}'
+}
+# Linear's answer to the chain's question about a merged card: the card $1, in
+# Lab's status named $2, which blocks the cards $3, a JSON list of
+# waiting_card's, or none when left out. $4 is the card it was sliced from,
+# or none when empty, in the status named $5, which blocks the cards $6,
+# given as $3 is. $7, when it is cut, says Linear has more of the card's
+# relations than it sent. Each of the two is also related to ABC-998, a card
+# that is ready but that it does not block.
+blocks_answer() {
+  jq -cn --arg card "$1" --arg now "$2" --argjson waits "${3:-[]}" --arg parent "${4:-}" --arg then "${5:-}" \
+    --argjson above "${6:-[]}" --arg cut "${7:-}" --argjson related "$(waiting_card ABC-998 Todo)" \
+    --argjson states "$LAB_STATUSES" '
+    def status($name): $states[] | select(.name == $name) | {name, type};
+    def relations($cards; $more): {nodes: ([{type: "related", relatedIssue: $related}]
+        + [$cards[] | {type: "blocks", relatedIssue: .}]), pageInfo: {hasNextPage: $more}};
+    {data: {issues: {nodes: [{identifier: $card, state: status($now), relations: relations($waits; $cut == "cut"),
+      parent: (if $parent == "" then null
+        else {identifier: $parent, state: status($then), relations: relations($above; false)} end)}]}}}'
+}
+# Linear's answer with one page of the cards that wait to start: $1, a JSON
+# list of waiting_card's, and $2, where the next page starts, or nothing when
+# this page is the last.
+waiting_page() {
+  jq -cn --argjson cards "$1" --arg next "${2:-}" \
+    '{data: {issues: {nodes: $cards,
+       pageInfo: {hasNextPage: ($next != ""), endCursor: (if $next == "" then null else $next end)}}}}'
+}
+# The watch's catch-up last ran $1 seconds ago, as a pass notes it.
+#   ready_ran <age>
+ready_ran() {
+  mkdir -p "$HOME/.config/ocnus/merges"
+  printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/ocnus/merges/.ready"
+}
+
 # --- archiving --------------------------------------------------------------
 
 # A card as the archive's questions list it: the card $1, in Lab's status
@@ -754,7 +889,8 @@ curl_count() { curl_calls | grep -c '' || true; }
 
 # --- GitHub -----------------------------------------------------------------
 
-# A stand-in for `gh`, for tests of ocnus's watch on the merges. It
+# A stand-in for `gh`, for tests of ocnus's watch on the merges, and of
+# an answer that merges a card's pull requests. It
 # answers from the files the case writes for each repo, by its name, one
 # answer per call that names the repo: the repo's Nth call gets
 # $TMP/gh/<repo>/N.json, or the last answer there is, and a repo with no
@@ -780,6 +916,28 @@ curl_count() { curl_calls | grep -c '' || true; }
 # line of gh-calls.log: graphql, then <owner>/<name>:<branch> for each
 # repository() of the query, in its order. Any other command is logged as it
 # is, and fails.
+#
+# A query that asks for mergeStateStatus is the one `task answer` makes
+# before it merges. It is answered the same way, and logged as graphql
+# mergeable, then its repos. Each pull request then has an id,
+# PR_<repo>_<number>, from its URL; its mergeStateStatus, the answer's own
+# (pr_merge_state), else DIRTY for one in conflict and CLEAN for any other;
+# and its headRefOid, the answer's own, else head-of-<id>. Each repo has its
+# viewerDefaultMergeMethod: what $TMP/gh/<repo>/method says (gh_method), or
+# MERGE.
+#
+# A mergePullRequest mutation merges one pull request, named by that id, and
+# is logged as: graphql merge <id> <method> <head commit>. From then on,
+# every answer of its repo shows it as MERGED. It is refused, as GitHub
+# refuses one, with gh exiting 1, when the head commit given is not the pull
+# request's, when the pull request is not open, or with what
+# $TMP/gh/<repo>/merge.err says while that file is there (gh_merge_refused).
+# With $TMP/gh/<repo>/merge.queued, GitHub takes the merge and the pull
+# request stays open, as in a repo with a merge queue. With
+# $TMP/gh/<repo>/merge.head, the pull request's head commit is what that file
+# says by the time of the merge, as after a push since GitHub was asked
+# (gh_head_moved). The text of every query and mutation goes on a line of
+# gh-queries.log.
 stub_gh() {
   mkdir -p "$TMP/gh"
   { printf '#!/usr/bin/env bash\nTMP=%q\n' "$TMP"; cat <<'EOF'
@@ -822,6 +980,46 @@ while [ $# -gt 0 ]; do
   [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "gh stand-in: bad variable $k" >&2; exit 2; }
   printf -v "var_$k" '%s' "$v"
 done
+printf '%s\n' "$query" >> "$TMP/gh-queries.log"
+# A merge of one pull request, whose id, method and head commit are variables.
+re='mergePullRequest\(input: \{pullRequestId: \$([A-Za-z0-9_]+), mergeMethod: \$([A-Za-z0-9_]+), expectedHeadOid: \$([A-Za-z0-9_]+)\}\)'
+if [[ $query =~ $re ]]; then
+  iv=var_${BASH_REMATCH[1]} mv=var_${BASH_REMATCH[2]} ov=var_${BASH_REMATCH[3]}
+  id=${!iv-} method=${!mv-} oid=${!ov-}
+  printf 'graphql merge %s %s %s\n' "$id" "$method" "$oid" >> "$TMP/gh-calls.log"
+  repo=${id#PR_} number=${id##*_}
+  repo=${repo%_*}
+  d=$TMP/gh/$repo
+  # Refuse the merge with GitHub's words, as gh does: the answer, then exit 1.
+  refuse() {
+    jq -cn --arg m "$1" '{data: {mergePullRequest: null},
+      errors: [{type: "UNPROCESSABLE", path: ["mergePullRequest"], message: $m}]}'
+    echo "gh: $1" >&2
+    exit 1
+  }
+  [ ! -f "$d/merge.err" ] || refuse "$(cat "$d/merge.err")"
+  pr=$(answer_at "$repo" "$(cat "$d/count" 2>/dev/null || echo 1)" |
+    jq -c --arg n "$number" 'first(.[] | select(.url | endswith("/pull/" + $n))) // empty')
+  [ -n "$pr" ] || refuse "Could not resolve to a node with the global id of '$id'"
+  [ "$(printf '%s' "$pr" | jq -r '.state')" = OPEN ] || refuse 'Pull Request is not mergeable'
+  head=$(cat "$d/merge.head" 2>/dev/null) ||
+    head=$(printf '%s' "$pr" | jq -r --arg id "$id" '.headRefOid // ("head-of-" + $id)')
+  [ "$oid" = "$head" ] || refuse 'Head branch was modified. Review and try the merge again.'
+  state=OPEN
+  if [ ! -f "$d/merge.queued" ]; then
+    state=MERGED
+    for f in "$d"/*.json; do
+      jq -c --arg n "$number" 'map(if (.url | endswith("/pull/" + $n)) then .state = "MERGED" else . end)' "$f" > "$f.new" &&
+        mv "$f.new" "$f"
+    done
+  fi
+  printf '%s' "$pr" | jq -c --arg s "$state" '{data: {mergePullRequest: {pullRequest: {url: .url, state: $s}}}}'
+  exit 0
+fi
+
+# Whether the query asks what a merge needs, as `task answer` does.
+mergeable=0
+case $query in *mergeStateStatus*) mergeable=1 ;; esac
 first=null order=''
 re='first: ([0-9]+)'
 [[ $query =~ $re ]] && first=${BASH_REMATCH[1]}
@@ -838,6 +1036,7 @@ while [[ $rest =~ $re ]]; do
   rest=${rest#*"${BASH_REMATCH[0]}"}
 done
 log=graphql
+[ "$mergeable" = 0 ] || log='graphql mergeable'
 for ((i = 0; i < ${#aliases[@]}; i++)); do log="$log ${owners[i]}/${names[i]}:${branches[i]}"; done
 printf '%s\n' "$log" >> "$TMP/gh-calls.log"
 # Each repo named counts this call once; then any of them may fail it.
@@ -856,18 +1055,26 @@ for ((i = 0; i < ${#aliases[@]}; i++)); do
         error: {type: "NOT_FOUND", path: [$a], message: "Could not resolve to a Repository with the name \u0027\($r)\u0027."}}')")
     continue
   fi
+  method=$(cat "$TMP/gh/${names[i]}/method" 2>/dev/null || echo MERGE)
   entries+=("$(answer_at "${names[i]}" "$n" |
     jq -c --arg a "${aliases[i]}" --arg b "${branches[i]}" --arg order "$order" --argjson first "$first" \
-      --argjson rollup "$rollup" \
+      --argjson mergeable "$mergeable" --arg method "$method" --argjson rollup "$rollup" \
       '(map(select((.headRefName // $b) == $b))
         | (if $order == "" then . else sort_by(.createdAt) | (if $order == "DESC" then reverse else . end) end)
         | (if $first == null then . else .[:$first] end)) as $prs
-      | {alias: $a, data: {pullRequests: {nodes: ($prs
-          | map({url, state, mergeable: (.mergeable // "MERGEABLE")}
-              + (if $rollup | not then {}
-                 elif has("checksError") then {statusCheckRollup: null}
-                 elif has("statusCheckRollup") then {statusCheckRollup}
-                 else {statusCheckRollup: {state: "PENDING"}} end)))}}}
+      | {alias: $a, data: ({pullRequests: {nodes: ($prs
+          | map(if $mergeable == 0 then
+                {url, state, mergeable: (.mergeable // "MERGEABLE")}
+                + (if $rollup | not then {}
+                   elif has("checksError") then {statusCheckRollup: null}
+                   elif has("statusCheckRollup") then {statusCheckRollup}
+                   else {statusCheckRollup: {state: "PENDING"}} end)
+              else ("PR_" + (.url | capture("/(?<r>[^/]+)/pull/(?<n>[0-9]+)$") | "\(.r)_\(.n)")) as $id
+                | {id: $id, url, state,
+                   mergeStateStatus: (.mergeStateStatus // (if .mergeable == "CONFLICTING" then "DIRTY" else "CLEAN" end)),
+                   headRefOid: (.headRefOid // ("head-of-" + $id))}
+              end))}}
+          + (if $mergeable == 0 then {} else {viewerDefaultMergeMethod: $method} end))}
         + (if $rollup | not then {} else
             ([$prs | to_entries[] | select(.value | has("checksError"))
               | {type: "FORBIDDEN", path: [$a, "pullRequests", "nodes", .key, "statusCheckRollup"],
@@ -925,7 +1132,7 @@ gh_no_repo_at() { mkdir -p "$TMP/gh/$1"; : > "$TMP/gh/$1/$2.missing"; }
 
 # Forget every call to gh and to sleep, and every answer given so far, for a
 # second pass in the same case.
-gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
+gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/gh-queries.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
 
 # GitHub's answer for one pull request: state $1 (OPEN, MERGED or
 # CLOSED), URL $2, opened $3 seconds ago, whether it can be merged, $4
@@ -950,6 +1157,29 @@ pr_answer() {
 pr_on() { printf '%s' "$2" | jq -c --arg b "$1" 'map(. + {headRefName: $b})'; }
 # The answers given, as pr_answer and pr_on make them, as one answer.
 pr_all() { printf '%s\n' "$@" | jq -cs 'add'; }
+
+# The answer $1, as pr_answer makes it, with what GitHub says of merging it:
+# its mergeStateStatus $2, such as CLEAN, UNSTABLE, DIRTY or BLOCKED, and its
+# head commit $3, when one is given.
+#   pr_merge_state <answer> <mergeStateStatus> [<head commit>]
+pr_merge_state() {
+  printf '%s' "$1" | jq -c --arg s "$2" --arg o "${3:-}" \
+    'map(. + {mergeStateStatus: $s} + (if $o == "" then {} else {headRefOid: $o} end))'
+}
+# The method GitHub's merge button would use for the human in the repo $1:
+# MERGE, SQUASH or REBASE.
+#   gh_method <repo> <method>
+gh_method() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$2" > "$TMP/gh/$1/method"; }
+# GitHub refuses every merge in the repo $1, with the words $2.
+#   gh_merge_refused <repo> <GitHub's words>
+gh_merge_refused() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$2" > "$TMP/gh/$1/merge.err"; }
+# A push reaches the repo $1's pull request after GitHub is asked about it
+# and before it is merged: its head commit is $2 by then.
+#   gh_head_moved <repo> <head commit>
+gh_head_moved() { mkdir -p "$TMP/gh/$1"; printf '%s\n' "$2" > "$TMP/gh/$1/merge.head"; }
+# The merges asked of GitHub, a line each: its pull request's id, the method
+# and the head commit.
+gh_merges() { gh_calls | sed -n 's/^graphql merge //p'; }
 
 # Every call made to gh, one line each, and how many there were.
 gh_calls() { cat "$TMP/gh-calls.log" 2>/dev/null; }
@@ -997,6 +1227,16 @@ EOF
 merges_file() {
   mkdir -p "$HOME/.config/ocnus/merges/$1"
   printf '%s %s\n' "$(($(date +%s) - $3))" "$4" > "$HOME/.config/ocnus/merges/$1/$2"
+}
+# The pull requests ocnus's watch last saw for the card $2 of the space
+# $1, as a pass leaves them in the card's .pulls file: a line each, its state,
+# open, conflict, merged or closed, then its URL.
+#   merges_pulls_file <space> <card> <line>...
+merges_pulls_file() {
+  local space=$1 card=$2
+  shift 2
+  mkdir -p "$HOME/.config/ocnus/merges/$space"
+  printf '%s\n' "$@" > "$HOME/.config/ocnus/merges/$space/$card.pulls"
 }
 # The watch last began a pass $1 seconds ago.
 #   merges_alive <age>
@@ -1332,4 +1572,78 @@ time_calls() { cat "$TMP/time-calls.log" 2>/dev/null; }
 host_test_run() {
   host_sql "insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, watch_secs, pid, cut, cmd)
     values ('$1', '$2', $3, $3 + $4, $4, $5, $6, ${7:-NULL}, 99999, 0, ${8:-NULL});" >/dev/null
+}
+
+# --- a terminal -------------------------------------------------------------
+
+# What runs a command inside the terminal in_terminal makes, with perl:
+#   <columns> <rows> <code file> <command> [<arg>...]
+# It gives the terminal its size, with stty, and turns its echo off: macOS and
+# Linux do not show the same of what a case types. A case ignores Ctrl-C and
+# Ctrl-\, as all a test run starts does, and bash cannot undo that for what it
+# starts, so perl lets them through to the command, as a terminal a person
+# opened does. It ignores them itself, to stay and write how the command
+# ended into the code file: its exit code, or 128 and the signal's number
+# for one a signal stopped, as a shell gives it.
+IN_TERMINAL='my ($cols, $rows, $code, @cmd) = @ARGV;
+system("stty", "columns", $cols, "rows", $rows, "-echo") == 0
+  or die "in_terminal: stty could not give the terminal its size\n";
+$SIG{INT} = $SIG{QUIT} = "IGNORE";
+defined(my $pid = fork()) or die "in_terminal: $!\n";
+if (!$pid) {
+  $SIG{INT} = $SIG{QUIT} = "DEFAULT";
+  exec { $cmd[0] } @cmd or do { print STDERR "in_terminal: $cmd[0]: $!\n"; exit 127 };
+}
+waitpid($pid, 0);
+my $status = ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+open(my $out, ">", $code) or die "in_terminal: $code: $!\n";
+print $out "$status\n";
+close($out);
+exit($status);'
+
+# in_terminal <columns> <rows> <command> [<arg>...]: run a command in a
+# terminal of that size, as a person runs it in one: its stdin, stdout and
+# stderr are the terminal, and Ctrl-C reaches it. TERM is xterm-256color
+# unless the case gives another, as in `TERM=dumb in_terminal 100 40 "$E"
+# help`. What a case pipes into this function is typed into the terminal,
+# such as \003 for Ctrl-C. Any other stdin types nothing: a test run gives a
+# case /dev/null, and macOS's `script` will not start on a socket, which an
+# agent's shell may give a case run by hand. What the terminal was sent is
+# left in $TMP/terminal, without the carriage returns a terminal puts before
+# each newline, and the function returns as the command exited, or with 125
+# when it could not be run. A terminal puts one there, and macOS's now and
+# then two, which show as one: it sent two before lines 284 and 349 of
+# help, every time, once help had grown to them. A command's own carriage
+# return before a newline would go too, and none that a case runs prints one.
+#
+# While the command runs, $TMP/terminal.raw holds what the terminal has
+# passed on so far, carriage returns and all. A case that types Ctrl-C waits
+# for what it expects there first: Ctrl-C makes a terminal drop whatever the
+# command has printed that has not been passed on yet.
+#
+# The terminal is the one `script` makes, which macOS and Linux both ship.
+# macOS's takes the command as its arguments and Linux's as one string after
+# -c, with -e to pass on how it ended, so the command goes in a file that
+# both can run. macOS's also shows a ^D when its stdin ends, which is dropped.
+in_terminal() {
+  local cols=$1 rows=$2 code run
+  shift 2
+  rm -f "$TMP/terminal" "$TMP/terminal.raw" "$TMP/terminal.code"
+  {
+    printf '#!/usr/bin/env bash\nexec perl -e %q' "$IN_TERMINAL"
+    printf ' %q' "$cols" "$rows" "$TMP/terminal.code" "$@"
+    printf '\n'
+  } > "$TMP/in-terminal"
+  chmod +x "$TMP/in-terminal"
+  case $(script --version 2>&1) in
+    *util-linux*) run=(script -qec "$(printf '%q' "$TMP/in-terminal")" /dev/null) ;;
+    *) run=(script -q /dev/null "$TMP/in-terminal") ;;
+  esac
+  if [ -p /dev/stdin ]; then TERM=${TERM:-xterm-256color} "${run[@]}" > "$TMP/terminal.raw"
+  else TERM=${TERM:-xterm-256color} "${run[@]}" < /dev/null > "$TMP/terminal.raw"
+  fi
+  LC_ALL=C sed -e $'s/\\^D\b\b//g' -e $'s/\r*$//' "$TMP/terminal.raw" > "$TMP/terminal"
+  code=$(cat "$TMP/terminal.code" 2>/dev/null) || code=
+  case $code in '' | *[!0-9]*) return 125 ;; esac
+  return "$code"
 }
