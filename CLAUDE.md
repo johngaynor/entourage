@@ -75,7 +75,7 @@ being built. Which copy to run for what:
   `space ls`, `space team <name>` with no teams, `profile ls`,
   `linear archive` alone or with `--json`, `tests` alone or with `--json`,
   `approval` alone or with `--json`, `billing` alone or with `--json`,
-  `usage` alone or with `--json`,
+  `chain` alone or with `--json`, `usage` alone or with `--json`,
   `task ls`, `task log`, `host` and `host report`. Any other
   command stops before it does anything and says so, and the hand-off store
   is opened read-only.

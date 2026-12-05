@@ -33,6 +33,10 @@ Usage:
   ocnus task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>[,<group>...]] ...]
                                        start the work: a worktree per repo, opened as a tab
                                        where the agent builds the card
+  ocnus task ready <space>             start every card of the space's Linear teams that is ready:
+                                       in Todo, with a Specification and a Plan, and with every
+                                       card that blocks it done (ocnus's watch runs it for every
+                                       space each half hour)
   ocnus task build <space> <card> [--continue <message>]
                                        start the agent that builds the card, in its task's tab
                                        (--continue: continue claude's last session there, with the message)
@@ -42,11 +46,13 @@ Usage:
   ocnus task finish <space> <card>     end a task whose work has merged: remove its worktrees,
                                        its branch in each repo and its folder, and close its tab
   ocnus task merges [--once | --wake]  ocnus's watch on the merges: record the merge of each card
-                                       whose pull requests have all merged and finish its task, and
-                                       wake the agent of one that is closed or in conflict, checking
-                                       every minute until no card waits (--once: check once; --wake:
-                                       only start it, while a card waits and herdr-core runs, as the
-                                       launchd agent install writes does every minute)
+                                       whose pull requests have all merged, finish its task and
+                                       start the cards it was blocking that are ready, and wake the
+                                       agent of one that is closed or in conflict, checking every
+                                       minute until no card waits (--once: check once; --wake: only
+                                       start it, while a card waits or its half-hourly look for
+                                       ready cards is due, and herdr-core runs, as the launchd
+                                       agent install writes does every minute)
   ocnus task handoff <space> <card>    record how a step ended: a handoff block on stdin
   ocnus task log <space> [<card>] [--json]
                                        list a card's hand-offs and how long each step took,
@@ -86,6 +92,9 @@ Usage:
                                        or on an Anthropic API key, or set it (--json for programs)
   ocnus billing key                    save the Anthropic API key the agents run on with billing
                                        on api
+  ocnus chain [on|off|--json]          say whether ocnus's watch starts each card once the cards
+                                       that block it are done, or turn that on or off (--json for
+                                       programs)
   ocnus usage [--json]                 say how much of your Claude subscription's five-hour and
                                        weekly usage limits is used, and when each resets, as the
                                        agents ocnus starts last read it (--json for programs)
@@ -97,6 +106,11 @@ Usage:
                                        memory, and where the steps' time went: <n>d or <n>h back
                                        from now (7d when none is given), a day YYYY-MM-DD, or
                                        <day>..<day>
+  ocnus host report --card <space> <card> --json
+                                       what the host recorded while each of a card's steps ran, as
+                                       one line of JSON for programs: each step's start and end,
+                                       and its readings of the CPU, the memory used and the memory
+                                       pressure, 60 points a step at most
   ocnus help
 
 A space groups repos that belong together, with a SPACE.md saying what
@@ -151,8 +165,8 @@ a, an and the, like feat/abc-122-export-orders-as-csv. It stops before it
 makes anything when Linear has no such card, the card has no type, no key is
 saved, or Linear cannot be asked. It also holds a card, making nothing and
 leaving it in Todo, while a card that blocks it, or the card it was sliced
-from, is not done yet: it names each such card, and you run it again once
-they are done. Without a key Linear accepts, give the
+from, is not done yet: it names each such card, and ocnus's watch starts
+the card once they are done (see `chain` below). Without a key Linear accepts, give the
 card's type and title after it, as the command the write-up phase runs or
 gives you then does: `--type feat --title 'Export orders as CSV'` names the
 branch Linear's would. They are used only when no key is saved or Linear cannot be
@@ -194,7 +208,8 @@ and runs no watch of its own: ocnus's watch is the only one. It records
 the merge once every pull request for the card has merged, with no one
 typing in the tab, and finishes the task, within a few minutes, with the
 Herdr app open or closed; telling the agent in the tab that they have merged
-has it say so, and do nothing more. That watch is `task merges`, in a
+has it say so, and do nothing more. Then it starts each card the merged card
+was blocking that is ready (see `chain` below). That watch is `task merges`, in a
 herdr-core terminal called ocnus-merges, which `task handoff` wakes once
 the pull requests wait on you, as do `task new`, `task start`, `task build`
 and `update`. After a restart, a launchd agent that `install` and `update`
@@ -202,7 +217,8 @@ write wakes it, with `task merges --wake` every minute, so it is back within
 a minute of herdr-core starting, however herdr-core was started; a machine
 with no launchctl has none. It checks every minute while a card waits,
 records nothing while the card's agent is busy, leaving it for a later pass,
-and never starts herdr-core. Once
+and never starts herdr-core. While no card waits, a wake starts it only for
+its half-hourly look for ready cards. Once
 the merge is recorded, `task handoff` refuses any other block for the card,
 so it is recorded once. When one is closed, or in conflict, ocnus's
 watch wakes the card's agent once for it: an agent idle in the tab is told
@@ -240,8 +256,10 @@ session with /exit, which archives it in the Claude app's list, then closes
 its tab, or with the Herdr app closed ends its terminal. It never kills a
 live agent: one that has not exited 30 seconds after /exit, or a program in
 the tab that reports no status, leaves the tab open. A task start that
-stops, or holds the card, leaves the write-up session open until task start
-is run again and opens the build tab. Run in the write-up tab itself, task close refuses.
+holds the card puts the write-up session away too: the card waits in Linear,
+and the watch opens its build tab once it starts it. A task start that stops
+leaves the write-up session open until task start is run again and opens the
+build tab. Run in the write-up tab itself, task close refuses.
 `task finish` ends a task once its work has merged: it removes the task's
 worktrees, deletes its branch in each repo, deletes its folder and closes its
 tab, or with the Herdr app closed ends the tab's terminals in herdr-core. It
@@ -310,6 +328,40 @@ agent started in another harness or while recording was off has none.
 Each wait on the model is kept too, as its start and end alone, for 90
 days.
 
+`host report --card <space> <card> --json` gives what the host recorded
+while each of a card's steps ran, as one line of JSON for programs, so that
+a slow step can be set beside how busy the host was then. `steps` lists
+each time the card was in a step, oldest first: hand-offs of one step in a
+row, from the hand-off before the first to the last, timed as `task log`
+times them, so the time it waited on you is inside it. `task new` and
+`task start` take no time there, so they have no entry. Each entry has its
+`run` and `step`, its `start` and `end` in UTC, its `seconds`, and `open`,
+true for the step the card is in now, which runs to now: the one whose
+question waits on you or was just answered, or the one the latest hand-off
+names as next, when an agent runs it. It also has `readings`, how many
+readings have seconds inside the step, `recorded`, the seconds they cover,
+and `points`, the readings themselves, oldest first. A point has the
+`start` and `end` of the time it stands for, the recorded `seconds` in it,
+`cpu_busy`, how busy the CPU was across all cores, as a percentage,
+`mem_used_mb`, the memory used, and `mem_pressure`: normal, warning or
+critical. They are the whole host's figures, not the card's own share. A
+step with 60 readings or fewer comes back reading by reading. One with more
+is cut into 60 equal parts, and each part with a reading in it gives one
+point: the average of the CPU and of the memory over the part's recorded
+seconds, and the worst memory pressure in it, so every reading counts and
+none is dropped. Time with no reading has no point, so it is never given as
+idle or as 0: a step with no reading has `readings` 0 and no points, and a
+figure no reading in a point had is null. With recording off, `recording`
+is false, and the steps are still listed, each with no readings. A card
+with no hand-offs has no steps. It can be asked at any point in a card's
+life, after its task is finished too, for as long as the readings are kept.
+A request it cannot make sense of is refused with a message on stderr, exit
+1 and nothing on stdout, so that a program never reads words as JSON:
+--card without a space and a card, --card without --json or --json without
+--card, a period or any other word beside them, a space that does not
+exist, a card that is not a card ID, and hand-offs or readings that cannot
+be read.
+
 `tests run <command> [<arg>...]` runs a repo's test command, whole suite or
 part, as in `ocnus tests run npm test`: its output goes straight
 through, it gets the stdin, and it exits as the command did. The build
@@ -363,8 +415,8 @@ is opus at xhigh. A file that is not valid settings stops `task new` and
 `task build` before an agent starts, saying what in it is wrong, and
 `status` says so too. The file is read with jq. The settings button, a cog at
 the right end of Herdr's tab bar, shows and changes them with these commands,
-and the "archive", "tests", "approval" and "billing" settings below with
-their own.
+and the "archive", "tests", "approval", "billing" and "chain" settings below
+with their own.
 The file also holds "archive", true or false: `linear archive on` and
 `linear archive off` set it, leaving the profiles as they are, and
 `linear archive` says whether it is on. It is off with no "archive", and
@@ -420,6 +472,32 @@ harness starts as it always has. A Claude Code signed in with /login to a
 Console API key uses that key whatever is set. The settings button switches
 it with `billing api` and `billing subscription`; the key is saved in a
 terminal.
+The file holds "chain" too, true or false: whether ocnus's watch starts
+each card once the cards that block it are done. `chain off` and `chain on`
+set it, leaving the rest of the file as it is, and `chain` says which is
+set. It is on with no "chain", and `install` and `update` never write one.
+With it on, once the watch has recorded a card's merge and finished its
+task, it asks Linear once for the cards that card was blocking, and those
+the card it was sliced from was blocking when the merge closed that card
+too, and starts each one that is ready with `task start`, in the merged
+card's space when its teams hold the card's team, or else in the one space
+that lists the team. A card is ready when it is in a not-started status
+(Todo), its team is in a space's teams, its description has a Specification
+and a Plan, and every card that blocks it, or the card it was sliced from,
+is done; a canceled blocker still holds it. A ready card that was sliced
+starts through its first sub-issue that is not started, done or canceled.
+Each starts from its repos' default branches as they are after the merge.
+The merge's flags, which `task log` shows, name each card started and each
+card not started, with why. `task ready <space>` starts every ready card
+of the space's teams, whatever freed it: a blocker closed by hand in
+Linear, a start that stopped, a merge recorded while Linear could not be
+asked or the chain was off. It asks Linear for the cards that wait, 20 to a
+question, and says what became of each. The watch runs it for every space
+once its last run is half an hour old, starting none whose team more than
+one space lists. With the chain off, the watch starts no card, at a merge or
+each half hour, and `task ready` still starts them when you run it. With no
+Linear key saved, the watch looks for none.
+
 `usage` says how much of your Claude subscription's five-hour and weekly
 usage limits is used, and when each resets. On the subscription, claude
 starts with a statusLine, given with --settings=, that runs
@@ -445,9 +523,10 @@ The copy of ocnus in a git worktree of the ocnus repo, run as
 ./cli/ocnus, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
---json, approval alone or with --json, billing alone or with --json, usage
-alone or with --json, task ls and task log. Every other command
-stops before it does anything, says why, and leaves this machine as it was.
+--json, approval alone or with --json, billing alone or with --json, chain
+alone or with --json, usage alone or with --json, task ls and task log.
+Every other command stops before it does anything, says why, and leaves
+this machine as it was.
 OCNUS_LIVE=1, set for that one run, runs it for real. The installed
 ocnus is never stopped, whatever folder it is run from.
 EOF
@@ -601,7 +680,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing chain usage task finish close agents github merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -622,6 +701,7 @@ case ${1:-help} in
   tests) shift; cmd_tests "$@" ;;
   approval) shift; cmd_approval "$@" ;;
   billing) shift; cmd_billing "$@" ;;
+  chain) shift; cmd_chain "$@" ;;
   usage) shift; cmd_usage "$@" ;;
   host) shift; cmd_host "$@" ;;
   help | -h | --help) usage ;;
