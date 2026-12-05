@@ -300,9 +300,16 @@ task_ls_json_is_one_line_a_program_can_read() {
   out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
   [ "$(printf '%s\n' "$out" | grep -c '')" = 1 ] || fail "the JSON is not one line: $out"
   # The whole document, keys in order: a program reads it, and a key the
-  # contract does not have must not slip in.
-  want='{"space":"demo","teams":["ABC"],"statuses":[{"name":"Triage","type":"triage","cards":[]},{"name":"Backlog","type":"backlog","cards":[{"id":"ABC-1","title":"First card","url":"https://linear.app/x/issue/ABC-1/first-card"}]},{"name":"Ready for Dev","type":"unstarted","cards":[]},{"name":"In Progress","type":"started","cards":[{"id":"ABC-2","title":"Second \"quoted\" card","url":"https://linear.app/x/issue/ABC-2/second-card"}]},{"name":"In Review","type":"started","cards":[{"id":"ABC-3","title":"Third card","url":"https://linear.app/x/issue/ABC-3/third-card"}]}]}'
+  # contract does not have must not slip in. Each card's ID, title and URL
+  # come first, as they always have. What --json says of a card comes after
+  # them, which for these cards, with no parent and no card related to them,
+  # is that they have neither. SLICED_WANT pins a card that has both.
+  local none='"parent":null,"place":null,"blockedBy":[],"blockersCut":false,"held":false,"waitsOn":[]'
+  want='{"space":"demo","teams":["ABC"],"statuses":[{"name":"Triage","type":"triage","cards":[]},{"name":"Backlog","type":"backlog","cards":[{"id":"ABC-1","title":"First card","url":"https://linear.app/x/issue/ABC-1/first-card",'"$none"'}]},{"name":"Ready for Dev","type":"unstarted","cards":[]},{"name":"In Progress","type":"started","cards":[{"id":"ABC-2","title":"Second \"quoted\" card","url":"https://linear.app/x/issue/ABC-2/second-card",'"$none"'}]},{"name":"In Review","type":"started","cards":[{"id":"ABC-3","title":"Third card","url":"https://linear.app/x/issue/ABC-3/third-card",'"$none"'}]}]}'
   [ "$out" = "$want" ] || fail "the JSON is: $out"
+  # With no parent to count under and no relation to read, the list is all
+  # Linear is asked for.
+  [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times, not once: $(curl_calls)"
 }
 
 # Done, cancelled and duplicate cards are never asked for.
@@ -544,6 +551,84 @@ changed_card() {
   printf '{"identifier":"%s","title":"%s","url":"u","updatedAt":"%s","state":{"name":"Backlog","type":"backlog","position":0}}' "$1" "$2" "$3"
 }
 
+# With --json, task ls asks Linear up to two more questions once it has the
+# list, which the stand-in answers in the order they are asked: the
+# sub-issues of the parents the cards name, then the blockers of the cards
+# that have a relation and of the parents of not-started cards. These build
+# the three answers. Every card in them is titled "Card <ID>", and Linear's
+# own id for it is "id-<ID>".
+
+# One page of the list's answer for team ABC, with Lab's open statuses: the
+# cards $1, a JSON list of listed_card's, then whether there are more and
+# where they start, as for cards_page.
+detail_page() {
+  jq -cn --argjson cards "$1" --argjson more "${2:-false}" --argjson cursor "${3:-null}" \
+    --argjson states "$LAB_STATUSES" '
+    {data: {teams: {nodes: [{key: "ABC"}]},
+      workflowStates: {nodes: [$states[] | select(.type != "completed" and .type != "canceled")
+        | {name, type, position, team: {key: "ABC"}}]},
+      issues: {nodes: $cards, pageInfo: {hasNextPage: $more, endCursor: $cursor}}}}'
+}
+# A card as the list's question names it: the card $1, in Lab's status named
+# $2, and a sub-issue of the card $3, or of none when $3 is empty. $4, when
+# it is related, says Linear has a card related to it, which may block it.
+listed_card() {
+  jq -cn --arg card "$1" --arg now "$2" --arg parent "${3:-}" --arg related "${4:-}" \
+    --argjson states "$LAB_STATUSES" '
+    {id: ("id-" + $card), identifier: $card, title: ("Card " + $card),
+     url: ("https://linear.app/x/issue/" + $card), updatedAt: "2024-01-01T00:00:00.000Z",
+     state: ($states[] | select(.name == $now) | {name, type, position}),
+     parent: (if $parent == "" then null
+       else {id: ("id-" + $parent), identifier: $parent, title: ("Card " + $parent)} end),
+     inverseRelations: {nodes: (if $related == "related" then [{id: "relation-1"}] else [] end)}}'
+}
+# A sub-issue as the sub-issues' question names it: the card $1, a sub-issue
+# of the card $2, in Lab's status named $3, and made at $4.
+sub_issue() {
+  jq -cn --arg card "$1" --arg parent "$2" --arg now "$3" --arg at "$4" --argjson states "$LAB_STATUSES" \
+    '{identifier: $card, createdAt: $at, state: ($states[] | select(.name == $now) | {type}),
+      parent: {id: ("id-" + $parent)}}'
+}
+# One page of the answer to the sub-issues' question: the sub-issues $1, a
+# JSON list of sub_issue's, then whether there are more and where they start.
+subs_page() {
+  jq -cn --argjson subs "$1" --argjson more "${2:-false}" --argjson cursor "${3:-null}" \
+    '{data: {issues: {nodes: $subs, pageInfo: {hasNextPage: $more, endCursor: $cursor}}}}'
+}
+# A card as the blockers' question answers for it: the card $1, blocked by
+# the cards $2, given with their statuses as for blocked_card_answer, like
+# {"ABC-121":"In Progress","ABC-120":"Done"}. $3, when it is cut, says Linear
+# has more of the card's relations than it sent. Each card is also related to
+# ABC-999, which is not done, as a card that does not block it.
+blocked_node() {
+  local none='{}'
+  jq -cn --arg card "$1" --argjson by "${2:-$none}" --arg cut "${3:-}" --argjson states "$LAB_STATUSES" '
+    def other($id; $now): {identifier: $id, title: ("Card " + $id),
+      state: ($states[] | select(.name == $now) | {name, type})};
+    {id: ("id-" + $card),
+     inverseRelations: {nodes: ([{type: "related", issue: other("ABC-999"; "Todo")}]
+         + [$by | to_entries[] | {type: "blocks", issue: other(.key; .value)}]),
+       pageInfo: {hasNextPage: ($cut == "cut")}}}'
+}
+# The answer to the blockers' question: the cards $1, a JSON list of
+# blocked_node's.
+blockers_answer() { jq -cn --argjson cards "$1" '{data: {issues: {nodes: $cards}}}'; }
+
+# A blocker as task ls --json gives it: the card $1, in Lab's status named $2.
+blocker_json() {
+  jq -cn --arg id "$1" --arg now "$2" --argjson states "$LAB_STATUSES" \
+    '{id: $id, title: ("Card " + $id), status: ($states[] | select(.name == $now) | {name, type})}'
+}
+# What task ls --json, whose output is $1, says of the card $2, as one line
+# of JSON: the whole of it, or what the jq filter $3 gives of it.
+card_in() {
+  printf '%s' "$1" | jq -c --arg id "$2" "[.statuses[].cards[] | select(.id == \$id)] | first | ${3:-.}" 2>&1
+}
+# Whether it says the card $2 is held, and the IDs of the cards it waits on.
+held_in() { card_in "$1" "$2" '{held, waitsOn: [.waitsOn[].id]}'; }
+# The variables of the Nth question to Linear, as one line of JSON.
+sent_vars() { sent_body "$1" | jq -c '.variables' 2>&1; }
+
 # Linear pages through cards in the order it is asked for, each page starting
 # from a cursor. An edit changes a card's updatedAt, which would move it onto a
 # page already fetched and out of the list. When a card was made never changes.
@@ -633,6 +718,373 @@ task_ls_names_the_line_of_a_bad_team_key() {
   case $(cat "$TMP/err") in *"line 2 of $P/demo/teams"*) ;; *) fail "did not name the line: $(cat "$TMP/err")" ;; esac
   case $(cat "$TMP/err") in *"no Linear team"*) fail "also said there is no team: $(cat "$TMP/err")" ;; esac
   [ "$(curl_count)" = 0 ] || fail "asked Linear: $(curl_calls)"
+}
+
+# --- what task ls --json says of each card ----------------------------------
+
+# Each card names its parent by ID and title, whatever the parent's status
+# and team: one that is open, and so listed itself, one that is done, and one
+# in a team the space does not list. Linear names the parent on the card, so
+# the parent need not be in the list. A card with no parent says so.
+task_ls_json_names_each_cards_parent() {
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-10 'In Progress'),$(listed_card ABC-11 'In Progress' ABC-10),$(listed_card ABC-21 Backlog ABC-20),$(listed_card ABC-31 Backlog XYZ-5)]")" \
+    "$(subs_page "[$(sub_issue ABC-11 ABC-10 'In Progress' 2024-01-01T00:00:00.000Z),$(sub_issue ABC-21 ABC-20 Backlog 2024-01-02T00:00:00.000Z),$(sub_issue ABC-31 XYZ-5 Backlog 2024-01-03T00:00:00.000Z)]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(card_in "$out" ABC-10 .parent)" = null ] ||
+    fail "a card with no parent has the parent: $(card_in "$out" ABC-10 .parent)"
+  [ "$(card_in "$out" ABC-11 '.parent | {id, title}')" = '{"id":"ABC-10","title":"Card ABC-10"}' ] ||
+    fail "the parent that is open is: $(card_in "$out" ABC-11 .parent)"
+  [ "$(card_in "$out" ABC-21 '.parent | {id, title}')" = '{"id":"ABC-20","title":"Card ABC-20"}' ] ||
+    fail "the parent that is done, and so not listed, is: $(card_in "$out" ABC-21 .parent)"
+  [ "$(card_in "$out" ABC-31 '.parent | {id, title}')" = '{"id":"XYZ-5","title":"Card XYZ-5"}' ] ||
+    fail "the parent in a team the space does not list is: $(card_in "$out" ABC-31 .parent)"
+  case $(sent_body 1) in
+    *'parent { id identifier title }'*) ;;
+    *) fail "the list's question did not ask for each card's parent: $(sent_body 1)" ;;
+  esac
+}
+
+# A card's place is where it comes among its parent's sub-issues in the order
+# they were made, whatever order Linear answers in, and the parent's counts
+# take in every sub-issue, whatever its status: ABC-10 has four, of which one
+# is done, one canceled and two open. Only a done one counts as done. The
+# numbers are there under a parent that is not in the list too, ABC-20. Every
+# parent's sub-issues are asked for in one question, and it is paged to the
+# end, so that no count stops short.
+task_ls_json_gives_each_cards_place_and_its_parents_counts() {
+  local ten='{"id":"ABC-10","title":"Card ABC-10","subIssues":4,"done":1}'
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-10 'In Progress'),$(listed_card ABC-12 'In Progress' ABC-10),$(listed_card ABC-14 Backlog ABC-10),$(listed_card ABC-22 'In Review' ABC-20)]")" \
+    "$(subs_page "[$(sub_issue ABC-14 ABC-10 Backlog 2024-01-04T00:00:00.000Z),$(sub_issue ABC-22 ABC-20 'In Review' 2024-02-02T00:00:00.000Z),$(sub_issue ABC-11 ABC-10 Done 2024-01-01T00:00:00.000Z)]" true '"subs-1"')" \
+    "$(subs_page "[$(sub_issue ABC-13 ABC-10 Canceled 2024-01-03T00:00:00.000Z),$(sub_issue ABC-21 ABC-20 Done 2024-02-01T00:00:00.000Z),$(sub_issue ABC-12 ABC-10 'In Progress' 2024-01-02T00:00:00.000Z)]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(card_in "$out" ABC-12 '{place, parent}')" = "{\"place\":2,\"parent\":$ten}" ] ||
+    fail "the second of ABC-10's four sub-issues says: $(card_in "$out" ABC-12 '{place, parent}')"
+  [ "$(card_in "$out" ABC-14 '{place, parent}')" = "{\"place\":4,\"parent\":$ten}" ] ||
+    fail "the fourth of ABC-10's four sub-issues says: $(card_in "$out" ABC-14 '{place, parent}')"
+  [ "$(card_in "$out" ABC-22 '{place, parent}')" = '{"place":2,"parent":{"id":"ABC-20","title":"Card ABC-20","subIssues":2,"done":1}}' ] ||
+    fail "the second sub-issue of a parent that is not listed says: $(card_in "$out" ABC-22 '{place, parent}')"
+  [ "$(card_in "$out" ABC-10 '{place, parent}')" = '{"place":null,"parent":null}' ] ||
+    fail "a card with no parent says: $(card_in "$out" ABC-10 '{place, parent}')"
+  [ "$(curl_count)" = 3 ] ||
+    fail "asked Linear $(curl_count) times, not three: the list, and two pages of sub-issues: $(curl_calls)"
+  [ "$(sent_vars 2 | jq -c '.parents')" = '["id-ABC-10","id-ABC-20"]' ] ||
+    fail "did not ask for both parents' sub-issues in one question: $(sent_vars 2)"
+  case $(sent_vars 3) in
+    *'"parents":["id-ABC-10","id-ABC-20"]'*'"after":"subs-1"'*) ;;
+    *) fail "the second page of sub-issues did not start where the first ended: $(sent_vars 3)" ;;
+  esac
+}
+
+# A card whose parent changes while the list is read is not among the
+# sub-issues Linear then answers with for the parent the list named. It gets
+# no place among them, rather than a wrong one, and the parent's counts are
+# the ones Linear gave.
+task_ls_json_gives_no_place_among_sub_issues_that_lack_the_card() {
+  local ten='{"id":"ABC-10","title":"Card ABC-10","subIssues":2,"done":1}'
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-11 Backlog ABC-10),$(listed_card ABC-12 Backlog ABC-10)]")" \
+    "$(subs_page "[$(sub_issue ABC-13 ABC-10 Done 2024-01-03T00:00:00.000Z),$(sub_issue ABC-12 ABC-10 Backlog 2024-01-02T00:00:00.000Z)]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(card_in "$out" ABC-11 '{place, parent}')" = "{\"place\":null,\"parent\":$ten}" ] ||
+    fail "the card its parent's sub-issues no longer hold says: $(card_in "$out" ABC-11 '{place, parent}')"
+  [ "$(card_in "$out" ABC-12 '{place, parent}')" = "{\"place\":1,\"parent\":$ten}" ] ||
+    fail "the card they do hold says: $(card_in "$out" ABC-12 '{place, parent}')"
+}
+
+# Each card gives the cards that block it, done or not and whatever team
+# they are in, each with its ID, title and status. A card that is only
+# related to it does not block it. A card no card is related to gives none,
+# and Linear is not asked about its blockers.
+task_ls_json_lists_the_cards_that_block_each_card() {
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-1 Backlog '' related),$(listed_card ABC-2 Backlog),$(listed_card ABC-3 'In Progress' '' related)]")" \
+    "$(blockers_answer "[$(blocked_node ABC-3),$(blocked_node ABC-1 '{"ABC-120":"Done","XYZ-7":"In Progress"}')]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(card_in "$out" ABC-1 .blockedBy)" = "[$(blocker_json ABC-120 Done),$(blocker_json XYZ-7 'In Progress')]" ] ||
+    fail "the card a done card and another team's card block is blocked by: $(card_in "$out" ABC-1 .blockedBy)"
+  [ "$(card_in "$out" ABC-2 .blockedBy)" = '[]' ] ||
+    fail "the card no card is related to is blocked by: $(card_in "$out" ABC-2 .blockedBy)"
+  [ "$(card_in "$out" ABC-3 .blockedBy)" = '[]' ] ||
+    fail "the card another is only related to is blocked by: $(card_in "$out" ABC-3 .blockedBy)"
+  [ "$(curl_count)" = 2 ] ||
+    fail "asked Linear $(curl_count) times, not twice: the list, and the blockers: $(curl_calls)"
+  [ "$(sent_vars 2 | jq -c '.ids')" = '["id-ABC-1","id-ABC-3"]' ] ||
+    fail "asked for the blockers of: $(sent_vars 2)"
+  case $(sent_body 2) in
+    *'inverseRelations(first: 20) { nodes { type issue { identifier title state { name type } } } pageInfo { hasNextPage } }'*) ;;
+    *) fail "did not ask for 20 of each card's relations, with each blocker's title and status: $(sent_body 2)" ;;
+  esac
+}
+
+# A card is held when it is in a not-started status and a card that blocks
+# it, or its parent, is not done: a blocker in progress holds it, and so does
+# a canceled one, and a done one does not. It waits on the blockers that are
+# not done, its own and then its parent's. A card in any other status is
+# never held, whatever blocks it. The parent of a not-started card is asked
+# about once, however many of its sub-issues are listed, and the parent of
+# any other card is not.
+task_ls_json_says_which_cards_are_held() {
+  local open='{"ABC-121":"In Progress"}'
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-1 Todo '' related),$(listed_card ABC-2 Todo '' related),$(listed_card ABC-3 Todo ABC-100),$(listed_card ABC-4 Todo '' related),$(listed_card ABC-5 Backlog '' related),$(listed_card ABC-6 'In Progress' '' related),$(listed_card ABC-7 Todo ABC-100 related),$(listed_card ABC-8 'In Progress' ABC-200)]")" \
+    "$(subs_page "[$(sub_issue ABC-3 ABC-100 Todo 2024-01-01T00:00:00.000Z),$(sub_issue ABC-7 ABC-100 Todo 2024-01-02T00:00:00.000Z),$(sub_issue ABC-8 ABC-200 'In Progress' 2024-01-03T00:00:00.000Z)]")" \
+    "$(blockers_answer "[$(blocked_node ABC-1 '{"ABC-121":"In Progress","ABC-120":"Done"}'),$(blocked_node ABC-2 '{"ABC-130":"Canceled"}'),$(blocked_node ABC-4 '{"ABC-120":"Done"}'),$(blocked_node ABC-5 "$open"),$(blocked_node ABC-6 "$open"),$(blocked_node ABC-7 "$open"),$(blocked_node ABC-100 '{"ABC-90":"In Review","ABC-91":"Done"}')]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(held_in "$out" ABC-1)" = '{"held":true,"waitsOn":["ABC-121"]}' ] ||
+    fail "a Todo card with a blocker in progress and a done one says: $(held_in "$out" ABC-1)"
+  [ "$(card_in "$out" ABC-1 .waitsOn)" = "[$(blocker_json ABC-121 'In Progress')]" ] ||
+    fail "the card it waits on is not given as a blocker is: $(card_in "$out" ABC-1 .waitsOn)"
+  [ "$(held_in "$out" ABC-2)" = '{"held":true,"waitsOn":["ABC-130"]}' ] ||
+    fail "a Todo card with a canceled blocker says: $(held_in "$out" ABC-2)"
+  [ "$(held_in "$out" ABC-3)" = '{"held":true,"waitsOn":["ABC-90"]}' ] ||
+    fail "a Todo card whose parent has a blocker in review says: $(held_in "$out" ABC-3)"
+  [ "$(card_in "$out" ABC-3 .blockedBy)" = '[]' ] ||
+    fail "its parent's blockers are given as its own: $(card_in "$out" ABC-3 .blockedBy)"
+  [ "$(held_in "$out" ABC-4)" = '{"held":false,"waitsOn":[]}' ] ||
+    fail "a Todo card whose blockers are all done says: $(held_in "$out" ABC-4)"
+  [ "$(held_in "$out" ABC-5)" = '{"held":false,"waitsOn":[]}' ] ||
+    fail "a Backlog card with a blocker in progress says: $(held_in "$out" ABC-5)"
+  [ "$(held_in "$out" ABC-6)" = '{"held":false,"waitsOn":[]}' ] ||
+    fail "a card in progress with a blocker in progress says: $(held_in "$out" ABC-6)"
+  [ "$(card_in "$out" ABC-6 .blockedBy)" = "[$(blocker_json ABC-121 'In Progress')]" ] ||
+    fail "a card in progress does not give the card that blocks it: $(card_in "$out" ABC-6 .blockedBy)"
+  [ "$(held_in "$out" ABC-7)" = '{"held":true,"waitsOn":["ABC-121","ABC-90"]}' ] ||
+    fail "a Todo card with a blocker of its own and one of its parent's says: $(held_in "$out" ABC-7)"
+  [ "$(held_in "$out" ABC-8)" = '{"held":false,"waitsOn":[]}' ] ||
+    fail "a card in progress under a parent says: $(held_in "$out" ABC-8)"
+  [ "$(sent_vars 3 | jq -c '.ids')" = '["id-ABC-1","id-ABC-100","id-ABC-2","id-ABC-4","id-ABC-5","id-ABC-6","id-ABC-7"]' ] ||
+    fail "asked for the blockers of: $(sent_vars 3)"
+}
+
+# The answers to the three questions of task ls --json that hold the very
+# relations an answer to task start's question holds ($1, from
+# blocked_card_answer, for ABC-122 in Todo under ABC-100), so that both
+# commands are given the same blockers. Each blocker gets a title, which the
+# blockers' question reads and task start's does not.
+same_blockers_listed() {
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-122 Todo ABC-100 related)]")" \
+    "$(subs_page "[$(sub_issue ABC-122 ABC-100 Todo 2024-01-01T00:00:00.000Z)]")" \
+    "$(printf '%s' "$1" | jq -c 'def titled: .nodes |= map(.issue.title = "A card");
+        .data.issues.nodes[0] as $card
+        | {data: {issues: {nodes: [
+            {id: "id-ABC-122", inverseRelations: ($card.inverseRelations | titled)},
+            {id: "id-ABC-100", inverseRelations: ($card.parent.inverseRelations | titled)}]}}}')"
+}
+
+# task start and task ls --json hold a card by one rule. Given the same
+# blockers, of the card and of its parent, the card task start holds is the
+# one task ls marks held, waiting on the cards task start names. And the card
+# task start starts, with every blocker done, is not marked held.
+task_ls_json_holds_the_card_task_start_holds() {
+  local answer named
+  answer=$(blocked_card_answer ABC-122 'Insert task here' feat Todo '{"ABC-121":"In Progress","ABC-120":"Done"}' \
+    ABC-100 '{"ABC-90":"Canceled","ABC-91":"Done"}')
+  card_asked "$answer"
+  "$E" space team demo ABC >/dev/null
+  "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" && fail "task start started a card that is blocked"
+  grep -q 'ABC-122 is held' "$TMP/err" || fail "task start did not hold the card: $(cat "$TMP/err")"
+  named=$(sed -n 's/^  blocker   \([A-Z]*-[0-9]*\),.*/\1/p' "$TMP/err" | tr '\n' ' ')
+  [ "$named" = 'ABC-121 ABC-90 ' ] || fail "task start named the blockers: $named"
+  rm -f "$TMP/linear/count"
+  same_blockers_listed "$answer"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(held_in "$out" ABC-122)" = '{"held":true,"waitsOn":["ABC-121","ABC-90"]}' ] ||
+    fail "task ls --json says of the card task start holds: $(held_in "$out" ABC-122)"
+  # The same cards block it and its parent, and now every one is done.
+  answer=$(blocked_card_answer ABC-122 'Insert task here' feat Todo '{"ABC-121":"Done","ABC-120":"Done"}' \
+    ABC-100 '{"ABC-90":"Done","ABC-91":"Done"}')
+  rm -f "$TMP/linear/count"
+  linear_answers "$answer" "$(move_answer ABC-122 Todo)" "$(moved_answer 'In Progress')"
+  "$E" task start demo ABC-122 >/dev/null 2>"$TMP/err" ||
+    fail "task start held a card whose blockers are all done: $(cat "$TMP/err")"
+  rm -f "$TMP/linear/count"
+  same_blockers_listed "$answer"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(held_in "$out" ABC-122)" = '{"held":false,"waitsOn":[]}' ] ||
+    fail "task ls --json says of the card task start starts: $(held_in "$out" ABC-122)"
+}
+
+# A sliced card and two of its slices, as the three questions answer: ABC-10,
+# in progress, was cut into ABC-11, which is done, ABC-12, in progress and
+# blocked by ABC-11, and ABC-13, in Todo and blocked by ABC-12.
+sliced_card_answers() {
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-10 'In Progress'),$(listed_card ABC-12 'In Progress' ABC-10 related),$(listed_card ABC-13 Todo ABC-10 related)]")" \
+    "$(subs_page "[$(sub_issue ABC-13 ABC-10 Todo 2024-01-03T00:00:00.000Z),$(sub_issue ABC-12 ABC-10 'In Progress' 2024-01-02T00:00:00.000Z),$(sub_issue ABC-11 ABC-10 Done 2024-01-01T00:00:00.000Z)]")" \
+    "$(blockers_answer "[$(blocked_node ABC-10),$(blocked_node ABC-12 '{"ABC-11":"Done"}'),$(blocked_node ABC-13 '{"ABC-12":"In Progress"}')]")"
+}
+# What task ls --json prints for them, the whole document. Every key it gives
+# for a card is in it, so the README is checked against it below.
+SLICED_WANT='{"space":"demo","teams":["ABC"],"statuses":[{"name":"Triage","type":"triage","cards":[]},{"name":"Backlog","type":"backlog","cards":[]},{"name":"Todo","type":"unstarted","cards":[{"id":"ABC-13","title":"Card ABC-13","url":"https://linear.app/x/issue/ABC-13","parent":{"id":"ABC-10","title":"Card ABC-10","subIssues":3,"done":1},"place":3,"blockedBy":[{"id":"ABC-12","title":"Card ABC-12","status":{"name":"In Progress","type":"started"}}],"blockersCut":false,"held":true,"waitsOn":[{"id":"ABC-12","title":"Card ABC-12","status":{"name":"In Progress","type":"started"}}]}]},{"name":"In Progress","type":"started","cards":[{"id":"ABC-10","title":"Card ABC-10","url":"https://linear.app/x/issue/ABC-10","parent":null,"place":null,"blockedBy":[],"blockersCut":false,"held":false,"waitsOn":[]},{"id":"ABC-12","title":"Card ABC-12","url":"https://linear.app/x/issue/ABC-12","parent":{"id":"ABC-10","title":"Card ABC-10","subIssues":3,"done":1},"place":2,"blockedBy":[{"id":"ABC-11","title":"Card ABC-11","status":{"name":"Done","type":"completed"}}],"blockersCut":false,"held":false,"waitsOn":[]}]},{"name":"In Review","type":"started","cards":[]}]}'
+
+# The whole document for a card with a parent and a blocker, keys in order,
+# on one line: the ID, title and URL first, then the rest.
+task_ls_json_gives_a_sliced_card_whole() {
+  listed_demo; sliced_card_answers
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$out" = "$SLICED_WANT" ] || fail "the JSON is: $out"
+  [ "$(curl_count)" = 3 ] ||
+    fail "asked Linear $(curl_count) times, not three: the list, the sub-issues and the blockers: $(curl_calls)"
+}
+
+# The plain list is as it was, for cards with parents and blockers too: it
+# says nothing of them, and asks Linear for the list alone.
+task_ls_plain_asks_for_the_list_alone() {
+  listed_demo; sliced_card_answers
+  out=$("$E" task ls demo) || fail "task ls exited non-zero"
+  want='Triage (0)
+Backlog (0)
+Todo (1)
+  ABC-13  Card ABC-13
+In Progress (2)
+  ABC-10  Card ABC-10
+  ABC-12  Card ABC-12
+In Review (0)'
+  [ "$out" = "$want" ] || fail "listed: $out"
+  [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times, not once: $(curl_calls)"
+}
+
+# A card with more relations than were read may have a blocker among the
+# rest, so it says its blockers may not be all of them, and gives the ones
+# that were read. So does a not-started card whose parent has more, since a
+# blocker of the parent's holds it, and a card Linear's answer left out, whose
+# blockers were not read at all. No other card says so: not a card in
+# progress under that parent, which the parent's blockers do not hold.
+task_ls_json_says_when_a_cards_blockers_may_not_be_all() {
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-1 Backlog '' related),$(listed_card ABC-2 Todo ABC-100),$(listed_card ABC-3 'In Progress' ABC-100),$(listed_card ABC-4 Todo '' related),$(listed_card ABC-5 Backlog '' related)]")" \
+    "$(subs_page "[$(sub_issue ABC-2 ABC-100 Todo 2024-01-01T00:00:00.000Z),$(sub_issue ABC-3 ABC-100 'In Progress' 2024-01-02T00:00:00.000Z)]")" \
+    "$(blockers_answer "[$(blocked_node ABC-1 '{"ABC-120":"Done"}' cut),$(blocked_node ABC-100 '{"ABC-90":"Done"}' cut),$(blocked_node ABC-4 '{"ABC-120":"Done"}')]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(card_in "$out" ABC-1 '{blockersCut, blockedBy: [.blockedBy[].id]}')" = '{"blockersCut":true,"blockedBy":["ABC-120"]}' ] ||
+    fail "a card with more relations than were read says: $(card_in "$out" ABC-1 '{blockersCut, blockedBy}')"
+  [ "$(card_in "$out" ABC-2 '{blockersCut, held}')" = '{"blockersCut":true,"held":false}' ] ||
+    fail "a Todo card whose parent has more relations than were read says: $(card_in "$out" ABC-2 '{blockersCut, held}')"
+  [ "$(card_in "$out" ABC-3 .blockersCut)" = false ] ||
+    fail "a card in progress under that parent says its blockers may not be all: $(card_in "$out" ABC-3)"
+  [ "$(card_in "$out" ABC-4 .blockersCut)" = false ] ||
+    fail "a card whose relations were all read says its blockers may not be all: $(card_in "$out" ABC-4)"
+  [ "$(card_in "$out" ABC-5 '{blockersCut, blockedBy}')" = '{"blockersCut":true,"blockedBy":[]}' ] ||
+    fail "a card Linear's answer left out says: $(card_in "$out" ABC-5 '{blockersCut, blockedBy}')"
+}
+
+# Linear saying it has more sub-issues but not where they start is not the
+# end of them. A place or a count from what came would pass a part for the
+# whole, so nothing is printed.
+task_ls_json_fails_when_linear_has_more_sub_issues_and_no_cursor() {
+  listed_demo
+  linear_answers \
+    "$(detail_page "[$(listed_card ABC-11 Backlog ABC-10)]")" \
+    "$(subs_page "[$(sub_issue ABC-11 ABC-10 Backlog 2024-01-01T00:00:00.000Z)]" true null)" \
+    "$(subs_page "[$(sub_issue ABC-12 ABC-10 Backlog 2024-01-02T00:00:00.000Z)]")"
+  out=$("$E" task ls demo --json 2>"$TMP/err") && fail "exited zero with the rest of the sub-issues missing"
+  [ -z "$out" ] || fail "printed on stdout: $out"
+  case $(cat "$TMP/err") in
+    *'more sub-issues but not where the next ones start'*) ;;
+    *) fail "did not say the sub-issues would be cut short: $(cat "$TMP/err")" ;;
+  esac
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times, not twice: $(curl_calls)"
+}
+
+# A program reading --json gets the whole of it or nothing. When a question
+# after the list fails, or its answer is not in the form Linear gives, the
+# command fails and prints nothing, rather than a list without what was not
+# read.
+task_ls_json_prints_nothing_when_a_later_question_fails() {
+  local list subs
+  listed_demo
+  list=$(detail_page "[$(listed_card ABC-11 Todo ABC-10 related)]")
+  subs=$(subs_page "[$(sub_issue ABC-11 ABC-10 Todo 2024-01-01T00:00:00.000Z)]")
+  # Linear answers the sub-issues' question with an error.
+  linear_answers "$list" '{"errors":[{"message":"Query too complex","extensions":{"type":"invalid input"}}]}'
+  out=$("$E" task ls demo --json 2>"$TMP/err") && fail "exited zero when Linear refused the sub-issues' question"
+  [ -z "$out" ] || fail "printed on stdout, with the sub-issues' question refused: $out"
+  grep -q 'Query too complex' "$TMP/err" || fail "did not pass on what Linear said: $(cat "$TMP/err")"
+  # A sub-issue that does not say when it was made has no place.
+  rm -f "$TMP/linear/count"
+  linear_answers "$list" '{"data":{"issues":{"nodes":[{"identifier":"ABC-11","state":{"type":"unstarted"},"parent":{"id":"id-ABC-10"}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}'
+  out=$("$E" task ls demo --json 2>"$TMP/err") && fail "exited zero for a sub-issue it cannot read"
+  [ -z "$out" ] || fail "printed on stdout, with a sub-issue it cannot read: $out"
+  grep -q 'not one ocnus can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
+  # Linear goes out of reach before the blockers' question.
+  rm -f "$TMP/linear/count"
+  linear_answers "$list" "$subs"; linear_gone_from 3
+  out=$("$E" task ls demo --json 2>"$TMP/err") && fail "exited zero with Linear out of reach for the blockers"
+  [ -z "$out" ] || fail "printed on stdout, with Linear out of reach for the blockers: $out"
+  grep -q 'could not reach Linear' "$TMP/err" || fail "did not say Linear could not be reached: $(cat "$TMP/err")"
+  # A blocker with no status cannot be told done from not done.
+  rm -f "$TMP/linear/count" "$TMP/linear/exit-from"
+  linear_answers "$list" "$subs" '{"data":{"issues":{"nodes":[{"id":"id-ABC-11","inverseRelations":{"nodes":[{"type":"blocks","issue":{"identifier":"ABC-9","title":"Ninth card"}}],"pageInfo":{"hasNextPage":false}}}]}}}'
+  out=$("$E" task ls demo --json 2>"$TMP/err") && fail "exited zero for a blocker it cannot read"
+  [ -z "$out" ] || fail "printed on stdout, with a blocker it cannot read: $out"
+  grep -q 'not one ocnus can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
+  # With every question answered in its form, the same list is printed.
+  rm -f "$TMP/linear/count"
+  linear_answers "$list" "$subs" "$(blockers_answer "[$(blocked_node ABC-11),$(blocked_node ABC-10)]")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero with every question answered"
+  [ "$(card_in "$out" ABC-11 '{place, held}')" = '{"place":1,"held":false}' ] ||
+    fail "with every question answered, the card says: $(card_in "$out" ABC-11)"
+}
+
+# The blockers are asked for 50 cards at a time, since Linear caps what one
+# question may cost: 120 cards with a relation take three questions, each
+# asking for as many cards as it names, and every card's blockers are in the
+# list.
+task_ls_json_asks_for_blockers_50_cards_at_a_time() {
+  local cards nodes n
+  listed_demo
+  cards=$(jq -cn --argjson card "$(listed_card ABC-0 Backlog '' related)" \
+    '[range(1; 121) | . as $n | $card | .id = "id-ABC-\($n)" | .identifier = "ABC-\($n)" | .title = "Card ABC-\($n)"]')
+  # Each of the three answers holds every card, which is more than a real
+  # one would, so that whichever cards a question asks about, they are there.
+  nodes=$(jq -cn --argjson node "$(blocked_node ABC-0 '{"ABC-900":"In Progress"}')" \
+    '[range(1; 121) | . as $n | $node | .id = "id-ABC-\($n)"]')
+  linear_answers "$(detail_page "$cards")" "$(blockers_answer "$nodes")"
+  out=$("$E" task ls demo --json) || fail "task ls --json exited non-zero"
+  [ "$(curl_count)" = 4 ] ||
+    fail "asked Linear $(curl_count) times, not four: the list, and the blockers of 50, 50 and 20 cards"
+  for n in 2 3 4; do
+    case $(sent_vars "$n" | jq -c '[(.ids | length), .first]') in
+      '[50,50]') [ "$n" != 4 ] || fail "the last question asked about 50 cards, not the 20 that were left" ;;
+      '[20,20]') [ "$n" = 4 ] || fail "question $n asked about 20 cards, not 50" ;;
+      *) fail "question $n named and asked for this many cards: $(sent_vars "$n" | jq -c '[(.ids | length), .first]')" ;;
+    esac
+  done
+  [ "$(for n in 2 3 4; do sent_vars "$n" | jq -r '.ids[]'; done | sort -u | grep -c '')" = 120 ] ||
+    fail "the three questions did not ask about each of the 120 cards once"
+  [ "$(printf '%s' "$out" | jq -c '[.statuses[].cards[] | select(.blockedBy == [] or .blockersCut)] | length')" = 0 ] ||
+    fail "a card is without the blocker that was read for it"
+}
+
+# herdr/README.md says what --json gives for each card: its bullet under
+# Seeing a space's cards names every key a card has in the document pinned
+# above, the keys of its parent and of a blocker too. The case's copy of the
+# repo has no READMEs, so it is read where the tests are.
+task_ls_readme_names_every_key_of_a_card() {
+  local bullet key
+  bullet=$(awk -v section="### Seeing a space's cards" '
+    /^#+ / { here = ($0 == section) }
+    here && /^- \*\*/ { on = ($0 ~ /^- \*\*`--json` prints the list/) }
+    here && on' "$ROOT/herdr/README.md")
+  [ -n "$bullet" ] || { fail "herdr/README.md has no --json bullet under Seeing a space's cards"; return; }
+  for key in $(printf '%s' "$SLICED_WANT" | jq -r '[.statuses[].cards[] | paths | .[] | strings] | unique | .[]'); do
+    case $bullet in
+      *"\`$key\`"*) ;;
+      *) fail "the --json bullet in herdr/README.md does not name the key \`$key\` that a card has" ;;
+    esac
+  done
+  # The keys this checks for are the ones a card has: all fourteen of them.
+  [ "$(printf '%s' "$SLICED_WANT" | jq -c '[.statuses[].cards[] | paths | .[] | strings] | unique')" = '["blockedBy","blockersCut","done","held","id","name","parent","place","status","subIssues","title","type","url","waitsOn"]' ] ||
+    fail "the pinned document's cards have the keys: $(printf '%s' "$SLICED_WANT" | jq -c '[.statuses[].cards[] | paths | .[] | strings] | unique')"
 }
 
 # --- asking for one card ----------------------------------------------------
@@ -2878,4 +3330,12 @@ CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $BLOCK_CASES $READ_CASES $MO
   task_ls_knows_a_rejected_key_by_its_error task_ls_when_linear_is_out_of_reach_says_so
   task_ls_without_a_team_says_how_to_set_it task_ls_names_a_team_linear_does_not_have
   task_ls_says_what_linear_said_was_wrong task_ls_json_prints_nothing_when_it_fails
-  task_ls_unknown_space task_ls_refuses_an_unknown_option"
+  task_ls_unknown_space task_ls_refuses_an_unknown_option
+  task_ls_json_names_each_cards_parent task_ls_json_gives_each_cards_place_and_its_parents_counts
+  task_ls_json_gives_no_place_among_sub_issues_that_lack_the_card
+  task_ls_json_lists_the_cards_that_block_each_card task_ls_json_says_which_cards_are_held
+  task_ls_json_holds_the_card_task_start_holds task_ls_json_gives_a_sliced_card_whole
+  task_ls_plain_asks_for_the_list_alone task_ls_json_says_when_a_cards_blockers_may_not_be_all
+  task_ls_json_fails_when_linear_has_more_sub_issues_and_no_cursor
+  task_ls_json_prints_nothing_when_a_later_question_fails task_ls_json_asks_for_blockers_50_cards_at_a_time
+  task_ls_readme_names_every_key_of_a_card"

@@ -858,6 +858,15 @@ recorder_reads_the_host_on_battery_in_low_power_mode_and_hot() {
     fail "did not read the host on battery, in Low Power Mode and hot: $(net_row)"
 }
 
+# A share of the reading at $1, put straight into the store, of the card $2,
+# in the phase $3 and the step $4, or none, at $5% of the cores and $6 MB. It
+# does not say whether its agent was working, as a share from before they
+# were told apart: share_in <at> <card> <phase> <step> <cpu> <mem>.
+share_in() {
+  host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb)
+    values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6);" >/dev/null
+}
+
 # A store made before readings held the network, power and heat, before
 # test runs, and before the agents working were counted, gains their columns
 # and table when the recorder starts, and keeps its readings and shares.
@@ -882,9 +891,6 @@ recorder_adds_the_new_columns_to_an_older_store() {
   schema=$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)
   out=$("$E" host report 1h 2>&1) || fail "host report exited non-zero on an older store: $out"
   has_line "$out" '  recorded   10s of 1h 00m'
-  has_line "$out" "$(uncounted_line 10s)"
-  has_line "$out" "$NOT_COUNTED"
-  has_line "$out" "$(stretch_line 'ABC-1 build step' 20.0 100 'not read')"
   has_line "$out" 'No step, phase or test run was recorded in this period.'
   [ "$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)" = "$schema" ] ||
     fail "the report changed the store: $(diff <(printf '%s\n' "$schema") <(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1))"
@@ -1353,7 +1359,7 @@ report_demo() {
 # A reading at $1 covering the $2 seconds before it, with the CPU busy $3,
 # memory pressure $4, the disk free $5, and the recorder's own CPU $6, or
 # none. It has no count of the agents working, as a reading from before they
-# were counted: working_readings makes readings that have one.
+# were counted.
 reading() {
   host_sql "insert into readings (at, secs, agents, cpu_busy, mem_pressure, disk_free_pct, cpu_self)
     values ($1, $2, 1, $3, $4, $5, ${6:-NULL});" >/dev/null
@@ -1494,251 +1500,30 @@ report_says_what_recording_cost() {
   has_line "$out" '  recording  used 0.85% of the CPU, all cores together, on average'
 }
 
-# --- the agents working at once ---------------------------------------------
-
-# $3 readings in a row, 10 seconds each, the first at $1, each with $2
-# agents working and one waiting, on a Mac of 4 cores. The first $4 of them
-# are at the limit, by turns for the CPU and for memory, and the rest under
-# it: working_readings <at> <working> <readings> <at the limit>.
-working_readings() {
-  host_sql "with recursive r(i) as (select 0 union all select i + 1 from r where i + 1 < $3)
-    insert into readings (at, secs, agents, working, waiting, cpu_busy, mem_pressure, disk_free_pct, cores)
-    select $1 + 10 * i, 10, $2 + 1, $2, 1, case when i < $4 and i % 2 = 0 then 95 else 50 end,
-      case when i < $4 and i % 2 = 1 then 2 else 1 end, 50, 4 from r;" >/dev/null
-}
-# A line of the agents working at once: how many, $1, how long that many
-# were working, $2, and how long the CPU or memory was at its limit then, $3,
-# and how much of it that was, $4.
-working_line() { printf '  %-11s %s, CPU or memory at its limit %s, %s of it\n' "$1 working" "$2" "$3" "$4"; }
-# The line for the recorded time with no count of the agents working, $1.
-uncounted_line() { printf '  not counted %s, by readings from before the agents working were counted\n' "$1"; }
-# The report $1's lines from the heading of the agents working at once to
-# the blank line after them.
-working_of() { printf '%s\n' "$1" | sed -n '/^Agents working at once:$/,/^$/p'; }
-# The line under the agents working that says how much slower test runs
-# were than with one working, $1, as 30% slower, from $2 runs of $3
-# commands, against $4 runs with one working.
-slower_line() {
-  local cmds=commands
-  [ "$3" != 1 ] || cmds=command
-  printf '              test runs %s than with 1 working, from %s runs of %s %s against %s with 1 working\n' "$1" "$2" "$3" "$cmds" "$4"
-}
-# The line under $1 working that says it cannot tell yet.
-cannot_tell_line() {
-  printf '              test runs: cannot tell yet, as no command ran at least 3 times with %s working and 3 times with 1\n' "$1"
-}
-# A test run of ABC-1's in the repo $1, of the command whose fingerprint is
-# $2, $3 seconds long, starting at each of the times after them:
-#   timed_runs <repo> <cmd> <secs> <started>...
-timed_runs() {
-  local repo=$1 cmd=$2 secs=$3 started
-  shift 3
-  for started in "$@"; do host_test_run ABC-1 "$repo" "$started" "$secs" 1 100 '' "$cmd"; done
-}
-# The lines that say whether the host was the limit.
-NOT_THE_LIMIT='  The host was not the limit at any number of working agents in this period: at each, the CPU or memory was at its limit for under a quarter of the time.'
-NOT_COUNTED='  No reading in this period counted the agents working.'
-
-# For each number of agents working, from none up, how long that many were
-# working, and how much of that the CPU or memory was at its limit: 0%, 10%,
-# 25% and 60%. From 2, the host was the limit, as exactly a quarter of the
-# time counts. The readings are not in the order of their numbers. With no
-# test run, each number from 2 up cannot tell yet how much slower they were.
-report_shows_each_number_of_agents_working() {
-  report_demo
-  working_readings $((NOW - 3000)) 3 20 12
-  working_readings $((NOW - 2000)) 1 20 2
-  working_readings $((NOW - 1500)) 0 20 0
-  working_readings $((NOW - 1000)) 2 20 5
-  local out want
-  out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    working_line 0 '3m 20s' 0s 0.0%
-    working_line 1 '3m 20s' 20s 10.0%
-    working_line 2 '3m 20s' 50s 25.0%
-    cannot_tell_line 2
-    working_line 3 '3m 20s' '2m 00s' 60.0%
-    cannot_tell_line 3
-    echo '  The host was the limit from 2 working agents: the fewest at which the CPU or memory was at its limit for at least a quarter of the time.')
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
-  # They come after the days, and before the stretches.
-  case $out in *'By day:'*'2026-11-29  recorded '*'Agents working at once:'*'Longest stretches with CPU or memory'*) ;;
-    *) fail "the agents working are not between the days and the stretches: $out" ;; esac
-  # With one agent working, the host was the limit from 1, as from 1 alone.
-  host_sql 'update readings set cpu_busy = 95 where working = 1;' >/dev/null
-  out=$(report 1h)
-  has_line "$out" '  The host was the limit from 1 working agent: the fewest at which the CPU or memory was at its limit for at least a quarter of the time.'
-}
-
-# Each number working was at its limit under a quarter of its time, 24% at
-# most: the host was not the limit at any of them. A number never seen, 0,
-# has no line.
-report_says_the_host_was_not_the_limit_at_any_number() {
-  report_demo
-  working_readings $((NOW - 3000)) 1 10 0
-  working_readings $((NOW - 2000)) 2 25 6
-  local out want
-  out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    working_line 1 '1m 40s' 0s 0.0%
-    working_line 2 '4m 10s' '1m 00s' 24.0%
-    cannot_tell_line 2
-    echo "$NOT_THE_LIMIT")
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
-}
-
-# Readings from before the agents working were counted have no count. Each
-# is left out of the figures, and its time is on a line of its own: never as
-# no agent working, though every one of them was at the limit. With only
-# those in the period, no reading counted the agents working. A reading
-# counts for the part of it in the period.
-report_leaves_out_readings_from_before() {
-  report_demo
-  local i out want
-  for i in 1 2 3 4 5 6; do reading $((NOW - 3600 + 10 * i - 5)) 10 95 1 50; done
-  working_readings $((NOW - 2000)) 0 10 0
-  working_readings $((NOW - 1000)) 1 10 1
-  out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    working_line 0 '1m 40s' 0s 0.0%
-    working_line 1 '1m 40s' 10s 10.0%
-    uncounted_line 55s
-    echo "$NOT_THE_LIMIT")
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "wrong agents working: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
-  host_sql 'delete from readings where working is not null;' >/dev/null
-  out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    uncounted_line 55s
-    echo "$NOT_COUNTED")
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "counted the readings from before: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
-}
-
-# --- how much slower test runs were -----------------------------------------
-
-# The command 101 ran in api 3 times in 10 seconds with one agent working,
-# and 3 times in 13 with 2: test runs were 30% slower with 2. The command
-# 202 ran only twice with 2, and so does not count, though it was 3 times
-# slower. Nor do the runs of 101 in web, which ran only twice with one: set
-# against api's, they would make it 215% slower. With 3 working, no command
-# ran at all, so it cannot tell yet. With 2 working faster, it says so.
-report_says_how_much_slower_test_runs_were() {
-  report_demo
-  working_readings $((NOW - 3000)) 1 30 0
-  working_readings $((NOW - 2000)) 2 30 0
-  working_readings $((NOW - 1000)) 3 10 0
-  timed_runs api 101 10 $((NOW - 3000)) $((NOW - 2980)) $((NOW - 2960))
-  timed_runs api 101 13 $((NOW - 2000)) $((NOW - 1980)) $((NOW - 1960))
-  timed_runs api 202 10 $((NOW - 2940)) $((NOW - 2920)) $((NOW - 2900))
-  timed_runs api 202 30 $((NOW - 1940)) $((NOW - 1920))
-  timed_runs web 101 10 $((NOW - 2880)) $((NOW - 2860))
-  timed_runs web 101 50 $((NOW - 1900)) $((NOW - 1880)) $((NOW - 1860))
-  local out want
-  out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    working_line 1 '5m 00s' 0s 0.0%
-    working_line 2 '5m 00s' 0s 0.0%
-    slower_line '30% slower' 3 1 3
-    working_line 3 '1m 40s' 0s 0.0%
-    cannot_tell_line 3
-    echo "$NOT_THE_LIMIT")
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "wrong slowdown: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
-  host_sql "update test_runs set secs = 8 where repo = 'api' and cmd = 101 and secs = 13;" >/dev/null
-  out=$(report 1h)
-  has_line "$out" "$(slower_line '20% faster' 3 1 3)"
-}
-
-# With one agent working, the command ran 3 times, and with 2 only twice:
-# it cannot tell yet. A third run with 2 working is enough, and with one of
-# the runs with one working gone, it cannot tell again.
-report_cannot_tell_yet_with_too_few_runs() {
-  report_demo
-  working_readings $((NOW - 3000)) 1 30 0
-  working_readings $((NOW - 2000)) 2 30 0
-  timed_runs api 101 10 $((NOW - 3000)) $((NOW - 2980)) $((NOW - 2960))
-  timed_runs api 101 13 $((NOW - 2000)) $((NOW - 1980))
-  local out want
-  out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    working_line 1 '5m 00s' 0s 0.0%
-    working_line 2 '5m 00s' 0s 0.0%
-    cannot_tell_line 2
-    echo "$NOT_THE_LIMIT")
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "told with too few runs: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
-  timed_runs api 101 13 $((NOW - 1960))
-  out=$(report 1h)
-  has_line "$out" "$(slower_line '30% slower' 3 1 3)"
-  host_sql 'delete from test_runs where id = 1;' >/dev/null
-  out=$(report 1h)
-  has_line "$out" "$(cannot_tell_line 2)"
-}
-
-# A run counts at the number of agents working that covers most of its time,
-# and at the larger number on a tie. One run is 4 seconds over readings with
-# one working and 9 over readings with 2, and another 6 over each: both count
-# at 2, beside one run all at 2, against 3 runs at 1. Left out are a run cut
-# short, a run still going, a run with no fingerprint, as from before they
-# were kept, and a run over readings with no count of the agents working.
-# Counted at 2, any of them would make it more than 3 runs, and either run
-# over both numbers counted at 1 would leave too few at 2.
-report_counts_a_run_at_the_number_working_for_most_of_it() {
-  report_demo
-  local b=$((NOW - 3000)) i
-  working_readings "$b" 1 10 0
-  working_readings $((b + 100)) 2 10 0
-  working_readings $((b + 200)) 1 10 0
-  for i in 1 2 3; do reading $((NOW - 1000 + 10 * i)) 10 50 1 50; done
-  timed_runs api 101 10 $((b - 10)) $((b + 10)) $((b + 30))
-  timed_runs api 101 13 $((b + 120)) $((b + 86))
-  timed_runs api 101 12 $((b + 184))
-  host_sql "insert into test_runs (card, repo, started, ended, secs, mem_mb, pid, cut, cmd) values
-    ('ABC-1', 'api', $((b + 100)), $((b + 180)), 80, 100, 4242, 1, 101);
-    insert into test_runs (card, repo, started, pid, cmd) values ('ABC-1', 'api', $((b + 110)), 4243, 101);" >/dev/null
-  host_test_run ABC-1 api $((b + 130)) 13 1 100
-  timed_runs api 101 13 $((NOW - 1005))
-  local out
-  out=$(report 1h)
-  has_line "$out" "$(slower_line '30% slower' 3 1 3)"
-}
-
 # A store whose test runs are from before they kept a fingerprint has no
-# column for it. The report reads it as it is, leaves out how much slower
-# the test runs were, and changes nothing in it. The next test run adds it.
-report_leaves_out_the_slowdown_in_an_older_store() {
+# column for it. The report reads it as it is, the test run in it too, and
+# changes nothing in it. The next test run adds the column.
+report_reads_an_older_store() {
   report_demo
-  host_sql 'drop table test_runs;
+  host_sql "drop table test_runs;
     create table test_runs (id integer primary key, card text not null, repo text not null,
       started integer not null, ended integer, secs real, cpu_secs real,
-      mem_mb integer, watch_secs real, pid integer, cut integer not null default 0);' >/dev/null
-  working_readings $((NOW - 3000)) 1 10 0
-  working_readings $((NOW - 2000)) 2 10 0
-  local out want schema
+      mem_mb integer, watch_secs real, pid integer, cut integer not null default 0);
+    insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, pid)
+      values ('ABC-1', 'api', $((NOW - 300)), $((NOW - 288)), 12, 4, 300, 99999);" >/dev/null
+  reading $((NOW - 100)) 10 50 1 50
+  local out schema
   schema=$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)
   out=$(report 1h)
-  want=$(
-    echo 'Agents working at once:'
-    working_line 1 '1m 40s' 0s 0.0%
-    working_line 2 '1m 40s' 0s 0.0%
-    echo "$NOT_THE_LIMIT")
-  [ "$(working_of "$out")" = "$want" ] ||
-    fail "wrong agents working in an older store: $(diff <(printf '%s\n' "$want") <(working_of "$out"))"
+  has_line "$out" '  recorded   10s of 1h 00m'
+  has_line "$out" "$(run_cpu_line 'ABC-1 api 2026-11-29 11:55' 4s 12s)"
   [ "$(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1)" = "$schema" ] ||
     fail "the report changed the store: $(diff <(printf '%s\n' "$schema") <(sqlite3 -init /dev/null "$(host_db)" .schema 2>&1))"
   run_repo
   stub_time 1.00 0.50 0.10 1048576
   (cd "$WT" && "$E" tests run "$TMP/suite" 0 </dev/null >/dev/null) || fail "tests run exited non-zero"
-  [ "$(host_sql 'select typeof(cmd) from test_runs;')" = integer ] || fail "did not add the fingerprint: $(test_runs)"
+  [ "$(host_sql 'select group_concat(typeof(cmd), " ") from (select cmd from test_runs order by id);')" = 'null integer' ] ||
+    fail "did not add the fingerprint: $(test_runs)"
 }
 
 # --- the steps and phases that used the most ------------------------------
@@ -1888,191 +1673,6 @@ report_ranks_test_runs() {
     fail "ranked the cut run by its CPU: $out"
 }
 
-# --- the longest stretches at the limit -------------------------------------
-
-# A reading at $1 covering the $4 seconds before it, or 10, on a Mac of 4
-# cores, with the CPU busy $2 and memory pressure $3: limit_reading <at>
-# <cpu busy> <mem pressure> [<secs>].
-limit_reading() {
-  host_sql "insert into readings (at, secs, agents, cpu_busy, mem_pressure, disk_free_pct, cores)
-    values ($1, ${4:-10}, 1, $2, $3, 50, 4);" >/dev/null
-}
-# A share of the reading at $1, of the card $2, in the phase $3 and the step
-# $4, or none, at $5% of the cores and $6 MB, with its agent working when $7
-# is 1 and waiting when it is 0, or neither, as a share from before they were
-# told apart: share_in <at> <card> <phase> <step> <cpu> <mem> [<working>].
-share_in() {
-  if [ -n "${7:-}" ]; then
-    host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb, working)
-      values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6, $7);" >/dev/null
-  else
-    host_sql "insert into shares (at, card, phase, step, open, cpu, mem_mb)
-      values ($1, nullif('$2', ''), nullif('$3', ''), nullif('$4', ''), 1, $5, $6);" >/dev/null
-  fi
-}
-# The test run $2's share of the reading at $1, at $3% of the cores and $4 MB.
-run_share_in() { host_sql "insert into run_shares (at, run, cpu, mem_mb) values ($1, $2, $3, $4);" >/dev/null; }
-# A line of the work going in a stretch: its name, $1, its share of all
-# cores, $2, the most memory it held in the stretch, in MB, $3, and for a
-# card, how much of the stretch its agent was working, $4, as 50%, or 'not
-# read'. A test run has no $4.
-stretch_line() {
-  local working=
-  case ${4:-} in '') ;; 'not read') working=', working not read' ;; *) working=", working $4 of it" ;; esac
-  printf '    %-44s CPU %s%%, memory %s MB%s\n' "$1" "$2" "$3" "$working"
-}
-# The report $1's lines from the heading of the stretches to the blank line
-# after them.
-stretches_of() { printf '%s\n' "$1" | sed -n '/^Longest stretches with CPU or memory at its limit:$/,/^$/p'; }
-
-# Seven stretches at the limit, the k-th starting 5k minutes into the hour
-# and k readings long, each followed by a reading under the limit. The sixth
-# is at the limit for memory alone, and the seventh for the CPU, then for
-# both. The five longest are listed, longest first, each with the work going
-# then: each card's step, or its phase when it has none, and each test run,
-# with its share of all cores over the stretch, each reading's share counted
-# for its seconds, and the most memory it held in one reading. Each card
-# says for how much of the stretch its agent was working, or that it was not
-# read. A share that names no card is left out, and so is the work of the
-# two shortest, and of a reading under the limit.
-report_names_the_longest_stretches_at_the_limit() {
-  report_demo
-  local k j at start want out
-  for k in 1 2 3 4 5 6 7; do
-    start=$((NOW - 3600 + 300 * k))
-    for ((j = 1; j <= k; j++)); do
-      at=$((start + 10 * j))
-      case $k in
-        6) limit_reading "$at" 50 2 ;;
-        7) if [ "$j" -le 3 ]; then limit_reading "$at" 95 1; else limit_reading "$at" 92 4; fi ;;
-        *) limit_reading "$at" 95 1 ;;
-      esac
-      case $k in
-        1 | 2) share_in "$at" ABC-9 build build 90 9000 ;;
-        3) [ "$j" = 3 ] || share_in "$at" ABC-5 build pr 15 50 1 ;;
-        5) share_in "$at" ABC-4 build review 50 1000 1; share_in "$at" '' '' '' 30 500 1 ;;
-        6) share_in "$at" ABC-1 build build 20 800 0 ;;
-        7)
-          share_in "$at" ABC-1 build build $((10 * j)) $((100 * j)) $((j % 2))
-          [ "$j" -gt 2 ] || share_in "$at" ABC-2 write-up plan 35 500 1
-          share_in "$at" ABC-3 build '' 5 300
-          [ "$j" = 1 ] || run_share_in "$at" 1 21 250
-          ;;
-      esac
-    done
-    limit_reading $((start + 10 * k + 10)) 50 1
-  done
-  share_in $((NOW - 3600 + 2100 + 80)) ABC-8 build build 90 9000
-  host_test_run ABC-1 api $((NOW - 3600 + 2040)) 70 20 250
-  out=$(report 1h)
-  want=$(
-    echo 'Longest stretches with CPU or memory at its limit:'
-    echo '  2026-11-29 11:35:00 for 1m 10s, CPU and memory at their limit'
-    stretch_line 'ABC-1 build step' 40.0 700 57%
-    stretch_line 'ABC-2 plan step' 10.0 500 29%
-    stretch_line 'ABC-3 build phase' 5.0 300 'not read'
-    stretch_line 'ABC-1 api test run 2026-11-29 11:34' 18.0 250
-    echo '  2026-11-29 11:30:00 for 1m 00s, memory at its limit'
-    stretch_line 'ABC-1 build step' 20.0 800 0%
-    echo '  2026-11-29 11:25:00 for 50s, CPU at its limit'
-    stretch_line 'ABC-4 review step' 50.0 1000 100%
-    echo '  2026-11-29 11:20:00 for 40s, CPU at its limit'
-    echo '    no card or test run was going'
-    echo '  2026-11-29 11:15:00 for 30s, CPU at its limit'
-    stretch_line 'ABC-5 pr step' 10.0 50 67%)
-  [ "$(stretches_of "$out")" = "$want" ] ||
-    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
-  # They come after the days, and before the steps.
-  case $out in *'By day:'*'2026-11-29  recorded '*'Longest stretches with CPU or memory'*'Steps that used the most CPU time:'*) ;;
-    *) fail "the stretches are not between the days and the steps: $out" ;; esac
-}
-
-# With two stretches, both are listed, and no more.
-report_names_fewer_stretches_when_there_are_fewer() {
-  report_demo
-  limit_reading $((NOW - 600)) 95 1
-  limit_reading $((NOW - 300)) 95 1
-  limit_reading $((NOW - 290)) 99 1
-  limit_reading $((NOW - 280)) 50 1
-  share_in $((NOW - 600)) ABC-1 build build 10 100 1
-  local out want
-  out=$(report 1h)
-  want=$(
-    echo 'Longest stretches with CPU or memory at its limit:'
-    echo '  2026-11-29 11:54:50 for 20s, CPU at its limit'
-    echo '    no card or test run was going'
-    echo '  2026-11-29 11:49:50 for 10s, CPU at its limit'
-    stretch_line 'ABC-1 build step' 10.0 100 100%)
-  [ "$(stretches_of "$out")" = "$want" ] ||
-    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
-}
-
-# In a stretch of 4 readings, ABC-1's agent works in 2 and waits in the
-# others: working 50% of it. ABC-2's is in one reading, working, which is
-# 25% of the stretch, not all of its own time in it. ABC-3's shares are from
-# before the agents working were told apart, so its working is not read. The
-# cards are still listed by their share of the CPU, most first.
-report_says_how_much_of_a_stretch_each_agent_worked() {
-  report_demo
-  local j at out want
-  for j in 1 2 3 4; do
-    at=$((NOW - 600 + 10 * j))
-    limit_reading "$at" 95 1
-    share_in "$at" ABC-1 build build 10 100 $((j <= 2 ? 1 : 0))
-    share_in "$at" ABC-3 write-up plan 30 300
-  done
-  share_in $((NOW - 580)) ABC-2 build review 60 200 1
-  limit_reading $((NOW - 550)) 50 1
-  out=$(report 1h)
-  want=$(
-    echo 'Longest stretches with CPU or memory at its limit:'
-    echo '  2026-11-29 11:50:00 for 40s, CPU at its limit'
-    stretch_line 'ABC-3 plan step' 30.0 300 'not read'
-    stretch_line 'ABC-2 review step' 15.0 200 25%
-    stretch_line 'ABC-1 build step' 10.0 100 50%)
-  [ "$(stretches_of "$out")" = "$want" ] ||
-    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
-}
-
-# Neither CPU nor memory was at its limit, though the disk was: the report
-# says so in place of the stretches. A reading at the limit outside the
-# period is not one of them.
-report_says_when_the_host_was_never_at_its_limit() {
-  report_demo
-  limit_reading $((NOW - 7200)) 95 4
-  host_sql "insert into readings (at, secs, agents, cpu_busy, mem_pressure, disk_free_pct)
-    values ($((NOW - 100)), 10, 1, 89.9, 1, 5);" >/dev/null
-  local out
-  out=$(report 1h)
-  has_line "$out" '  disk       at its limit 10s, 100.0% of the recorded time (under 10% free on the disk holding the home folder)'
-  has_line "$out" 'The host was never at its limit for CPU or memory in this period.'
-  case $out in *'Longest stretches'*) fail "listed a stretch: $out" ;; esac
-  # It comes after the days.
-  case $out in *'By day:'*'2026-11-29  recorded '*'The host was never at its limit'*) ;;
-    *) fail "did not say so after the days: $out" ;; esac
-}
-
-# A stretch is readings in a row, each starting where the one before ended.
-# Two readings at the limit with a gap between them are two stretches, and
-# one that covers 30 seconds, from the end of the one before, carries a
-# stretch on.
-report_keeps_a_gap_between_two_stretches() {
-  report_demo
-  limit_reading $((NOW - 600)) 95 1
-  limit_reading $((NOW - 570)) 95 1
-  limit_reading $((NOW - 540)) 95 1 30
-  local out want
-  out=$(report 1h)
-  want=$(
-    echo 'Longest stretches with CPU or memory at its limit:'
-    echo '  2026-11-29 11:50:20 for 40s, CPU at its limit'
-    echo '    no card or test run was going'
-    echo '  2026-11-29 11:49:50 for 10s, CPU at its limit'
-    echo '    no card or test run was going')
-  [ "$(stretches_of "$out")" = "$want" ] ||
-    fail "wrong stretches: $(diff <(printf '%s\n' "$want") <(stretches_of "$out"))"
-}
-
 # --- where the steps' time went ---------------------------------------------
 
 # The heading of where the steps' time went.
@@ -2150,322 +1750,60 @@ report_says_when_no_step_was_split() {
   has_line "$out" "$(cpu_line 'ABC-1 build step' 10s 20s)"
 }
 
-# --- the verdict ------------------------------------------------------------
+# --- what the report leaves to its reader -----------------------------------
 
-# The report $1's verdict: its last line.
-verdict_of() { printf '%s\n' "$1" | tail -n 1; }
-# The verdicts, as the report words them. Too little data yet: how many
-# steps had their time split, $1, and the agents' time on the host, $2.
-little_verdict() {
-  local steps="$1 steps had their"
-  [ "$1" != 1 ] || steps='1 step had its'
-  printf "Verdict: too little data yet: %s time split, with %s of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.\n" "$steps" "$2"
-}
-# Upgrade $1 first, at its limit for $2 of the agents' $3 on the host, and
-# the other two at theirs for $4.
-upgrade_verdict() {
-  printf "Verdict: upgrade %s first: it was at its limit for %s of the agents' %s on the host (%s).\n" "$1" "$2" "$3" "$4"
-}
-# The power state was the limit, not $1, at its limit for $2 of the agents'
-# $3 on the host, $4 of that in the power state, and the other two at
-# theirs for $5.
-power_verdict() {
-  printf "Verdict: the power state was the limit, not %s: it was at its limit for %s of the agents' %s on the host, %s of that on battery, in Low Power Mode or with the thermal state at serious or critical (%s).\n" \
-    "$1" "$2" "$3" "$4" "$5"
-}
-# No upgrade is needed, with the agents' $1 on the host, and how much of it
-# each was at its limit, $2.
-none_verdict() {
-  printf "Verdict: no upgrade is needed: CPU, memory and disk were each at their limit for under 10%% of the agents' %s on the host (%s).\n" "$1" "$2"
-}
-# Fail unless the report $1 ends with the verdict $2, saying $3.
-verdict_is() { [ "$(verdict_of "$1")" = "$2" ] || fail "$3: $(verdict_of "$1")"; }
-
-# 100 readings in a row, the last at NOW, each of 100 seconds with one agent
-# on the host all through: 10000 seconds of the agents' time on the host,
-# 2h 46m, of which each reading is 1%. Reading i, from 1 to 100, is at
-# NOW - 100 * (100 - i), and its agent is in the build step of one of
-# ABC-1 to ABC-10, 10 readings each. Each is under its limit for CPU, memory
-# and disk, on power, with Low Power Mode off and the thermal state nominal,
-# until readings_set sets it otherwise.
-verdict_readings() {
-  host_sql "with recursive r(i) as (select 1 union all select i + 1 from r where i < 100)
-    insert into readings (at, secs, agents, cores, cpu_busy, mem_pressure, disk_free_pct, on_battery, low_power, thermal)
-      select $NOW - 100 * (100 - i), 100, 1, 4, 50, 1, 50, 0, 0, 0 from r;
-    insert into splits (at, card, phase, step, host_secs, model_secs)
-      select at, 'ABC-' || (($NOW - at) / 1000 + 1), 'build', 'build', 100, 0 from readings;" >/dev/null
-}
-# Set the readings of verdict_readings from the one numbered $1 to the one
-# numbered $2, as the SQL $3 says:
-#   readings_set <first> <last> <column = value, ...>
-readings_set() {
-  host_sql "update readings set $3 where at between $NOW - 100 * (100 - $1) and $NOW - 100 * (100 - $2);" >/dev/null
-}
-# Give the agent of the reading numbered $1 $2 seconds on the host.
-host_secs_set() { host_sql "update splits set host_secs = $2 where at = $NOW - 100 * (100 - $1);" >/dev/null; }
-
-# With no split, 1, and 9 steps with a split, the verdict is too little data
-# yet, though each was at its limit all through. A split with no step, as of
-# a write-up agent on none of its phase's steps, counts for the agents' time
-# on the host, and not as a step. Then 10 steps with 47m 30s on the host:
-# the first's reading starts 150 seconds before the hour, so only half of
-# its split counts. At 1 h on the host it is no longer too little. A store
-# made before the splits has none.
-report_says_too_little_data_yet() {
+# A store with all that the report once judged the host by. Ten steps were
+# open for 10 minutes each, 7 of them on the host: 1h 10m of the agents'
+# time on the host. Through the last two, the CPU was at 95% and memory
+# pressure critical. After them come six readings of 10 seconds with one
+# agent working, as in the steps' readings, then six with two working, the
+# last three of them at the limit too. In each six, one command's test run
+# ran three times: in 10 seconds with one agent working, and in 13 with two.
+# Ten waits on the model took 2 seconds, and three took 5, over twice the
+# median, in readings below the limit. The report says nothing of any of it:
+# no agents working at once, no number from which the host was the limit, no
+# slowdown, no stretches, no network line and no verdict. It ends with where
+# the steps' time went.
+report_judges_nothing() {
   report_demo
-  local i out
-  reading $((NOW - 7000)) 10 95 4 3
-  out=$(report 2h)
-  verdict_is "$out" "$(little_verdict 0 0s)" 'did not say there was too little data with no split'
-  split_at $((NOW - 6000)) ABC-1 build build 6 2
-  out=$(report 2h)
-  verdict_is "$out" "$(little_verdict 1 6s)" 'did not say there was too little data with one step'
-  host_sql 'delete from readings; delete from shares; delete from splits;' >/dev/null
-  for i in 1 2 3 4 5 6 7 8 9; do split_at $((NOW - 600 * (i - 1))) "ABC-$i" build build 600 0 600; done
-  split_at $((NOW - 5400)) ABC-10 write-up '' 600 0 600
-  host_sql 'update readings set cpu_busy = 95, mem_pressure = 4, disk_free_pct = 3;' >/dev/null
-  out=$(report 2h)
-  verdict_is "$out" "$(little_verdict 9 '1h 40m')" 'did not say there was too little data with 9 steps'
-  host_sql 'delete from readings; delete from shares; delete from splits;' >/dev/null
-  for i in 1 2 3 4 5 6 7 8 9 10; do split_at $((NOW - 3600 + 150 + 300 * (i - 1))) "ABC-$i" build build 300 0 300; done
-  out=$(report 1h)
-  verdict_is "$out" "$(little_verdict 10 '47m 30s')" 'did not say there was too little data with 47m 30s on the host'
-  split_at "$NOW" ABC-10 build build 750 0 750
-  out=$(report 1h)
-  verdict_is "$out" "$(none_verdict '1h 00m' 'CPU 0.0%, memory 0.0%, disk 0.0%')" 'said there was too little data with 1 h on the host'
-  host_sql 'drop table splits;' >/dev/null
-  out=$(report 1h)
-  verdict_is "$out" "$(little_verdict 0 0s)" 'did not say there was too little data with a store made before the splits'
+  local i word out
+  for i in 1 2 3 4 5 6 7 8 9 10; do split_at $((NOW - 9600 + 600 * i)) "ABC-$i" build build 420 60 600; done
+  host_sql "update readings set cpu_busy = 95, mem_pressure = 4 where at > $((NOW - 4800));" >/dev/null
+  for i in 1 2 3 4 5 6; do reading $((NOW - 3000 + 10 * i)) 10 50 1 50; done
+  for i in 1 2 3; do reading $((NOW - 2000 + 10 * i)) 10 50 1 50; done
+  for i in 4 5 6; do reading $((NOW - 2000 + 10 * i)) 10 95 4 50; done
+  host_sql "update readings set working = case when at > $((NOW - 2500)) then 2 else 1 end;" >/dev/null
+  for i in 0 1 2; do
+    host_test_run ABC-1 api $((NOW - 3000 + 20 * i)) 10 1 100 '' 101
+    host_test_run ABC-1 api $((NOW - 2000 + 20 * i)) 13 1 100 '' 101
+  done
+  for i in 1 2 3 4 5 6 7 8 9 10; do wait_at $((NOW - 3000 + 5 * i)) 2; done
+  for i in 1 2 3; do wait_at $((NOW - 2000 + 8 * i)) 5; done
+  out=$(report 3h)
+  has_line "$out" '  recorded   1h 42m of 3h 00m'
+  for word in 'Agents working at once' 'the limit from' 'not the limit' slower faster 'cannot tell yet' \
+      'Longest stretches' 'never at its limit' 'The network may be the cause' Verdict; do
+    case $out in *"$word"*) fail "the report still says '$word': $(printf '%s\n' "$out" | grep -F -- "$word")" ;; esac
+  done
+  has_line "$out" "$SPLIT_HEAD"
+  [ "$(printf '%s\n' "$out" | sed -n "/^$SPLIT_HEAD\$/,\$p")" = "$(report_from "$out" "$SPLIT_HEAD")" ] ||
+    fail "the report does not end with where the steps' time went: $(printf '%s\n' "$out" | sed -n "/^$SPLIT_HEAD\$/,\$p")"
 }
 
-# The verdict is the report's last line, after where the steps' time went
-# and a blank line, and there is only one.
-report_ends_with_one_verdict() {
-  report_demo
-  reading $((NOW - 300)) 10 95 2 50
-  share_at $((NOW - 200)) ABC-1 build build 20 500
-  split_at $((NOW - 100)) ABC-2 build review 4 5
-  host_test_run ABC-1 ocnus $((NOW - 250)) 60 30 500
-  local out
-  out=$(report 1h)
-  verdict_is "$out" "$(little_verdict 1 4s)" 'the report does not end with its verdict'
-  [ "$(printf '%s\n' "$out" | grep -c '^Verdict: ')" = 1 ] || fail "the report has more than one verdict: $out"
-  [ -z "$(printf '%s\n' "$out" | tail -n 2 | head -n 1)" ] || fail "no blank line before the verdict: $out"
-  case $out in *"$SPLIT_HEAD"*'Verdict: '*) ;; *) fail "the verdict is not after where the steps' time went: $out" ;; esac
-}
-
-# Memory at its limit for 23% of the agents' time on the host and the CPU
-# for 12%: upgrade memory first. Then the disk for 30%: the disk first. The
-# CPU alone at exactly 10% is named, and at 9.9% nothing is.
-report_names_the_resource_to_upgrade_first() {
-  report_demo
-  verdict_readings
-  readings_set 1 23 'mem_pressure = 2'
-  readings_set 24 35 'cpu_busy = 90'
-  local out
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict memory 23.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'did not name memory to upgrade first'
-  readings_set 36 65 'disk_free_pct = 9.9'
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict 'the disk' 30.0% '2h 46m' 'CPU 12.0%, memory 23.0%')" 'did not name the disk to upgrade first'
-  readings_set 1 100 'cpu_busy = 50, mem_pressure = 1, disk_free_pct = 50'
-  readings_set 1 10 'cpu_busy = 95'
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict 'the CPU' 10.0% '2h 46m' 'memory 0.0%, disk 0.0%')" 'did not name the CPU at 10%'
-  host_secs_set 10 90
-  host_secs_set 11 110
-  out=$(report 1d)
-  verdict_is "$out" "$(none_verdict '2h 46m' 'CPU 9.9%, memory 0.0%, disk 0.0%')" 'named the CPU at 9.9%'
-}
-
-# Memory at its limit for 23% of the agents' time on the host, 12 of its 23
-# readings on battery: the power state was the limit. So it was in Low Power
-# Mode, with the thermal state serious or critical, and with some of each,
-# each reading counted once; not with it fair. At exactly half, 11 of 22, it
-# is an upgrade, however long the host was on battery while memory was not
-# at its limit. A store whose readings have no power state counts them as
-# on power.
-report_says_the_limit_was_the_power_state() {
-  report_demo
-  verdict_readings
-  readings_set 1 23 'mem_pressure = 2'
-  readings_set 24 35 'cpu_busy = 95'
-  readings_set 1 12 'on_battery = 1'
-  local out want old
-  want=$(power_verdict memory 23.0% '2h 46m' 52.2% 'CPU 12.0%, disk 0.0%')
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'did not say the limit was being on battery'
-  readings_set 1 12 'on_battery = 0, low_power = 1'
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'did not say the limit was Low Power Mode'
-  readings_set 1 12 'low_power = 0, thermal = 2'
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'did not say the limit was the thermal state at serious'
-  readings_set 1 12 'thermal = 3'
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'did not say the limit was the thermal state at critical'
-  readings_set 1 12 'thermal = 0'
-  readings_set 1 4 'on_battery = 1, low_power = 1, thermal = 3'
-  readings_set 5 8 'low_power = 1'
-  readings_set 9 12 'thermal = 2'
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'did not count each reading in the power state once'
-  readings_set 1 12 'on_battery = 0, low_power = 0, thermal = 1'
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict memory 23.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'counted the thermal state at fair'
-  readings_set 1 11 'on_battery = 1'
-  readings_set 23 23 'mem_pressure = 1'
-  readings_set 24 100 'on_battery = 1'
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict memory 22.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'said the power state at exactly half'
-  readings_set 12 12 'on_battery = 1'
-  out=$(report 1d)
-  verdict_is "$out" "$(power_verdict memory 22.0% '2h 46m' 54.5% 'CPU 12.0%, disk 0.0%')" 'did not say the power state over half'
-  old='at, secs, agents, cpu_busy, cpu_system, cpu_p, cpu_e, cpu_self, cpu_agents, cpu_rest,
-    mem_pressure, mem_used_mb, mem_agents_mb, mem_rest_mb, swap_used_mb, swap_ins, swap_outs, compressed_mb,
-    disk_read_kb, disk_write_kb, disk_free_pct'
-  host_sql "create table old as select $old from readings; drop table readings; alter table old rename to readings;" >/dev/null
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict memory 22.0% '2h 46m' 'CPU 12.0%, disk 0.0%')" 'did not count readings with no power state as on power'
-}
-
-# CPU, memory and disk each at their limit for under 10% of the agents' time
-# on the host: no upgrade is needed, with the three shares. A reading whose
-# agent was not on the host, and one with no split, count for none of it,
-# though at their limit.
-report_says_no_upgrade_is_needed() {
-  report_demo
-  verdict_readings
-  readings_set 1 5 'cpu_busy = 95'
-  readings_set 6 14 'mem_pressure = 4'
-  readings_set 15 16 'disk_free_pct = 3'
-  local out want
-  want=$(none_verdict '2h 46m' 'CPU 5.0%, memory 9.0%, disk 2.0%')
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'did not say no upgrade is needed'
-  host_secs_set 20 0
-  host_secs_set 21 200
-  readings_set 20 20 'cpu_busy = 95, mem_pressure = 4, disk_free_pct = 3'
-  reading $((NOW - 20000)) 100 95 4 3
-  out=$(report 1d)
-  verdict_is "$out" "$want" 'counted time at the limit when the agents were not on the host'
-}
-
-# --- the network ------------------------------------------------------------
-
-# The line that says the network may be the cause: $1 of the $2 waits on the
-# model in the period were slow, over twice the median of $3.
-network_line() {
-  local waits="$2 waits" were=were
-  [ "$2" != 1 ] || waits='1 wait'
-  [ "$1" != 1 ] || were=was
-  printf 'The network may be the cause: %s of %s on the model %s slow (over twice the median of %s) while CPU, memory and disk were below their limit.\n' \
-    "$1" "$waits" "$were" "$3"
-}
-# The verdict that the network was the limit: $1 of the $2 waits on the
-# model were slow, over twice the median of $3, and CPU, memory and disk
-# were each at their limit for under 10% of the agents' $4 on the host, $5.
-network_verdict() {
-  printf "Verdict: the network was the limit: %s of the %s waits on the model were slow (over twice the median of %s) while CPU, memory and disk were below their limit, and each was at its limit for under 10%% of the agents' %s on the host (%s).\n" \
-    "$1" "$2" "$3" "$4" "$5"
-}
-# Fail when the report $1 says the network may be the cause, saying $2.
-no_network_line() {
-  case $1 in *'The network may be the cause'*) fail "$2: $(printf '%s\n' "$1" | grep 'The network may be the cause')" ;; esac
-}
-
-# 10 readings of 10 seconds, to NOW, each below its limit for CPU, memory
-# and disk. 10 waits on the model of 2 seconds, one of exactly twice that,
-# and three of 5 seconds, all in the readings, and one more of 5 seconds in
-# the period with no reading over it: the median of the 15 is 2 seconds,
-# and the four of 5 are slow, but the one with no reading over it does not
-# count, though it is one of the period's waits. The line comes after where
-# the steps' time went, between blank lines, before the verdict. Then 20
-# waits of 1 second, two hours before, outside the period: the median of
-# every wait is 1 second, and the wait of 4 seconds is slow too.
-report_says_the_network_may_be_the_cause() {
-  report_demo
-  local i out
-  for i in 1 2 3 4 5 6 7 8 9 10; do reading $((NOW - 100 + 10 * i)) 10 50 1 50; done
-  for i in 1 2 3 4 5 6 7 8 9 10; do wait_at $((NOW - 95 + 5 * i)) 2; done
-  wait_at $((NOW - 40)) 4
-  wait_at $((NOW - 30)) 5; wait_at $((NOW - 20)) 5; wait_at $((NOW - 10)) 5
-  wait_at $((NOW - 1000)) 5
-  out=$(report 1h)
-  [ "$(printf '%s\n' "$out" | tail -n 4 | head -n 3)" = "$(printf '\n%s\n' "$(network_line 3 15 2.0s)")" ] ||
-    fail "did not say the network may be the cause, between blank lines before the verdict: $(printf '%s\n' "$out" | tail -n 4)"
-  case $out in *"$SPLIT_HEAD"*'The network may be the cause'*'Verdict: '*) ;;
-    *) fail "the network line is not between where the steps' time went and the verdict: $out" ;; esac
-  for i in $(seq 1 20); do wait_at $((NOW - 7200 + 10 * i)) 1; done
-  out=$(report 1h)
-  has_line "$out" "$(network_line 4 15 1.0s)"
-}
-
-# Readings to NOW, with the CPU at its limit in one, memory in another and
-# the disk in a third. A slow wait in each of those readings, and one that
-# spans a reading below the limit and the one with memory at it, do not
-# count, so the report does not say the network may be the cause. A slow
-# wait that starts as the reading with the CPU at its limit ends counts.
-report_leaves_out_slow_waits_while_at_the_limit() {
-  report_demo
-  local i out
-  for i in 1 2 3 4 5 6 7 8 9 10; do reading $((NOW - 100 + 10 * i)) 10 50 1 50; done
-  host_sql "update readings set cpu_busy = 90 where at = $((NOW - 60));
-    update readings set mem_pressure = 2 where at = $((NOW - 40));
-    update readings set disk_free_pct = 9.9 where at = $((NOW - 20));" >/dev/null
-  for i in 1 2 3 4 5 6 7 8 9 10; do wait_at $((NOW - 3000 + 10 * i)) 2; done
-  wait_at $((NOW - 61)) 5
-  wait_at $((NOW - 48)) 5
-  wait_at $((NOW - 21)) 5
-  out=$(report 1h)
-  no_network_line "$out" 'counted slow waits while the host was at its limit'
-  wait_at $((NOW - 55)) 5
-  out=$(report 1h)
-  has_line "$out" "$(network_line 1 14 2.0s)"
-}
-
-# A wait on the model in each of verdict_readings' readings, from 10
-# seconds into it, of 2 seconds, or of 10 seconds in the readings numbered
-# $1 to $2: of the 100, the median is 2 seconds, and those are slow.
-verdict_waits() {
-  host_sql "delete from model_waits;
-    insert into model_waits (card, phase, step, started, ended)
-      select card, phase, step, at - 90, at - 90 + case when ($NOW - at) / 100 between 100 - $2 and 100 - $1 then 10 else 2 end
-      from splits;" >/dev/null
-}
-
-# CPU, memory and disk each below their limit all through, and 12 of the 100
-# waits on the model slow: the network was the limit. So it was at exactly
-# 10%, and at 9% no upgrade is needed, though the report says the network
-# may be the cause. With memory at its limit for 23% of the agents' time on
-# the host, memory is named first. A store with no waits on the model gives
-# the verdict as it was before them.
-report_says_the_limit_was_the_network() {
-  report_demo
-  verdict_readings
-  verdict_waits 50 61
-  local out none
-  none=$(none_verdict '2h 46m' 'CPU 0.0%, memory 0.0%, disk 0.0%')
-  out=$(report 1d)
-  verdict_is "$out" "$(network_verdict 12.0% 100 2.0s '2h 46m' 'CPU 0.0%, memory 0.0%, disk 0.0%')" 'did not say the limit was the network'
-  has_line "$out" "$(network_line 12 100 2.0s)"
-  verdict_waits 50 59
-  out=$(report 1d)
-  verdict_is "$out" "$(network_verdict 10.0% 100 2.0s '2h 46m' 'CPU 0.0%, memory 0.0%, disk 0.0%')" 'did not say the limit was the network at 10%'
-  verdict_waits 50 58
-  out=$(report 1d)
-  verdict_is "$out" "$none" 'said the limit was the network at 9%'
-  has_line "$out" "$(network_line 9 100 2.0s)"
-  verdict_waits 50 61
-  readings_set 1 23 'mem_pressure = 2'
-  out=$(report 1d)
-  verdict_is "$out" "$(upgrade_verdict memory 23.0% '2h 46m' 'CPU 0.0%, disk 0.0%')" 'did not name memory before the network'
-  has_line "$out" "$(network_line 12 100 2.0s)"
-  readings_set 1 23 'mem_pressure = 1'
-  host_sql 'drop table model_waits;' >/dev/null
-  out=$(report 1d)
-  verdict_is "$out" "$none" 'did not give the verdict as before with a store made before the waits on the model'
-  no_network_line "$out" 'said the network may be the cause with a store made before the waits on the model'
+# Nothing describes what the report no longer says: `ocnus help` and the
+# READMEs speak of no number from which the host was the limit, no slowdown,
+# no stretch, no network as a cause and no verdict. The case's copy of the
+# repo has no READMEs, so they are read where the tests are.
+nothing_speaks_of_a_verdict() {
+  local f name found
+  "$E" help > "$TMP/help" 2>&1 || fail "ocnus help exited non-zero: $(cat "$TMP/help")"
+  for f in "$TMP/help" "$ROOT/README.md" "$ROOT/herdr/README.md"; do
+    name=${f#"$ROOT"/}
+    [ "$f" != "$TMP/help" ] || name='ocnus help'
+    [ -s "$f" ] || { fail "there is no $name"; continue; }
+    found=$(grep -n -i -E 'was the limit|verdict|upgrade|slower|stretch|may be the cause|cannot tell yet' "$f") || true
+    [ -z "$found" ] || fail "$name still speaks of what the report no longer says: $found"
+  done
 }
 
 # --- a card's readings, step by step ----------------------------------------
@@ -3045,18 +2383,10 @@ tests_run_finishes_its_row_when_stopped tests_run_runs_the_command_alone_while_r
 recorder_ends_a_run_whose_process_went tests_run_runs_no_admin_or_network_command tests_run_keeps_a_fingerprint_of_its_command
 report_says_how_often_each_was_at_its_limit report_takes_each_kind_of_period report_refuses_a_period_it_cannot_read
 report_shows_time_with_no_readings_as_missing report_with_no_readings_says_so report_when_recording_is_off_says_so
-report_says_what_recording_cost
-report_shows_each_number_of_agents_working report_says_the_host_was_not_the_limit_at_any_number report_leaves_out_readings_from_before
-report_says_how_much_slower_test_runs_were report_cannot_tell_yet_with_too_few_runs
-report_counts_a_run_at_the_number_working_for_most_of_it report_leaves_out_the_slowdown_in_an_older_store
+report_says_what_recording_cost report_reads_an_older_store
 report_ranks_steps_and_phases report_says_when_no_work_was_recorded report_ranks_test_runs
-report_names_the_longest_stretches_at_the_limit report_names_fewer_stretches_when_there_are_fewer
-report_says_how_much_of_a_stretch_each_agent_worked
-report_says_when_the_host_was_never_at_its_limit report_keeps_a_gap_between_two_stretches
 report_splits_where_the_steps_time_went report_says_when_no_step_was_split
-report_says_too_little_data_yet report_ends_with_one_verdict report_names_the_resource_to_upgrade_first
-report_says_the_limit_was_the_power_state report_says_no_upgrade_is_needed
-report_says_the_network_may_be_the_cause report_leaves_out_slow_waits_while_at_the_limit report_says_the_limit_was_the_network
+report_judges_nothing nothing_speaks_of_a_verdict
 card_report_gives_each_steps_readings card_report_gives_the_step_under_way_so_far card_report_gives_a_step_whose_question_waits
 card_report_outlives_the_task card_report_thins_a_long_step_to_60_points card_report_gives_60_readings_one_by_one
 card_report_gives_no_figures_for_missing_time card_report_says_when_recording_is_off card_report_with_no_handoffs_has_no_steps

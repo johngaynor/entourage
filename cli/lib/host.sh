@@ -33,9 +33,7 @@
 # turn, as herdr-core's status for its terminal says, and waiting while it is
 # open but its turn has ended, it waits on the human in its tab, it hit an
 # error, or it reports no status. A tab that holds its shell alone is not
-# open, so it is neither. `host report` shows, for each number of agents
-# working, how much of the time the host was at its limit, and from which
-# number the host was the limit.
+# open, so it is neither.
 #
 # Beside the readings go the test runs: each run of a repo's tests that an
 # agent starts through `ocnus tests run` (tests.sh), with its card and
@@ -43,16 +41,12 @@
 # memory it held at once. A test run is named by its card and repo alone.
 # Its command is kept only as a fingerprint, a number the same for the same
 # command and from which its text cannot be read back, and nothing else of
-# its command line is kept. `host report` ranks the test runs too, and sets
-# runs of the same command in the same repo against each other to say how
-# much slower they were with more agents working.
+# its command line is kept. `host report` ranks the test runs too.
 #
 # With each reading go the shares of the test runs going then, too, each
 # worked out as a terminal's is, from the processes under the run's job,
 # which are in their terminal's share as well. A run that ended since the
-# reading before gets the rest of its CPU in the next one. `host report`
-# names the cards' steps and the test runs going in the longest stretches
-# when the CPU or memory was at its limit.
+# reading before gets the rest of its CPU in the next one.
 #
 # While recording is on, `task new` and `task build` start claude with hooks
 # that mark its agent's time (host_hooks): cli/host-mark appends a word and
@@ -64,16 +58,10 @@
 # those marks (host_splits): on the host, while its tools run, and waiting
 # on the model. The rest of the time its agent was open is neither, such as
 # waiting on the human. `host report` says where the steps' time went by
-# them, and ends with its verdict on the host, which weighs each reading by
-# the agents' time on the host in it: what to upgrade first, if anything.
+# them.
 #
 # From the same marks, each wait on the model is kept too, as its start and
-# end alone, by the reading it ended in. A wait is slow at over twice the
-# median of every wait kept. When slow waits came while the CPU, memory and
-# disk were all below their limit, `host report` says the network may be the
-# cause, and when they were at least a tenth of the period's waits, and no
-# resource was the one to upgrade, its verdict is that the network was the
-# limit.
+# end alone, by the reading it ended in.
 #
 # `host report --card <space> <card> --json` gives a program the readings
 # taken while each of a card's steps ran, as one line of JSON (host_card):
@@ -1223,11 +1211,11 @@ host_day() {
 
 # How the CPU, memory and disk were, over a period: how much of the time it
 # was recorded, and how much of that each was at its limit. Time with no
-# reading is shown as missing, never as idle. It ends with whether the
-# network may be the cause of slow waits on the model, and the verdict on
-# the host: what to upgrade first, if anything (host_verdict_sql).
+# reading is shown as missing, never as idle. Then come the steps, phases
+# and test runs that used the most (host_ranks_sql), and it ends with where
+# the steps' time went (host_split_sql).
 host_report() {
-  local period=${1:-7d} now start end n first last row works runs working shared splits power slower waits
+  local period=${1:-7d} now start end n first last row works splits
   # A card's readings, as JSON, are a form of their own.
   for n in "$@"; do
     case $n in --card | --json) host_card "$@"; return ;; esac
@@ -1271,37 +1259,19 @@ host_report() {
     say "Recording is on, and takes a reading every $HOST_EVERY seconds while an ocnus agent is open."
     return 0
   fi
-  # A store the recorder has not opened since the shares, the cores, the
-  # test runs and their shares, the agents working, the splits, the power
-  # state, the fingerprints of the test runs' commands, and the waits on the
-  # model came has none of them: one digit each, 1 for what it has, and for
-  # the power state how many of its 3 columns it has. The report only reads
-  # the store, so it never adds them, and leaves out what is missing.
+  # A store the recorder has not opened since the cores, the shares, the
+  # test runs and the splits came has none of them: one digit each, 1 for
+  # what it has. The report only reads the store, so it never adds them, and
+  # leaves out what is missing.
   row=$(store "$HOST_DB" "select (select count(*) from pragma_table_info('readings') where name = 'cores')
     || (select count(*) from sqlite_master where type = 'table' and name = 'shares')
     || (select count(*) from sqlite_master where type = 'table' and name = 'test_runs')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'run_shares')
-    || (select count(*) from pragma_table_info('readings') where name = 'working')
-    || (select count(*) from pragma_table_info('shares') where name = 'working')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'splits')
-    || (select count(*) from pragma_table_info('readings') where name in ('on_battery', 'low_power', 'thermal'))
-    || (select count(*) from pragma_table_info('test_runs') where name = 'cmd')
-    || (select count(*) from sqlite_master where type = 'table' and name = 'model_waits');") || row=
-  works=0 runs=0 working=0 shared=0 splits=0 power=0 slower=0 waits=0
-  case $row in ?1????????) works=1 ;; esac
-  case $row in ??11??????) runs=1 ;; esac
-  case $row in ????1?????) working=1 ;; esac
-  case $row in ?1???1????) shared=1 ;; esac
-  case $row in ?1????1???) splits=1 ;; esac
-  case $row in ???????3??) power=1 ;; esac
-  case $row in ????1???1?) slower=1 ;; esac
-  case $row in ?????????1) waits=1 ;; esac
-  case $row in 111???????) row=1 ;; *) row=0 ;; esac
+    || (select count(*) from sqlite_master where type = 'table' and name = 'splits');") || row=
+  works=0 splits=0
+  case $row in ?1??) works=1 ;; esac
+  case $row in ?1?1) splits=1 ;; esac
+  case $row in 111?) row=1 ;; *) row=0 ;; esac
   store "$HOST_DB" "$(host_report_sql "$start" "$end" "$period" "$row")" ||
-    die "could not read $HOST_DB"
-  store "$HOST_DB" "$(host_working_sql "$start" "$end" "$working" "$slower")" ||
-    die "could not read $HOST_DB"
-  store "$HOST_DB" "$(host_peaks_sql "$start" "$end" "$works" "$runs" "$shared")" ||
     die "could not read $HOST_DB"
   if [ "$row" = 1 ]; then
     store "$HOST_DB" "$(host_ranks_sql "$start" "$end")" || die "could not read $HOST_DB"
@@ -1310,7 +1280,6 @@ host_report() {
     say 'No step, phase or test run was recorded in this period.'
   fi
   store "$HOST_DB" "$(host_split_sql "$start" "$end" "$works" "$splits")" || die "could not read $HOST_DB"
-  store "$HOST_DB" "$(host_verdict_sql "$start" "$end" "$splits" "$power" "$waits")" || die "could not read $HOST_DB"
 }
 
 # The report's query, for the period from $1 to $2, named $3. A reading
@@ -1372,178 +1341,6 @@ with recursive
           else '' end
       from byday)
 select line from lines order by n, k;
-EOF
-}
-
-# The agents working at once, from $1 to $2: for each number of agents
-# working that the readings counted, from none up, how long that many were
-# working, and how much of that time the CPU or the memory was at its limit,
-# as the report counts it. Each reading counts for the part of it in the
-# period. A reading from before the agents working were counted has no
-# count, and nor has any when $3 is not 1, as the store has no column for
-# them yet: it is left out, never counted as none working, and its time is
-# on a line of its own. Last, the fewest working at which the CPU or memory
-# was at its limit for at least a quarter of the time is named as the number
-# from which the host was the limit; or it says there is no such number, or
-# that no reading counted the agents working.
-#
-# Under each number from 2 up, with $4 as 1, which says the store has the
-# fingerprints of the test runs' commands, comes how much slower test runs
-# were than with one working. A test run that started in the period counts
-# at the number working that covers most of its time, over the readings
-# that counted them, and at the larger number on a tie. A run that was cut
-# short, is still going, has no fingerprint, as one from before they were
-# kept, or overlaps no reading with a count, is left out. A command is a
-# repo and a fingerprint, so only runs of the same command in the same repo
-# are set against each other, and a command counts at a number when it ran
-# at least 3 times with that many working and 3 times with one. Its ratio is
-# its runs' median time with that many working over their median time with
-# one, and the figure is the median of the commands' ratios, so one odd run,
-# such as one that failed early, does not move it. With no such command, it
-# says it cannot tell yet.
-host_working_sql() {
-  local s=$1 e=$2 working=working slower=0 runs='select null, null, null, null, null where 0' counted=null
-  [ "${3:-0}" = 1 ] || working=null
-  if [ "$working" = working ] && [ "${4:-0}" = 1 ]; then
-    slower=1 counted=g.working
-    runs="select id, repo, cmd, started, secs from test_runs
-      where started >= $s and started < $e and ended is not null and cut = 0 and cmd is not null and secs is not null"
-  fi
-  cat <<EOF
-with
-  parts(n, d, lim) as (
-    select $working, max(0, min(at, $e) - max(at - secs, $s)), coalesce(cpu_busy >= 90 or mem_pressure >= 2, 0)
-    from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e),
-  counts(n, len, lim) as (
-    select n, sum(d), sum(case when lim then d else 0 end) from parts where n is not null group by n),
-  uncounted(len) as (select coalesce(sum(d), 0) from parts where n is null),
-  fewest(n) as (select min(n) from counts where len > 0 and 4 * lim >= len),
-  runs(id, repo, cmd, started, secs) as ($runs),
-  -- A cross join keeps the runs outside, so that each one looks up only its
-  -- own readings by their at, never every reading for each run.
-  over(id, n, d) as (
-    select r.id, $counted, sum(max(0, min(g.at, r.started + r.secs) - max(g.at - g.secs, r.started)))
-    from runs r cross join readings g
-      on g.at > r.started and g.at < r.started + r.secs + $HOST_GAP and g.at - g.secs < r.started + r.secs
-    where $counted is not null group by r.id, $counted),
-  at_n(id, n) as (
-    select id, n from (select id, n, row_number() over (partition by id order by d desc, n desc) k from over) where k = 1),
-  timed(repo, cmd, n, secs, i, c) as (
-    select r.repo, r.cmd, a.n, r.secs, row_number() over (partition by r.repo, r.cmd, a.n order by r.secs),
-      count(*) over (partition by r.repo, r.cmd, a.n)
-    from runs r join at_n a on a.id = r.id),
-  medians(repo, cmd, n, runs, secs) as (
-    select repo, cmd, n, max(c), avg(secs) from timed where i in ((c + 1) / 2, (c + 2) / 2) group by repo, cmd, n),
-  ratios(n, ratio, runs, base, i, c) as (
-    select m.n, m.secs / b.secs, m.runs, b.runs, row_number() over (partition by m.n order by m.secs / b.secs),
-      count(*) over (partition by m.n)
-    from medians m join medians b on b.repo = m.repo and b.cmd = m.cmd and b.n = 1
-    where m.n >= 2 and m.runs >= 3 and b.runs >= 3 and b.secs > 0),
-  slower(n, ratio) as (select n, avg(ratio) from ratios where i in ((c + 1) / 2, (c + 2) / 2) group by n),
-  rested(n, cmds, runs, base) as (select n, count(*), sum(runs), sum(base) from ratios group by n),
-  lines(part, n, o, line) as (
-    select 0, 0, 0, ''
-    union all select 0, 1, 0, 'Agents working at once:'
-    union all
-    select 1, n, 0, '  ' || printf('%-11s', n || ' working') || ' ' || $(sql_took len) || ', CPU or memory at its limit '
-      || $(sql_took lim) || ', ' || printf('%.1f%%', 100.0 * lim / nullif(len, 0)) || ' of it'
-      from counts
-    union all
-    select 1, c.n, 1, '              test runs' || case when s.ratio is null
-        then ': cannot tell yet, as no command ran at least 3 times with ' || c.n || ' working and 3 times with 1'
-        else ' ' || case when s.ratio >= 1 then printf('%.0f%% slower', 100.0 * (s.ratio - 1))
-          else printf('%.0f%% faster', 100.0 * (1 - s.ratio)) end
-          || ' than with 1 working, from ' || r.runs || ' runs of ' || r.cmds || case when r.cmds = 1 then ' command' else ' commands' end
-          || ' against ' || r.base || ' with 1 working' end
-      from counts c left join slower s on s.n = c.n left join rested r on r.n = c.n
-      where c.n >= 2 and $slower
-    union all
-    select 2, 0, 0, '  not counted ' || $(sql_took len) || ', by readings from before the agents working were counted'
-      from uncounted where len > 0
-    union all
-    select 3, 0, 0, case
-      when not exists (select 1 from counts) then '  No reading in this period counted the agents working.'
-      when n is null then '  The host was not the limit at any number of working agents in this period: at each, the CPU or memory was at its limit for under a quarter of the time.'
-      else '  The host was the limit from ' || n || ' working ' || case when n = 1 then 'agent' else 'agents' end
-        || ': the fewest at which the CPU or memory was at its limit for at least a quarter of the time.' end
-      from fewest)
-select line from lines order by part, n, o;
-EOF
-}
-
-# The longest stretches from $1 to $2 when the CPU or the memory was at its
-# limit, as the report counts it, five at most, longest first. A stretch is
-# readings in a row at the limit, each starting where the one before ended,
-# and each counts for the part of it in the period, as the report counts a
-# reading. Each says when it started, how long it lasted and which of the
-# two was at its limit, then the work going in it: each card's step, or its
-# phase when its card is in none, from the shares when $3 is 1, then each
-# test run, from their shares when $4 is 1. Each has its share of all cores
-# over the stretch, its share in each reading counted for that reading's
-# part, and the most memory it held in one reading. Each card also has how
-# much of the stretch its agent was working: the parts of the readings in
-# which a share of its was working, over the stretch's length. With $5 not 1,
-# the shares have no column for it, and with no share that says, as from
-# before the agents working were told apart, it says it was not read. A
-# share that names no card is left out. With no stretch, it says the host was
-# never at its limit.
-host_peaks_sql() {
-  local s=$1 e=$2 shares runs
-  shares='select at, card, phase, step, cpu, mem_mb, working from shares'
-  [ "${5:-0}" = 1 ] || shares='select at, card, phase, step, cpu, mem_mb, null from shares'
-  [ "${3:-0}" = 1 ] || shares='select null, null, null, null, null, null, null where 0'
-  runs='select r.at, r.run, t.card, t.repo, t.started, r.cpu, r.mem_mb from run_shares r join test_runs t on t.id = r.run'
-  [ "${4:-0}" = 1 ] || runs='select null, null, null, null, null, null, null where 0'
-  cat <<EOF
-with
-  lim(at, start, d, cpu, mem, new) as (
-    select at, max(at - secs, $s), max(0, min(at, $e) - max(at - secs, $s)),
-      coalesce(cpu_busy >= 90, 0), coalesce(mem_pressure >= 2, 0),
-      case when lag(at) over (order by at) = at - secs then 0 else 1 end
-    from readings
-    where at > $s and at < $e + $HOST_GAP and at - secs < $e and (cpu_busy >= 90 or mem_pressure >= 2)),
-  grouped(at, start, d, cpu, mem, n) as (
-    select at, start, d, cpu, mem, sum(new) over (order by at rows between unbounded preceding and current row) from lim),
-  stretches(n, start, len, cpu, mem) as (
-    select n, min(start), sum(d), max(cpu), max(mem) from grouped group by n),
-  ranked(k, n, start, len, cpu, mem) as (
-    select row_number() over (order by len desc, start), n, start, len, cpu, mem from stretches),
-  top(k, n, start, len, cpu, mem) as (select k, n, start, len, cpu, mem from ranked where k <= 5),
-  parts(k, len, at, d) as (select t.k, t.len, g.at, g.d from top t join grouped g on g.n = t.n),
-  sh(at, card, phase, step, cpu, mem, working) as ($shares),
-  rs(at, run, card, repo, started, cpu, mem) as ($runs),
-  cards(k, len, at, d, name, cpu, mem, working) as (
-    select p.k, p.len, p.at, p.d, sh.card || ' ' || coalesce(sh.step || ' step', sh.phase || ' phase'), sum(sh.cpu), sum(sh.mem),
-      max(sh.working)
-    from parts p join sh on sh.at = p.at
-    where sh.card is not null and coalesce(sh.step, sh.phase) is not null
-    group by p.k, p.at, sh.card, sh.step, sh.phase),
-  work(k, part, name, cpu, mem, working) as (
-    select k, 1, name, sum(1.0 * cpu * d) / len, max(mem),
-      case when count(working) > 0 then 100.0 * sum(case when working = 1 then d else 0 end) / len end
-    from cards group by k, name
-    union all
-    select p.k, 2, rs.card || ' ' || rs.repo || ' test run ' || strftime('%Y-%m-%d %H:%M', rs.started, 'unixepoch', 'localtime'),
-      sum(1.0 * rs.cpu * p.d) / p.len, max(rs.mem), null
-    from parts p join rs on rs.at = p.at group by p.k, rs.run),
-  lines(k, part, o, line) as (
-    select -1, 0, 0, ''
-    union all select 0, 0, 0, 'Longest stretches with CPU or memory at its limit:' where exists (select 1 from top)
-    union all select 0, 0, 0, 'The host was never at its limit for CPU or memory in this period.' where not exists (select 1 from top)
-    union all
-    select k, 0, 0, '  ' || strftime('%Y-%m-%d %H:%M:%S', start, 'unixepoch', 'localtime') || ' for ' || $(sql_took len) || ', '
-      || case when cpu and mem then 'CPU and memory at their limit' when cpu then 'CPU at its limit' else 'memory at its limit' end
-      from top
-    union all
-    select k, part, row_number() over (partition by k, part order by cpu desc, name),
-      '    ' || printf('%-44s', name) || ' ' || case when cpu is null then 'CPU not read' else 'CPU ' || printf('%.1f%%', cpu) end
-      || ', ' || case when mem is null then 'memory not read' else 'memory ' || mem || ' MB' end
-      || case when part = 2 then '' when working is null then ', working not read'
-        else ', working ' || printf('%.0f%%', working) || ' of it' end
-      from work
-    union all
-    select k, 3, 0, '    no card or test run was going' from top t where not exists (select 1 from work w where w.k = t.k))
-select line from lines order by k, part, o;
 EOF
 }
 
@@ -1668,133 +1465,6 @@ with
         || ' had no split, as ' || $why from unsplit
       where n > 0 and exists (select 1 from sp)
     union all select 0, '  no step was split, as ' || $why where not exists (select 1 from sp))
-select line from lines order by k;
-EOF
-}
-
-# The verdict on the host from $1 to $2, from the splits when $3 is 1, and
-# the power state of the readings when $4 is 1, and the waits on the model
-# when $5 is 1: the report's last line, after the network line when there
-# is one.
-#
-# A wait on the model is slow when it took over twice the median of every
-# wait in model_waits, so 90 days at most: the wait halfway in order of
-# length, the later of the two for an even count. A slow wait counts for the
-# network when there is a reading over it, and every reading over it, in
-# whole or in part, had the CPU, memory and disk below their limit, as the
-# report counts it. The period's waits are those that ended in it. With any
-# that count, the network line, between blank lines, says the network may
-# be the cause: how many of the period's waits were slow while the host was
-# below its limit, and the median. A store with no waits on the model has
-# none.
-#
-# The agents' time on the host is their splits' seconds on the host, an
-# agent's second each, each split counted for the part of its reading in the
-# period, as the report counts a reading. The verdict is the first of these
-# that holds:
-#   - too little data yet, with under HOST_VERDICT_STEPS steps with a split
-#     in the period, each one card's own, or under HOST_VERDICT_SECS of the
-#     agents' time on the host. It says how many and how long, against them.
-#   - of the CPU, memory and disk, the one at its limit, as the report counts
-#     it, for the most of the agents' time on the host, and for at least
-#     HOST_VERDICT_PCT% of it, the CPU before memory before the disk when two
-#     were as long: the power state was the limit, when over half of that
-#     one's time at its limit was on battery, in Low Power Mode or with the
-#     thermal state at serious or critical, and otherwise it is the one to
-#     upgrade first.
-#   - the network was the limit, when the waits that count for it are at
-#     least HOST_VERDICT_PCT% of the period's waits on the model. It gives
-#     that share and the median.
-#   - no upgrade is needed.
-# All but the first say how much of the agents' time on the host each was at
-# its limit. A store with no splits has too little data, and one whose
-# readings have no power state counts them as on power, as a reading with
-# none of it does.
-HOST_VERDICT_STEPS=10
-HOST_VERDICT_SECS=3600
-HOST_VERDICT_PCT=10
-host_verdict_sql() {
-  local s=$1 e=$2 splits power waits took median
-  splits='select at, card, step, host_secs from splits'
-  [ "${3:-0}" = 1 ] || splits='select null, null, null, null where 0'
-  power='coalesce(on_battery = 1 or low_power = 1 or thermal >= 2, 0)'
-  [ "${4:-0}" = 1 ] || power=0
-  waits='select ended - started, started, ended from model_waits'
-  [ "${5:-0}" = 1 ] || waits='select null, null, null where 0'
-  took=$(sql_took 'cast(round(t.host) as integer)')
-  # A median under a minute is given to a tenth of a second.
-  median="case when m < 59.95 then printf('%.1fs', m) else $(sql_took 'cast(round(m) as integer)') end"
-  cat <<EOF
-with
-  parts(at, secs, d, cpu, mem, disk, power) as (
-    select at, secs, max(0, min(at, $e) - max(at - secs, $s)),
-      coalesce(cpu_busy >= 90, 0), coalesce(mem_pressure >= 2, 0), coalesce(disk_free_pct < 10, 0), $power
-    from readings where at > $s and at < $e + $HOST_GAP and at - secs < $e and secs > 0),
-  x(at, card, step, host) as ($splits),
-  sp(card, step, host, cpu, mem, disk, power) as (
-    select x.card, x.step, 1.0 * coalesce(x.host, 0) * p.d / p.secs, p.cpu, p.mem, p.disk, p.power
-    from parts p join x on x.at = p.at),
-  total(steps, host) as (
-    select (select count(*) from (select distinct card, step from sp where card is not null and step is not null)),
-      coalesce(sum(host), 0) from sp),
-  res(o, name, lim, pow) as (
-    select 1, 'the CPU', coalesce(sum(case when cpu then host end), 0), coalesce(sum(case when cpu and power then host end), 0) from sp
-    union all
-    select 2, 'memory', coalesce(sum(case when mem then host end), 0), coalesce(sum(case when mem and power then host end), 0) from sp
-    union all
-    select 3, 'the disk', coalesce(sum(case when disk then host end), 0), coalesce(sum(case when disk and power then host end), 0) from sp),
-  pcts(cpu, mem, disk) as (
-    select max(case when o = 1 then pct end), max(case when o = 2 then pct end), max(case when o = 3 then pct end)
-    from (select o, printf('%.1f%%', 100.0 * lim / nullif(t.host, 0)) pct from res, total t)),
-  named(o, name, lim, pow) as (
-    select o, name, lim, pow from res, total t
-    where lim > 0 and 100.0 * lim >= $HOST_VERDICT_PCT * t.host order by lim desc, o limit 1),
-  w(d, started, ended) as ($waits),
-  med(m) as (select d from w order by d limit 1 offset (select count(*) / 2 from w)),
-  inp(d, started, ended) as (select d, started, ended from w where ended >= $s and ended < $e),
-  slow(started, ended) as (select i.started, i.ended from inp i, med where i.d > 2 * med.m),
-  span(secs) as (select coalesce(max(secs), 0) from readings),
-  below(n) as (
-    select count(*) from slow, span
-    where exists (select 1 from readings r
-        where r.at > slow.started and r.at < slow.ended + span.secs and r.at - r.secs < slow.ended)
-      and not exists (select 1 from readings r
-        where r.at > slow.started and r.at < slow.ended + span.secs and r.at - r.secs < slow.ended
-          and (coalesce(r.cpu_busy >= 90, 0) or coalesce(r.mem_pressure >= 2, 0) or coalesce(r.disk_free_pct < 10, 0)))),
-  net(n, total, median) as (select b.n, (select count(*) from inp), $median from below b, med),
-  lines(k, line) as (
-    select 0, ''
-    union all
-    select 1, 'The network may be the cause: ' || n || ' of ' || total || case when total = 1 then ' wait' else ' waits' end
-      || ' on the model ' || case when n = 1 then 'was' else 'were' end || ' slow (over twice the median of ' || median
-      || ') while CPU, memory and disk were below their limit.'
-    from net where n > 0
-    union all
-    select 2, '' from net where n > 0
-    union all
-    select 3, 'Verdict: ' || case
-      when t.steps < $HOST_VERDICT_STEPS or t.host < $HOST_VERDICT_SECS then
-        'too little data yet: ' || t.steps || case when t.steps = 1 then ' step had its' else ' steps had their' end
-        || ' time split, with ' || $took || ' of the agents'' time on the host, and a verdict takes at least '
-        || '$HOST_VERDICT_STEPS steps and ' || $(sql_took $HOST_VERDICT_SECS) || '.'
-      when f.o is not null then
-        case when 2 * f.pow > f.lim then 'the power state was the limit, not ' || f.name else 'upgrade ' || f.name || ' first' end
-        || ': it was at its limit for ' || printf('%.1f%%', 100.0 * f.lim / t.host) || ' of the agents'' ' || $took || ' on the host'
-        || case when 2 * f.pow > f.lim then ', ' || printf('%.1f%%', 100.0 * f.pow / f.lim)
-          || ' of that on battery, in Low Power Mode or with the thermal state at serious or critical' else '' end
-        || ' (' || case f.o when 1 then 'memory ' || p.mem || ', disk ' || p.disk
-          when 2 then 'CPU ' || p.cpu || ', disk ' || p.disk else 'CPU ' || p.cpu || ', memory ' || p.mem end || ').'
-      when nt.n > 0 and 100 * nt.n >= $HOST_VERDICT_PCT * nt.total then
-        'the network was the limit: ' || printf('%.1f%%', 100.0 * nt.n / nt.total) || ' of the ' || nt.total
-        || case when nt.total = 1 then ' wait on the model was' else ' waits on the model were' end
-        || ' slow (over twice the median of ' || nt.median || ') while CPU, memory and disk were below their limit,'
-        || ' and each was at its limit for under $HOST_VERDICT_PCT% of the agents'' ' || $took
-        || ' on the host (CPU ' || p.cpu || ', memory ' || p.mem || ', disk ' || p.disk || ').'
-      else
-        'no upgrade is needed: CPU, memory and disk were each at their limit for under $HOST_VERDICT_PCT% of the agents'' '
-        || $took || ' on the host (CPU ' || p.cpu || ', memory ' || p.mem || ', disk ' || p.disk || ').'
-      end
-    from total t left join named f on 1 left join pcts p on 1 left join net nt on 1)
 select line from lines order by k;
 EOF
 }

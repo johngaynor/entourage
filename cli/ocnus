@@ -92,15 +92,11 @@ Usage:
   ocnus host                           say whether how hard this machine works is recorded
   ocnus host on                        record it every 10 seconds while an agent is open
   ocnus host off                       stop recording, and delete every reading
-  ocnus host report [<period>]         how often CPU, memory and disk were at their limit, how often
-                                       CPU or memory was with each number of agents working, and
-                                       how much slower test runs were then, the work going in the
-                                       5 longest stretches when it was, the steps, phases and test
-                                       runs that used the most CPU and memory, where the steps'
-                                       time went, whether the network may be the cause of slow
-                                       waits on the model, and a verdict on what to upgrade first:
-                                       <n>d or <n>h back from now (7d when none is given), a day
-                                       YYYY-MM-DD, or <day>..<day>
+  ocnus host report [<period>]         how often CPU, memory and disk were at their limit, the
+                                       steps, phases and test runs that used the most CPU and
+                                       memory, and where the steps' time went: <n>d or <n>h back
+                                       from now (7d when none is given), a day YYYY-MM-DD, or
+                                       <day>..<day>
   ocnus host report --card <space> <card> --json
                                        what the host recorded while each of a card's steps ran, as
                                        one line of JSON for programs: each step's start and end,
@@ -117,7 +113,15 @@ by the trust question. It needs jq; without it Claude Code asks once.
 A task is one piece of work in a space, usually a Linear card.
 `task ls` lists the cards `task new` can be given: every card of the
 space's Linear teams that is not done, cancelled or a duplicate, under its
-status. It needs two things set once. `linear key` asks for a Linear API key
+status. With --json, for programs, each card also says where it stands: its
+parent card, with how many sub-issues the parent has and how many of them
+are done, its place among them in the order they were made, the cards that
+block it, and whether it is held, with the cards it waits on. A card is held
+when it is in a not-started status and a card that blocks it, or its parent,
+is not done, which is when `task start` holds it. That asks Linear up to two
+more questions, for the sub-issues and for the blockers; the plain list asks
+for neither.
+`task ls` needs two things set once. `linear key` asks for a Linear API key
 and saves it (make one in Linear, under Settings, Account, Security & access,
 Personal API keys; Read permission is enough to list cards and for
 `linear read`, which the card skills read a card with, and the card skills'
@@ -293,20 +297,9 @@ at their limit: CPU at least 90% busy across all cores, memory pressure at
 warning or critical, and under 10% of the home folder's disk free. Time with
 no reading, such as when no agent was open, is shown as missing, never as
 idle. It also says how much of the CPU recording used, watching the test
-runs included. For each number of agents working at once, it says how long
-that many were working and how much of that time CPU or memory was at its
-limit, and names the fewest working at which that was at least a quarter of
-the time, as the number from which the host was the limit. For each number
-from 2 up, it says how much slower test runs were than with one working,
-setting only runs of the same command in the same repo against each other,
-once a command has run at least 3 times with each; until then, it says it
-cannot tell yet. It names the 5 longest stretches when CPU or memory was at
-its limit, each with when it started, how long it lasted, which was at its
-limit, and every card's step and every test run going then, with its share
-of the CPU and the most memory it held, and for each card how much of the
-stretch its agent was working. Then it lists the 10 steps and the 10
-phases, each one card's own, that used the most CPU time, and that held the
-most memory at once, then the 10 test runs that did.
+runs included. Then it lists the 10 steps and the 10 phases, each one
+card's own, that used the most CPU time, and that held the most memory at
+once, then the 10 test runs that did.
 
 While the host is recorded, `task new` and `task build` also start claude
 with hooks that mark when its agent starts and stops, is given a prompt,
@@ -320,22 +313,7 @@ same for the 10 steps open longest, and how many steps had no split, as an
 agent started in another harness or while recording was off has none.
 
 Each wait on the model is kept too, as its start and end alone, for 90
-days. A wait is slow when it took over twice the median of every wait
-kept. When waits in the period were slow while CPU, memory and disk were
-all below their limit, `host report` says the network may be the cause,
-with how many were slow and the median.
-
-Last, `host report` gives its verdict, one line with its numbers. With
-fewer than 10 steps with their time split in the period, or under an hour
-of the agents' time on the host, the time their tools ran, there is too
-little data yet. Otherwise, of CPU, memory and disk, the one at its limit
-for the most of the agents' time on the host, when that is at least 10% of
-it, is the one to upgrade first, unless over half of its time at its limit
-was on battery, in Low Power Mode or with the thermal state at serious or
-critical: then the power state was the limit. With none at 10%, the network
-was the limit when at least 10% of the period's waits on the model were
-slow while CPU, memory and disk were below their limit, and otherwise no
-upgrade is needed.
+days.
 
 `host report --card <space> <card> --json` gives what the host recorded
 while each of a card's steps ran, as one line of JSON for programs, so that

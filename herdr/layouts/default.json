@@ -81,6 +81,16 @@
           }
         },
         {
+          "id": "memory",
+          "type": "block",
+          "size": {
+            "px": 64
+          },
+          "content": {
+            "mod": "memory"
+          }
+        },
+        {
           "id": "cpu",
           "type": "block",
           "size": {
