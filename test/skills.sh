@@ -72,7 +72,8 @@ breakdown_hands_on_to_start() {
 # approve or to change a section, with no choice to start later, and the agent
 # runs task start as soon as the card is approved, by the human or by the
 # setting. A card that a card not done yet blocks is held by task start, and
-# the skill says what to tell the human then.
+# the skill says what to tell the human then: that ocnus's watch starts it
+# once those cards are done, and what to run when the chain is off.
 approval_starts_the_build() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md prompt=$REPO/prompts/task-new.md section want
   grep -qxF 'question: Approve <card ID> as specified, planned and broken down, and start its build phase?' "$skill" ||
@@ -92,7 +93,8 @@ approval_starts_the_build() {
       'Whoever approved the card, the human or the setting, run that command yourself, once, after the hand-off above is recorded' \
       'every `agent` and `note` line' "If it stops, don't run it again." \
       'It held the card: it says `<ID> is held`' 'waits for those cards in Todo, with nothing made for it' \
-      'To run `ocnus task start <space> <ID>` once they are done, from any terminal' \
+      "ocnus's watch starts it once they are done: its build tab opens then, with no one running anything" \
+      'When its last line says the chain is off, that the watch will not start it: to run `ocnus task start <space> <ID>` once they are done, from any terminal, or to turn the chain on with `ocnus chain on`' \
       'Before it made the task, for any other reason' \
       'it says `made the task at <folder>`' 'run `ocnus task build <space> <ID>` there'; do
     case $section in *"$want"*) ;; *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;; esac
@@ -100,7 +102,7 @@ approval_starts_the_build() {
   ! grep -qF 'which the human runs' "$skill" || fail "sdlc-breakdown still says the human always runs task start"
   for want in 'approving it starts its build phase' \
       'Run it yourself as soon as the card is approved, by me or by the setting.' \
-      'it holds the card and makes nothing: tell me which cards it named, and give me the command to run once they are done'; do
+      "it holds the card and makes nothing: tell me which cards it named, and that ocnus's watch starts the card once they are done"; do
     grep -qF -- "$want" "$prompt" || fail "the task-new prompt does not say: $want"
   done
 }
@@ -163,18 +165,20 @@ breakdown_gives_the_type_and_title_without_a_key() {
 
 # Once task start has opened the build tab, it puts the write-up session
 # away when that session's turn ends, so the agent says everything in the
-# turn that ran it. When task start holds the card, or stops, the session
-# stays open, and a task start run later, from any terminal, puts it away.
+# turn that ran it. When task start holds the card, it puts the session
+# away too, since the watch opens the build tab once it starts the card. When
+# it stops for any other reason, the session stays open.
 breakdown_says_when_the_write_up_session_is_put_away() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md section want
   section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
   [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
   for want in 'it puts this write-up session away' "once this session's turn has ended" '`/exit`' \
       "archives the session in the Claude app's list" 'once a sub-issue is started' \
-      'from any terminal: that starts its build phase, and puts this session away' \
+      "It puts this session away in the same way when it holds the card: the card waits in Linear, and ocnus's watch opens its build tab once it starts it." \
       'Its `write-up` line says this session is put away once this turn ends.' \
       'say everything in this turn and ask nothing after it' \
-      'This session stays open, since `task start` puts it away only once it has opened the build tab.'; do
+      'Its `write-up` line says this session is put away once this turn ends, so say all of it in this turn and ask nothing after it' \
+      'Unless it held the card, this session stays open, since `task start` puts it away only once it has opened the build tab or held the card.'; do
     case $section in
       *"$want"*) ;;
       *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;;

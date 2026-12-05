@@ -46,7 +46,10 @@ is_worktree_copy() {
 # an Anthropic key is saved; with api or subscription it changes the
 # settings file, and with key the env file. `billing key --print` changes
 # nothing, but it prints the saved key, so it is not a read either: it is for
-# an agent's apiKeyHelper, which runs the copy that started the agent. `host`
+# an agent's apiKeyHelper, which runs the copy that started the agent. `chain`
+# alone, or with --json, reads whether the chain is on; with on or off it
+# changes the settings file. `task ready` starts cards, as `task start`
+# does, so it is not a read. `host`
 # alone says whether the host is recorded, and `host report` reads its
 # readings; `host on` and `host off` make and delete them, and `host record`
 # writes them.
@@ -82,7 +85,7 @@ is_read() {
         *) return 1 ;;
       esac
       ;;
-    approval | billing)
+    approval | billing | chain)
       case $# in
         1) return 0 ;;
         2) [ "$2" = --json ] ;;
@@ -126,7 +129,7 @@ guard_worktree() {
   [ "${OCNUS_LIVE:-}" != 1 ] || return 0
   GUARDED=1
   ! is_read "$@" || return 0
-  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, task ls, task log, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
+  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, chain, task ls, task log, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
   - For the card's own steps, such as recording a hand-off, run plain \`ocnus\`: the copy this machine runs, not this one.
   - To try a command that changes the machine, write a test case for it, in test/.
   - To run it on this machine for real, only when that is wanted:

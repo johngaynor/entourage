@@ -3,12 +3,13 @@
 // is the same mod again, with props { menu: true }.
 //
 // The popup shows the model and effort each of ocnus's agent profiles
-// runs on, then the breakdown approval, archiving, how the test runs use the
-// processors and which account the agents run on. What the profiles are,
+// runs on, then the breakdown approval, whether the watch starts blocked
+// cards, archiving, how the test runs use the processors and which account
+// the agents run on. What the profiles are,
 // what each is set to, and which models and efforts there are to choose
 // from, are the ocnus command's to say: `ocnus profile ls --json`. A
 // change is made with `ocnus profile set <profile> <model|effort>
-// <value>`, which refuses a value it does not take. Each of the other four is
+// <value>`, which refuses a value it does not take. Each of the other five is
 // read with its own command's --json and set with that command, as SETTINGS
 // lists. This mod draws what ocnus answers and holds no rules of its
 // own: it reads no file, so it and the command cannot disagree.
@@ -22,10 +23,10 @@ const DIVIDER = 9; // the line between the profiles and the settings, with its m
 const ERROR_LINE = 36; // one line of what ocnus said, with its margin and padding
 const WIDTH = 330;
 // Tall enough to show the header, the four profiles, the divider and the
-// four settings without scrolling, with one line of error below them: nine
-// rows, the 1px gap between each two of the body's ten children, and the
+// five settings without scrolling, with one line of error below them: ten
+// rows, the 1px gap between each two of the body's eleven children, and the
 // popup's padding, 4px at the top and at the bottom.
-const HEIGHT = 9 * ROW + DIVIDER + 9 * 1 + ERROR_LINE + 2 * 4;
+const HEIGHT = 10 * ROW + DIVIDER + 10 * 1 + ERROR_LINE + 2 * 4;
 // The width of a setting's two values, which share it evenly: wide enough
 // for "subscription".
 const SWITCH = 168;
@@ -46,6 +47,17 @@ const SETTINGS = [
     values: [
       { is: true, label: "on", set: ["approval", "--breakdown", "on"] },
       { is: false, label: "off", set: ["approval", "--breakdown", "off"] },
+    ],
+  },
+  {
+    key: "chain",
+    name: "Start blocked cards",
+    hint: "Whether ocnus's watch starts each card once the cards that block it are done. Off, a card task start held waits in Todo until you start it",
+    read: ["chain", "--json"],
+    value: (got) => got?.chain,
+    values: [
+      { is: true, label: "on", set: ["chain", "on"] },
+      { is: false, label: "off", set: ["chain", "off"] },
     ],
   },
   {
@@ -95,7 +107,7 @@ const SAMPLE = {
   ],
   models: ["fable", "opus", "sonnet", "haiku"],
   efforts: ["low", "medium", "high", "xhigh", "max"],
-  values: { approval: true, archive: false, tests: "share", billing: "subscription" },
+  values: { approval: true, chain: true, archive: false, tests: "share", billing: "subscription" },
 };
 
 function parse(text) {

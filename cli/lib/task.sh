@@ -8,7 +8,10 @@
 #               own, which runs `task build` to start the agent that builds
 #               the card. The write-up agent runs it as soon as the card is
 #               approved. It makes nothing for a card that a card not done
-#               yet blocks, and the human runs it again once that is done.
+#               yet blocks, and puts its write-up session away: the chain
+#               starts it once that is done (chain.sh).
+#   task ready  `task start` for every card of the space's Linear teams that
+#               waits and is ready, which the watch runs each half hour
 # The agent runs `task handoff` as each step ends, and `task log` shows what
 # it recorded. Both are in handoff.sh. While the pull requests wait on the
 # human, `task merges`, ocnus's watch on the merges, watches them on
@@ -276,7 +279,8 @@ task_new() {
     "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
   # An agent is open now, so recording, when it is on, starts (host.sh), and
-  # ocnus's watch on the merges, while a card waits on one (merges.sh).
+  # ocnus's watch on the merges, while a card waits on one or its catch-up
+  # is due (merges.sh).
   host_wake
   merges_wake
   if [ "$AGENT_IN_APP" = 1 ]; then
@@ -563,18 +567,66 @@ parse_targets() {
   done
 }
 
+# How `task start` starts what it says of a card it holds, after the card's
+# ID. The chain tells a card that was held from a start that stopped by it
+# (chain_start in chain.sh).
+HELD_SAYS='is held: a card that blocks it is not done yet'
+
 # What `task start` says when it holds a card, from CARD_OPEN and
 # CARD_STATUS (card_branch): each card that blocks it, or the card it was
-# sliced from, and is not done yet, and that the card stays where it is.
+# sliced from, and is not done yet, that the card stays where it is, and what
+# starts it once they are done: ocnus's watch, with the chain on (chain.sh),
+# or the human, with it off or with settings that cannot be read.
 #   held_message <card ID>
 held_message() {
-  local card=$1 where='where it is in Linear'
+  local card=$1 where='where it is in Linear' next='Run this again once the cards that block it are done.'
   [ -z "$CARD_STATUS" ] || where="in $CARD_STATUS"
-  printf '%s is held: a card that blocks it is not done yet, so no task was made for it.\n' "$card"
+  if settings_load 2>/dev/null; then
+    if [ "$SET_CHAIN" = true ]; then
+      next="ocnus's watch starts it once the cards that block it are done."
+    else
+      next="The chain is off, so ocnus's watch will not start it: run this again once the cards that block it are done, or turn the chain on with: ocnus chain on"
+    fi
+  fi
+  printf '%s %s, so no task was made for it.\n' "$card" "$HELD_SAYS"
   printf '%s' "$CARD_OPEN" | jq -r --arg card "$card" '.[]
     | "  blocker   \(.id)\(if .status == "" then "" else ", in \(.status)," end) blocks "
       + (if .of == $card then $card else "\(.of), the card \($card) was sliced from" end)'
-  printf '%s stays %s. Run this again once the cards that block it are done.' "$card" "$where"
+  printf '%s stays %s. %s' "$card" "$where" "$next"
+}
+
+# The write-up sessions `task start` puts away for a card (close.sh), into
+# WRITEUPS: the card's own, and for a sub-issue its parent's, whose tab it
+# was written up in (CARD_PARENT, from card_branch). Only one with a tab open
+# in the space: a card started with no write-up session starts as before.
+#   writeups_open <space> <the space's folder> <card ID>
+WRITEUPS=()
+writeups_open() {
+  local name=$1 dir=$2 card=$3 writeup sep=$'\x1f' name_seen rest
+  WRITEUPS=()
+  agents_read "$name" "$dir"
+  for writeup in "$card" ${CARD_PARENT:+"$CARD_PARENT"}; do
+    while IFS=$sep read -r name_seen rest; do
+      [ "$name_seen" != "$writeup" ] || { WRITEUPS+=("$writeup"); break; }
+    done <<< "$AGENT_TABS"
+  done
+}
+
+# ocnus task ready <space>: start every card of the space's Linear teams
+# that waits and is ready, and say what became of each card that waits
+# (ready_cards in chain.sh). It is the catch-up for a start the watch missed
+# at a merge, and what the watch itself runs for every space each half hour.
+# It starts them whether the chain is on or off, since the human ran it, and
+# exits non-zero when a card that was ready could not be started.
+task_ready() {
+  local name=${1:-} dir
+  [ "$#" -le 1 ] || die "usage: ocnus task ready <space>, like: ocnus task ready $name"
+  dir=$(space_dir "$name")
+  # Each card's agent runs in a herdr-core terminal, so herdr-core has to be
+  # running before Linear is asked anything.
+  core_ready
+  ready_cards "$name" "$dir" named
+  [ "$CHAIN_FAILED" = 0 ] || exit 1
 }
 
 # What `task start` takes after the card.
@@ -652,8 +704,17 @@ task_start() {
   # once everything here has been checked.
   card_branch "$name" "$card" "$given_type" "$given_title"
   # A card waits until every card that blocks it, or the card it was sliced
-  # from, is done, so it is held before anything is fetched or made.
-  [ -z "$CARD_OPEN" ] || die "$(held_message "$card")"
+  # from, is done, so it is held before anything is fetched or made. All
+  # there is to know of a held card is in Linear, its status and its
+  # blockers, and the watch opens a new build tab when it starts it, so its
+  # write-up session is put away now, as it is once a build tab opens.
+  local writeup
+  if [ -n "$CARD_OPEN" ]; then
+    printf 'ocnus: %s\n' "$(held_message "$card")" >&2
+    writeups_open "$name" "$dir" "$card"
+    for writeup in ${WRITEUPS[@]+"${WRITEUPS[@]}"}; do start_close "$name" "$writeup" "$dir"; done
+    exit 1
+  fi
   branch=$BRANCH
   task=$(task_name "$branch")
   tdir=$dir/tasks/$task
@@ -718,18 +779,10 @@ task_start() {
   setup_line "$tdir" "${repos[@]}"
   build="ocnus task build $name $card"
   line=${SETUP_LINE:+$SETUP_LINE && }$build
-  # The write-up sessions to put away once the build tab is open (close.sh):
-  # the card's own, and for a sub-issue its parent's, whose tab it was written
-  # up in. Only one with a tab open in the space: a card started with no
-  # write-up session starts as before. They are looked for before the build
-  # tab opens, which is the last thing the app is asked to do.
-  local writeups=() writeup sep=$'\x1f' name_seen rest
-  agents_read "$name" "$dir"
-  for writeup in "$card" ${CARD_PARENT:+"$CARD_PARENT"}; do
-    while IFS=$sep read -r name_seen rest; do
-      [ "$name_seen" != "$writeup" ] || { writeups+=("$writeup"); break; }
-    done <<< "$AGENT_TABS"
-  done
+  # The write-up sessions to put away once the build tab is open. They are
+  # looked for before the build tab opens, which is the last thing the app is
+  # asked to do.
+  writeups_open "$name" "$dir" "$card"
   # The task exists now. If no tab can be opened for it, keep it, and say
   # where it is and how to start its agent.
   open_agent_tab "$name" "$dir" "$folder" "$task" "$card" '' /bin/sh -c "$line" ||
@@ -762,7 +815,7 @@ task_start() {
   record_start "$name" "$card" start "$notes"
   # The build phase has started, so the write-up sessions found above are put
   # away. This comes last, so that a task start that stops leaves them open.
-  for writeup in ${writeups[@]+"${writeups[@]}"}; do start_close "$name" "$writeup" "$dir"; done
+  for writeup in ${WRITEUPS[@]+"${WRITEUPS[@]}"}; do start_close "$name" "$writeup" "$dir"; done
   say "Opened task '$task' on branch $branch"
 }
 
@@ -816,7 +869,8 @@ task_build() {
   fi
   # The agent is about to start in this tab, so recording, when it is on,
   # starts too, as it does when the build agent is started again here, and
-  # so does ocnus's watch on the merges, while a card waits on one.
+  # so does ocnus's watch on the merges, while a card waits on one or its
+  # catch-up is due.
   host_wake
   merges_wake
   # Every command the agent runs is named its space and card, so that
@@ -870,12 +924,13 @@ cmd_task() {
     new) shift; task_new "$@" ;;
     ls | list) shift; task_ls "$@" ;;
     start) shift; task_start "$@" ;;
+    ready) shift; task_ready "$@" ;;
     build) shift; task_build "$@" ;;
     finish) shift; task_finish "$@" ;;
     close) shift; task_close "$@" ;;
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json] (see: ocnus help)" ;;
+    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task ready <space>, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json] (see: ocnus help)" ;;
   esac
 }
