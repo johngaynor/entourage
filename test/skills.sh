@@ -1410,14 +1410,25 @@ a_needs_human_stop_opens_with_a_brief() {
 # own, which of those have, saying so when none has. A Done slice is named by
 # its ID and number, not its title, so that many of them still fit.
 brief_places_a_slice_among_its_parents_slices() {
-  local brief=$REPO/skills/brief/SKILL.md section want
+  local brief=$REPO/skills/brief/SKILL.md section want sentence
   [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
   section=$(awk '/^### In a session ocnus started for a card$/ { on = 1; next } on && /^##/ { exit } on' "$brief")
   [ -n "$section" ] || { fail "the brief skill has no section \"In a session ocnus started for a card\""; return; }
   for want in 'ocnus linear read <parent>' 'in the order breakdown made them' \
-      '`slice N of M of <parent ID> <parent title>`' "the parent's other slices that are Done" \
-      'For a card with slices of its own' 'none has shipped yet' 'by ID and slice number'; do
+      '`slice N of M of <parent ID> <parent title>`' 'by ID and slice number'; do
     case $section in *"$want"*) ;; *) fail "the brief skill's section for a card does not say: $want" ;; esac
+  done
+  # What the sentence for each kind of card tells the agent to do, from its
+  # opening words to the end of the sentence.
+  for want in "For a slice,|the parent's other slices that are Done" 'For a slice,|none has shipped yet' \
+      'For a card with slices of its own,|those of them that are Done' 'For a card with slices of its own,|none has shipped yet'; do
+    case $section in
+      *"${want%%|*}"*)
+        sentence=${section#*"${want%%|*}"}
+        sentence="${want%%|*}${sentence%%. *}"
+        case $sentence in *"${want#*|}"*) ;; *) fail "the brief skill's sentence \"$sentence\" does not say: ${want#*|}" ;; esac ;;
+      *) fail "the brief skill's section for a card has no sentence starting: ${want%%|*}" ;;
+    esac
   done
 }
 
