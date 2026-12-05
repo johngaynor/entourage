@@ -1478,9 +1478,11 @@ EOF
 # from the hand-off before the first to the last, so the time it waited on
 # the human is inside it. The times are log_view's, as `task log` shows
 # them, so the two cannot disagree. A `new` or a `start` row has no time
-# there, so it has no entry here. The step under way runs to now and is
-# open: the one the log counts as under way (card_agent in agents.sh), or
-# one whose question still waits.
+# there, so it has no entry here. Nor has the start step at all: no agent
+# runs it, so the question ocnus's watch asks about a card it could not
+# start, and the human's answer to it, are no step's time either. The step
+# under way runs to now and is open: the one the log counts as under way
+# (card_agent in agents.sh), or one whose question still waits.
 #
 # A reading counts for its seconds inside the step, as the report counts
 # one in a period. A step with more than HOST_CARD_POINTS readings is cut
@@ -1565,9 +1567,10 @@ host_card() {
         sum(first) over (order by id rows between unbounded preceding and current row)
       from flagged),
     spans(g, first_id, last_id) as (
-      select g, min(id), max(id) from grouped where kind != 'start' group by g),
+      select g, min(id), max(id) from grouped where kind != 'start' and step != 'start' group by g),
     latest(run, step, t, under) as (
-      select run, step, t, case when status in ('answered', 'needs-human') then step
+      select run, step, t, case when step = 'start' and status <> 'done' then null
+        when status in ('answered', 'needs-human') then step
         when status = 'done' and coalesce(next, '') not in ('', 'start', 'setup', 'merged') then next end
       from grouped where after is null),
     ended(o, run, step, s, e, open) as (

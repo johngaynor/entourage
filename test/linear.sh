@@ -2989,8 +2989,9 @@ BLOCK_CASES="linear_block_records_each_blocker_the_card_lacks linear_block_check
 # is on GitHub as acme/api, its pull request merged there, and its agent's
 # hand-off that asks the human to merge it. So a pass of ocnus's watch
 # records the merge, moves ABC-1 to Done, which Linear answers, then asks
-# Linear for the cards ABC-1 was blocking, which Linear answers with $1. The
-# watch's catch-up has just run, so the pass asks Linear nothing else.
+# Linear for the cards ABC-1 was blocking, which Linear answers with $1, and
+# each question after that with the answers after it, in order. The watch's
+# catch-up has just run, so the pass asks Linear nothing else.
 blocks_demo() {
   local api=$HOME/Dev/api
   "$E" space new demo >/dev/null
@@ -3012,7 +3013,7 @@ blocks_demo() {
   gh_answers api "$(pr_answer MERGED https://github.com/acme/api/pull/7 600)"
   rm -rf "$TMP/linear" "$TMP/curl-calls.log" "$TMP/curl-stdin.log"
   stub_linear
-  linear_answers "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)" "$1"
+  linear_answers "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)" "$@"
   ready_ran 0
 }
 # One pass of the watch, which records ABC-1's merge. What it said is in
@@ -3079,15 +3080,56 @@ linear_blocks_reads_each_card_as_linear_has_it() {
     jq -c '.data.issues.nodes[0].relations.nodes as $n
       | .data.issues.nodes[0].relations.nodes += [$n[1], {type: "blocks", relatedIssue: null},
           ($n[1] | .relatedIssue.identifier = "not a card"), ($n[1] | .relatedIssue.identifier = 7),
-          ($n[2] | .type = "duplicate" | .relatedIssue.identifier = "ABC-8")]')"
+          ($n[2] | .type = "duplicate" | .relatedIssue.identifier = "ABC-8")]')" \
+    "$(comment_answer ABC-5)" "$(comment_answer ABC-7)"
   blocks_pass
   flags=$BLOCKS_FLAGS
-  [ "$flags" = "ABC-5 was not started: ABC-2, in In Progress, still blocks it; ABC-6 was not started: it has no Specification and no Plan; ABC-7 was not started: ABC-3, in Todo, still blocks ABC-200, the card it was sliced from; ABC-30 was not started: its first open slice, ABC-32, is in Backlog, so it is not approved yet; ABC-50 was not started: it is in Backlog, so it is not approved yet" ] ||
+  [ "$flags" = "ABC-5 was not started: ABC-2, in In Progress, still blocks it (a comment on it in Linear says so); ABC-6 was not started: it has no Specification and no Plan; ABC-7 was not started: ABC-3, in Todo, still blocks ABC-200, the card it was sliced from (a comment on it in Linear says so); ABC-30 was not started: its first open slice, ABC-32, is in Backlog, so it is not approved yet; ABC-50 was not started: it is in Backlog, so it is not approved yet" ] ||
     fail "did not read each card as Linear has it: $flags"
-  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  [ "$(curl_count)" = 5 ] || fail "asked Linear $(curl_count) times, not 5: once for the cards, and a comment on each of two: $(curl_calls)"
 }
 
-WAITING_CASES="linear_blocks_asks_for_the_cards_a_card_blocks linear_blocks_reads_each_card_as_linear_has_it"
+# The watch's comment on a card it could not start is one question to Linear
+# for each card: commentCreate, with the card's ID and the comment's text,
+# and the key on curl's stdin, never in its arguments. Only that question is
+# sent, so nothing else in Linear changes. It reads back that Linear made
+# the comment, on that card: an answer that says it did not, shows the
+# comment on another card, or shows none, is a comment not made, said on the
+# merge's flags with why, and so is an error of Linear's. The merge stays
+# recorded, and the next card is still told.
+linear_comment_makes_a_comment_and_reads_it_back() {
+  local open='{"ABC-1":"Done","ABC-2":"In Progress"}' want n card sent
+  blocks_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo "$open"), $(waiting_card ABC-6 Todo "$open"),
+    $(waiting_card ABC-7 Todo "$open"), $(waiting_card ABC-8 Todo "$open"), $(waiting_card ABC-9 Todo "$open")]")" \
+    "$(comment_answer ABC-5)" '{"data":{"commentCreate":{"success":false,"comment":null}}}' \
+    "$(comment_answer ABC-1)" '{"data":{"commentCreate":{"success":true,"comment":null}}}' "$NO_WRITE"
+  linear_status_at 8 400
+  blocks_pass
+  [ "$(curl_count)" = 8 ] ||
+    fail "asked Linear $(curl_count) times, not 8: two for ABC-1's move, one for the cards it blocks, and a comment on each of five: $(curl_calls)"
+  want='mutation($input: CommentCreateInput!) {
+  commentCreate(input: $input) { success comment { id body issue { identifier } } }
+}'
+  n=3
+  for card in ABC-5 ABC-6 ABC-7 ABC-8 ABC-9; do
+    n=$((n + 1))
+    sent=$(sent_body "$n")
+    [ "$(printf '%s' "$sent" | jq -r .query)" = "$want" ] || fail "question $n did not ask Linear to make a comment: $sent"
+    [ "$(printf '%s' "$sent" | jq -c .variables)" = "$(jq -cn --arg card "$card" \
+        --arg body "ABC-1 has merged, but ocnus's watch did not start $card: ABC-2, in In Progress, still blocks it. ocnus's watch starts $card once every card that blocks it is done." \
+        '{input: {issueId: $card, body: $body}}')" ] || fail "question $n did not send $card's comment: $sent"
+  done
+  [ "$(key_given_to_curl)" = "$KEY" ] || fail "curl was not given the key on stdin"
+  case $(curl_calls) in *"$KEY"*) fail "passed the key to curl as an argument" ;; esac
+  [ "$(curl_calls | grep -c commentCreate)" = 5 ] || fail "did not ask Linear for five comments: $(curl_calls)"
+  [ "$(curl_calls | grep mutation | grep -Evc 'issueUpdate|commentCreate')" = 0 ] ||
+    fail "asked Linear to change something besides ABC-1's move and the five comments: $(curl_calls)"
+  [ "$BLOCKS_FLAGS" = "ABC-5 was not started: ABC-2, in In Progress, still blocks it (a comment on it in Linear says so); ABC-6 was not started: ABC-2, in In Progress, still blocks it (the comment on it in Linear was not made: Linear's answer did not show the comment made on ABC-6); ABC-7 was not started: ABC-2, in In Progress, still blocks it (the comment on it in Linear was not made: Linear's answer did not show the comment made on ABC-7); ABC-8 was not started: ABC-2, in In Progress, still blocks it (the comment on it in Linear was not made: Linear's answer did not show the comment made on ABC-8); ABC-9 was not started: ABC-2, in In Progress, still blocks it (the comment on it in Linear was not made: Linear answered with an error: Invalid scope: \`write\` required)" ] ||
+    fail "the merge's flags do not say which comments were made: $BLOCKS_FLAGS"
+}
+
+WAITING_CASES="linear_blocks_asks_for_the_cards_a_card_blocks linear_blocks_reads_each_card_as_linear_has_it
+  linear_comment_makes_a_comment_and_reads_it_back"
 
 # --- status and the key -----------------------------------------------------
 

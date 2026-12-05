@@ -26,11 +26,19 @@
 # error, working, done, idle.
 #
 # The rules:
+#   - A card ocnus's watch asked the human about, since a canceled card holds
+#     it (chain.sh), has no agent: its latest hand-off is start needs-human,
+#     which only the watch records. Its state is asked, labelled with the
+#     question, whatever Herdr says, and with Herdr's tabs read or not, so
+#     that the Cards panel marks it, until the card starts or the human
+#     answers. The answer, start answered, is no step under way: no agent
+#     takes it (`task answer`, in asks.sh).
 #   - Blocked or error always shows.
 #   - While a step is under way, an agent whose turn has ended (done or idle)
 #     has stopped without handing off. A step is under way when the latest
-#     hand-off is an answer, or done with a step an agent runs next: not
-#     start (or setup, its old name), which the human runs, nor merged.
+#     hand-off is an answer, but for an answer to the watch's question, or
+#     done with a step an agent runs next: not start (or setup, its old
+#     name), which the human runs, nor merged.
 #   - While a step is under way, a tab that is closed, or whose terminals all
 #     have their own shell in the foreground and no status, has no agent
 #     running: it has exited, or never started.
@@ -215,14 +223,15 @@ card_seen() {
 # Work out a card's agent from its latest hand-off, as AGENT_JSON: null when
 # there is nothing to say, or one line of JSON, {state, kind, tab, label,
 # for, seconds, pulls}. state is blocked, error, stopped, not running,
-# closed, conflict or unwatched; kind is permission, question, auth or null;
-# tab is the tab's name, or null when it is closed; pulls are the URLs of
-# the pull requests the label names, a list that is empty for any state but
-# closed and conflict. for and seconds count from when hc says the status
-# last changed, or from the hand-off when it gives no time, and always from
-# the hand-off for closed, conflict and unwatched, which are about the pull
-# requests. AGENT_LABEL and AGENT_FOR are the label and for as they are, for
-# the card's own log. It runs for every card in the log, so it starts no
+# closed, conflict, unwatched or asked; kind is permission, question, auth or
+# null; tab is the tab's name, or null when it is closed or there is no
+# agent; pulls are the URLs of the pull requests the label names, a list that
+# is empty for any state but closed and conflict. for and seconds count from
+# when hc says the status last changed, or from the hand-off when it gives no
+# time, and always from the hand-off for closed, conflict and unwatched,
+# which are about the pull requests, and for asked, the watch's question.
+# AGENT_LABEL and AGENT_FOR are the label and for as they are, for the card's
+# own log. It runs for every card in the log, so it starts no
 # program for a card with no tab open whose pull requests do not wait on the
 # human, and sets AGENT_JSON rather than printing it, which would take a
 # subshell. With Herdr's tabs not read (AGENTS_ON 0), only a card whose pull
@@ -233,11 +242,20 @@ card_seen() {
 # human, it has no agent state, and ocnus's watch says they are ready
 # (merges_seen). It is 0 for any other card, and AGENT_JSON is null with it.
 #   card_agent <card> <the card in lower case> <step> <status> <next>
-#              <seconds since the hand-off> <space>
+#              <seconds since the hand-off> <space> [<the hand-off's question>]
 AGENT_JSON=null AGENT_LABEL='' AGENT_FOR='' AGENT_READY=0
 card_agent() {
-  local card=$1 low=$2 step=$3 status=$4 next=$5 since=$6 space=$7
+  local card=$1 low=$2 step=$3 status=$4 next=$5 since=$6 space=$7 question=${8:-}
   AGENT_JSON=null AGENT_LABEL='' AGENT_FOR='' AGENT_READY=0
+  # The watch's question about a card it could not start: the question shows.
+  if [ "$step $status" = 'start needs-human' ]; then
+    AGENT_LABEL="waiting on the human: $question"
+    took_text "$since"
+    AGENT_FOR=$TOOK
+    printf -v AGENT_JSON '{"state":"asked","kind":null,"tab":null,"label":"%s","for":"%s","seconds":%s,"pulls":[]}' \
+      "$(json_str "$AGENT_LABEL")" "$TOOK" "$since"
+    return 0
+  fi
   # Its pull requests wait on the human.
   local waits=0
   [ "$step $status" != 'pr needs-human' ] || waits=1
@@ -245,7 +263,8 @@ card_agent() {
 
   local under=0
   case $status in
-    answered) under=1 ;;
+    # An answer to the watch's question is no agent's to take.
+    answered) [ "$step" = start ] || under=1 ;;
     done) case $next in '' | start | setup | merged) ;; *) under=1 ;; esac ;;
   esac
 
@@ -336,25 +355,29 @@ card_agent() {
 # The space's tabs are read here, once. AGENT_NOW is the last agent's label
 # and how long it has been so, as the list shows them, for the `now:` line
 # of the log of one card. Nothing is worked out without jq, which reads hc's
-# answers, as ocnus's watch on the merges needs it to run.
+# answers, as ocnus's watch on the merges needs it to run. With no tabs
+# read, only the cards whose pull requests wait on the human, and those the
+# watch asked the human about, are looked at.
 #   agents_table <view> <space> <the space's folder>
 AGENTS_SQL='agents (card, agent, ready) as (select null, null, null where 0)'
 AGENT_NOW=''
 agents_table() {
-  local view=$1 name=$2 dir=$3 rows sep=$'\x1f' card low step status next since values='' only=''
+  local view=$1 name=$2 dir=$3 rows sep=$'\x1f' card low step status next since question values='' only=''
   AGENTS_SQL='agents (card, agent, ready) as (select null, null, null where 0)' AGENT_NOW=''
   [ -n "$view" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   agents_read "$name" "$dir"
-  # With no tabs read, only the cards whose pull requests wait on the human.
-  [ "$AGENTS_ON" = 1 ] || only="and step = 'pr' and status = 'needs-human'"
+  # With no tabs read, only the cards whose pull requests wait on the human,
+  # and those the watch asked the human about.
+  [ "$AGENTS_ON" = 1 ] || only="and step in ('pr', 'start') and status = 'needs-human'"
   rows=$(store -separator "$sep" "$STORE" "$view
     select card, lower(card), step, status, coalesce(next, ''),
-      max(cast(strftime('%s', 'now') - strftime('%s', at) as integer), 0)
+      max(cast(strftime('%s', 'now') - strftime('%s', at) as integer), 0), coalesce(question, '')
     from shown where after is null $only order by id;") || return 0
-  while IFS=$sep read -r card low step status next since; do
+  while IFS=$sep read -r card low step status next since question; do
     [ -n "$card" ] || continue
-    card_agent "$card" "$low" "$step" "$status" "$next" "$since" "$name" || AGENT_JSON=null AGENT_READY=0
+    card_agent "$card" "$low" "$step" "$status" "$next" "$since" "$name" "$question" ||
+      AGENT_JSON=null AGENT_READY=0
     if [ "$AGENT_JSON" != null ]; then
       values="$values${values:+, }($(sql_str "$card"), $(sql_str "$AGENT_JSON"), 0)"
       AGENT_NOW="$AGENT_LABEL, for $AGENT_FOR"

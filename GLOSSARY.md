@@ -36,7 +36,10 @@ One of the eight stages a card goes through, in this order: define, plan,
 breakdown, start, build, review, pr and merged. Each step but start and merged
 is the skill of its name, such as `sdlc-define`. Start is the
 `ocnus task start` command, which the write-up agent runs once the card is
-approved, and the chain for a card that was held. Merged is where a card
+approved, and the chain for a card that was held. A held card that a
+canceled card blocks has two more start rows: the question ocnus's watch
+asks the human about it, `start` `needs-human`, and the human's answer,
+`start` `answered`, which `task answer` records. Merged is where a card
 ends: it is only ever named as the next step.
 
 A hand-off names its step on its `step:` line, as in `step: define`.
@@ -92,6 +95,15 @@ waits, whatever freed it: `ocnus task ready <space>`, which the watch runs
 for every space each half hour. A **held** card is one `task start` made
 nothing for, because a card that blocks it is not done yet.
 
+At a merge, the watch tells the human about each card the merge freed in
+part that it did not start, with a comment on the card in Linear. A card
+held by a card not done yet is told that it starts once that card is done.
+A card held by a canceled card can never start by itself, since a canceled
+card is never done, so the comment asks the human what to do, and the watch
+records the same question as the card's hand-off, so that the card shows as
+waiting on the human until it starts or the human answers. Nothing removes
+a relation. The catch-up comments on nothing and asks nothing.
+
 ## Brief
 
 The short catch-up the `brief` skill gives in a Claude Code session, in no
@@ -109,15 +121,18 @@ a step, so it is the one skill not named `sdlc-…`.
 
 ## Question
 
-Something an agent waits on the human for, which `ocnus task asks` lists
-and `ocnus task answer` answers. A question has an id, a text, options,
+Something an agent, or ocnus's watch, waits on the human for, which
+`ocnus task asks` lists and `ocnus task answer` answers. A question has an id, a text, options,
 and one of four kinds:
 
 - **An approval**: `sdlc-breakdown` asking the human to approve the card.
 - **A merge**: `sdlc-pr` waiting for the human to merge the card's pull
   requests.
 - **A choice**: any other question an agent asks with a `needs-human`
-  hand-off, with a list of options of its own.
+  hand-off, with a list of options of its own. The question the watch asks
+  about a card a canceled card holds is a choice too. No agent takes its
+  answer, since the card has no task yet: `task answer` records it, and
+  what it says is the human's to do.
 - **A permission prompt**: Claude Code asking to allow a tool before it runs
   it, in the tab of an agent ocnus started. Its kind is written
   `permission`.

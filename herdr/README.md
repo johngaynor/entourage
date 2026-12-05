@@ -586,7 +586,10 @@ has merged.
   does a card whose pull requests wait on you while one is closed or in
   conflict with no agent running to wake, or while nothing is watching
   them, with what `task log` says, such as
-  `acme/api#7 in conflict, no agent running`. The
+  `acme/api#7 in conflict, no agent running`. So does a card ocnus's
+  watch asked you about, because a canceled card holds it (see
+  [The chain](#the-chain)), with the question in its tooltip, until the card
+  starts or you answer it. The
   panel reads `ocnus task log <space> --json` after each read of the
   cards, every 6 seconds, and as soon as Herdr's tabs in the space change,
   so a change shows within 5 seconds while the window is visible. When
@@ -1045,9 +1048,11 @@ ocnus task answer <space> <card> <question> <answer>
   | The pull requests wait on you, ocnus's watch saw one closed without merging, and no agent is running to wake: the tab is closed, or its shell is back in the foreground | `acme/api#7 closed without merging, no agent running`, naming each one closed |
   | The same, with one in conflict with its default branch | `acme/api#7 in conflict, no agent running`, naming each one in conflict |
   | The pull requests wait on you, and nothing can watch them: ocnus's watch is not running, or it cannot ask GitHub | `nothing watching its pull requests:` and why: `herdr-core not running`, `Herdr's hc not installed`, `ocnus's watch not running`, or what `gh` said, such as that it needs signing in |
+  | ocnus's watch asked you what to do about a card a canceled card holds, so that it cannot start (see [The chain](#the-chain)): the latest hand-off is `start` `needs-human`, which only the watch records | `waiting on the human:` and the question, whatever the tab shows, and with Herdr's tabs read or not |
 
-  A step is under way when the latest hand-off is an answer, or `done` with
-  a step an agent runs next. A card waiting on you, failed, approved and not
+  A step is under way when the latest hand-off is an answer, but for an
+  answer to the watch's question, which no agent takes, or `done` with a
+  step an agent runs next. A card waiting on you, failed, approved and not
   yet started, or merged has none, so it shows as before unless its agent is
   blocked or hit an error. The exception is a card whose pull requests wait
   on you, its latest hand-off the `pr` step's question: then it shows what
@@ -1081,9 +1086,10 @@ ocnus task answer <space> <card> <question> <answer>
   latest hand-off, and for the pull requests always from the latest
   hand-off. A card's own log ends with `now:` and the same.
   `--json` gives each card an `agent`: null, or its `state` (`blocked`,
-  `error`, `stopped`, `not running`, `closed`, `conflict` or `unwatched`),
-  its `kind` (`permission`, `question`, `auth` or null), its `tab` (null
-  when closed), its `label`, `for`, `seconds` and `pulls`: the URLs of the
+  `error`, `stopped`, `not running`, `closed`, `conflict`, `unwatched` or
+  `asked`, the watch's question), its `kind` (`permission`, `question`,
+  `auth` or null), its `tab` (null when closed, and for `asked`, which has
+  no agent), its `label`, `for`, `seconds` and `pulls`: the URLs of the
   pull requests its label names, an empty list for any state but `closed`
   and `conflict`. The card's own `state`, `for` and `seconds` keep
   their meaning. With no card, `--json` gives `counts` too, beside `cards`:
@@ -1098,7 +1104,8 @@ ocnus task answer <space> <card> <question> <answer>
   missing, every card shows as before. With `hc` missing, or with neither
   herdr-core able to list its terminals nor the app open and able to list
   its tabs, every card shows as before but one whose pull requests wait on
-  you, for which no agent is running then.
+  you, for which no agent is running then, and one the watch asked you
+  about, which shows its question as ever.
 - **It records each agent's Claude Code session.** `task new` and
   `task build` choose the ID of the session they start `claude` in, give it
   as `--session-id=<ID>`, the last flag before the first message, and record
@@ -1667,7 +1674,7 @@ ocnus task ready <space>
   and each card left, with why, goes on the merge's flags, in Linear's order:
 
   ```
-  flags: ABC-123 was started; ABC-131 was started, the first open slice of ABC-130; ABC-124 was not started: ABC-121, in In Review, still blocks it; ABC-125 was not started: it has no Plan
+  flags: ABC-123 was started; ABC-131 was started, the first open slice of ABC-130; ABC-124 was not started: ABC-121, in In Review, still blocks it (a comment on it in Linear says so); ABC-125 was not started: it has no Plan
   ```
 
   A card that is started, done or canceled already does not wait, so it is
@@ -1682,6 +1689,41 @@ ocnus task ready <space>
   has more than 10 relations of its own, the flags say that some cards were
   not looked at, and when Linear cannot be asked, that none were looked for.
   None of this stops the merge from being recorded.
+- **At a merge, it tells you about a card another card still holds**, on
+  the card in Linear, with one comment each. A card that a card not done
+  yet blocks, itself or the card it was sliced from, gets a comment naming
+  each such card, which says the watch starts it once they are done:
+
+  ```
+  ABC-1 has merged, but ocnus's watch did not start ABC-124: ABC-121, in In Review, still blocks it. ocnus's watch starts ABC-124 once every card that blocks it is done.
+  ```
+
+  A card that a canceled card blocks can never start by itself, since a
+  canceled card is never done, so the comment asks you what to do. It names
+  the canceled card and how to go on: remove the relation in Linear, then
+  start the card, through its first open slice when it was sliced, or cancel
+  it. Each card not done yet that blocks it too is named.
+
+  ```
+  ABC-1 has merged, but ocnus's watch did not start ABC-126: ABC-122, which blocks ABC-126, was canceled, so ABC-126 cannot start while that relation stays. What should happen to ABC-126? Remove the relation in Linear, then start ABC-126 with: `ocnus task start my-space ABC-126`. Or cancel ABC-126.
+  ```
+
+  The watch also records that question as a hand-off of the card's, `start`
+  `needs-human`, with the comment's question and two options, so that it is
+  not only a comment: `task log` and `task asks` show the card waiting on
+  you, and so do the Steps and Cards panels, which mark it, with the
+  question in the tooltip (see [Hand-offs](#hand-offs)). Only the watch
+  records a `start` that is not `done`; `task handoff` refuses one. The
+  wait ends when the card starts, since `task start` records its start, or
+  when you answer it with `ocnus task answer <space> <card> <question>
+  <answer>`, which records your answer as `start` `answered`, sends it to no
+  agent, and leaves what it says for you to do. A later merge that frees the
+  card in part again comments again, and does not record the question twice.
+  Nothing removes a relation: ocnus has no way to. The merge's flags end each
+  such card's line with what came of it: `(a comment on it in Linear says
+  so)`, `(a comment on it in Linear asks you what to do, and task log shows
+  it waiting on you)`, or why the comment was not made, as when the key
+  cannot write. Each comment is one question to Linear more.
 - **The catch-up starts what a merge missed.** A start is missed when `task
   start` stopped, Linear could not be asked, the chain was off, or the last
   blocker was closed with no merge to see, such as by hand in Linear.
@@ -1703,6 +1745,8 @@ ocnus task ready <space>
   space, so it leaves a card whose team more than one space lists. What it
   found is in its terminal, which `hc attach ocnus-merges` shows while it
   runs, and is recorded nowhere: a card that starts records its own start.
+  The catch-up comments on no card and asks you nothing, so that a card
+  that waits is not told the same every half hour: only a merge does.
 - **With no Linear key saved, the watch looks for no card**, at a merge or at
   the catch-up, and says nothing of it.
 - **A worktree's copy of ocnus refuses `task ready`**, since it starts

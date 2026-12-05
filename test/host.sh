@@ -1960,7 +1960,9 @@ card_report_gives_each_steps_readings() {
 # readings so far: the step the latest hand-off names as next, when an agent
 # runs it, as `task new`'s row names define and `task start`'s the build
 # step. A card that is approved and not yet started, or whose step failed,
-# is in none.
+# is in none. Nor is a card that ocnus's watch asked the human about, as a
+# canceled card holds it, or whose answer to that the human gave: no agent
+# runs the start step.
 card_report_gives_the_step_under_way_so_far() {
   report_demo
   # A reading every 10 seconds for the 5 minutes from BEGAN.
@@ -1989,6 +1991,10 @@ card_report_gives_the_step_under_way_so_far() {
 [1,\"plan\",\"2026-11-29T11:01:00Z\",\"2026-11-29T11:02:00Z\",60,false,6,60]
 [1,\"breakdown\",\"2026-11-29T11:02:00Z\",\"2026-11-29T11:03:00Z\",60,false,6,60]"
   steps_are "$(card_report ABC-2)" "$rest" 'for a card approved and not yet started'
+  handoff_at $((BEGAN + 200)) ABC-2 start needs-human
+  steps_are "$(card_report ABC-2)" "$rest" "for a card the watch asked the human about"
+  handoff_at $((BEGAN + 220)) ABC-2 start answered
+  steps_are "$(card_report ABC-2)" "$rest" "for a card whose answer to the watch's question was given"
   handoff_at $((BEGAN + 240)) ABC-2 start done build
   steps_are "$(card_report ABC-2)" "$rest
 [1,\"build\",\"2026-11-29T11:04:00Z\",\"2026-11-29T12:00:00Z\",3360,true,6,60]" 'with task start alone'

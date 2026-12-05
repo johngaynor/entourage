@@ -30,6 +30,14 @@
 # hc has sent it and the terminal says the agent is working, or at a prompt
 # it has come to since.
 #
+# A question ocnus's watch on the merges asked about a card it could not
+# start, as a canceled card holds it (chain.sh), has no agent: it is a start
+# needs-human hand-off, which only the watch records, and the card has no
+# task yet. So it counts as running, and `task answer` sends it nothing: it
+# records the answer as the card's start answered, which ends the wait, and
+# what the answer says, such as removing a relation in Linear and starting
+# the card, is the human's to do.
+#
 # A merge answered with merge is not sent to the agent: it merges each of the
 # card's open pull requests on GitHub (github.sh), by the method GitHub's own
 # merge button would use for the human in that repo, and only when GitHub
@@ -305,9 +313,10 @@ ask_pulls() {
 # the time it was asked in seconds since 1970, its step for a hand-off, and
 # its terminal and pid for a permission prompt. It reads the store, the
 # watch's files, the hooks' files and hc, and changes nothing. The space's
-# tabs are read only when a hand-off waits, and a hand-off's agent counts as
-# not running when its tab is closed or holds its own shell alone, as it is
-# with no tab to look in.
+# tabs are read only when an agent's hand-off waits, and a hand-off's agent
+# counts as not running when its tab is closed or holds its own shell alone,
+# as it is with no tab to look in. The watch's question has no agent, and
+# counts as running: `task answer` records its answer.
 #   asks_collect <space> <the space's folder>
 asks_collect() {
   local space=$1 dir=$2 sep=$'\x1f' rows='' tabs=0 now
@@ -324,10 +333,12 @@ asks_collect() {
   fi
   while IFS=$sep read -r id card step at asked seconds text options summary; do
     [ -n "$id" ] || continue
-    [ "$tabs" = 1 ] || { agents_read "$space" "$dir"; tabs=1; }
-    card_seen "$card" "$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')" "$step"
     running=true
-    case $AGENT_SEEN in closed | none) running=false ;; esac
+    if [ "$step" != start ]; then
+      [ "$tabs" = 1 ] || { agents_read "$space" "$dir"; tabs=1; }
+      card_seen "$card" "$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')" "$step"
+      case $AGENT_SEEN in closed | none) running=false ;; esac
+    fi
     ask_kind "$step" "$options"
     pulls=''
     [ "$ASK_KIND" != merge ] || pulls=$(ask_pulls "$space" "$card" "$text")
@@ -717,11 +728,36 @@ answer_permission() {
   say "Claude Code was given the answer to $card's permission prompt: $answer"
 }
 
+# Record the human's answer to the question ocnus's watch asked about a card
+# it could not start, as the card's start answered, since no agent runs to
+# take it. It is recorded only while that question is the card's latest
+# hand-off, checked in the same statement, so that nothing recorded since,
+# such as the card's start, is ever followed by it. The answer is made one
+# plain line, cut to fit HANDOFF_LINE_MAX, as the watch cuts its notes.
+#   answer_record <space> <card> <question> <answer>
+answer_record() {
+  local name=$1 card=$2 id=$3 answer s c row
+  answer=$(plain_note "$4")
+  [ "${#answer}" -le "$HANDOFF_LINE_MAX" ] || answer="${answer:0:$((HANDOFF_LINE_MAX - 3))}..."
+  s=$(sql_str "$name") c=$(sql_str "$card")
+  row=$(store -bail "$STORE" "begin immediate;
+    insert into handoffs (at, space, card, step, status, answer)
+      select $(sql_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)"), $s, $c, 'start', 'answered', $(sql_str "$answer")
+      where (select id from handoffs where space = $s and card = $c order by id desc limit 1) = $id;
+    select changes();
+    commit;") || die "could not record the answer to $card's question $id in $STORE. Nothing was recorded."
+  [ "$row" = 1 ] ||
+    die "$card's question $id no longer waits: it was answered already, or the card has started since. Nothing was recorded."
+  say "Recorded your answer to $card's question: $answer"
+  say "No agent takes it, since $card has not started: what it says is yours to do, in Linear or with ocnus task start $name $card. task log no longer shows $card waiting on you."
+}
+
 # Answer one question, the one `task asks` listed under that id, with one of
 # its options or, for any kind but a permission prompt, the human's own
 # words. Words after the first are joined to it, so the answer need not be
 # quoted. It exits zero only once the agent has taken the answer, the hook
-# has, or the pull requests have merged.
+# has, or the pull requests have merged, or, for the question of ocnus's
+# watch, once the answer is recorded.
 task_answer() {
   local name=${1:-} card=${2:-} id=${3:-} answer plain dir
   [ "$#" -ge 4 ] && [ -n "$name" ] && [ -n "$id" ] || die "$ANSWER_USAGE"
@@ -752,7 +788,9 @@ task_answer() {
       have_sqlite || die "$SQLITE is not installed, so no hand-offs are recorded on this machine."
       answer_waits "$name" "$card" "$id"
       ask_kind "$ASK_STEP" "$ASK_OPTIONS"
-      if [ "$ASK_KIND" = merge ] && [ "$answer" = merge ]; then
+      if [ "$ASK_STEP" = start ]; then
+        answer_record "$name" "$card" "$id" "$answer"
+      elif [ "$ASK_KIND" = merge ] && [ "$answer" = merge ]; then
         answer_merge "$name" "$dir" "$card"
       else
         answer_send "$name" "$dir" "$card" "$id" "$ASK_STEP" "$answer"

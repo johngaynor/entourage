@@ -2818,9 +2818,41 @@ log_says_when_figures_are_not_recorded() {
   log_has '^ABC-123 +build done, then review +for [0-9]+d [0-9]{2}h, 2k tokens, ≈\$0\.20 at API prices, not the whole card$'
 }
 
+# The question ocnus's watch asks about a card it could not start, and the
+# human's answer to it, come between the write-up phase and the build phase,
+# with no agent of their own. What the write-up agent said after the approval shows
+# on the question's row, as it would on a start row, and every row of the
+# card, and the step it is in, is recorded: the card's figures are whole.
+log_gives_the_watchs_question_the_write_ups_figures() {
+  written_up
+  local w
+  w=$(transcript s1)
+  put 2026-01-01T10:05:00Z define done plan
+  put 2026-01-01T10:10:00Z plan done breakdown
+  put 2026-01-01T10:12:00Z breakdown done start
+  turn_line "$w" msg_w1 2026-01-01T10:13:00Z 10 100 1000 0
+  reading ABC-122 write-up subscription s1 0.10
+  q "insert into handoffs (at, space, card, step, status, question, options)
+    values ('2026-01-01T11:00:00Z', 'demo', 'ABC-122', 'start', 'needs-human', 'What should happen to ABC-122?',
+      'remove the relation in Linear, then start ABC-122 with: ocnus task start demo ABC-122 | cancel ABC-122 in Linear');"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_holds '[.steps[] | .step + " " + .status] == ["new done", "define done", "plan done", "breakdown done", "start needs-human"]' \
+    "the rows are not the five put in" '[.steps[] | .step + " " + .status]'
+  j_holds '[.steps[].tokens.total] == [0, 0, 0, 0, 1110]' \
+    "the write-up agent's turn after the approval is not on the question's row" '[.steps[].tokens]'
+  j_holds '.current.step == "start" and .current.tokens.total == 0' "the step the card is in is not recorded" .current
+  j_holds '.spent.partial == false and .spent.tokens.total == 1110' "the card's figures are not whole" .spent
+  put 2026-01-01T11:30:00Z start answered '' 'cancel ABC-122 in Linear'
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero once answered"
+  j_holds '[.steps[].tokens.total] == [0, 0, 0, 0, 1110, 0] and .spent.partial == false' \
+    "the answer to the watch's question is not recorded" '[[.steps[].tokens], .spent]'
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
+  case $out in *'not the whole card'* | *'not recorded'*) fail "says something is not recorded, though every row is: $out" ;; esac
+}
+
 COST_CASES="log_gives_what_a_cards_agents_used log_gives_each_steps_figures
   log_gives_the_figures_as_the_agent_works_and_keeps_them log_says_which_cost_each_is
-  log_says_when_figures_are_not_recorded"
+  log_says_when_figures_are_not_recorded log_gives_the_watchs_question_the_write_ups_figures"
 
 # --- how many cards are at each step, for the Step counts section -----------
 
@@ -3098,6 +3130,85 @@ log_counts_the_cards_held_at_start() {
   j_is '.counts[] | select(.step == "start") | .text' '1 held'
 }
 
+# The question ocnus's watch asks about a card it could not start, as a
+# canceled card holds it (chain.sh), put in as the watch records it: start
+# needs-human at $1, with the question $2 and its options.
+#   watch_question <time> <question>
+watch_question() {
+  q "insert into handoffs (at, space, card, step, status, summary, question, options)
+    values ('$1', 'demo', 'ABC-122', 'start', 'needs-human', 'Recorded by ocnus''s watch.', '$2',
+      'remove the relation in Linear, then start ABC-122 with: ocnus task start demo ABC-122 | cancel ABC-122 in Linear');"
+}
+
+# The watch's question is no step's work, so its row has no time, and reads
+# as a question. The card waits on the human: the list shows the question in
+# place of where it stands, as an agent state of its own, asked, which the
+# Cards panel marks with the question in its tooltip, whether Herdr's tabs
+# are read or not, and the card's own log ends with it. The card is still
+# held at start, with no mark. The human's answer, start answered, is timed
+# as the wait it ends, and no agent is looked for to take it, though the
+# write-up tab is open, its agent's turn over: no step is under way. Once
+# the card starts, it shows as started, its start timing nothing.
+log_shows_the_watchs_question_about_a_held_card() {
+  demo; make_store
+  q 'delete from handoffs'
+  local question='ABC-4, which blocks ABC-122, was canceled, so ABC-122 cannot start while that relation stays. What should happen to ABC-122?'
+  local label tabs
+  label="waiting on the human: $question"
+  put 2026-01-01T10:05:00Z breakdown done start
+  watch_question 2026-01-01T11:00:00Z "$question"
+  for tabs in none read; do
+    if [ "$tabs" = read ]; then
+      stub_hc_status
+      herdr_tabs ABC-122:t1
+      hc_term t1 done
+    fi
+    out=$("$E" task log demo) || fail "task log exited non-zero, with Herdr's tabs $tabs"
+    printf '%s\n' "$out" | grep -F "$label for " | grep -Eq '^ABC-122 .* for [0-9]+d [0-9]{2}h, tokens not recorded$' ||
+      fail "with Herdr's tabs $tabs, the list does not show the question in place of where the card stands: $out"
+    out=$("$E" task log demo --json) || fail "task log --json exited non-zero, with Herdr's tabs $tabs"
+    j_is "$CARD | .state" 'waiting on the human'
+    j_is "$CARD | [.step, .status] | join(\" \")" 'start needs-human'
+    j_is "$CARD | .agent.state" asked
+    j_is "$CARD | .agent.label" "$label"
+    j_is "$CARD | [.agent.kind, .agent.tab] | map(tostring) | join(\" \")" 'null null'
+    j_is "$CARD | .agent.pulls | length" 0
+    j_is "$CARD | .waiting | startswith(\"waiting on the human for \")" true
+  done
+  counts_are "the watch's question" 'start 1 []'
+  out=$("$E" task log demo ABC-122) || fail "task log for the card exited non-zero"
+  log_has '^2026-01-01T11:00:00Z  start +needs-human$'
+  log_has "^    question: ABC-4, which blocks ABC-122, was canceled"
+  log_has '^    waiting on the human for '
+  printf '%s\n' "$out" | tail -n 1 | grep -qF "    now: $label, for " || fail "the card's log does not end with the question: $out"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json for the card exited non-zero"
+  j_is '.steps[1].kind' step; j_is '.steps[1].label' 'start asked a question'
+  j_is '.steps[1].seconds' null; j_is '.steps[1].took' ''; j_is '.steps[1].question' "$question"
+  j_is .state 'waiting on the human'; j_is .agent.state asked; j_is .agent.label "$label"
+
+  # The human answers it, half an hour later.
+  put 2026-01-01T11:30:00Z start answered '' 'cancel ABC-122 in Linear'
+  out=$("$E" task log demo --json) || fail "task log --json exited non-zero once answered"
+  j_is "$CARD | .agent" null; j_is "$CARD | .state" answered
+  counts_are "the watch's question answered" 'start 1 []'
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json for the card exited non-zero once answered"
+  j_is '.steps[2].kind' wait; j_is '.steps[2].label' answered
+  j_is '.steps[2].seconds' 1800; j_is '.steps[2].took' 'waited 30m 00s'
+  j_is .agent null; j_is .waiting null
+  out=$("$E" task log demo ABC-122) || fail "task log for the card exited non-zero once answered"
+  log_has '^2026-01-01T11:30:00Z  start +answered +waited 30m 00s$'
+  case $out in *'now:'*) fail "the card's log says what an agent is doing, though none runs: $out" ;; esac
+
+  # The card starts.
+  herdr_tabs abc-122-fix-it:t2
+  hc_term t2 working
+  put 2026-01-01T12:00:00Z start done build
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json for the card exited non-zero once started"
+  j_is '.steps[3].kind' start; j_is '.steps[3].label' started; j_is '.steps[3].seconds' null
+  j_is .state started
+  counts_are 'the card started' 'build 1 [working]'
+}
+
 # The Step counts section draws the counts that `ocnus task log <space>
 # --json` gives, for the space that is showing, and holds no rules of its
 # own: it names no step, no status and no agent state outside the sample
@@ -3219,5 +3330,6 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_counts_the_cards_at_each_step log_counts_every_card_on_a_step
   log_counts_mark_each_card_by_its_agent log_counts_mark_a_card_by_its_pull_requests
   log_counts_mark_a_card_ready_to_merge log_counts_the_cards_held_at_start
+  log_shows_the_watchs_question_about_a_held_card
   step_counts_mod_asks_ocnus
   $COST_CASES"
