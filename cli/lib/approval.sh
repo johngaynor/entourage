@@ -5,7 +5,7 @@
 # approved (skills/sdlc-breakdown). With the breakdown approval on, it asks
 # the human and waits for the answer. That is the default. With it off, it
 # approves a card it has no doubt about by itself and runs `task start`, as
-# for an approval to start now, without asking; a card it has a doubt about,
+# for the human's approval, without asking; a card it has a doubt about,
 # such as one it thinks too big, still waits for the human. The choice is
 # "approval": {"breakdown": true|false} in the settings file (settings.sh),
 # an object so that a later approval gets a key beside it, and on when the
