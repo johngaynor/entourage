@@ -50,7 +50,8 @@ While M1 went, the processors were 19.1% user, 17.7% sys and 63.2% idle
 processor-seconds the machine had meanwhile, the run's cases used 451, user
 191 and sys 260; macOS's check of new programs 290, nearly all of it in
 `XprotectService`; and everything else on the machine, Herdr and the other
-cards' agents among it, about 560.
+cards' agents among it, about 560: the busy share of the 3,530, less the
+cases' and the check's (`summary.sh`).
 
 The cases' wall times add up to 3,528 s, ten cases' worth of the run's 355 s:
 ten cases were going all through it. Their CPU time is 13% of their wall time.
@@ -64,8 +65,8 @@ Each area's cases add up to:
 | `skills` | 72 | 6.6 | 1.8 | 3.9 | 5.7 | 86% |
 | `handoff` | 109 | 239.9 | 28.3 | 35.1 | 63.4 | 26% |
 | `linear` | 168 | 402.0 | 16.6 | 21.5 | 38.1 | 9% |
-| `runner` | 31 | 73.4 | 4.4 | 9.2 | 13.6 | 19% |
-| `release` | 23 | 8.4 | 1.3 | 2.5 | 3.8 | 45% |
+| `runner` | 31 | 73.4 | 4.4 | 9.2 | 13.6 | 18% |
+| `release` | 23 | 8.4 | 1.3 | 2.5 | 3.8 | 46% |
 | `guard` | 25 | 106.3 | 14.5 | 24.6 | 39.1 | 37% |
 | `after-merge` | 13 | 25.1 | 4.0 | 9.6 | 13.6 | 54% |
 | `profile` | 46 | 132.6 | 10.1 | 11.0 | 21.1 | 16% |
@@ -120,8 +121,8 @@ worker-seconds divided by ten are about the seconds it added to the run.
 | Starting processes, such as `bash`, `jq` and `sqlite3` | 199 | 5.6% | 20 | Worked out: the counting run's starts of each program, times what one start of it costs on a quiet machine (`startcost.sh`); most of it is inside the row above |
 | Sleeping or polling | 14 | 0.4% | 1 | Samples: a process of the case is `sleep`, less the timeouts below |
 | Timeouts and fixed waits | 10 | 0.3% | 1 | Worked out from the tests' code: the waits that run their full length in a run that passes |
-| Waiting for a slot, alone | 0 | 0% | 0 | The slot-wait patch, in TA: the 214 cases of `task` alone waited 0.3 s in all |
-| Waiting for a slot, with a second run sharing | 1,103 and 1,108 | 50% | 113 of each run's 227 | The slot-wait patch, in TP1 and TP2: two runs of `task` at once |
+| Waiting for a slot, alone | 0 | 0% | 0 | The slot-wait patch, in TA: the 214 cases of `task` alone waited 0.3 s in all (`heldsum.sh`) |
+| Waiting for a slot, with a second run sharing | 1,103 and 1,108 | 50% | 113 of each run's 227 | The slot-wait patch, in TP1 and TP2, two runs of `task` at once: their workers' waits, and the share of their samples with no case going (`heldsum.sh`) |
 | A worker starting and ending | 28 | 0.8% | 3 | Samples: the worker has no case going |
 | Not accounted for | 142 | 4.0% | 14 | Samples: no process of the case is running, sleeping or waiting on the check |
 
@@ -158,24 +159,29 @@ worker-seconds waiting on the check, these programs had the most:
 
 The check goes at about 8 programs a second, however many wait for it. In
 M1's 355 s it checked 2,891 programs, 8.1 a second, with 8.8 waiting on
-average, and each waited 1.1 s on average, against 0.15 s on a quiet machine.
-At least 2,554 of them were the run's own, about 3 a case: that many of its
-cases' programs were seen waiting in the samples (`checked.awk`), and a check
-shorter than a second can fall between two samples. The rest were the other
-work on the machine, which had about 2 programs a second checked while no
-test run went. `XprotectService` spent 0.097 s of CPU on each, 281 s in all,
-0.8 of a processor through the whole run. The `task` area alone had 7.8
-programs a second checked, and two runs of it at once 7.7 a second between
-them. So a run takes about as long as its programs take to check at 8 a
-second: M1's 2,891 take 361 s, and M1 took 355 s; the 912 while `task` went
-alone take 114 s, and it took 117 s. Running more cases at a time, or sharing
-with a second run, gives the check more programs at once, not more speed.
+average, and each waited 1.1 s on average (`summary.sh`), against 0.15 s on
+a quiet machine, in the held turn's half minute with no test run going
+(`heldsum.sh`). At least 2,554 of them were the run's own, about 3 a case:
+that many of its cases' programs were seen waiting in the samples
+(`checked.awk`), and a check shorter than a second can fall between two
+samples. The rest were the other work on the machine, which had about 2
+programs a second checked while no test run went, 1.7 in that half minute.
+`XprotectService` spent 0.097 s of CPU on each, 281 s in all, 0.8 of a
+processor through the whole run. The `task` area alone had 7.8 programs a
+second checked, and two runs of it at once 7.7 a second between them
+(`heldsum.sh`). So a run takes about as long as its programs take to check
+at 8 a second: M1's 2,891 take 361 s, and M1 took 355 s; the 912 while
+`task` went alone take 114 s, and it took 117 s. Running more cases at a
+time, or sharing with a second run, gives the check more programs at once,
+not more speed.
 
 That is also why the slowest cases are slow. Each of the recorder's cases in
-the `host` area waited, one after another, on 15 new programs: its
+the `host` area runs, one after another, up to 15 new programs: its
 `cli/ocnus`, `hc`, and 13 stand-ins for the commands the recorder reads the
-host with. 15 checks at 1.1 s each are its 17 s; its CPU time is under a
-second.
+host with. Of the 18 among the 20 slowest, 15 were seen waiting on the check
+for all 15 in M1's samples, and the other three for 12 or 14, since a check
+can fall between two samples (`waited.awk`). 15 checks at 1.1 s each are
+17 s; each case's CPU time is under a second.
 
 ### Running on a processor, and starting processes
 
@@ -192,7 +198,7 @@ it. Its cases started 110,087 of them, 118 a case. Each start costs what
 `#!/usr/bin/env bash`, and 6.4 ms for `git`, whose `/usr/bin/git` is a shim
 that finds the real git, which takes 2.7 ms by itself (`gitshim.sh`). Worked
 out that way, the cases spent 199 worker-seconds starting programs, about
-20 s of the run:
+20 s of the run (`startcost.sh`):
 
 | Program | Starts | A case | Each (ms) | Worker-seconds |
 |---|--:|--:|--:|--:|
@@ -233,28 +239,36 @@ cases start runs of their own and poll them. They are of two kinds:
   measured run's own loops are not in these numbers: they run in no case, and
   a case that ends frees its slot at once.
 - **Timeouts and fixed waits**, which run their full length in a run that
-  passes: a second in `runner_says_where_it_was_stopped`,
-  `runner_runs_one_at_a_time_in_the_order_they_started` and
-  `runner_waits_its_turn_with_its_own_number`, each to show that nothing
-  happens meanwhile; a one-second case in the runs that
-  `runner_reports_cases_in_the_order_listed` and
-  `runner_writes_each_case_times_when_asked` start; 0.2 s in each of the 16
-  `busy` cases in the runs other `runner` cases start; a second that
-  `runner_runs_one_at_a_time_when_asked` waits for a meeting that cannot
-  happen; and about a second that `space_new_leaves_claude_state_in_use`
-  waits for a lock it never gets, 10 tries 0.1 s apart. About 10
-  worker-seconds in all, 1 s of the run.
+  passes. Worked out from the tests' code, they come to about 10
+  worker-seconds, 1 s of the run:
+  - a second in each of `runner_says_where_it_was_stopped`,
+    `runner_runs_one_at_a_time_in_the_order_they_started` and
+    `runner_waits_its_turn_with_its_own_number`, to show that nothing
+    happens meanwhile: 3 s;
+  - a one-second case in the run `runner_reports_cases_in_the_order_listed`
+    starts, and in each of the two `runner_writes_each_case_times_when_asked`
+    starts: 3 s;
+  - 0.2 s in each of the 16 `busy` cases in the runs that
+    `runner_shares_the_processors_between_runs`,
+    `runner_counts_a_run_of_its_own_number_for_the_others` and
+    `runner_runs_one_at_a_time_in_the_order_they_started` start, which run
+    them one or two at a time: 2 s;
+  - a second that `runner_runs_one_at_a_time_when_asked` waits for a meeting
+    that cannot happen, 10 tries 0.1 s apart: 1 s;
+  - and 0.9 s that `space_new_leaves_claude_state_in_use` waits for a lock it
+    never gets, 10 tries with 0.1 s between them.
 
 C1's wrapper for `sleep` noted each one's length: 1,213 sleeps, asking for
-122 s in all, 577 of 0.05 s, 544 of 0.1 s, 66 of 0.2 s and 26 of 1 s. Most
-go on beside other work in their case, as a run's polls do while its cases
-go, so they add far less to a case than they ask for.
+122 s in all, 577 of 0.05 s, 544 of 0.1 s, 66 of 0.2 s and 26 of 1 s
+(`sleeps.sh`). Most go on beside other work in their case, as a run's polls
+do while its cases go, so they add far less to a case than they ask for.
 
 ### Waiting for a slot, alone and with a second run sharing
 
 A worker takes a slot in the pool before it starts its case. A run alone
 always finds one: the 214 workers of a run of the `task` area alone waited
-0.3 s for theirs in all, none more than 0.01 s (the slot-wait patch, in TA).
+0.3 s for theirs in all, none more than 0.01 s (the slot-wait patch, in TA;
+`heldsum.sh`).
 M1's samples show 28 worker-seconds, 0.8%, with no case going, which is
 mostly each worker starting and ending.
 
@@ -262,8 +276,9 @@ A second run sharing the processors halves each run's slots. Two runs of
 `task` at once, in a pool of their own (TP1 and TP2), each took 227 s,
 against 117 s for the area alone, and their workers waited 1,103 s and
 1,108 s for a slot, 5.2 s a case on average and up to 107 s, half of all
-their samples. Together they took 227 s for what takes 234 s one after the
-other: sharing finished the pair 3% sooner, and each run 94% later.
+their samples (`heldsum.sh`). Together they took 227 s for what takes 234 s
+one after the other: sharing finished the pair 3% sooner, and each run 94%
+later.
 
 ### Not accounted for
 
@@ -291,7 +306,9 @@ setting, ran 10 at a time too, one for each processor, and took 355 s.
 15 cases at a time a whole run took 342 s and 344 s, and at 20, 340 s and
 359 s, against 340 s and 342 s at 10. J20a is the slowest, and it had 44
 more programs to check than the others: a trial of this report's counting
-patch went while it did, and macOS checked its 44 wrappers, about 5 s of the
+patch went while it did. `count-starts.sh` wrote its 44 wrappers and ran
+each once, which has macOS check it, from 03:14:04 to 03:15:57 by the times
+of the wrappers' files, inside J20a's turn: at 8 a second, about 5 s of the
 check's time. The extra cases only wait longer for the check, which went at
 8.2 to 8.4 programs a second in all six runs: at 15 cases at a time, 13.8
 programs were waiting for it on average, against 8.5 and 8.6 at 10, and the
@@ -325,9 +342,9 @@ running in 70% and 69% of their samples, against 11%, and the processors were
 96% busy, most of it sys time: they, not the check, are what a run waits for
 now. The cases' CPU rose from 451 s to 758 s and 751 s. Part of that is the
 patch's own work, which starts 6 to 8 more programs for each program a case
-writes; part is likely the processors' being busy, which makes each start
-cost more. A fix that writes each program once, in the runner, would leave
-out the patch's work.
+writes, those `exe_once` starts in `exe-once.sh`; part is likely the
+processors' being busy, which makes each start cost more. A fix that writes
+each program once, in the runner, would leave out the patch's work.
 
 ## How the numbers were taken
 
@@ -348,10 +365,12 @@ throwaway patch to theirs, given below and never committed.
 then had the pool to itself: in every sample taken after its turn came, no
 other run was going and no other run held a slot (`alone.sh`). The other
 cards' agents went on working meanwhile, about ten Claude Code sessions in
-Herdr, as did Herdr and its mods. In the half minute with no test run going,
-the machine started about 340 programs a second, macOS checked about 2
-programs a second, and the busiest processes were `XprotectService`,
-`kernel_task`, `WindowServer` and Herdr (`top`, in each run's `.meta` file).
+Herdr, as did Herdr and its mods. In the held turn's half minute with no test
+run going, the machine started 343 programs a second and macOS checked 1.7
+of them a second (`heldsum.sh`). `top` listed the busiest processes in each
+run's `.meta` file, as the run was queued and as it ended: `XprotectService`
+and `kernel_task` were among the four busiest in all 20 lists, Herdr in 15
+and `fseventsd` in 11 (`busiest.sh`).
 
 **The probe:** `probe.sh` times the first and the second run of 20 new
 scripts: when the first takes far longer than the second, macOS's check is
@@ -365,12 +384,14 @@ run's programs; the second never took more than 0.14 s.
 run in the folder its files go in. It runs `ocnus tests run npm test` in the
 checkout, with `OCNUS_TEST_TIMES` set and the setting when there is one, and
 writes the probe, the load and the pool's runs into `<name>.meta` before and
-after. A run's wall time is from its turn in the pool to its end, from its
-samples. `summary.sh <name>` gives a run's numbers, and
-`areas.sh <name>.times` its areas and its 20 slowest cases. The runs were
-queued one or two at a time, each once the one before it had its turn, so
-the probe of a run queued behind another went while that other run did: the
-"probes in it" below, 40 new programs each, about 5 s of the check's time.
+after. A run's wall time is from its turn in the pool, in its samples, to
+its end, which `measure.sh` notes (`turn.sh`). `summary.sh <name>` gives a
+run's numbers, `areas.sh <name>.times` its areas and its 20 slowest cases,
+`alone.sh <name>` whether another run went beside it, and `inside.sh <name>`
+the probes in it. The runs were queued one or two at a time, each once the
+one before it had its turn, so the probe of a run queued behind another went
+while that other run did: the "probes in it" below, 40 new programs each,
+about 5 s of the check's time.
 
 | Run | Turn to end | Setting, or patch on the checkout | Wall | Cases | Other runs going, of the samples after its turn | Probe when queued; at its end (first run, second run) | Probes in it | Programs checked: the run's own seen waiting, of all on the machine |
 |---|---|---|--:|---|---|---|--:|---|
@@ -392,7 +413,11 @@ it lasted. In it went half a minute of nothing, then the probe and
 (`OCNUS_HOME` set to an empty folder), on a checkout with the slot-wait patch,
 which times each worker's wait for its slot. The two runs at once in that
 pool shared the processors as two runs set to share do. `held.sh` does all of
-it.
+it, and `heldsum.sh` gives its numbers: each run's turn to end, from its
+first and last samples, or from `held.log` for TC, which has none; and what
+macOS's check did on the whole machine in the quiet half minute and while
+each step went, from the counters `asp.sh` wrote, between the times
+`held.log` gives.
 
 | Run | Turn to end | What | Wall | Cases | Programs checked: the run's own seen waiting, of all on the machine |
 |---|---|---|--:|---|---|
@@ -401,11 +426,26 @@ it.
 | TP2 | 02:17:29 to 02:21:15 | `task`, with TP1 at once | 226 s | 214 passed | 803 of 1,755, between them |
 | TC | 02:21:16 to 02:23:13 | `task`, counting, with `count-starts.sh` | 117 s | 214 passed | 876 on the machine |
 
+**The other instruments:** `starts.sh` and the quiet probe ran in the held
+turn, with no test run going. `gitshim.sh` ran at 02:47, beside another
+card's test run, and `clistart.sh` at 03:50, beside F2, on a checkout whose
+`cli/` is `ba02dba`'s. `clicalls.sh` counts the places in `ba02dba`'s tests
+that start the CLI, `waited.awk` reads M1's samples, and `startcost.sh` and
+`sleeps.sh` read C1's log of the programs its cases started.
+
 ### The instruments
 
 Put these in one folder, make them executable, and run them from the folder
 the results should go in. Only the three patches change anything, and only in
 the checkout they are given, which should be a throwaway one.
+
+They are the scripts that took the numbers, tidied, and each gives the same
+numbers from the files the runs here left, which this repo does not keep.
+Those runs had one `asp.sh` going for the whole session, from 01:27 to
+03:52, rather than one for each run and one for the held turn, and its log
+stands in for each run's `.asp` file and for `held.asp`. The held turn's
+steps were run with its two patches on two checkouts, one each, rather than
+both on one.
 
 <details>
 <summary><code>probe.sh</code>: whether macOS checks new programs, from the first and second runs of 20 new scripts</summary>
@@ -535,27 +575,83 @@ done
 </details>
 
 <details>
-<summary><code>summary.sh</code>: a measured run's numbers</summary>
+<summary><code>turn.sh</code>: when a measured run had its turn and when it ended</summary>
 
 ```sh
 #!/bin/bash
-# summary.sh <name>: in the folder measure.sh wrote the run's files in, the
-# run's numbers: when it had its turn and when it ended, its wall time, the
-# CPU's split meanwhile, what macOS's check of new programs did meanwhile, its
-# cases' times added up, and what its workers were doing (classify.awk).
-K=$(cd "$(dirname "$0")" && pwd)
+# turn.sh <name>: the run measure.sh ran as <name>, in the folder it wrote
+# the run's files in: the pid of its runner, when it had its turn in the pool
+# and when it ended, in seconds since 1970. Its turn is the first of its
+# samples to show its own entry in the pool, not waiting; its end is the time
+# measure.sh noted after it, or else its last sample.
 n=$1
 pid=$(awk '$(NF - 1) == "bash" && $NF == "test/run.sh" { print $1; exit }' "$n.ps")
 [ -n "$pid" ] || pid=$(awk '$(NF - 2) == "bash" && $(NF - 1) == "test/run.sh" { print $1; exit }' "$n.ps")
 t0=$(awk -v p="$pid" '/^@ / { for (i = 5; i <= NF; i++) if ($i ~ "^runs/[0-9]+\\." p "\\.(share|jobs)$") { print $2; exit } }' "$n.ps")
 t1=$(awk '/^== after / { print $NF }' "$n.meta" 2>/dev/null)
 [ -n "$t1" ] || t1=$(awk '/^@ / { t = $2 } END { print t }' "$n.ps")
+echo "$pid $t0 $t1"
+```
+
+</details>
+
+<details>
+<summary><code>checks.sh</code>: what macOS's check did on the whole machine between two times</summary>
+
+```sh
+#!/bin/bash
+# checks.sh <asp file> <from> <to>: what macOS's check of new programs did on
+# the whole machine between two times, in seconds since 1970, from the lines
+# asp.sh wrote then: the programs started, and the programs checked, which
+# are those added to the check's cache of programs already checked, each in
+# all and a second; the seconds programs spent asleep, waiting on the check,
+# in all and for each program checked; and how many programs were waiting on
+# it, on average.
+awk -v a="$2" -v b="$3" '
+  $1 >= a && $1 <= b {
+    if (t0 == "") { t0 = $1; e0 = $2; s0 = $3; c0 = $5 }
+    t1 = $1; e1 = $2; s1 = $3; c1 = $5; p += $6; k++
+  }
+  END {
+    if (k < 2) { print "checks.sh: the file has fewer than two lines between those times" > "/dev/stderr"; exit 1 }
+    d = t1 - t0; c = c1 - c0; z = (s1 - s0) / 1e6
+    printf "%d s: %d programs started, %.0f a second; %d checked, %.1f a second; %.1f s asleep in the check, %.2f s for each checked; %.1f waiting on it on average\n", d, e1 - e0, (e1 - e0) / d, c, c / d, z, c ? z / c : 0, p / k
+  }' "$1"
+```
+
+</details>
+
+<details>
+<summary><code>summary.sh</code>: a measured run's numbers</summary>
+
+```sh
+#!/bin/bash
+# summary.sh <name>: in the folder measure.sh wrote the run's files in, the
+# run's numbers: when it had its turn and when it ended (turn.sh), its wall
+# time, the CPU's split meanwhile and what used the processors' time, what
+# macOS's check of new programs did meanwhile (checks.sh), its cases' times
+# added up (areas.sh), and what its workers were doing (classify.awk). Run it
+# on the machine the run went on, whose processors it counts.
+K=$(cd "$(dirname "$0")" && pwd)
+n=$1
+read -r pid t0 t1 <<< "$("$K/turn.sh" "$n")"
 echo "run $n: pid $pid, turn at $t0 ($(date -r "$t0" '+%H:%M:%S')), ended at $t1 ($(date -r "$t1" '+%H:%M:%S')), wall $((t1 - t0)) s"
 echo "result: $(tail -n 1 "$n.out")"
-awk -v a="$t0" -v b="$t1" '$1 >= a && $1 < b { n++; u += $2; s += $3; i += $4 } END { if (n) printf "CPU while it ran (%d s of iostat): user %.1f%%, sys %.1f%%, idle %.1f%%\n", n, u / n, s / n, i / n }' "$n.cpu"
-awk -v a="$t0" -v b="$t1" '/^@ / && $2 >= a && $2 <= b { if (x0 == "") { x0 = $3; y0 = $4 }; x1 = $3; y1 = $4 } END { printf "XprotectService used %.0f s of CPU meanwhile, syspolicyd %.0f s\n", x1 - x0, y1 - y0 }' "$n.ps"
-awk -v a="$t0" -v b="$t1" '$1 >= a && $1 <= b { if (e0 == "") { e0 = $2; s0 = $3; w0 = $4; c0 = $5 }; e1 = $2; s1 = $3; w1 = $4; c1 = $5; p += $6; k++ }
-  END { printf "macOS check (machine-wide): %d execs (%.0f a second), %.0f s asleep in the check, %.1f s working, %d programs added to its cache, %.1f execs waiting on it on average\n", e1 - e0, (e1 - e0) / (b - a), (s1 - s0) / 1e6, (w1 - w0) / 1e6, c1 - c0, p / k }' "$n.asp"
+# The CPU time XprotectService and syspolicyd used while the run went, and
+# its cases', in seconds.
+read -r xp sp <<< "$(awk -v a="$t0" -v b="$t1" '/^@ / && $2 >= a && $2 <= b { if (x0 == "") { x0 = $3; y0 = $4 }; x1 = $3; y1 = $4 } END { printf "%.0f %.0f\n", x1 - x0, y1 - y0 }' "$n.ps")"
+cases=$(awk '$1 != "-" { s += $2 + $3 } END { printf "%.0f\n", s }' "$n.times")
+awk -v a="$t0" -v b="$t1" -v cpus="$(sysctl -n hw.ncpu)" -v cases="$cases" -v xp="$xp" -v sp="$sp" '
+  $1 >= a && $1 < b { n++; u += $2; s += $3; i += $4 }
+  END {
+    if (!n) exit
+    printf "CPU while it ran (%d s of iostat): user %.1f%%, sys %.1f%%, idle %.1f%%\n", n, u / n, s / n, i / n
+    busy = (u + s) / 100 * cpus
+    printf "processor-seconds meanwhile: %d, %d s on %d processors, %.0f of them busy: the cases %d, XprotectService %d and syspolicyd %d, everything else %.0f\n", n * cpus, n, cpus, busy, cases, xp, sp, busy - cases - xp - sp
+  }' "$n.cpu"
+checks=$("$K/checks.sh" "$n.asp" "$t0" "$t1")
+echo "macOS's check, the whole machine: $checks"
+awk -v xp="$xp" -v c="$(echo "$checks" | sed -E 's/.*; ([0-9]+) checked,.*/\1/')" 'BEGIN { if (c) printf "XprotectService used %d s of CPU, %.3f s for each program checked\n", xp, xp / c }'
 "$K/areas.sh" "$n.times" | sed -n '/^all /p'
 awk '{ c[$4]++ } END { printf "cases: %d passed, %d failed\n", c["passed"], c["failed"] }' "$n.times"
 awk -f "$K/classify.awk" "$n.ps"
@@ -570,15 +666,16 @@ awk -f "$K/classify.awk" "$n.ps"
 #!/bin/bash
 # areas.sh <times file>: each area's cases added up, in the order of the
 # runner's AREAS, then all of them: cases, failed, wall, user, sys and CPU
-# (user + sys), in seconds; then the 20 slowest cases.
+# (user + sys), in seconds, and CPU as a share of wall; then the 20 slowest
+# cases.
 awk 'BEGIN { split("install space task skills handoff linear runner release guard after-merge profile host usage memory", order, " ") }
   $1 == "-" { nt++ }
   { n[$5]++; if ($4 == "failed") f[$5]++; w[$5] += $1; u[$5] += $2; s[$5] += $3; W += $1; U += $2; S += $3; if ($4 == "failed") F++ }
   END {
-    printf "%-12s %5s %6s %9s %9s %9s %9s\n", "area", "cases", "failed", "wall", "user", "sys", "cpu"
+    printf "%-12s %5s %6s %9s %9s %9s %9s %8s\n", "area", "cases", "failed", "wall", "user", "sys", "cpu", "cpu/wall"
     for (i = 1; i in order; i++) { a = order[i]; if (!(a in n)) continue
-      printf "%-12s %5d %6d %9.1f %9.1f %9.1f %9.1f\n", a, n[a], f[a], w[a], u[a], s[a], u[a] + s[a] }
-    printf "%-12s %5d %6d %9.1f %9.1f %9.1f %9.1f\n", "all", NR, F, W, U, S, U + S
+      printf "%-12s %5d %6d %9.1f %9.1f %9.1f %9.1f %7.0f%%\n", a, n[a], f[a], w[a], u[a], s[a], u[a] + s[a], w[a] ? 100 * (u[a] + s[a]) / w[a] : 0 }
+    printf "%-12s %5d %6d %9.1f %9.1f %9.1f %9.1f %7.0f%%\n", "all", NR, F, W, U, S, U + S, W ? 100 * (U + S) / W : 0
     if (nt) printf "cases with no times: %d\n", nt
   }' "$1"
 echo
@@ -678,6 +775,42 @@ END { flush(); for (f in seen) n++; print n }
 </details>
 
 <details>
+<summary><code>waited.awk</code>: each case's own programs seen waiting on the check</summary>
+
+```awk
+# awk [-v only=<case>] -f waited.awk <run>.ps: the programs of each case's
+# own seen waiting on macOS's check, each counted once: for each case, how
+# many, or, with only=<case>, which. A check shorter than the time between two
+# samples can be missed, so these are at least the case's programs checked.
+/^@ / { flush(); next }
+{ p = $1; pp[p] = $2; c = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", c); cmd[p] = c }
+function flush(   p, q, cs, prog, n, a) {
+  for (p in cmd) if (cmd[p] ~ /^\/usr\/bin\/env /) {
+    cs = ""
+    for (q = p; q in pp; q = pp[q]) if (cmd[q] ~ /run\.sh --case /) { cs = cmd[q]; break }
+    if (cs == "") continue
+    # "<area> <case>", from "... run.sh --case <area> <case> <count file>"
+    sub(/.*run\.sh --case /, "", cs); sub(/ [^ ]*$/, "", cs)
+    prog = cmd[p]; sub(/^\/usr\/bin\/env [^ ]+ /, "", prog); sub(/ .*/, "", prog)
+    if ((cs, prog) in seen) continue
+    seen[cs, prog] = 1; many[cs]++
+    n = split(prog, a, "/"); which[cs] = which[cs] " " a[n - 1] "/" a[n]
+  }
+  delete cmd; delete pp
+}
+END {
+  flush()
+  if (only != "") {
+    for (cs in many) if (cs ~ (" " only "$")) printf "%s: %d programs seen waiting:%s\n", cs, many[cs], which[cs]
+    exit
+  }
+  for (cs in many) printf "%3d  %s\n", many[cs], cs | "sort -k2"
+}
+```
+
+</details>
+
+<details>
 <summary><code>alone.sh</code>: whether a run had the pool to itself</summary>
 
 ```sh
@@ -700,6 +833,49 @@ awk '
   }
   !pid && $(NF - 1) == "bash" && $NF == "test/run.sh" { pid = $1 }
   END { printf "%d samples after its turn, %d with another run going\n", n, o }' "$1.ps"
+```
+
+</details>
+
+<details>
+<summary><code>inside.sh</code>: the other runs' probes that went while a run did</summary>
+
+```sh
+#!/bin/bash
+# inside.sh <name>: in the folder measure.sh wrote its runs' files in, the
+# probes it ran for the other runs while the run <name> went, from its turn
+# to its end (turn.sh). Each probe runs 40 new programs, 20 new scripts and
+# 20 copies, which macOS checks beside the run's own. A probe goes from the
+# time its block in a .meta file starts to that time plus the times it
+# printed, and 5 s more for what measure.sh runs before it.
+K=$(cd "$(dirname "$0")" && pwd)
+read -r _ a b <<< "$("$K/turn.sh" "$1")"
+for f in *.meta; do
+  [ "$f" = "$1.meta" ] && continue
+  awk -v r="${f%.meta}" -v a="$a" -v b="$b" '
+    function took(after,   s, x) { s = $0; sub(".*" after, "", s); split(s, x, /[^0-9.]+/); return x[1] }
+    /^== / { at = $NF; w = $2 }
+    /new scripts, first run/ {
+      e = at + 5 + took("first run: ") + took("second run: ") + took("already run: ") + took("hard links to it: ")
+      if (at < b && e > a) printf "%+5d s to %+4d s of its turn: the probe %s %s\n", at - a, e - a, w, r
+    }' "$f"
+done | sort -n | awk -v r="$1" '{ print } END { printf "%d probes went while %s did\n", NR, r }'
+```
+
+</details>
+
+<details>
+<summary><code>busiest.sh</code>: the busiest processes as each run was queued and as it ended</summary>
+
+```sh
+#!/bin/bash
+# busiest.sh: in the folder measure.sh wrote its runs' files in, the
+# processes top named among the four busiest each time measure.sh noted
+# them, before each run and after it, with how many of those lists each is in.
+for f in *.meta; do
+  awk '/^== / { on = 0 } /^PID/ { on = 1; k = 0; next }
+    on && NF >= 4 && k < 4 { k++; c = $4; for (i = 5; i <= NF; i++) c = c " " $i; print c }' "$f"
+done | sort | uniq -c | sort -rn
 ```
 
 </details>
@@ -795,6 +971,19 @@ rmdir "$d"
 </details>
 
 <details>
+<summary><code>clicalls.sh</code>: the places in the tests that start the CLI</summary>
+
+```sh
+#!/bin/bash
+# clicalls.sh <checkout>: how many places in the checkout's tests start a
+# case's copy of the CLI, which setup in test/helpers.sh names $E: each "$E",
+# or $E and a space, in the test files.
+cd "$1/test" && grep -o -E '"\$E"|\$E ' ./*.sh | wc -l
+```
+
+</details>
+
+<details>
 <summary><code>startcost.sh</code>: the time a counting run's cases spent starting programs</summary>
 
 ```sh
@@ -821,6 +1010,24 @@ awk -v cases="$2" '
 </details>
 
 <details>
+<summary><code>sleeps.sh</code>: the sleeps a counting run's cases started, and their lengths</summary>
+
+```sh
+#!/bin/bash
+# sleeps.sh <starts.log>: the sleeps the cases of a counting run started,
+# which count-starts.sh notes with their lengths: how many of each length,
+# and the seconds they asked for, then all of them.
+awk '$1 == "sleep" { n[$2]++; s[$2] += $2; N++; T += $2 }
+  END {
+    for (k in n) printf "sleep %-6s %6d %8.1f s\n", k, n[k], s[k] | "sort -k3 -rn"
+    close("sort -k3 -rn")
+    printf "all          %6d %8.1f s asked for\n", N, T
+  }' "$1"
+```
+
+</details>
+
+<details>
 <summary><code>held.sh</code>: the held turn: the quiet probe, starts.sh, and one area alone, two runs of it at once, and a run of it that counts</summary>
 
 ```sh
@@ -832,12 +1039,15 @@ awk -v cases="$2" '
 # cases' times, its workers' waits for a slot (slot-waits.sh) and samples,
 # then <area> alone again, counting the programs its cases start
 # (count-starts.sh, with its wrappers in ./wrap and its log ./starts.log).
-# Then give the turn back. Everything goes in the current folder, and
-# held.log says when each step began and ended. The checkout needs
-# slot-waits.sh first; count-starts.sh is applied here.
+# Then give the turn back. Everything goes in the current folder: held.log
+# says when each step began and ended, and asp.sh writes macOS's counters
+# into held.asp all the while, for heldsum.sh. The checkout needs
+# slot-waits.sh first. count-starts.sh is applied here, before the turn, so
+# that macOS checks its wrappers then, not in the counting run.
 K=$(cd "$(dirname "$0")" && pwd)
 M=$PWD C=$1 area=$2 H=$PWD/holder P=$PWD/pool
 log() { echo "$(date +%s) $(date '+%H:%M:%S') $*" >> "$M/held.log"; }
+"$K/count-starts.sh" "$C" "$M/wrap" "$M/starts.log"
 # The holder: a copy of the runner whose one area has one case, which holds
 # the turn until $HOLD/release is there.
 mkdir -p "$H/test"
@@ -855,32 +1065,82 @@ CASES=hold
 CASE
 (cd "$H" && HOLD=$H OCNUS_TEST_JOBS=1 exec bash test/run.sh install) > "$M/holder.out" 2>&1 &
 holder=$!
+"$K/asp.sh" "$holder" "$M/held.asp" &
+log "holder started"
 until [ -e "$H/held" ]; do kill -0 "$holder" 2>/dev/null || exit 1; sleep 2; done
 log "held; runs: $(ls "$HOME/.config/ocnus/test-runs/runs" | tr '\n' ' ')"
 sleep 30
 log "quiet half minute over"
-{ "$K/probe.sh"; "$K/starts.sh"; } >> "$M/held.log" 2>&1
+"$K/probe.sh" >> "$M/held.log" 2>&1
+log "probe done"
+"$K/starts.sh" >> "$M/held.log" 2>&1
+log "starts done"
 rm -rf "$P"
 mkdir -p "$P"
 run() {
   (cd "$C" && exec env OCNUS_HOME="$P" OCNUS_TEST_TIMES="$M/$1.times" OCNUS_SLOT_WAITS="$M/$1.slots" "${@:2}" ocnus tests run npm test -- "$area") > "$M/$1.out" 2>&1
 }
-log "alone"
+log "alone: $area"
 run alone & j=$!
 "$K/sample.sh" "$j" "$M/alone.ps" &
 wait "$j"
-log "two at once"
+log "alone done: $(tail -n 1 "$M/alone.out")"
+log "pair: $area"
 run first & a=$!
 run second & b=$!
 "$K/sample.sh" "$a" "$M/first.ps" &
 "$K/sample.sh" "$b" "$M/second.ps" &
-wait "$a" "$b"
-log "counting"
-"$K/count-starts.sh" "$C" "$M/wrap" "$M/starts.log"
+wait "$a"
+log "pair a done: $(tail -n 1 "$M/first.out")"
+wait "$b"
+log "pair b done: $(tail -n 1 "$M/second.out")"
+log "counting: $area"
+: > "$M/starts.log"
 run counted OCNUS_COUNT_WRAP="$M/wrap"
-log "done"
+log "counting done: $(tail -n 1 "$M/counted.out")"
 : > "$H/release"
 wait "$holder"
+log "released; runs: $(ls "$HOME/.config/ocnus/test-runs/runs" | tr '\n' ' ')"
+```
+
+</details>
+
+<details>
+<summary><code>heldsum.sh</code>: the held turn's numbers</summary>
+
+```sh
+#!/bin/bash
+# heldsum.sh: in the folder held.sh wrote its files in, the held turn's
+# numbers. What macOS's check did on the whole machine in the quiet half
+# minute and while each step's runs went, from held.asp between the times
+# held.log gives (checks.sh), and what the probe printed then. Then, for each
+# run: its turn to end, from its first and last samples, or from held.log for
+# the counting run, which has none; its result; its own programs seen waiting
+# on the check (checked.awk); what its workers were doing (classify.awk); and
+# its workers' waits for a slot: in all, on average and the longest.
+K=$(cd "$(dirname "$0")" && pwd)
+# at <words>: the time of the first line of held.log that starts with them.
+at() { awk -v w="$1" '{ t = $0; sub(/^[0-9]+ [0-9:]+ /, "", t) } index(t, w) == 1 { print $1; exit }' held.log; }
+hm() { date -r "$1" '+%H:%M:%S'; }
+echo "macOS's check, the whole machine:"
+for w in "the quiet half minute|held;|quiet half minute over" "alone|alone:|alone done" \
+  "two at once|pair:|pair b done" "counting|counting:|counting done"; do
+  IFS='|' read -r what from to <<< "$w"
+  echo "  $what, $(hm "$(at "$from")") to $(hm "$(at "$to")"): $("$K/checks.sh" held.asp "$(at "$from")" "$(at "$to")")"
+done
+echo "the probe: $(grep -m 1 'new scripts, first run' held.log)"
+for r in alone first second; do
+  echo
+  read -r a b <<< "$(awk '/^@ / { if (!a) a = $2; b = $2 } END { print a, b }' "$r.ps")"
+  echo "$r: $(hm "$a") to $(hm "$b"), $((b - a)) s, from its first sample to its last"
+  echo "result: $(tail -n 1 "$r.out")"
+  echo "its own programs seen waiting on the check: $(awk -f "$K/checked.awk" "$r.ps")"
+  awk '{ n++; s += $1; if ($1 > m) m = $1 } END { printf "its workers waited %.1f s for a slot in all, %d of them, %.2f s each on average, at most %.2f s\n", s, n, s / n, m }' "$r.slots"
+  awk -f "$K/classify.awk" "$r.ps" | sed -n '1,7p'
+done
+echo
+echo "counted: $(hm "$(at "counting:")") to $(hm "$(at "counting done")"), $(( $(at "counting done") - $(at "counting:") )) s, from held.log"
+echo "result: $(tail -n 1 counted.out)"
 ```
 
 </details>
@@ -1019,12 +1279,14 @@ whole run alone, which takes 340 to 355 s today (M1, J10a, J10b):
    - *What would change:* three things, each on its own. The cases find the
      real git ahead of `/usr/bin/git`, say through a link to `xcrun -f git`
      in a folder of the run's at the front of their `PATH`: 3.8 ms less for
-     each of 4,857 starts, about 2 s. `cli/ocnus` reads only the files in
-     `cli/lib/` that its command needs, rather than all of them: up to 23 ms
-     of CPU less for each start, and about 1,200 lines of the tests start it,
-     about 3 s if each line runs once. `machine_snapshot` starts one program
-     for a whole snapshot rather than one for each file: up to 6,105 starts
-     of `cksum` and some of the 5,348 of `readlink`, about 1 s.
+     each of 4,857 starts, about 2 s, as `gitshim.sh` took 6.5 ms for a start
+     through `/usr/bin/git` and 2.7 ms for one of the real git, on average
+     over its two rounds. `cli/ocnus` reads only the files in `cli/lib/` that
+     its command needs, rather than all of them: up to 23 ms of CPU less for
+     each start (`clistart.sh`), and the tests start it in about 1,200 places
+     (`clicalls.sh`), about 3 s if each runs once. `machine_snapshot` starts
+     one program for a whole snapshot rather than one for each file: up to
+     6,105 starts of `cksum` and some of the 5,348 of `readlink`, about 1 s.
    - *The number:* worked out from C1's counts and what one start cost in
      `starts.sh`, on a quiet machine, and in `gitshim.sh` and `clistart.sh`,
      beside a test run, divided by the 10 processors, which are then the
