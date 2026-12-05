@@ -15,10 +15,11 @@ layouts (whole-window arrangements of mods).
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
 | `mods/step-counts/` | The Step counts section, right above Usage and about as small: the seven steps, each with a dot for every card of the space that is showing that stands on it, coloured by how the card's agent is doing, and how many there are. See [The Step counts section](#the-step-counts-section). |
+| `mods/needs-you/` | Needs you, the right column of `vibe`: the questions that wait on you in the space that is showing, most urgent first, each answered with a click, with nothing typed in the agent's tab. See [Needs you](#needs-you). |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
 | `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section, the Memory mod and the CPU mod in the sidebar, with the Step counts right above Usage, Usage above Memory and CPU, and Memory right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
-| `layouts/vibe.json` | Three columns side by side, each the window's full height, for steering every agent without reading code. The left one is the sidebar, 268px wide as `default`'s is: Herdr's brand, the layout dropdown, the Ocnus spaces panel and, at its bottom, the Step counts section, the Usage section, the Memory mod and the CPU mod, stacked in that order with nothing between them. The middle one is the place for the card list (LAB-237) above the place for Brainstorm (LAB-240), and the right one is the place for Needs you (LAB-238), which turns into the opened agent (LAB-239). Those three places are still empty: each is a column with nothing in it, which its card swaps for the mod's block, so the layout names no mod that is not installed. It shows no files, diffs or split terminals: it has no Files panel, no Changes panel, no tab bar and no block for a tab's terminals, shown or hidden, so code is only in the pull requests. It has no settings button and no footer either: the settings button is on `default`, and Herdr's Settings still opens by its key. The `names` mod is beside the brand, in a block 1px wide. `layouts/vibe.svg`, beside it, is its picture in Herdr's Settings: `ocnus install` and `ocnus update` link it, and `ocnus status` lists it, as they do a layout. |
+| `layouts/vibe.json` | Three columns side by side, each the window's full height, for steering every agent without reading code. The left one is the sidebar, 268px wide as `default`'s is: Herdr's brand, the layout dropdown, the Ocnus spaces panel and, at its bottom, the Step counts section, the Usage section, the Memory mod and the CPU mod, stacked in that order with nothing between them. The middle one is the place for the card list (LAB-237) above the place for Brainstorm (LAB-240), and the right one is Needs you, the `needs-you` mod (see [Needs you](#needs-you)), which turns into the opened agent (LAB-239). The two places in the middle are still empty: each is a column with nothing in it, which its card swaps for the mod's block, so the layout names no mod that is not installed. It shows no files, diffs or split terminals: it has no Files panel, no Changes panel, no tab bar and no block for a tab's terminals, shown or hidden, so code is only in the pull requests. It has no settings button and no footer either: the settings button is on `default`, and Herdr's Settings still opens by its key. The `names` mod is beside the brand, in a block 1px wide. `layouts/vibe.svg`, beside it, is its picture in Herdr's Settings: `ocnus install` and `ocnus update` link it, and `ocnus status` lists it, as they do a layout. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -848,6 +849,7 @@ ocnus task answer <space> <card> <question> <answer>
   |---|---|
   | `id` | The question's id, a string: what `task answer` takes |
   | `card`, `kind`, `text` | The card, one of the four kinds, and what is asked. A permission prompt's text names the tool and what it would do, such as `Allow Bash to run: npm test` or `Allow Edit on the file: /repo/app.ts` |
+  | `step` | The step the question's agent is at. For an approval, a choice or a merge, the step of its hand-off. For a permission prompt, the step its card stands on, as the Step counts section places a card: the step that comes next when the card's latest hand-off is `done`, and that hand-off's own step otherwise, as after an answer. null for a card with no hand-off |
   | `options` | The options, a list of strings |
   | `at`, `seconds` | When it was asked, in UTC, and how many seconds ago |
   | `summary` | The summary the agent recorded with the question, or null |
@@ -1190,6 +1192,94 @@ ocnus task answer <space> <card> <question> <answer>
   in the space every second or two, and read `task log` again as soon as a
   tab opens, closes or is renamed, or one of its terminals reports another
   status. They also read it again every 6 seconds.
+
+### Needs you
+
+On the `vibe` layout, the right column is Needs you: the questions that
+wait on you in the space that is showing, as `task asks` lists them (see
+[Hand-offs](#hand-offs)), each answered with a click and with nothing typed
+in the agent's tab. An agent with no question waiting is not in it.
+
+- **It lists what `task asks <space> --json` lists, most urgent first:**
+  permission prompts, approvals and the agents' own lists of options, then
+  merges, and within each of those two groups the question that has waited
+  longest first. That is ocnus's order, oldest first, with the merges moved
+  after the rest, which is the one thing the mod orders. Its heading says how
+  many there are, as `Needs you · 3`.
+- **Each question shows** its card's ID and title, the step its agent is at
+  (`step`), how long it has waited, as `<1m`, then in whole minutes, hours
+  or days, such as `6m`, `2h` or `3d`, and its kind: Permission, Approve? or
+  Asking in the theme's `blocked` colour, and Merge? in its `done` colour.
+  Under them come the question's text and, when the agent recorded one with
+  it, its summary. The titles come from `task ls <space> --json`, so a card
+  `task ls` does not list, as when no Linear key is saved, shows its ID
+  alone. A read of the titles that fails leaves the ones the space's last
+  read gave.
+- **A permission prompt, an approval and a merge show their options as
+  buttons in a row**, in the order ocnus gives them, the first standing
+  out. Each answers with the option ocnus gave:
+
+  | Kind | Button | Answers with |
+  |---|---|---|
+  | `permission` | Yes | `allow` |
+  | `permission` | No | `refuse` |
+  | `permission` | Yes, and don't ask again, only where the prompt offers it | `allow from now on` |
+  | `approval` | Approve, Change breakdown, Change plan, Change specification: each option with a capital | the option, such as `approve` |
+  | `merge` | Merge | `merge`, which merges the card's pull requests on GitHub |
+  | `merge` | Ask for changes | `a change you want made`, which goes to the agent |
+  | `merge` | Open and a pull request's repo and number, such as `Open acme/api#7 ↗`, for each of the card's open pull requests (`pulls`) | nothing: it opens the pull request in your browser |
+
+  A merge's `stop here` has no button: give it in the agent's tab.
+- **An agent's own list of options is a stack of rows**, in the agent's
+  order, each with its number and the option as the agent wrote it, on as
+  many lines as it needs. The last row is Something else. A click on it
+  answers nothing and runs no command: it sets Herdr's shared value
+  `ocnus.open` to `{space, card}`, which the opened agent (LAB-239) reads to
+  open that agent on its conversation, where you answer in your own words.
+  Until the opened agent is installed, nothing reads it. When the agent's
+  own last option is Something else, in any case, it shows once, as that
+  row.
+- **A click on any other button or row answers its question,** with
+  `ocnus task answer <space> <card> <question> <option>`. From the click,
+  the question shows the choice beside a spinner in place of its buttons or
+  rows, and takes no second answer. Once the command exits zero, which is
+  once ocnus says the agent, the prompt's hook or GitHub took the answer,
+  it shows `✓ Sent:` and the choice until ocnus no longer lists the
+  question. Each question has its own state, so one being sent holds no
+  other. The questions are read again as soon as an answer has ended.
+- **When ocnus refuses the answer or cannot deliver it,** the question shows
+  what `task answer` said, with its buttons or rows back under it, and
+  nothing reads as sent, so a question that still waits can be answered
+  again. That is so for a question answered already in the tab, one whose
+  agent is not running, a pull request GitHub will not merge as it stands,
+  and each of the other refusals under [Hand-offs](#hand-offs), and for a
+  command that cannot start or has not ended after 2 minutes.
+- **It keeps up on its own** while Herdr's window is visible. It looks every
+  second, and reads the questions again every 4 seconds, at once when
+  Herdr's tabs in the space open, close, are renamed or report another
+  status, and once an answer has ended. So a question shows within 5
+  seconds of ocnus listing it, and goes within 5 seconds of ocnus no longer
+  listing it, however it was answered: by a click, in the agent's tab or by
+  a merge on GitHub, which ocnus records within a minute. Showing another
+  space reads that space's questions at once. The spaces and the cards'
+  titles are read when another space shows and every minute, on their own,
+  so a slow Linear never holds the questions up. Nothing is read while the
+  window is hidden, and it redraws only when what it shows has changed.
+- **In place of the list, one line says why** there is none:
+
+  | It says | When |
+  |---|---|
+  | `Nothing needs you.` | No question waits on you in the space. |
+  | `This space is not an ocnus space.` | The Herdr space that is showing is not one of ocnus's spaces. |
+  | `This ocnus cannot list the questions. Run: ocnus update` | The `ocnus` it runs is from before `task asks`. |
+  | What `task asks` or `space ls` said, such as that `sqlite3` is not installed | Either one failed, or could not run. |
+
+- **It works nothing out itself.** The space comes from `space ls --json`,
+  the questions from `task asks <space> --json`, the titles from
+  `task ls <space> --json`, and what an answer does from `task answer`, so
+  Needs you and the commands always agree. It runs the `ocnus` on your
+  `PATH`, or the copy it is linked from when Herdr cannot start that, as the
+  other panels do.
 
 ### The Step counts section
 

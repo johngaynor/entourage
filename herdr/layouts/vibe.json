@@ -137,8 +137,13 @@
       "children": [
         {
           "id": "needs-you",
-          "type": "column",
-          "children": []
+          "type": "block",
+          "content": {
+            "mod": "needs-you"
+          },
+          "size": {
+            "weight": 1
+          }
         }
       ],
       "size": {

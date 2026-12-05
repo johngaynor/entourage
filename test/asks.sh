@@ -361,7 +361,7 @@ asks_lists_a_permission_prompt() {
   [ "$(printf '%s' "$ASKS" | jq -c '[.questions[] | has("pulls")]')" = '[false,false]' ] ||
     fail "a permission prompt has pull requests: $ASKS"
   [ "$(printf '%s' "$ASKS" | jq -c '[.questions[] | keys] | add | unique')" = \
-    '["at","card","id","kind","options","running","seconds","summary","text","tool","words"]' ] ||
+    '["at","card","id","kind","options","running","seconds","step","summary","text","tool","words"]' ] ||
     fail "a permission prompt has other fields than the list's: $ASKS"
   [[ $with =~ ^p[0-9a-f]{8}$ ]] || fail "the prompt's id is not p and eight hex digits: $with"
   # The question copies a command, so only the human can read it.
@@ -431,6 +431,59 @@ EOF
   # Several prompts of one card wait at once, each with an id of its own.
   [ "$(printf '%s' "$ASKS" | jq -c '[.questions[].id] | (length == 6) and (unique | length == 6)')" = true ] ||
     fail "six prompts of one card are not six questions: $ASKS"
+  # shellcheck disable=SC2086
+  hold_stop $pids
+}
+
+# Each question gives the step its agent is at, as `step`. An approval, a
+# choice and a merge give the step of their hand-off. A permission prompt
+# gives the step its card stands on, as the Step counts section places a
+# card: the step that comes next when the card's latest hand-off is done,
+# with setup, start's old name, counted as start, and that hand-off's own
+# step otherwise, as after an answer. A card with no hand-off stands on no
+# step. The plain list does not show it.
+asks_gives_each_question_its_step() {
+  asks_demo
+  approval_waits
+  merge_waits
+  hand ABC-2 'step: plan
+status: needs-human
+question: Keep the old exporter?
+options: keep it | remove it'
+  # ABC-4 has done its build step, ABC-5's question has been answered, ABC-6
+  # was started before start had its name, and ABC-7 has no hand-off.
+  hand ABC-4 'step: build
+status: done
+next: review
+summary: Built it in one commit.'
+  hand ABC-5 'step: review
+status: needs-human
+question: Build again?
+options: build again | stop here'
+  hand ABC-5 'step: review
+status: answered
+answer: build again'
+  store_q "insert into handoffs (at, space, card, step, status, next)
+    values (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'demo', 'ABC-6', 'breakdown', 'done', 'setup');" >/dev/null
+  core_terminals abc-4-x:t4 abc-5-x:t5 abc-6-x:t6 abc-7-x:t7
+  local t pids='' out
+  for t in 4 5 6 7; do
+    hc_term "t$t" blocked permission
+    hold_start "ABC-$t" "t$t" "$(permission_input "npm test -- $t")"
+    pids="$pids $HOOK_PID"
+  done
+  asks_json
+  [ "$(printf '%s' "$ASKS" | jq -c '[.questions[] | [.card, .kind, .step]] | sort')" = \
+    '[["ABC-1","approval","breakdown"],["ABC-2","choice","plan"],["ABC-3","merge","pr"],["ABC-4","permission","review"],["ABC-5","permission","review"],["ABC-6","permission","start"],["ABC-7","permission",null]]' ] ||
+    fail "wrong steps: $(printf '%s' "$ASKS" | jq -c '[.questions[] | [.card, .kind, .step]]')"
+  # Only the step is new: what only task answer reads is still left out.
+  [ "$(printf '%s' "$ASKS" | jq -c '[.questions[] | select(.kind != "permission") | keys] | add | unique')" = \
+    '["at","card","id","kind","options","pulls","running","seconds","step","summary","text","words"]' ] ||
+    fail "a hand-off's question has other fields than the list's: $ASKS"
+  out=$("$E" task asks demo 2>&1) || fail "task asks exited non-zero: $out"
+  printf '%s\n' "$out" | grep -Eq '^ABC-4  permission  p[0-9a-f]{8}  asked [0-9T:Z-]+, [0-9]+s ago$' ||
+    fail "the plain list's line for a prompt changed: $out"
+  ! printf '%s\n' "$out" | grep -Eq 'step|review' || fail "the plain list shows the step: $out"
   # shellcheck disable=SC2086
   hold_stop $pids
 }
@@ -1174,11 +1227,170 @@ agents_start_with_the_permission_hook() {
     fail "the hook's command did not print the decision: $(cat "$TMP/hook-out") $(cat "$TMP/hook-err")"
 }
 
+# --- the Needs you mod --------------------------------------------------------
+
+# A method of the Needs you mod's code, NEEDS_YOU_CODE: from the line that
+# starts with $1 after a method's indent to the line that ends it.
+needs_you_method() {
+  printf '%s\n' "$NEEDS_YOU_CODE" | awk -v m="  $1" 'index($0, m) == 1 { on = 1 } on { print } on && /^  }/{ exit }'
+}
+# The Needs you mod's code but the method that starts with $1.
+needs_you_rest() {
+  printf '%s\n' "$NEEDS_YOU_CODE" | awk -v m="  $1" 'index($0, m) == 1 { on = 1 } !on { print } on && /^  }/{ on = 0 }'
+}
+
+# The Needs you mod draws what `ocnus task asks <space> --json` lists for the
+# space that is showing, and answers with `ocnus task answer`, holding no
+# rules about questions, since no test can run a mod's code. Its heading
+# counts the questions, and the one thing it orders is the merges, which it
+# moves after the rest: nothing else is put out of ocnus's order. A question
+# shows its card's title from `task ls <space> --json`, and its kind's word.
+# Its buttons answer with a permission prompt's options as asks.sh has them,
+# and a merge's with sdlc-pr's change. Open PR opens the pull request and
+# runs nothing, and so does Something else, which sets ocnus.open for the
+# opened agent. task answer runs only in answer(), with the question's card,
+# its id and the option and no fallback, and the mod runs nothing but ocnus
+# and readlink. ✓ Sent comes from exit 0 alone, and a refusal shows what
+# ocnus said and puts the buttons back. It looks every second, reads every 4
+# seconds, at once when Herdr's tabs change and once an answer has ended, and
+# not while the window is hidden. It has a line for each thing that stands in
+# place of the list, and its sample, which `herdr-app check` draws, has a
+# question of each kind and each state of a click.
+needs_you_mod_asks_ocnus() {
+  local dir=$ROOT/herdr/mods/needs-you f sample body runner rest runs want allow refuse always change cards titled
+  f=$dir/main.js
+  [ -f "$f" ] || { fail "there is no herdr/mods/needs-you/main.js"; return; }
+  jq -e '.place == "none" and .title == "Needs you"' "$dir/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/needs-you/mod.json is not titled Needs you and placed by the layouts alone: $(cat "$dir/mod.json" 2>&1)"
+  # Its code, without comments or the sample `herdr-app check` draws.
+  NEEDS_YOU_CODE=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$f")
+  for want in '["space", "ls", "--json"]' '["task", "asks", space, "--json"]' '["task", "ls", space, "--json"]' \
+    'const LINKED_AT = "/herdr/mods/needs-you";' '${appHome()}/mods/needs-you' 'cx.timer.every(LOOK_MS, ' \
+    '`Needs you · ${questions.length}`' 'ordered(questions)' \
+    '["permission", "Permission"]' '["approval", "Approve?"]' '["choice", "Asking"]' '["merge", "Merge?"]' \
+    'q.kind === "merge" ? t.done : t.blocked' \
+    'const NOT_A_SPACE = "This space is not an ocnus space.";' \
+    'const OLD_CLI = "This ocnus cannot list the questions. Run: ocnus update";' \
+    'const NOTHING = "Nothing needs you.";' 'failure(r, "ocnus task asks")' \
+    'line(NOT_A_SPACE, ' 'line(OLD_CLI, ' 'line(this.error, ' 'line(NOTHING, '; do
+    case $NEEDS_YOU_CODE in *"$want"*) ;; *) fail "main.js does not have: $want" ;; esac
+  done
+  grep -qE '^const LOOK_MS = 1000;' "$f" || fail "main.js does not look every second"
+  grep -qE '^const ASKS_MS = 4000;' "$f" && grep -qE '^const DUE_MS = ASKS_MS - LOOK_MS / 2;' "$f" ||
+    fail "main.js does not read the questions every 4 seconds, at the fourth look"
+  grep -qE '^const TITLES_MS = 60000;' "$f" || fail "main.js does not read the titles every minute"
+  # Which questions wait, and what became of an answer, are ocnus's to say.
+  for want in ocnus.db readTextFile writeTextFile watchFolder 'asks/' '"needs-human"' '"answered"' '"merged"' \
+    '"task", "log"' '"task", "hold"' 'hc(' '.sort(' '.reverse('; do
+    case $NEEDS_YOU_CODE in *"$want"*) fail "main.js names $want outside its sample: that is ocnus's to say" ;; esac
+  done
+  # Most urgent first: ocnus's order, oldest first, with the merges after the rest.
+  printf '%s\n' "$NEEDS_YOU_CODE" | grep -qxF '  ...questions.filter((q) => q.kind !== "merge"),' &&
+    printf '%s\n' "$NEEDS_YOU_CODE" | grep -qxF '  ...questions.filter((q) => q.kind === "merge"),' ||
+    fail "ordered() does not keep ocnus's order with the merges moved after the rest"
+
+  # The buttons answer with the options as ocnus gives them.
+  allow=$(sed -n "s/^ASK_ALLOW='\([^']*\)'.*/\1/p" "$ROOT/cli/lib/asks.sh")
+  refuse=$(sed -n "s/.* ASK_REFUSE='\([^']*\)'.*/\1/p" "$ROOT/cli/lib/asks.sh")
+  always=$(sed -n "s/.* ASK_ALWAYS='\([^']*\)'.*/\1/p" "$ROOT/cli/lib/asks.sh")
+  change=$(sed -n 's/^options: merged | \([^|]*[^| ]\) | .*/\1/p' "$ROOT/skills/sdlc-pr/SKILL.md" | head -n 1)
+  [ -n "$allow" ] && [ -n "$refuse" ] && [ -n "$always" ] ||
+    fail "could not read a permission prompt's options from cli/lib/asks.sh: '$allow' '$refuse' '$always'"
+  [ -n "$change" ] || fail "could not read the change a merge asks for from skills/sdlc-pr/SKILL.md"
+  for want in "[\"$allow\", \"Yes\"]" "[\"$refuse\", \"No\"]" "[\"$always\", \"Yes, and don't ask again\"]" \
+    '["merge", "Merge"]' "[\"$change\", \"Ask for changes\"]" 'o.charAt(0).toUpperCase() + o.slice(1)'; do
+    case $NEEDS_YOU_CODE in *"$want"*) ;; *) fail "main.js does not have: $want" ;; esac
+  done
+  # Open PR, and Something else, answer nothing and run no command.
+  body=$(needs_you_method 'buttons(')
+  case $body in *'q.kind === "merge" && Array.isArray(q.pulls)'*'this.pull('*) ;;
+    *) fail "a merge has no Open PR button for each of its pull requests: $body" ;; esac
+  body=$(needs_you_method 'pull(')
+  case $body in *'cx.open_url(url)'*) ;; *) fail "Open PR does not open the pull request with open_url: $body" ;; esac
+  for want in 'this.ocnus(' 'exec(' 'this.answer(' 'setShared('; do
+    case $body in *"$want"*) fail "Open PR does more than open the pull request: $want" ;; esac
+  done
+  body=$(needs_you_method 'open(')
+  case $body in *'setShared("ocnus.open", { space, card: q.card })'*) ;;
+    *) fail "Something else does not set ocnus.open to the card: $body" ;; esac
+  for want in 'this.ocnus(' 'exec(' 'this.answer('; do
+    case $body in *"$want"*) fail "Something else does more than open the agent: $want" ;; esac
+  done
+  body=$(needs_you_method 'rows(')
+  for want in '(_e, cx) => this.answer(space, q, o, o, cx)' 'options.length + 1, SOMETHING_ELSE, t, () => this.open(space, q))'; do
+    case $body in *"$want"*) ;; *) fail "rows() does not have: $want" ;; esac
+  done
+  for want in 'const SOMETHING_ELSE = "Something else";' '.toLowerCase() === SOMETHING_ELSE.toLowerCase()'; do
+    case $NEEDS_YOU_CODE in *"$want"*) ;; *) fail "main.js does not have: $want" ;; esac
+  done
+
+  # task answer runs only in answer(), with no fallback, and ✓ Sent comes
+  # from its exit 0 alone. Anything else puts the buttons or rows back, under
+  # what ocnus said.
+  body=$(needs_you_method 'answer(')
+  [ -n "$body" ] || { fail "main.js has no answer()"; return; }
+  case $body in *'this.ocnus(["task", "answer", space, q.card, q.id, option], { timeout: ANSWER_TIMEOUT_MS })'*) ;;
+    *) fail "answer() does not run task answer with the question's card, its id and the option: $body" ;; esac
+  case $body in *fallback*) fail "answer() runs task answer with a fallback: $body" ;; esac
+  case $(needs_you_rest 'answer(') in *'"answer"'*) fail "main.js runs task answer outside answer()" ;; esac
+  grep -qE '^const ANSWER_TIMEOUT_MS = 120000;' "$f" || fail "answer() does not give task answer 120 seconds"
+  for want in 'if (r.code !== 0) failed = said(r)' 'failed = `Could not run ocnus: ' \
+    'failed === null ? { state: "sent", label } : { state: "failed", label, said: failed }' \
+    'this.again = true;' 'this.look(cx);'; do
+    case $body in *"$want"*) ;; *) fail "answer() does not have: $want" ;; esac
+  done
+  [ "$(printf '%s\n' "$NEEDS_YOU_CODE" | grep -c 'state: "sent"')" = 1 ] || fail "something other than answer() marks a question sent"
+  body=$(needs_you_method 'entry(')
+  for want in 'const taken = st?.state === "sending" || st?.state === "sent";' 'st?.state === "failed"' '.child(st.said)' \
+    '.when(!taken, (el) => el.child(HAS_BUTTONS.has(q.kind) ? this.buttons(space, q, t) : this.rows(space, q, t)))' \
+    '.when(taken, (el) => el.child(this.status(st, t)))'; do
+    case $body in *"$want"*) ;; *) fail "entry() does not have: $want" ;; esac
+  done
+  case $(needs_you_method 'status(') in *'`✓ Sent: ${st.label}`'*) ;; *) fail "status() does not show ✓ Sent and the choice" ;; esac
+  [ "$(printf '%s\n' "$NEEDS_YOU_CODE" | grep -c '✓ Sent')" = 1 ] || fail "main.js shows ✓ Sent outside status()"
+
+  # It looks every second, and reads nothing while the window is hidden.
+  body=$(needs_you_method 'look(')
+  [ -n "$body" ] || { fail "main.js has no look(cx)"; return; }
+  [ "$(printf '%s\n' "$body" | sed -n 2p)" = '    if (window()?.visible === false) return;' ] ||
+    fail "look() does not stop first while the window is hidden: $body"
+  # A read is due 4 seconds after the last one began, not after it ended.
+  for want in 'herdrSees(' 'seen !== this.seen' 'Date.now() - this.readAt >= DUE_MS' 'this.again ||' \
+    'const started = Date.now();' 'this.readAt = started;'; do
+    case $body in *"$want"*) ;; *) fail "look() does not have: $want" ;; esac
+  done
+  # It runs a command only in ocnus(): ocnus, and readlink to find the copy
+  # it is linked from, and nothing else.
+  runner=$(needs_you_method 'async ocnus(')
+  [ -n "$runner" ] || { fail "main.js has no ocnus(args)"; return; }
+  rest=$(needs_you_rest 'async ocnus(')
+  case $rest in *'exec('*) fail "main.js runs a command outside ocnus(): $(printf '%s\n' "$rest" | grep -F 'exec(')" ;; esac
+  runs=$(printf '%s\n' "$runner" | grep -o 'exec([^,]*' | grep -vx 'exec(this\.cmd' | grep -vx 'exec("readlink"')
+  [ -z "$runs" ] || fail "ocnus() runs something other than ocnus: $runs"
+
+  # The sample: each kind, the merge first, prompts with two options and with
+  # three, a merge with two pull requests, an own last Something else, each
+  # state of a click, and a card with no title.
+  sample=$(awk '/^const SAMPLE = /{ on = 1 } on { print } on && /^};/{ exit }' "$f")
+  for want in 'kind: "permission"' 'kind: "approval"' 'kind: "choice"' 'kind: "merge"' \
+    'options: ["allow", "refuse"]' 'options: ["allow", "refuse", "allow from now on"]' '"something else"]' \
+    'state: "sending"' 'state: "sent"' 'state: "failed"'; do
+    case $sample in *"$want"*) ;; *) fail "main.js's sample does not have: $want" ;; esac
+  done
+  [ "$(printf '%s\n' "$sample" | grep -o 'kind: "[a-z]*"' | head -n 1)" = 'kind: "merge"' ] ||
+    fail "the sample's first question is not a merge, for the order to move"
+  printf '%s\n' "$sample" | grep -qE 'pulls: \["[^"]+", "[^"]+"\]' || fail "the sample has no merge with two pull requests"
+  cards=$(printf '%s\n' "$sample" | grep -oE 'card: "[A-Z]+-[0-9]+"' | sed 's/^card: //' | LC_ALL=C sort -u)
+  titled=$(printf '%s\n' "$sample" | grep -oE '^    "[A-Z]+-[0-9]+": "' | sed -E 's/^    ("[^"]+").*/\1/' | LC_ALL=C sort -u)
+  [ -n "$(LC_ALL=C comm -23 <(printf '%s\n' "$cards") <(printf '%s\n' "$titled"))" ] || fail "the sample has no card without a title"
+}
+
 CASES="asks_says_when_none_waits asks_checks_its_arguments asks_lists_each_question
-  asks_lists_a_permission_prompt asks_says_what_each_tool_would_do hold_leaves_other_prompts_alone
-  hold_removes_what_a_killed_hook_left answer_checks_its_arguments answer_sends_an_option_to_the_agent
-  answer_waits_for_an_agent_ending_its_turn answer_decides_a_permission_prompt answer_takes_the_humans_own_words
+  asks_lists_a_permission_prompt asks_says_what_each_tool_would_do asks_gives_each_question_its_step
+  hold_leaves_other_prompts_alone hold_removes_what_a_killed_hook_left answer_checks_its_arguments
+  answer_sends_an_option_to_the_agent answer_waits_for_an_agent_ending_its_turn
+  answer_decides_a_permission_prompt answer_takes_the_humans_own_words
   answer_merges_the_pull_requests answer_merges_only_the_open_ones answer_merges_nothing_github_would_not
   answer_merge_needs_gh answer_refuses_a_question_that_no_longer_waits answer_is_not_sent_twice
   answer_needs_a_running_agent answer_refuses_a_prompt_that_no_longer_waits answer_refuses_inside_an_agents_session
-  asks_lists_the_open_pull_requests_the_watch_saw agents_start_with_the_permission_hook"
+  asks_lists_the_open_pull_requests_the_watch_saw agents_start_with_the_permission_hook needs_you_mod_asks_ocnus"

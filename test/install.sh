@@ -175,12 +175,13 @@ default_layout_places_ocnus_panels() {
 # the Layout dropdown, which is how the human goes back to default, the Ocnus
 # spaces panel, and at the bottom the step-counts section, the Usage section,
 # the Memory mod and the CPU mod, each the size default gives it. The middle
-# one holds the places for the card list and for Brainstorm, and the right
-# one the place for Needs you: columns with nothing in them, which each of
-# those mods' cards swaps for its block. So vibe names no mod that is not
-# here, which Herdr would count as missing. It has no Files panel, no Changes
-# panel, no tab bar and no block for a tab's terminals, shown or hidden. Its
-# picture for Herdr's Settings is the .svg beside it.
+# one holds the places for the card list and for Brainstorm: columns with
+# nothing in them, which each of those mods' cards swaps for its block. The
+# right one is Needs you alone, a block of the needs-you mod. So vibe names
+# no mod that is not here, which Herdr would count as missing. It has no
+# Files panel, no Changes panel, no tab bar and no block for a tab's
+# terminals, shown or hidden. Its picture for Herdr's Settings is the .svg
+# beside it.
 vibe_layout_places_ocnus_mods() {
   local layout=$ROOT/herdr/layouts/vibe.json default=$ROOT/herdr/layouts/default.json mod size
   [ -f "$layout" ] || { fail "there is no herdr/layouts/vibe.json"; return; }
@@ -228,10 +229,16 @@ vibe_layout_places_ocnus_mods() {
     fail "herdr/mods/names/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/names/mod.json" 2>&1)"
   jq -e '
     def places: [.children[] | [.id, .type, .children, (.hidden | not)]];
-    (.children[1] | places) == [["card-list", "column", [], true], ["brainstorm", "column", [], true]]
-      and (.children[2] | places) == [["needs-you", "column", [], true]]' \
+    (.children[1] | places) == [["card-list", "column", [], true], ["brainstorm", "column", [], true]]' \
     "$layout" >/dev/null ||
-    fail "vibe.json's middle is not the empty columns card-list then brainstorm, and its right the empty column needs-you: $(jq -c '[.children[1:][] | .children]' "$layout")"
+    fail "vibe.json's middle is not the empty columns card-list then brainstorm: $(jq -c '.children[1].children' "$layout")"
+  jq -e '
+    .children[2].children | length == 1
+      and (.[0] | .id == "needs-you" and .type == "block" and .content == {mod: "needs-you"} and (.hidden | not))' \
+    "$layout" >/dev/null ||
+    fail "vibe.json's right is not needs-you alone, a shown block of the needs-you mod: $(jq -c '.children[2].children' "$layout")"
+  jq -e '.place == "none" and .title == "Needs you"' "$ROOT/herdr/mods/needs-you/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/needs-you/mod.json is not titled Needs you and placed by the layouts alone: $(cat "$ROOT/herdr/mods/needs-you/mod.json" 2>&1)"
   # A mod that is not installed is a missing mod to Herdr, unless its block
   # is hidden. workspace-chrome is Herdr's own.
   for mod in $(jq -r '[.. | objects | select(has("content") and (.hidden | not)) | .content.mod? | strings] | unique[]' "$layout"); do

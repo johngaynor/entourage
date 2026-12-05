@@ -300,14 +300,35 @@ ask_pulls() {
   done
 }
 
+# The step each card of a space stands on, as one JSON object by card, for
+# the permission prompts: the step that comes next when the card's latest
+# hand-off is done, and that hand-off's own step otherwise, as the Step
+# counts section places a card (STAND_SQL, in handoff.sh). A card with no
+# hand-off is not in it.
+#   asks_stands <space>
+asks_stands() {
+  local out=''
+  if [ -e "$STORE" ]; then
+    out=$(store "$STORE" "select json_group_object(card, stand) from (
+        select card, $STAND_SQL as stand
+        from (select *, row_number() over (partition by card order by id desc) as nth
+          from handoffs where space = $(sql_str "$1"))
+        where nth = 1);") ||
+      die "could not read the hand-offs in $STORE. It may not be ocnus's store."
+  fi
+  [ -n "$out" ] || out='{}'
+  printf '%s\n' "$out"
+}
+
 # Every question that waits on the human in a space, a line of JSON each, as
 # `task asks --json` gives one, and with it what `task answer` needs: asked,
-# the time it was asked in seconds since 1970, its step for a hand-off, and
-# its terminal and pid for a permission prompt. It reads the store, the
-# watch's files, the hooks' files and hc, and changes nothing. The space's
-# tabs are read only when a hand-off waits, and a hand-off's agent counts as
-# not running when its tab is closed or holds its own shell alone, as it is
-# with no tab to look in.
+# the time it was asked in seconds since 1970, and its terminal and pid for
+# a permission prompt. Each has its step: the step of its hand-off, or for a
+# permission prompt the step its card stands on (asks_stands), null for a
+# card with no hand-off. It reads the store, the watch's files, the hooks'
+# files and hc, and changes nothing. The space's tabs are read only when a
+# hand-off waits, and a hand-off's agent counts as not running when its tab
+# is closed or holds its own shell alone, as it is with no tab to look in.
 #   asks_collect <space> <the space's folder>
 asks_collect() {
   local space=$1 dir=$2 sep=$'\x1f' rows='' tabs=0 now
@@ -344,7 +365,7 @@ asks_collect() {
       die "could not put $card's question together with jq."
   done <<< "$rows"
 
-  local f q pid term
+  local f q pid term stands=''
   now=$(date +%s)
   for f in "$ASKS_DIR/$space"/*/p*.json; do
     [ -f "$f" ] || continue
@@ -352,20 +373,22 @@ asks_collect() {
       [ -n "$q" ] || continue
     pid=$(printf '%s' "$q" | jq -r '.pid // empty') term=$(printf '%s' "$q" | jq -r '.terminal // empty')
     ask_alive "$pid" && [ -n "$term" ] && [ "$(terminal_doing "$term")" = blocked ] || continue
+    [ -n "$stands" ] || stands=$(asks_stands "$space") || exit 1
     printf '%s' "$q" | jq -c --argjson now "$now" --arg allow "$ASK_ALLOW" --arg refuse "$ASK_REFUSE" \
-      --arg always "$ASK_ALWAYS" '
+      --arg always "$ASK_ALWAYS" --argjson stands "$stands" '
       (.asked | if type == "number" then . else $now end) as $asked
       | {id, card, kind: "permission", text: (.text | if type == "string" then . else "" end),
          options: ([$allow, $refuse] + (if .always == true then [$always] else [] end)),
          at: (.at | if type == "string" then . else ($asked | todate) end),
          seconds: ([$now - $asked, 0] | max), summary: null, words: false, running: true,
-         tool: (.tool | if type == "string" then . else null end), asked: $asked, terminal, pid}' || true
+         tool: (.tool | if type == "string" then . else null end), step: ($stands[.card] // null),
+         asked: $asked, terminal, pid}' || true
   done
 }
 
 # jq: a question as `task asks --json` gives it, without what only `task
 # answer` reads.
-ASK_PUBLIC='del(.asked, .step, .terminal, .pid)'
+ASK_PUBLIC='del(.asked, .terminal, .pid)'
 
 # List the questions that wait on the human in a space, oldest first: each
 # with its card, its kind, its id, when it was asked, its text, any summary,

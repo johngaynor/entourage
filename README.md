@@ -98,8 +98,10 @@ its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
 `vibe` too: three columns for steering every agent without reading code,
 with no files, diffs or split terminals, and the dropdown again, to come
-back to `default`. The `layouts/vibe.json` row in
-[herdr/README.md](herdr/README.md#whats-here) says what each column holds.
+back to `default`. Its right column is Needs you, every question that waits
+on you in the space, each answered with a click. The `layouts/vibe.json`
+row in [herdr/README.md](herdr/README.md#whats-here) says what each column
+holds.
 
 In a terminal, `ocnus install` and `ocnus help`, which `ocnus` with no
 command is too, open with a banner: OCNUS in block letters beside Ocnus on
@@ -686,7 +688,9 @@ The first three are a card's latest hand-off, while that is `needs-human`,
 and the id is its number in the store. A permission prompt's id starts with
 `p`. `--json` prints the same as one line, for a program:
 `{"space": …, "questions": […]}`, the list empty when none waits. Each
-question has its `id`, `card`, `kind`, `text`, `options` (a list), `at` (when
+question has its `id`, `card`, `kind`, `step` (the step its agent is at:
+its hand-off's, or for a permission prompt the step its card stands on, or
+`null` for a card with no hand-off), `text`, `options` (a list), `at` (when
 it was asked, in UTC), `seconds` (how long ago), `summary` (or `null`),
 `words` (whether it can be answered in your own words) and `running`
 (whether its agent is running, to take an answer). A merge also has `pulls`,
@@ -742,6 +746,18 @@ merged.
 Only you answer. Run from inside the session of an agent ocnus started,
 `task answer` sends nothing and merges nothing, and says so; `task asks`
 lists there as anywhere.
+
+On the `vibe` layout, Needs you does both with a click. It lists what
+`task asks` lists for the space that is showing, the merges after the rest,
+and keeps up on its own. A permission prompt, an approval and a merge have
+their options as buttons, such as Yes and No, Approve, or Merge and Ask for
+changes, and a merge an Open button for each pull request, which opens it in
+your browser. An agent's own options are numbered rows. A click runs
+`task answer` with that option, then shows `✓ Sent`, or what ocnus said
+when it refused, with the buttons back. The last row, Something else,
+answers nothing: it opens the agent, for you to answer in your own words,
+once the opened agent (LAB-239) is there to show it. See
+[herdr/README.md](herdr/README.md#needs-you).
 
 A permission prompt is seen through a Claude Code hook, which `task new` and
 `task build` give every `claude` they start: `ocnus task hold <space>

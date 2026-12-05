@@ -447,6 +447,14 @@ log_read() {
 # them: a card whose pull requests have merged stands on no step.
 COUNT_STEPS='define plan breakdown start build review pr'
 
+# SQL for the step a card stands on, from the step, status and next of its
+# latest hand-off: the step that comes next when that hand-off is done, with
+# setup, start's old name, counted as start, and the hand-off's own step
+# otherwise: the step that asked, was answered or failed. The Step counts
+# section counts each card where this places it (counts_sql), and `task
+# asks` gives a permission prompt this step (asks_stands, in asks.sh).
+STAND_SQL="case when status = 'done' then case when next = 'setup' then 'start' else next end else step end"
+
 # How many of the space's cards stand on each of COUNT_STEPS, and how each
 # card's agent is doing, for the list's JSON: its counts, which the Step
 # counts section in Herdr draws, holding no rules of its own. It prints the
@@ -455,10 +463,10 @@ COUNT_STEPS='define plan breakdown start build review pr'
 # latest row, and agents, what Herdr and ocnus's watch say of each card
 # (agents.sh), so it follows them in the query.
 #
-# A card stands on the step that comes next when its latest hand-off is
-# done, with setup, start's old name, counted as start, and on that
-# hand-off's own step otherwise: the step that asked, was answered or
-# failed. So a card whose next step is merged stands on no step.
+# A card stands on the step STAND_SQL gives: the step that comes next when
+# its latest hand-off is done, with setup, start's old name, counted as
+# start, and that hand-off's own step otherwise: the step that asked, was
+# answered or failed. So a card whose next step is merged stands on no step.
 #
 # count is how many cards stand on the step, and marks is a JSON list with a
 # mark for each of them. A card's mark is the first of these that holds:
@@ -483,8 +491,7 @@ counts_sql() {
   printf "steps (step, nth) as (values %s),
     placed as (
       select status, json_extract(agent, '\$.state') as doing, coalesce(ready, 0) as ready,
-        case when status = 'done' then case when next = 'setup' then 'start' else next end
-          else step end as stand
+        %s as stand
       from latest left join agents using (card)),
     marked as (
       select stand,
@@ -500,7 +507,7 @@ counts_sql() {
         (select json_group_array(mark) from (
           select mark from marked where stand = steps.step and mark is not null
           order by case mark when 'stuck' then 1 when 'needs-human' then 2 when 'ready' then 3 else 4 end)) as marks
-      from steps)" "$steps"
+      from steps)" "$steps" "$STAND_SQL"
 }
 
 # The counts of a space with no card on any step, as the list's JSON gives
