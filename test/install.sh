@@ -25,12 +25,12 @@ works_through_the_path_link() {
 # and a profile, each with a name no real one has.
 update_links_what_is_new() {
   "$E" install >/dev/null
-  mkdir "$REPO/herdr/mods/memory" && echo x > "$REPO/herdr/mods/memory/main.js"
-  echo '{}' > "$REPO/herdr/mods/memory/mod.json"
+  mkdir "$REPO/herdr/mods/made-up-mod" && echo x > "$REPO/herdr/mods/made-up-mod/main.js"
+  echo '{}' > "$REPO/herdr/mods/made-up-mod/mod.json"
   mkdir "$REPO/skills/made-up-skill" && echo x > "$REPO/skills/made-up-skill/SKILL.md"
   echo x > "$REPO/agents/made-up-profile.md"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
-  is_link_to "$APP/mods/memory" "$REPO/herdr/mods/memory" || fail "new mod not linked"
+  is_link_to "$APP/mods/made-up-mod" "$REPO/herdr/mods/made-up-mod" || fail "new mod not linked"
   is_link_to "$SK/made-up-skill" "$REPO/skills/made-up-skill" || fail "new skill not linked"
   is_link_to "$AG/made-up-profile.md" "$REPO/agents/made-up-profile.md" || fail "new profile not linked"
 }
@@ -97,9 +97,10 @@ update_swaps_the_projects_mod_for_ocnus_spaces() {
 
 # The default layout holds ocnus's panels: the Ocnus spaces panel in
 # the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
-# only a layout places it; the Layout dropdown, Cards, Steps and CPU in the
-# sidebar; and the settings button at the end of the tab bar, with only the
-# names mod, which draws nothing, after it.
+# only a layout places it; the Layout dropdown, Cards, Steps, Memory and CPU
+# in the sidebar, with Memory right above CPU, as high as it, 64px, and
+# placed by the layouts alone; and the settings button at the end of the tab
+# bar, with only the names mod, which draws nothing, after it.
 default_layout_places_ocnus_panels() {
   local layout=$ROOT/herdr/layouts/default.json
   jq -e '
@@ -111,11 +112,23 @@ default_layout_places_ocnus_panels() {
     "$layout" >/dev/null ||
     fail "default.json does not place ocnus-spaces in the sidebar, once and with no projects or spaces mod"
   local mod
-  for mod in layout-switch cards steps cpu; do
+  for mod in layout-switch cards steps memory cpu; do
     jq -e --arg mod "$mod" '
       [.. | objects | select(.id? == "sidebar") | .. | objects | select(.content.mod? == $mod)] | length == 1' \
       "$layout" >/dev/null || fail "default.json does not place the $mod mod in the sidebar, once"
   done
+  # Memory is the sidebar's own child right before CPU, so it shows directly
+  # above it, and both are blocks 64px high. Neither is anywhere else.
+  jq -e '
+    [.. | objects | select(.id? == "sidebar")][0].children as $side
+    | ($side | map(.content.mod? // "") | index("memory")) as $at
+    | $at != null and $side[$at + 1].content.mod? == "cpu"
+      and ([$side[$at], $side[$at + 1]] | map(.type == "block" and .size.px == 64) | all)
+      and ([.. | objects | select(.content.mod? == "memory" or .content.mod? == "cpu")] | length) == 2' \
+    "$layout" >/dev/null 2>&1 ||
+    fail "default.json does not place the memory mod right above the cpu mod in the sidebar, once and both 64px high"
+  jq -e '.place == "none" and .title == "Memory"' "$ROOT/herdr/mods/memory/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/memory/mod.json is not titled Memory and placed by the layouts alone: $(cat "$ROOT/herdr/mods/memory/mod.json" 2>&1)"
   jq -e '
     [.. | objects | select(.id? == "top")] as $top
     | ($top | length) == 1 and $top[0].type == "row"
