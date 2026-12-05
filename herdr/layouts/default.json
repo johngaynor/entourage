@@ -71,6 +71,16 @@
           ]
         },
         {
+          "id": "step-counts",
+          "type": "block",
+          "size": {
+            "px": 72
+          },
+          "content": {
+            "mod": "step-counts"
+          }
+        },
+        {
           "id": "usage",
           "type": "block",
           "size": {

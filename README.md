@@ -80,7 +80,8 @@ and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds ocnus's panels: the Ocnus spaces panel, the Cards
-and Steps panels, the Usage section right above CPU, the Layout dropdown and
+and Steps panels, the Step counts section right above the Usage section,
+which is right above CPU, the Layout dropdown and
 the settings button. Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
@@ -488,6 +489,20 @@ the card's own log and in the Steps and Cards panels, which draw what
 `task log` says. While ocnus's watch (below) is watching and no pull
 request is closed or in conflict, the card shows as waiting on you, as
 before.
+
+On the `default` layout, the Step counts section, right above Usage in the
+sidebar, shows where every card of the space that is showing stands, at a
+glance: the seven steps, from `define` to `pr`, each with a dot for every
+card that stands on it, and how many there are. A dot is amber when its card
+needs you, waiting on you or with its agent blocked on a prompt in its tab;
+blue while its agent is working; green, at `pr`, once the card is ready to
+merge, with its pull requests all open, none in conflict and every check on
+them passed; and red when `task log` says its agent is stuck or has stopped,
+or that a pull request of the card's is closed, in conflict or unwatched.
+`start` has no dots: it says how many approved cards are held, their work
+not yet started. The section draws what `task log <space> --json` counts,
+and updates on its own. See
+[herdr/README.md](herdr/README.md#the-step-counts-section).
 
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the

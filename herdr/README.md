@@ -13,9 +13,10 @@ a layout (a whole-window arrangement of mods).
 | `mods/ocnus-spaces/` | The Ocnus spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
+| `mods/step-counts/` | The Step counts section, right above Usage and about as small: the seven steps, each with a dot for every card of the space that is showing that stands on it, coloured by how the card's agent is doing, and how many there are. See [The Step counts section](#the-step-counts-section). |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Usage section and the CPU mod in the sidebar, with Usage right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section and the CPU mod in the sidebar, with the Step counts right above Usage and Usage right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -717,7 +718,10 @@ ocnus task log <space> [<card>]
   every such card in one call, with `gh api graphql`, however many cards wait
   and in however many spaces and repos (past 100 worktrees, in calls of 100).
   It names each worktree's repo by its `origin` on GitHub, and only a
-  branch's newest pull request counts. A
+  branch's newest pull request counts. The same call asks whether each can
+  be merged and what its checks came to, which is how a pass knows that a
+  card is ready to merge (see
+  [The Step counts section](#the-step-counts-section)). A
   repo that GitHub answers with an error, or a worktree whose origin is not on
   GitHub, leaves only its own card as it is, and `task log` says why. It
   records the card's merge, as your answer
@@ -840,7 +844,10 @@ ocnus task log <space> [<card>]
   before. `task log` learns what ocnus's watch saw from the files
   each pass leaves: `~/.config/ocnus/merges/.alive`, the time its
   latest pass began, and `~/.config/ocnus/merges/<space>/<card>`, the
-  time and what it saw of the card's pull requests. Beside them, a pass
+  time and what it saw of the card's pull requests: `closed` or `conflict`
+  with each such pull request's URL, `failed` and why GitHub could not be
+  asked, `ready` once every one of them is open and ready to merge, `open`
+  while one is open and that does not hold, `merged`, or `none`. Beside them, a pass
   whose call to GitHub failed leaves `~/.config/ocnus/merges/.gh`, for
   `ocnus status`: the time, `sign-in` when `gh` needs signing in or else
   `failed`, and `gh`'s words. The next pass whose call works, or that asks
@@ -861,7 +868,14 @@ ocnus task log <space> [<card>]
   when closed), its `label`, `for`, `seconds` and `pulls`: the URLs of the
   pull requests its label names, an empty list for any state but `closed`
   and `conflict`. The card's own `state`, `for` and `seconds` keep
-  their meaning. None of it is stored: it is read from Herdr and those
+  their meaning. With no card, `--json` gives `counts` too, beside `cards`:
+  the seven steps in order, each with its `step`, its `count`, how many
+  cards stand on it, its `marks`, one for each of those cards (`stuck`,
+  `needs-human`, `ready` or `working`, most urgent first, and none at
+  `start`), and its `text`, the count as the Step counts section shows it,
+  such as `2 held` at `start` (see
+  [The Step counts section](#the-step-counts-section)). None of it is
+  stored: it is read from Herdr and those
   files each time, and no row or step's time changes with it. With `jq`
   missing, every card shows as before. With `hc` missing, or with neither
   herdr-core able to list its terminals nor the app open and able to list
@@ -897,6 +911,86 @@ ocnus task log <space> [<card>]
   in the space every second or two, and read `task log` again as soon as a
   tab opens, closes or is renamed, or one of its terminals reports another
   status. They also read it again every 6 seconds.
+
+### The Step counts section
+
+On the `default` layout, the Step counts section sits in the sidebar right
+above Usage, under a line like the one above Usage, and is about as small:
+how many cards are at each step in the space that is showing, and how each
+card's agent is doing, so you can see where the work stands, and what needs
+you, without opening a tab.
+
+- **Seven rows, one for each step**, in two columns: `define`, `plan`,
+  `breakdown` and `start`, then `build`, `review` and `pr`. A row has a dot
+  for each card that stands on its step, and how many there are: `0`, with
+  no dots, when there are none.
+- **A card stands where `ocnus task log <space>` has it**: on the step
+  that comes next after one that is done, or on the step that is asking
+  while it waits on you; and so on the step that was answered, or that
+  failed. Each card is counted once. A card whose pull requests have merged
+  is on no row, and neither is a card with no hand-offs.
+- **A dot's colour says how its card is doing:**
+
+  | Colour | The card |
+  |---|---|
+  | Amber | Needs you: it is waiting on you, or its agent is blocked on a prompt in its tab |
+  | Blue | Its agent is working: its step is under way |
+  | Green | Is ready to merge, at `pr`: its pull requests are all open, none is in conflict, and every check on them has passed |
+  | Red | `task log` says its agent is stuck or has stopped: it hit an error, stopped without handing off or is not running, or a pull request of the card's is closed, in conflict or unwatched. A card whose step failed is red too |
+
+  The first of these that holds gives the colour: an agent blocked on a
+  prompt is amber, whatever else holds; any other state `task log` gives
+  the agent (see [Hand-offs](#hand-offs)), or a step that failed, is red; a
+  card waiting on you is green when it is ready to merge and amber
+  otherwise; and anything else is blue. A row's dots come most urgent
+  first: red, amber, green, then blue.
+- **Green takes the place of amber at `pr`.** A card whose pull requests
+  wait on you to merge them is amber until they are ready, and green once
+  they are. ocnus's watch on the merges asks GitHub about them once a
+  minute, so a card turns green within about a minute of its last check
+  passing, and amber again within a minute of a new commit whose checks are
+  running. A pull request with no checks, as in a repo that has none, has
+  nothing to wait for and counts as passed. A review that the repo's rules
+  ask for is not a check, so green does not say that GitHub will let you
+  merge. The card is amber while a check is running or has failed, while
+  GitHub has not yet said whether a pull request can be merged, once one of
+  several has merged, and when the watch has not seen the card in the last 3
+  minutes. It stays amber, too, when GitHub will not say what a pull
+  request's checks came to, as when `gh`'s token may not read them.
+- **`start` has no dots**, since no agent runs that step. Its row says how
+  many cards are held there, as `2 held`: approved, with their work not yet
+  started. `task start` has recorded no start for them, as while a card that
+  blocks one is not done yet (see [Starting the work](#starting-the-work)).
+  Once it records the start, the card is on `build`.
+- **A row with more dots than fit** shows the ones that fit and `+N` for the
+  rest. Its count still says how many there are in all.
+- **It updates on its own** while Herdr's window is visible, with no click
+  or restart. It looks at Herdr's tabs in the space every 2 seconds, and
+  reads the counts again as soon as a tab opens, closes or is renamed, or
+  one of its terminals reports another status: a change in an agent's state
+  shows within 5 seconds, as in the Cards and Steps panels. It also reads
+  them again every 6 seconds, so a card's move to another step shows within
+  10.
+- **One line stands in place of the rows** when the space that is showing is
+  not an ocnus space, when the counts cannot be read, in which case it is
+  what `ocnus` said, and when the `ocnus` on the machine is too old to give
+  them. A read that failed is tried again. The rest of the sidebar works as
+  before. On the sidebar's rail, the section draws only its line.
+- **It works nothing out itself.** It draws the `counts` that
+  `ocnus task log <space> --json` prints, so the section and `task log`
+  always agree. When `ocnus` is not on Herdr's `PATH`, it runs the copy the
+  mod is linked from. Each entry of `counts` is a step: its name, how many
+  cards stand on it, a mark for each of them, and the text to show:
+
+  ```
+  "counts":[{"step":"define","count":0,"marks":[],"text":"0"},…,{"step":"start","count":2,"marks":[],"text":"2 held"},{"step":"build","count":3,"marks":["stuck","needs-human","working"],"text":"3"},…]
+  ```
+
+  A mark is `stuck`, which shows red, `needs-human`, amber, `ready`, green,
+  or `working`, blue.
+- **It needs `jq` to say how an agent is doing.** Without it, `task log`
+  reads no agent and no pull request, so a card is amber when it waits on
+  you, red when its step failed, and blue otherwise.
 
 ### Starting the work
 
