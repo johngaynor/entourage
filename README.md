@@ -93,7 +93,11 @@ and Steps panels, the Step counts section right above the Usage section,
 which is above Memory and CPU, the Layout dropdown and the settings button.
 Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
-`ctrl-shift-l`, pressed until `default` shows.
+`ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
+`vibe` too: three columns for steering every agent without reading code,
+with no files, diffs or split terminals, and the dropdown again, to come
+back to `default`. The `layouts/vibe.json` row in
+[herdr/README.md](herdr/README.md#whats-here) says what each column holds.
 
 Neither `install` nor `update` needs the Herdr app open, or even opened
 before. The mods and layouts go in Herdr's folder, `~/.config/herdr-app`,
@@ -184,7 +188,8 @@ stops `task new` and `task build` before an agent starts, saying what in it is
 wrong, and `ocnus status` says so too. The file is read with `jq`. In
 Herdr, the settings button, a cog at the right end of the tab bar, shows and
 changes the same values, and below them archiving, the tests setting, the
-breakdown approval and billing, which follow here, each with a click; see
+breakdown approval, billing and the chain, which follow here, each with a
+click; see
 [herdr/README.md](herdr/README.md#the-settings-button).
 
 The same file says whether a merged card is archived in Linear, as
@@ -305,6 +310,30 @@ In Herdr, the settings button shows which is set and switches it with a
 click, through `billing subscription` and `billing api`; the key is saved in a
 terminal, with `billing key`.
 
+The file also says whether the chain is on, as `"chain": true` or `false`:
+whether ocnus's watch starts each card once the cards that block it are
+done, so that you do not come back to start it. It is on until you turn it
+off: with no `"chain"` in the file, or no file, and `install` and `update`
+never write one.
+
+```sh
+ocnus chain        # say whether it is on (--json for programs)
+ocnus chain off    # have the watch start no card
+ocnus chain on     # have it start them again
+```
+
+With it on, the watch starts a card that `task start` held once its blockers
+are done: at the merge of the last one, or within about half an hour when
+the last one was closed some other way; see [Tasks](#tasks). With it
+off, the watch starts no card, and a held card waits in Todo until you start
+it, with `task start` or with `ocnus task ready <space>`, which starts
+every card of the space's teams that is ready. `--json` prints it as one
+line, such as `{"file":"…/settings.json","chain":true}`. `on` and `off` leave
+the rest of the file as it is, and anything else is refused, with the file
+left as it was; a `"chain"` that is not `true` or `false` makes the file not
+valid settings. In Herdr, the settings button shows it as Start blocked
+cards, and switches it with a click.
+
 On the subscription, the Usage section, above Memory and CPU in the `default`
 layout's sidebar, shows how much of your Claude subscription's five-hour and
 weekly usage limits is used, as a percentage and a bar each, and when each
@@ -366,8 +395,9 @@ than making a second one.
 
 In Herdr, the `+` at the top of the Ocnus spaces panel does the same
 without a terminal: choose a repo's folder, name the space in the New space
-dialog, and it opens. The panel is the `ocnus-spaces` mod, on the
-`default` layout; Herdr's own list of spaces is its `spaces` mod.
+dialog, and it opens. The panel is the `ocnus-spaces` mod, on both of
+ocnus's layouts, `default` and `vibe`; Herdr's own list of spaces is its
+`spaces` mod.
 
 Your spaces live in `~/.config/ocnus/spaces`, outside this repo, so
 they are never published and survive updates.
@@ -388,7 +418,8 @@ A task is one piece of work in a space, usually a Linear card. Two commands
 make it, in this order: `task new`, then `task start`, which the write-up phase
 runs as soon as you approve the card: approving a card starts it. A card you
 want to hold, leave unapproved. A card that another card blocks waits by
-itself: `task start` holds it until every card that blocks it is done.
+itself: `task start` holds it until every card that blocks it is done, and
+ocnus's watch starts it then.
 
 To see which cards there are first, `task ls` lists the open cards of the
 space's Linear teams, under their statuses:
@@ -590,6 +621,128 @@ not yet started. The section draws what `task log <space> --json` counts,
 and updates on its own. See
 [herdr/README.md](herdr/README.md#the-step-counts-section).
 
+`task asks` lists every question that waits on you in a space, oldest first,
+so that you, or a board, can see what each agent is asking without opening
+its tab:
+
+```sh
+ocnus task asks my-space
+```
+
+```
+Questions waiting on you in 'my-space', oldest first
+ABC-122  approval  41  asked 2026-12-04T10:41:53Z, 12m 05s ago
+    Approve ABC-122 as specified, planned and broken down, and start its build phase?
+    options: approve | change breakdown | change plan | change specification
+ABC-98  permission  p3f9a12c4  asked 2026-12-04T10:52:10Z, 1m 48s ago
+    Allow Bash to run: npm test -- orders
+    options: allow | refuse | allow from now on
+ABC-77  merge  38  asked 2026-12-04T10:53:40Z, 18s ago, agent not running
+    Merge https://github.com/acme/api/pull/7. ocnus's watch sees the merge on GitHub and records it; tell me here if you want a change instead.
+    pull requests: https://github.com/acme/api/pull/7
+    options: merge | a change you want made | stop here
+```
+
+Each line names the card, the question's kind, its id, and when it was
+asked. Under it come the question's text, any summary the agent recorded,
+and its options. With none waiting it says so. A question has one of four
+kinds:
+
+| Kind | What is asking | Its options |
+|---|---|---|
+| `approval` | sdlc-breakdown, for your approval of the card | the skill's own: `approve`, or the section to change |
+| `merge` | sdlc-pr, waiting for you to merge the card's pull requests. It comes with the links of those still open, as ocnus's watch last saw them, or as the question names them before its first pass | `merge`, a change you want made, or to stop |
+| `choice` | any other question an agent handed off as `needs-human`, such as which way to settle a conflict | the agent's own list |
+| `permission` | Claude Code, before it runs a tool. The text names the tool and what it would do: the command, the file or the address | `allow`, `refuse` and, where the prompt offers it, `allow from now on` |
+
+The first three are a card's latest hand-off, while that is `needs-human`,
+and the id is its number in the store. A permission prompt's id starts with
+`p`. `--json` prints the same as one line, for a program:
+`{"space": …, "questions": […]}`, the list empty when none waits. Each
+question has its `id`, `card`, `kind`, `text`, `options` (a list), `at` (when
+it was asked, in UTC), `seconds` (how long ago), `summary` (or `null`),
+`words` (whether it can be answered in your own words) and `running`
+(whether its agent is running, to take an answer). A merge also has `pulls`,
+the links of its open pull requests, and a permission prompt `tool`, the
+tool's name.
+
+`task answer` answers one of them, named by its card and its id, with no one
+typing in the agent's tab:
+
+```sh
+ocnus task answer my-space ABC-122 41 approve
+ocnus task answer my-space ABC-122 41 change plan: keep the old exporter
+ocnus task answer my-space ABC-98 p3f9a12c4 allow
+ocnus task answer my-space ABC-77 38 merge
+```
+
+- **An approval, a choice or a merge** takes one of its options, or your own
+  words in place of one. Either goes to the card's agent as if you had typed
+  it in its tab, and the agent goes on as it does when you answer there: it
+  records your answer and carries on. Words after the first are joined, so
+  they need no quotes.
+- **A permission prompt** takes only one of its options. `allow` and `refuse`
+  close the prompt as the same choice in the tab does, and a refusal does not
+  interrupt the agent. `allow from now on` allows it with the rules the
+  prompt itself suggested, and is an option only of a prompt that suggested
+  some. Nothing is typed into the tab for it.
+- **A merge answered with `merge`** is not sent to the agent. It merges each
+  of the card's open pull requests on GitHub, by the method GitHub's own
+  merge button would use for you in that repo (a merge commit, a squash or a
+  rebase), and only at the commit GitHub was asked about. ocnus's watch
+  then records the merge and finishes the task, as it does when you merge on
+  GitHub. When GitHub would not merge one of them as it stands, such as one
+  in conflict, with a required check not passed, behind its base branch or a
+  draft, none is merged: the command names that pull request and why, and
+  exits non-zero. Nothing is forced, and no auto-merge is turned on. It needs
+  `gh`, signed in. In a repo whose method is a squash or a rebase, the watch
+  records the merge and leaves the task for you to finish, as when you merge
+  that way on GitHub (see `task finish`, below).
+
+An answer is for one question, the one the list showed. When that question
+no longer waits, because it was answered in the tab or by an earlier answer,
+or the agent has asked another since, nothing is sent or merged, and the
+command says why and exits non-zero. The same goes for a question whose
+agent is not running, with its tab closed or its own shell in the
+foreground, which the list marks with `agent not running`: an answer goes
+to a running agent, so start it again in its tab first. A merge answered
+with `merge` needs no agent. An agent still ending its turn is waited for,
+for half a minute. The command exits zero only once the agent has taken the
+answer, which is once Herdr shows it working again, once the hook of a
+permission prompt has taken the option, or once the pull requests have
+merged.
+
+Only you answer. Run from inside the session of an agent ocnus started,
+`task answer` sends nothing and merges nothing, and says so; `task asks`
+lists there as anywhere.
+
+A permission prompt is seen through a Claude Code hook, which `task new` and
+`task build` give every `claude` they start: `ocnus task hold <space>
+<card>`. Claude Code runs it beside the prompt. It writes the question to
+`~/.config/ocnus/asks/<space>/<card>/<id>.json`, the tool and what it
+would do and nothing else of the session, and waits. `task answer` leaves
+the option beside that file, and the hook prints the decision that closes
+the prompt. Once the prompt is answered in the tab, the hook sees that its
+terminal is no longer blocked and ends without deciding, and its file goes.
+So the list shows a prompt only while its hook waits and Herdr says its
+terminal is blocked. What it cannot see:
+
+- A prompt only the person in the tab can answer: a question the agent asks
+  mid-step with its own options (`AskUserQuestion`), and a plan to approve
+  (`ExitPlanMode`). The hook leaves both alone.
+- Any other prompt of Claude Code's, such as a sign-in, and the prompts of a
+  harness other than `claude`. `task log` still says the agent is waiting in
+  its tab.
+- The prompts of an agent that was started before this hook was there, or
+  not by `task new` or `task build`, until it is started again by one.
+- A prompt on a machine without `jq` or Herdr's `hc`, or of an agent whose
+  terminal is not one of herdr-core's.
+
+When an agent has two prompts at once, both are listed, and each is answered
+by its own id. One of them answered in the tab stays in the list until the
+other is answered too, since the terminal stays blocked until then, and an
+answer to it does nothing.
+
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
 space, opens a tab for it, and starts the agent there that runs the build
@@ -611,7 +764,8 @@ start, it stops before it makes anything. See
 `task start` holds a card while a card that blocks it, or the card it was
 sliced from, is not done yet in Linear. It makes no branch, worktree or tab,
 leaves the card in Todo, names each card that holds it, with its status, and
-exits non-zero. Run it again once those cards are done. When Linear is not
+exits non-zero. ocnus's watch starts the card once those cards are done,
+unless the chain is off, as the watch's paragraphs below say. When Linear is not
 asked, as when the card's type and title are given with no key saved, it
 starts the card with a note that its blockers were not checked.
 
@@ -632,9 +786,10 @@ for it. The clean exit is what archives the session in the Claude app's list
 of sessions, with Remote Control on. Its transcript stays, so
 `claude --resume` still opens it. A live agent is never killed: when it has
 not exited 30 seconds after `/exit`, or the tab runs a program that reports
-no status, the tab is left open. When `task start` holds the card, the
-write-up session stays open until you run `task start` again, from any
-terminal, once the cards that hold it are done. When `task start` stops,
+no status, the tab is left open. When `task start` holds the card, it puts
+the write-up session away too, since all there is to know of a held card is
+in Linear, its status and its blockers, and the watch opens a new build tab
+once it starts the card. When `task start` stops,
 before it has made the task or without opening its tab, the write-up session
 stays open. Only the card's own write-up tab is closed: the build tab, other
 cards' write-up tabs and the terminal `task start` ran in stay open, and a
@@ -764,8 +919,9 @@ team with one started status the card stays in it. When the card cannot be
 moved, it says so, and why, and goes on.
 
 Then it asks you to merge them, as `needs-human` with their links, and
-waits, running no watch of its own. Merge each one on GitHub yourself; you
-don't have to tell the agent. ocnus's watch on the merges (see below)
+waits, running no watch of its own. Merge each one on GitHub yourself, or
+have `ocnus task answer <space> <card> <question> merge` merge them (see
+above); you don't have to tell the agent. ocnus's watch on the merges (see below)
 asks GitHub every minute, however long the pull requests have been open,
 whatever the agent is doing, so a merge is seen within a minute or so. Once
 every one has merged, it records the merge, as your answer, so `task log`
@@ -831,8 +987,9 @@ launchd agent that `install` and `update` write (see
 back within a minute of herdr-core starting, whether the Herdr app, the
 phone or an `ocnus` command started it, and a watch that died comes back
 the same way. `--wake` only wakes it, and says nothing. It starts only
-while a card waits on its merge and herdr-core is running, never starts
-herdr-core, and never runs twice. Every minute, it asks GitHub about the
+while a card waits on its merge, or once its half-hourly look for ready
+cards is due, as below, and herdr-core is running;
+it never starts herdr-core, and never runs twice. Every minute, it asks GitHub about the
 pull requests of every card whose latest hand-off is the pr step's question,
 in any space and however long ago, in one call, with `gh api graphql`,
 however many cards wait and in however many spaces and repos; past 100
@@ -862,8 +1019,9 @@ come back, never killed, then `task finish` (below) removes the task and
 closes its tab, with the Herdr app open or closed. When `task finish` refuses,
 as for work it would lose, or the agent does not exit, the task is left as it
 is, and `task log` shows why, as `task not finished: …` in the merge's flags;
-run `task finish` yourself once you have dealt with it. It ends once no card
-waits, and `--once` checks once. Once a card's merge is recorded,
+run `task finish` yourself once you have dealt with it. Then it starts the
+cards the merged card was blocking that are ready, as the chain's paragraphs
+below say. It ends once no card waits, and `--once` checks once. Once a card's merge is recorded,
 `task handoff` refuses any other block for it, saying the merge is recorded
 already, so it is recorded once. Then the agent records nothing more and
 runs no `task finish`.
@@ -887,13 +1045,85 @@ What it woke each card's agent for is kept in
 `~/.config/ocnus/merges/<space>/<card>.woke` while the card waits.
 For `task log`, each pass also leaves when it began, in
 `~/.config/ocnus/merges/.alive`, and what it saw of each card's pull
-requests, in `~/.config/ocnus/merges/<space>/<card>`. For
+requests, in `~/.config/ocnus/merges/<space>/<card>`. For `task asks`,
+it keeps each pull request it saw, with its state, in
+`~/.config/ocnus/merges/<space>/<card>.pulls`. For
 `ocnus status`, a pass whose call to GitHub failed leaves when, whether
 `gh` needs signing in, and `gh`'s words, in
 `~/.config/ocnus/merges/.gh`, which the next pass whose call works, or
-that asks GitHub nothing, removes. All of them go once no card waits.
+that asks GitHub nothing, removes. All of them go once no card waits. When
+the watch last looked for ready cards stays, in
+`~/.config/ocnus/merges/.ready`.
 
-To have something changed instead of merging, say what in the tab. The agent
+**The chain.** A card that `task start` held starts by itself once the cards
+that block it are done: the watch starts it, with `task start`, as you would.
+Once the watch has recorded a card's merge and finished its task, it asks
+Linear once for the cards that card was blocking, and, when the merge closed
+the card it was sliced from, for the cards that card was blocking too. It
+starts each one that is ready:
+
+- it is in a not-started status, which is where your approval puts it: Todo
+  in Lab, so a card still in Backlog is never started;
+- its team is in a space's teams (`ocnus space team`);
+- its description has a Specification and a Plan;
+- every card that blocks it, or the card it was sliced from, is done. A
+  blocker that was canceled is not done, so it still holds the card.
+
+A ready card that was sliced starts through its first sub-issue that is not
+started, done or canceled, as breakdown picks one. Each card starts in the
+merged card's own space when its teams hold the card's team, or else in the
+one space that lists the team, and from its repos' default branches as they
+are after the merge, since `task start` fetches first. A card under another
+parent card starts the same way: only its blockers count. There is no limit on
+how many cards start at once.
+
+The watch never starts a card that is not ready. It names each one it leaves,
+with why, and each one it starts, in the merge's flags, so `task log` shows
+them under the merge:
+
+```
+2026-03-02T10:14:09Z  pr         done, then merged      0s
+    summary: Merged on GitHub: https://github.com/acme/api/pull/7. Recorded by ocnus's watch.
+    flags: ABC-123 was started; ABC-124 was not started: ABC-121, in In Review, still blocks it; ABC-125 was not started: it has no Plan
+```
+
+A card it leaves because it cannot be sure of it is named too: one whose
+team more than one other space lists, one with more relations or sub-issues
+in Linear than it reads, one that has a task on this machine already, and one
+`task start` stopped on, with what `task start` said. When Linear cannot be
+asked, the flags say that the cards were not looked for. With no Linear key
+saved, it looks for none and says nothing.
+
+A start can be missed at the merge: `task start` stopped, Linear could not be
+asked, the chain was off, or the last blocker was closed some other way, such
+as by hand in Linear, with no merge for the watch to see. The catch-up starts
+those:
+
+```sh
+ocnus task ready my-space
+```
+
+It asks Linear for the cards of the space's teams that wait in a not-started
+status, 20 to a question, with their blockers, and starts each one that is
+ready, by the same rules, in that space. It says what became of each card that
+waits, a line each, and exits non-zero when a card that was ready could not
+be started. The watch runs it too, for every space that has a team, once its
+last look is half an hour old, with a card waiting on its merge or not: so a
+ready card starts within about half an hour whatever freed it, at the cost
+of one question to Linear for each space each half hour, while no more than
+20 of its cards wait. The watch names no
+space of its own, so it leaves a card whose team more than one space lists:
+start that one yourself. What its look found is in its terminal,
+`hc attach ocnus-merges`, and is recorded nowhere, since a card that
+starts records its own start.
+
+`ocnus chain off` turns the chain off: the watch then starts no card, at
+a merge or at its half-hourly look. `task ready` still starts the ready cards
+when you run it. See [Setting up a machine](#setting-up-a-machine) for the
+setting.
+
+To have something changed instead of merging, say what in the tab, or with
+`task answer` in your own words. The agent
 makes the change on the task's branch, with its test, runs the whole test
 suite, then commits and pushes it, never forced, so the pull request shows
 it, and adds it to the pull request's description. Then it asks you again,
@@ -955,8 +1185,9 @@ ocnus's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/ocnus` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
 with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
-`--json`), `billing` (alone or with `--json`), `usage` (alone or with
-`--json`), `task ls`, `task log`, `host` and `host report`.
+`--json`), `billing` (alone or with `--json`), `chain` (alone or with
+`--json`), `usage` (alone or with `--json`), `task ls`, `task log`,
+`task asks`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `OCNUS_LIVE=1 ./cli/ocnus …`, for that one run. The installed `ocnus` is never stopped, whatever folder
@@ -971,6 +1202,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 ```sh
 ocnus host on                 # turn recording on
 ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, what used the most, and where the steps' time went
+ocnus host report --card <space> <card> --json  # what the host recorded while each of a card's steps ran, as JSON for programs
 ocnus host off                # turn it off, and delete every reading
 ocnus host                    # whether recording is on, and what it has
 ocnus tests run <command>     # run a test command, and record the test run
@@ -1051,8 +1283,34 @@ Then it says where the steps' time went: the agents' time in all on the
 host, waiting on the model and the rest, then the same for the 10 steps open
 longest, each one card's own, such as LAB-152's build step, and how many
 steps had no split.
+
+`ocnus host report --card <space> <card> --json` gives a program what
+the host recorded while each of a card's steps ran, as one line of JSON, so
+that a slow step can be set beside how busy the host was then. Its `steps`
+are each time the card was in a step, oldest first, with the start and end
+`task log` gives it, the time it waited on you included. The step the card
+is in now runs to now and is marked `open`. Each step has its `points`,
+one for each reading, with the time it covers, how busy the CPU was across
+all cores, the memory used, and the memory pressure as `normal`, `warning`
+or `critical`. They are the whole host's figures, not the card's own share.
+
+A step with 60 readings or fewer comes back reading by reading. One with
+more comes back as 60 points at most: its time is cut into 60 equal parts,
+and each part with a reading in it gives one point, with the average of
+its readings' CPU and memory and the worst of their memory pressure, so
+every reading counts and none is dropped. Time with no reading has no
+point, so it is never given as idle or as 0. Each step says how many
+readings it has and how many of its seconds they cover, and with recording
+off the JSON says `"recording": false` and still lists the steps, so a
+program can show "not recorded" in place of an empty chart. It can be asked
+at any point in a card's life, and after its task is finished, for as long
+as the readings are kept. A request it cannot make sense of, such as a
+period beside `--card` or a card that is not a card ID, is refused with a
+message on stderr, exit 1 and nothing on stdout, so a program never reads
+words as JSON.
+
 See [herdr/README.md](herdr/README.md#recording-the-host) for what a
-reading holds.
+reading holds, and for every key of a card's JSON.
 
 ## Releasing
 
