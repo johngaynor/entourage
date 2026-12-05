@@ -53,6 +53,14 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # of that card's phase (host_hooks, in host.sh); when they cannot be given,
 # the agent starts without them.
 #
+# On the subscription, --settings= also gives claude a statusLine: the
+# command Claude Code hands the subscription's usage limits to each time it
+# updates the status line, `ocnus usage record` (usage.sh), which saves
+# them for the Usage section and prints nothing. With hooks, it goes in their
+# object, put together with jq, which the hooks need anyway; without, in an
+# object of its own, which needs no jq. It overrides a statusLine of the
+# human's own, for ocnus's agents alone.
+#
 # It also leaves in AGENT_ENV the words claude is started after, which run it
 # without ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN, so that the agent runs
 # on the Claude subscription signed in to with /login: in Claude Code's order
@@ -70,12 +78,13 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # /login sign-in in Claude Code's order. The key itself is in no argument and
 # in no environment, and env's words still drop the exported variables,
 # which would come before the helper. With no key saved it stops, before an
-# agent is started. The profile's model and effort hold either way.
+# agent is started. An agent on the API has no usage limits to read, so it
+# gets no statusLine. The profile's model and effort hold either way.
 #   $1 the profile   $2 its name in the settings file
 #   $3 the space     $4 the card   $5 the phase, write-up or build
 PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
-  local profile=$1 settings=$2 hooks
+  local profile=$1 settings=$2 hooks line both
   PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
@@ -83,9 +92,16 @@ profile_args() {
   settings_check
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
-  if hooks=$(host_hooks "$3" "$4" "$5") && [ -n "$hooks" ]; then
-    PROFILE_ARGS+=("--settings=$hooks")
+  hooks=$(host_hooks "$3" "$4" "$5") || hooks=''
+  if [ "$SET_BILLING" != api ]; then
+    line=$(usage_status_line)
+    if [ -z "$hooks" ]; then
+      hooks="{\"statusLine\":$line}"
+    elif both=$(jq -c --argjson line "$line" '.statusLine = $line' <<< "$hooks" 2>/dev/null) && [ -n "$both" ]; then
+      hooks=$both
+    fi
   fi
+  [ -z "$hooks" ] || PROFILE_ARGS+=("--settings=$hooks")
   AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
   if [ "$SET_BILLING" = api ]; then
     [ -n "$SAVED_ANTHROPIC_KEY" ] || die "$BILLING_NO_KEY"
