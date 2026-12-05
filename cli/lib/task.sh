@@ -6,8 +6,9 @@
 #   task new    an agent writes the card up, in a tab in the space
 #   task start  a worktree of each repo on the card's branch, in a tab of its
 #               own, which runs `task build` to start the agent that builds
-#               the card. The write-up agent runs it once the human approves
-#               the card, unless they hold it; then they run it.
+#               the card. The write-up agent runs it as soon as the card is
+#               approved. It makes nothing for a card that a card not done
+#               yet blocks, and the human runs it again once that is done.
 # The agent runs `task handoff` as each step ends, and `task log` shows what
 # it recorded. Both are in handoff.sh. While the pull requests wait on the
 # human, `task merges`, ocnus's watch on the merges, watches them on
@@ -339,8 +340,12 @@ short_name() {
 # Name the branch a card's task is on, <type>/<card ID>-<short name>: like
 # feat/abc-122-export-orders-as-csv. It leaves the branch in BRANCH, in
 # BRANCH_NOTES what `task start` says about where the type and title came
-# from, and in CARD_PARENT the card it was sliced from, as Linear names it,
-# or nothing when it has none or Linear was not asked. It runs in the main
+# from and whether the card's blockers were checked, in CARD_PARENT the card
+# it was sliced from, as Linear names it, or nothing when it has none or
+# Linear was not asked, and in CARD_STATUS the name of the card's status in
+# Linear, or nothing. CARD_OPEN is the cards that block it or its parent and
+# are not done yet, as a JSON list of {id, status, of} (CARD_SHAPE), or
+# nothing when every one is done or Linear was not asked. It runs in the main
 # shell, not in $( ), so that it can leave them, and every stop is before
 # anything is made.
 #   card_branch <space> <card ID, in upper case> [<type> <title>]
@@ -350,11 +355,12 @@ short_name() {
 # wins when it can be asked: Linear's type and title name the branch, by the
 # same checks, with a note for each given one that differs. With no key
 # saved, or a Linear that cannot be asked (a rejected key, no network, no
-# curl or jq), the given ones name it, with a note on why.
-BRANCH='' BRANCH_NOTES=() CARD_PARENT=''
+# curl or jq), the given ones name it, with a note on why, and a note that
+# the blockers were not checked.
+BRANCH='' BRANCH_NOTES=() CARD_PARENT='' CARD_STATUS='' CARD_OPEN=''
 card_branch() {
   local name=$1 card=$2 given_type=${3:-} given_title=${4:-} found out rc=0 type title short branch parent
-  BRANCH='' BRANCH_NOTES=() CARD_PARENT=''
+  BRANCH='' BRANCH_NOTES=() CARD_PARENT='' CARD_STATUS='' CARD_OPEN=''
   if [ -z "$given_type" ]; then
     [ -n "${LINEAR_API_KEY:-}" ] ||
       die "no Linear key is saved, so ocnus cannot read $card's type and title in Linear. Save a key with ocnus linear key (make one in $KEY_PLACE), or give the type and title: ocnus task start $name $card --type <type> --title '<title>'"
@@ -383,6 +389,15 @@ card_branch() {
     # Only a card ID: it is looked for among the space's tabs.
     parent=$(printf '%s' "$found" | jq -r '.parent // empty')
     [[ ! $parent =~ $CARD_RE ]] || CARD_PARENT=$(printf '%s' "$parent" | tr '[:lower:]' '[:upper:]')
+    # Linear's text, made plain, as task ls makes it, for task start to say.
+    CARD_STATUS=$(printf '%s' "$found" | jq -r "$PLAIN_DEF"' .status // empty | plain')
+    # A blocker not done yet holds the card. One that is done holds nothing.
+    CARD_OPEN=$(printf '%s' "$found" |
+      jq -c "$PLAIN_DEF"' [.blockers[]? | select(.type != "completed")
+        | {id: (.id | plain), status: (.status | plain), of: (.of | plain)}] | select(length > 0)')
+    if [ "$(printf '%s' "$found" | jq -r '.blockersCut')" = true ]; then
+      BRANCH_NOTES+=("$card or the card it was sliced from has more relations in Linear than ocnus reads, so a card that blocks it may not have been checked")
+    fi
     # The notes are said only once the branch is made, so a type of
     # Linear's that no branch can hold stops below before any is said.
     if [ -n "$given_type" ] && [ "$given_type" != "$type" ]; then
@@ -394,6 +409,8 @@ card_branch() {
     fi
   else
     type=$given_type title=$given_title
+    # The reason is in the note above: Linear was not asked.
+    BRANCH_NOTES+=("$card's blockers were not checked, since Linear was not asked: it starts whether or not a card that blocks it is done")
   fi
   short=$(printf '%s' "$title" | short_name)
   branch=$type/$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')${short:+-$short}
@@ -562,6 +579,20 @@ parse_targets() {
   done
 }
 
+# What `task start` says when it holds a card, from CARD_OPEN and
+# CARD_STATUS (card_branch): each card that blocks it, or the card it was
+# sliced from, and is not done yet, and that the card stays where it is.
+#   held_message <card ID>
+held_message() {
+  local card=$1 where='where it is in Linear'
+  [ -z "$CARD_STATUS" ] || where="in $CARD_STATUS"
+  printf '%s is held: a card that blocks it is not done yet, so no task was made for it.\n' "$card"
+  printf '%s' "$CARD_OPEN" | jq -r --arg card "$card" '.[]
+    | "  blocker   \(.id)\(if .status == "" then "" else ", in \(.status)," end) blocks "
+      + (if .of == $card then $card else "\(.of), the card \($card) was sliced from" end)'
+  printf '%s stays %s. Run this again once the cards that block it are done.' "$card" "$where"
+}
+
 # What `task start` takes after the card.
 START_ARGS='[--type <type> --title <title>] [<repo>[:<group>[,<group>...]] ...]'
 
@@ -636,6 +667,9 @@ task_start() {
   # Linear names the branch, or the type and title given when Linear cannot,
   # once everything here has been checked.
   card_branch "$name" "$card" "$given_type" "$given_title"
+  # A card waits until every card that blocks it, or the card it was sliced
+  # from, is done, so it is held before anything is fetched or made.
+  [ -z "$CARD_OPEN" ] || die "$(held_message "$card")"
   branch=$BRANCH
   task=$(task_name "$branch")
   tdir=$dir/tasks/$task

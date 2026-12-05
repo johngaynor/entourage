@@ -68,29 +68,54 @@ breakdown_hands_on_to_start() {
     fail "sdlc-breakdown does not show its done hand-off with next: start"
 }
 
-# Approving the card starts its build phase, unless the human holds it for later:
-# breakdown asks which, and the task-new prompt has the agent run task start
-# itself only for an approval to start now.
-approval_starts_the_build_unless_held() {
+# Approving the card starts its build phase: breakdown asks the human to
+# approve or to change a section, with no choice to start later, and the agent
+# runs task start as soon as the card is approved, by the human or by the
+# setting. A card that a card not done yet blocks is held by task start, and
+# the skill says what to tell the human then.
+approval_starts_the_build() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md prompt=$REPO/prompts/task-new.md section want
-  grep -qxF 'question: Approve <card ID> as specified, planned and broken down, and start its build phase now?' "$skill" ||
-    fail "the approval's question does not ask whether to start the build phase now"
-  grep -qxF 'options: approve and start | approve, start later | change breakdown | change plan | change specification' "$skill" ||
-    fail "sdlc-breakdown does not offer to start now or later"
-  grep -qF 'Go by what they mean, not by the exact words.' "$skill" ||
-    fail "sdlc-breakdown does not tell a start now from a start later by what the human means"
+  grep -qxF 'question: Approve <card ID> as specified, planned and broken down, and start its build phase?' "$skill" ||
+    fail "the approval's question does not ask to approve the card and start its build phase"
+  grep -qxF 'options: approve | change breakdown | change plan | change specification' "$skill" ||
+    fail "sdlc-breakdown does not offer approve, change breakdown, change plan and change specification alone"
+  [ "$(grep -c '^options: approve' "$skill")" = 1 ] ||
+    fail "sdlc-breakdown has another approval options line: $(grep '^options: approve' "$skill")"
+  for want in 'Go by what they mean, not by the exact words' 'An approval always starts the build phase' \
+      'tell them that approving starts it, and ask again' 'stays unapproved, in Backlog' \
+      '`task start` holds it by itself until every card that blocks it, or the card it was sliced from, is done'; do
+    grep -qF -- "$want" "$skill" || fail "sdlc-breakdown does not say: $want"
+  done
   section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
   [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
   for want in 'the first sub-issue in order that is not already started, done or canceled' \
-      'start later:** give them the command, `ocnus task start <space> <ID>`, and run nothing' \
-      'start now:** run that command yourself, once, after the hand-off above is recorded' \
+      'Whoever approved the card, the human or the setting, run that command yourself, once, after the hand-off above is recorded' \
       'every `agent` and `note` line' "If it stops, don't run it again." \
+      'It held the card: it says `<ID> is held`' 'waits for those cards in Todo, with nothing made for it' \
+      'To run `ocnus task start <space> <ID>` once they are done, from any terminal' \
+      'Before it made the task, for any other reason' \
       'it says `made the task at <folder>`' 'run `ocnus task build <space> <ID>` there'; do
     case $section in *"$want"*) ;; *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;; esac
   done
   ! grep -qF 'which the human runs' "$skill" || fail "sdlc-breakdown still says the human always runs task start"
-  grep -qF 'Run it yourself only when I approved to start now. When I chose to start later, give it to me and' "$prompt" ||
-    fail "the task-new prompt does not say when the agent runs task start and when it holds it"
+  for want in 'approving it starts its build phase' \
+      'Run it yourself as soon as the card is approved, by me or by the setting.' \
+      'it holds the card and makes nothing: tell me which cards it named, and give me the command to run once they are done'; do
+    grep -qF -- "$want" "$prompt" || fail "the task-new prompt does not say: $want"
+  done
+}
+
+# Nothing offers to start a card later any more: no skill, prompt, the help
+# in cli/ocnus or a README. A card is held by task start, not by the human.
+# The case's copy of the repo has no READMEs, so they are read where the
+# tests are.
+nothing_offers_to_start_later() {
+  local f found
+  for f in "$REPO"/skills/*/SKILL.md "$REPO"/prompts/*.md "$REPO/cli/ocnus" "$ROOT/README.md" "$ROOT/herdr/README.md"; do
+    [ -f "$f" ] || { fail "there is no $f"; continue; }
+    found=$(grep -n -i -E 'start(ing)? (it |the build phase |the card )?later|(hold|held) (it |the build phase )?(back )?for later|approve and start' "$f") || true
+    [ -z "$found" ] || fail "$f still offers to start a card later: $found"
+  done
 }
 
 # Recording the approval moves the card, and its slices, to the team's
@@ -137,16 +162,16 @@ breakdown_gives_the_type_and_title_without_a_key() {
 }
 
 # Once task start has opened the build tab, it puts the write-up session
-# away when that session's turn ends, so with start now the agent says
-# everything in the turn that ran it. With start later, and when task start
-# stops, the session stays open.
+# away when that session's turn ends, so the agent says everything in the
+# turn that ran it. When task start holds the card, or stops, the session
+# stays open, and a task start run later, from any terminal, puts it away.
 breakdown_says_when_the_write_up_session_is_put_away() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md section want
   section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
   [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
   for want in 'it puts this write-up session away' "once this session's turn has ended" '`/exit`' \
       "archives the session in the Claude app's list" 'once a sub-issue is started' \
-      'This session stays open until that command is run, from any terminal, and that puts it away.' \
+      'from any terminal: that starts its build phase, and puts this session away' \
       'Its `write-up` line says this session is put away once this turn ends.' \
       'say everything in this turn and ask nothing after it' \
       'This session stays open, since `task start` puts it away only once it has opened the build tab.'; do
@@ -189,21 +214,21 @@ breakdown_asks_while_the_approval_is_on() {
     'With nothing set, no setting in the file or no file, it is `true`.' \
     '**The command fails, or prints anything else**' \
     'ask the human, as below, and say in the summary that the breakdown approval could not be read, and why' \
-    'question: Approve <card ID> as specified, planned and broken down, and start its build phase now?' \
+    'question: Approve <card ID> as specified, planned and broken down, and start its build phase?' \
     'Wait for their answer.'
 }
 
 # With it off and no doubt to raise, breakdown goes by the setting as it is
 # when it gets to the approval: it doesn't ask, makes the sub-issues of a
 # sliced card, hands off done with next: start, saying the setting approved
-# it, and runs task start as for an approval to start now. The prompt says
+# it, and runs task start as for the human's approval. The prompt says
 # so, and fills nothing in for the setting, which is read at the approval.
 breakdown_approves_by_the_setting_when_it_is_off() {
   local prompt=$REPO/prompts/task-new.md placeholders want
   section_says 'Ask the human to approve' "$(breakdown_section '### Ask the human to approve')" \
     'Read it when you get to the approval, not before' \
-    "**\`\"breakdown\": false\`, and you have no doubt to raise**: don't ask. The setting approves the card, and its approval is one to start now." \
-    'When the card is sliced, go on to part 2, then hand off.' \
+    "**\`\"breakdown\": false\`, and you have no doubt to raise**: don't ask. The setting approves the card, which starts it as the human's approval does." \
+    'When the card is sliced, go on to part 2 and part 3, then hand off.' \
     'there is no answer to record'
   section_says 'Part 2' "$(breakdown_section '## Part 2: Create the sub-issues')" \
     'only when the card has been approved in this session, by the human or by the setting'
@@ -212,9 +237,9 @@ breakdown_approves_by_the_setting_when_it_is_off() {
     'Approved by the setting, with the breakdown approval off, to start now.' \
     'next: start'
   section_says 'Start the build phase' "$(breakdown_section '### Start the build phase')" \
-    'An approval by the setting is one to start now.'
+    'Whoever approved the card, the human or the setting, run that command yourself'
   for want in 'ocnus approval --breakdown off' 'approves a card it has no doubt about by itself' \
-      'When the setting approved the card, run it yourself, as for an approval to start now.'; do
+      'Run it yourself as soon as the card is approved, by me or by the setting.'; do
     grep -qF -- "$want" "$prompt" || fail "the task-new prompt does not say: $want"
   done
   placeholders=$(grep -o '{[^}]*}' "$prompt" | LC_ALL=C sort -u | tr '\n' ' ')
@@ -260,6 +285,60 @@ breakdown_still_asks_a_doubt_with_the_approval_off() {
     ! grep -qiE 'ocnus approval|breakdown approval' "$REPO/skills/$s/SKILL.md" ||
       fail "$s mentions the breakdown approval, which is breakdown's alone"
   done
+}
+
+# Breakdown finds every other card that the card, or one of its slices,
+# depends on, a slice of another card too, from the card and from the open
+# cards of the space's teams, and names them in the Breakdown under the slice
+# they block. Once the card is approved, one piece or sliced, and before it
+# hands off, so before task start reads them, it records each with
+# `ocnus linear block`; nothing is recorded before the approval. The reverse
+# too: a card already approved and in Todo that needs this card first gets
+# this card, or its first slice that it needs, recorded as its blocker, and
+# the summary the human approves from names it. A blocker that cannot be
+# recorded has a row in If something goes wrong, with the Linear tools as the
+# fallback, as for the other writes.
+breakdown_records_blockers_across_parents() {
+  local skill=$REPO/skills/sdlc-breakdown/SKILL.md before order row
+  section_says 'Find the cards it depends on' "$(breakdown_section '### Find the cards it depends on')" \
+    'ocnus task ls <space> --json' 'Its description, Specification and Plan' \
+    'A dependency can be a slice of another card' 'name that slice, by its own ID, not the card it was sliced from' \
+    'cards already approved and not started that need this card first' '`"type": "unstarted"`' \
+    'the first of its slices whose work the other card needs' \
+    'A card in Backlog is not approved yet' 'You record them once the card is approved, in part 3.'
+  section_says 'Write it to the card' "$(breakdown_section '### Write it to the card')" \
+    'Blocked by: <ID and title of each other card it depends on>' \
+    '   - Blocked by: <ID and title of each other card this slice depends on>' \
+    'A dependency of the whole card goes on its first slice.'
+  section_says 'Ask the human to approve' "$(breakdown_section '### Ask the human to approve')" \
+    'The other cards it depends on, by ID and title, for the card or for each slice' \
+    'and the cards in Todo that need it first, which it will be recorded as blocking' \
+    'When the card is sliced, go on to part 2 and part 3, then hand off. When it is one piece, go on to part 3, then hand off.' \
+    "a card you can't tell whether to record as a blocker"
+  section_says 'Part 3' "$(breakdown_section '## Part 3: Record the blockers')" \
+    'Do this once the card is approved in this session, by the human or by the setting, whether it is one piece or sliced' \
+    'ocnus linear block <card ID> <blocker ID>...' \
+    'ocnus linear block <other card ID> <card ID or slice ID>' \
+    'A dependency of the whole card goes on its first slice.' \
+    'A blocker that is a slice of another card is given by that slice' \
+    'Record nothing before the approval'
+  # Nothing is recorded before the approval: the command is shown nowhere
+  # above the parts that run once the card is approved.
+  before=$(awk '$0 == "## Part 2: Create the sub-issues" { exit } { print }' "$skill")
+  case $before in *'ocnus linear block'*) fail "sdlc-breakdown shows ocnus linear block before the card is approved" ;; esac
+  # The blockers are recorded after the slices are made, which gives the
+  # slices' IDs, and before the hand-off, which task start follows.
+  order=$(grep -x -e '## Part 2: Create the sub-issues' -e '## Part 3: Record the blockers' -e '## Hand off' "$skill" | tr '\n' '|')
+  [ "$order" = '## Part 2: Create the sub-issues|## Part 3: Record the blockers|## Hand off|' ] ||
+    fail "sdlc-breakdown does not record the blockers between making the slices and handing off: $order"
+  section_says 'Hand off' "$(breakdown_section '## Hand off')" 'each blocker you recorded'
+  row=$(grep -E '^\| `ocnus linear block` ' "$skill")
+  case $row in
+    *'Linear tools'*'`flags`'*) ;;
+    *) fail "sdlc-breakdown has no row for a blocker it cannot record, with the Linear tools as the fallback: $row" ;;
+  esac
+  row=$(grep -E '^\| `ocnus linear` says no Linear key is saved' "$skill")
+  case $row in *'record the blockers'*) ;; *) fail "sdlc-breakdown does not record the blockers with the Linear tools when ocnus cannot: $row" ;; esac
 }
 
 # The build's agent starts from prompts/task-build.md, which drives build,
@@ -1484,7 +1563,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   review_profiles_carry_the_review_rules write_up_profile_has_only_its_tools
   build_profile_has_only_its_tools every_profile_runs_on_opus
   no_skill_or_profile_names_a_person a_routed_change_returns_to_breakdown
-  approval_starts_the_build_unless_held
+  approval_starts_the_build nothing_offers_to_start_later
   a_done_block_is_written_before_the_next_step
   task_new_prompt_follows_the_block task_new_prompt_gives_task_start_the_card
   task_build_prompt_drives_build_and_review breakdown_hands_on_to_start
@@ -1492,6 +1571,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   breakdown_says_when_the_write_up_session_is_put_away
   breakdown_asks_while_the_approval_is_on breakdown_approves_by_the_setting_when_it_is_off
   breakdown_still_asks_a_doubt_with_the_approval_off breakdown_hands_off_the_settings_approval
+  breakdown_records_blockers_across_parents
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_ocnus_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief

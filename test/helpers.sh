@@ -595,6 +595,29 @@ card_answer() {
 # Linear's answer when it has no such card.
 NO_CARD='{"data":{"issues":{"nodes":[]}}}'
 
+# Linear's answer when asked for one card, with the cards that block it: the
+# card $1, titled $2, of the type $3, in Lab's status named $4, and blocked
+# by the cards $5, given with their statuses, as JSON in Linear's order, like
+# {"ABC-121":"In Progress","ABC-120":"Done"}. $6 is the card it was sliced
+# from, or none when empty, blocked by the cards $7, given the same way. $8,
+# when it is cut, says Linear has more of the card's relations than it sent.
+# Each card is also related to ABC-999, which is not done, as a card that
+# does not block it.
+blocked_card_answer() {
+  local none='{}'
+  jq -cn --arg card "$1" --arg title "$2" --arg type "$3" --arg now "$4" --argjson blockers "${5:-$none}" \
+    --arg parent "${6:-}" --argjson above "${7:-$none}" --arg cut "${8:-}" --argjson states "$LAB_STATUSES" '
+    def status($name): $states[] | select(.name == $name) | {name, type};
+    def relations($by; $more): {nodes: ([{type: "related", issue: {identifier: "ABC-999", state: status("Todo")}}]
+        + [$by | to_entries[] | {type: "blocks", issue: {identifier: .key, state: status(.value)}}]),
+      pageInfo: {hasNextPage: $more}};
+    {data: {issues: {nodes: [{identifier: $card, title: $title, state: {name: $now},
+      labels: {nodes: [{name: $type, parent: {name: "Type"}}]},
+      inverseRelations: relations($blockers; $cut == "cut"),
+      parent: (if $parent == "" then null
+        else {identifier: $parent, inverseRelations: relations($above; false)} end)}]}}}'
+}
+
 # A Linear that has the card $1, titled $2, of the type $3, and a key to ask
 # it with. The key is exported, so it is found wherever ocnus's home is
 # and whatever a case writes in the env file.

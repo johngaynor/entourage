@@ -907,8 +907,9 @@ section_saved() {
 # Linear's answer when card ABC-122 is read whole, for linear read: its type
 # and another label, a parent, a Linear project, a description with a
 # folded section and an open one, two comments, the newer first and the older
-# made by an app, and two sub-issues, oldest first, each with when it was
-# made. $1, a jq filter, changes the card before it is sent.
+# made by an app, two sub-issues, oldest first, each with when it was made,
+# and no relations to other cards. $1, a jq filter, changes the card before
+# it is sent.
 READ_DESCRIPTION='Managers keep asking for the order list.
 
 +++ ## Specification
@@ -935,7 +936,9 @@ read_answer() {
      children: {nodes: [
        {identifier: "ABC-123", title: "Slice one", createdAt: "2024-02-20T08:00:00.000Z", state: {name: "Todo", type: "unstarted"}},
        {identifier: "ABC-124", title: "Slice two", createdAt: "2024-02-20T08:00:01.000Z", state: {name: "Backlog", type: "backlog"}}],
-       pageInfo: {hasNextPage: false}}}
+       pageInfo: {hasNextPage: false}},
+     relations: {nodes: [], pageInfo: {hasNextPage: false}},
+     inverseRelations: {nodes: [], pageInfo: {hasNextPage: false}}}
     | '"${1:-.}"'
     | {data: {issues: {nodes: [.]}}}'
 }
@@ -1597,7 +1600,7 @@ linear_read_json_is_one_line_a_program_can_read() {
     id: "ABC-122", title: "Export orders\nas CSV",
     url: "https://linear.app/x/issue/ABC-122/export-orders-as-csv",
     status: {name: "In Progress", type: "started"}, type: "feat", labels: ["feat", "urgent"],
-    parent: {id: "ABC-100", title: "Orders"}, project: {name: "Shop"},
+    parent: {id: "ABC-100", title: "Orders"}, blockedBy: [], blocks: [], project: {name: "Shop"},
     description: $description,
     comments: [
       {author: "GitHub", createdAt: "2024-03-01T09:30:00.000Z", body: "Opened a pull request.\n\nhttps://github.com/x/y/pull/1"},
@@ -1651,6 +1654,93 @@ linear_read_lists_sub_issues_in_the_order_they_were_made() {
   esac
 }
 
+# Card ABC-122's relations to other cards: blocked by ABC-121, in progress,
+# and XYZ-7, of another team and done, and blocking ABC-130, in Todo. A
+# relation of another kind each way, related and duplicate, blocks nothing.
+# XYZ-7's title has a newline in it.
+READ_BLOCKS='.inverseRelations.nodes = [
+    {type: "blocks", issue: {identifier: "ABC-121", title: "Ship the order list", state: {name: "In Progress", type: "started"}}},
+    {type: "related", issue: {identifier: "ABC-999", title: "Something near", state: {name: "Todo", type: "unstarted"}}},
+    {type: "blocks", issue: {identifier: "XYZ-7", title: "Sign\nin", state: {name: "Done", type: "completed"}}}]
+  | .relations.nodes = [
+    {type: "duplicate", relatedIssue: {identifier: "ABC-131", title: "Order notes", state: {name: "Backlog", type: "backlog"}}},
+    {type: "blocks", relatedIssue: {identifier: "ABC-130", title: "Notes on orders", state: {name: "Todo", type: "unstarted"}}}]'
+
+# The cards that block the card, and those it blocks, each with its status,
+# in the card's head below its parent: one line for each card, done or not,
+# with its ID, status and title, as a sub-issue's line has them. Only a
+# relation of the kind blocks counts. --json has them as blockedBy and
+# blocks, each card as a sub-issue is there. Linear is asked for both kinds
+# of relation, with each card's status.
+linear_read_shows_the_cards_that_block_it_and_that_it_blocks() {
+  saved_key; stub_linear
+  linear_answers "$(read_answer "$READ_BLOCKS")" "$(read_answer "$READ_BLOCKS")"
+  out=$("$E" linear read ABC-122) || fail "linear read exited non-zero: $out"
+  want='ABC-122  Export orders as CSV
+Status: In Progress
+Labels: feat, urgent
+Parent: ABC-100  Orders
+Blocked by: ABC-121  In Progress  Ship the order list
+Blocked by: XYZ-7  Done  Sign in
+Blocks: ABC-130  Todo  Notes on orders
+Project: Shop
+URL:    https://linear.app/x/issue/ABC-122/export-orders-as-csv'
+  [ "$(printf '%s\n' "$out" | sed -n '1,/^URL:/p')" = "$want" ] || fail "printed: $out"
+  out=$("$E" linear read ABC-122 --json) || fail "linear read --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '{blockedBy, blocks}')" = '{"blockedBy":[{"id":"ABC-121","title":"Ship the order list","status":{"name":"In Progress","type":"started"}},{"id":"XYZ-7","title":"Sign\nin","status":{"name":"Done","type":"completed"}}],"blocks":[{"id":"ABC-130","title":"Notes on orders","status":{"name":"Todo","type":"unstarted"}}]}' ] ||
+    fail "the JSON's blockers are: $(printf '%s' "$out" | jq -c '{blockedBy, blocks}')"
+  case $(sent_body 1 | jq -r '.query' | tr -s ' \n' ' ') in
+    *'relations(first: 50) { nodes { type relatedIssue { identifier title state { name type } } } pageInfo { hasNextPage } }'*) ;;
+    *) fail "did not ask for the cards it blocks, with their statuses: $(sent_body 1 | jq -r '.query')" ;;
+  esac
+  case $(sent_body 1 | jq -r '.query' | tr -s ' \n' ' ') in
+    *'inverseRelations(first: 50) { nodes { type issue { identifier title state { name type } } } pageInfo { hasNextPage } }'*) ;;
+    *) fail "did not ask for the cards that block it, with their statuses: $(sent_body 1 | jq -r '.query')" ;;
+  esac
+}
+
+# A card with relations of other kinds alone, and none of the kind blocks,
+# has no line for either, and empty lists in --json.
+linear_read_shows_no_blockers_for_a_card_with_none() {
+  local none
+  saved_key; stub_linear
+  none='.inverseRelations.nodes = [{type: "related", issue: {identifier: "ABC-999", title: "Something near", state: {name: "Todo", type: "unstarted"}}}]
+    | .relations.nodes = [{type: "duplicate", relatedIssue: {identifier: "ABC-131", title: "Order notes", state: {name: "Backlog", type: "backlog"}}}]'
+  linear_answers "$(read_answer "$none")" "$(read_answer "$none")"
+  out=$("$E" linear read ABC-122) || fail "linear read exited non-zero: $out"
+  case $out in *'Blocked by'* | *'Blocks:'* | *ABC-999* | *ABC-131*) fail "printed a relation that blocks nothing: $out" ;; esac
+  out=$("$E" linear read ABC-122 --json) || fail "linear read --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '[.blockedBy, .blocks]')" = '[[],[]]' ] ||
+    fail "the JSON's blockers are: $(printf '%s' "$out" | jq -c '{blockedBy, blocks}')"
+}
+
+# A card with more relations than were read could have a blocker among the
+# rest, so it is not printed, as with more comments.
+linear_read_says_when_linear_has_more_relations_than_it_read() {
+  local more
+  saved_key; stub_linear
+  for more in relations inverseRelations; do
+    fresh_answers "$(read_answer ".$more.pageInfo.hasNextPage = true")"
+    out=$("$E" linear read ABC-122 --json 2>"$TMP/err") && fail "exited zero with more $more in Linear"
+    [ -z "$out" ] || fail "printed part of the card with more $more in Linear: $out"
+    case $(cat "$TMP/err") in *"more than 50 relations"*) ;; *) fail "did not say Linear has more relations: $(cat "$TMP/err")" ;; esac
+  done
+}
+
+# A blocker with no status, or no ID, is not one ocnus prints.
+linear_read_refuses_a_blocker_it_cannot_read() {
+  local answer
+  saved_key; stub_linear
+  for answer in "$(read_answer "$READ_BLOCKS | .inverseRelations.nodes[0].issue.state = null")" \
+      "$(read_answer "$READ_BLOCKS | del(.relations.nodes[1].relatedIssue.identifier)")" \
+      "$(read_answer '.relations.nodes = null')"; do
+    fresh_answers "$answer"
+    out=$("$E" linear read ABC-122 2>"$TMP/err") && fail "exited zero on the answer: $answer"
+    [ -z "$out" ] || fail "printed on the answer $answer: $out"
+    grep -q 'not one ocnus can read' "$TMP/err" || fail "did not say the answer cannot be read: $(cat "$TMP/err")"
+  done
+}
+
 # The skills fall back to the Linear tools on the words these two say.
 linear_read_without_a_key_says_how_to_save_one() {
   stub_linear; linear_answers "$(read_answer)"
@@ -1673,6 +1763,8 @@ READ_CASES="linear_read_prints_the_card_laid_out linear_read_says_what_a_card_ha
   linear_read_refuses_what_is_not_a_read
   linear_read_json_is_one_line_a_program_can_read linear_read_json_gives_null_for_what_a_card_has_none_of
   linear_read_lists_sub_issues_in_the_order_they_were_made
+  linear_read_shows_the_cards_that_block_it_and_that_it_blocks linear_read_shows_no_blockers_for_a_card_with_none
+  linear_read_says_when_linear_has_more_relations_than_it_read linear_read_refuses_a_blocker_it_cannot_read
   linear_read_without_a_key_says_how_to_save_one linear_read_with_a_rejected_key_says_so"
 
 # --- moving a card: linear move ---------------------------------------------
@@ -2287,6 +2379,158 @@ SLICE_CASES="linear_slices_makes_each_slice_under_the_card linear_slices_makes_o
   linear_slices_refuses_two_sub_issues_of_a_slices_name linear_slices_refuses_a_card_linear_does_not_have
   linear_slices_checks_what_linear_made"
 
+# --- recording blockers: linear block ---------------------------------------
+
+# Linear's answer to linear block's question about the card $1, like
+# ABC-122: its id, uuid-<card>, and the cards that block it, $2, their IDs
+# apart by spaces. It is also related to ABC-999, which blocks nothing.
+block_read() {
+  jq -cn --arg card "$1" --arg blockers "${2:-}" '
+    {data: {issues: {nodes: [{id: ("uuid-" + $card), identifier: $card,
+      inverseRelations: {nodes: ([{type: "related", issue: {id: "uuid-ABC-999"}}]
+          + [$blockers | split(" ")[] | select(. != "") | {type: "blocks", issue: {id: ("uuid-" + .)}}]),
+        pageInfo: {hasNextPage: false}}}]}}}'
+}
+# Linear's answer to recording the card $1 as blocking the card $2.
+block_made() {
+  jq -cn --arg from "$1" --arg to "$2" '
+    {data: {issueRelationCreate: {success: true, issueRelation: {type: "blocks",
+      issue: {id: ("uuid-" + $from)}, relatedIssue: {id: ("uuid-" + $to)}}}}}'
+}
+
+# Each card is read first, the card and then each blocker, by its team and
+# number. Then each blocker the card lacks is recorded, from the blocker to
+# the card, and one it has already is skipped. A blocker given twice is
+# recorded once, and a relation of another kind is not a blocker. Nothing is
+# ever removed. A run again with every blocker there records nothing.
+linear_block_records_each_blocker_the_card_lacks() {
+  saved_key; stub_linear
+  linear_answers "$(block_read ABC-122 ABC-120)" "$(block_read ABC-120)" "$(block_read XYZ-7)" "$(block_read ABC-121)" \
+    "$(block_made XYZ-7 ABC-122)" "$(block_made ABC-121 ABC-122)"
+  out=$("$E" linear block abc-122 ABC-120 xyz-7 ABC-121 XYZ-7) || fail "linear block exited non-zero: $out"
+  [ "$(curl_count)" = 6 ] || fail "asked Linear $(curl_count) times, not 6: $(curl_calls)"
+  got=$(for n in 1 2 3 4; do sent_body "$n" | jq -c '.variables'; done)
+  want='{"team":"ABC","number":122}
+{"team":"ABC","number":120}
+{"team":"XYZ","number":7}
+{"team":"ABC","number":121}'
+  [ "$got" = "$want" ] || fail "did not read each card by its team and number: $got"
+  got=$(sent_inputs issueRelationCreate)
+  want='{"issueId":"uuid-XYZ-7","relatedIssueId":"uuid-ABC-122","type":"blocks"}
+{"issueId":"uuid-ABC-121","relatedIssueId":"uuid-ABC-122","type":"blocks"}'
+  [ "$got" = "$want" ] || fail "recorded the blockers: $got"
+  ! curl_calls | grep -q issueRelationDelete || fail "removed a relation: $(curl_calls)"
+  ! curl_calls | grep -q issueRelationUpdate || fail "changed a relation: $(curl_calls)"
+  [ "$out" = 'ABC-122 is blocked by ABC-120 already
+ABC-122 is now blocked by XYZ-7
+ABC-122 is now blocked by ABC-121' ] || fail "did not say what it recorded: $out"
+  fresh_answers "$(block_read ABC-122 'ABC-120 XYZ-7 ABC-121')" "$(block_read ABC-120)" "$(block_read XYZ-7)" "$(block_read ABC-121)"
+  out=$("$E" linear block ABC-122 ABC-120 XYZ-7 ABC-121) || fail "linear block exited non-zero with every blocker there: $out"
+  [ "$(curl_count)" = 4 ] || fail "changed something with every blocker there: $(curl_calls)"
+  [ "$out" = 'ABC-122 is blocked by ABC-120 already
+ABC-122 is blocked by XYZ-7 already
+ABC-122 is blocked by ABC-121 already' ] || fail "did not say every blocker is there: $out"
+}
+
+# What Linear recorded is read back: a relation of the kind blocks, from the
+# blocker to the card.
+linear_block_checks_what_linear_recorded() {
+  local answer
+  saved_key; stub_linear
+  for answer in "$(block_made ABC-121 ABC-123)" "$(block_made ABC-122 ABC-121)" \
+      "$(block_made ABC-121 ABC-122 | jq -c '.data.issueRelationCreate.issueRelation.type = "related"')" \
+      '{"data":{"issueRelationCreate":{"success":true,"issueRelation":null}}}'; do
+    fresh_answers "$(block_read ABC-122)" "$(block_read ABC-121)" "$answer"
+    out=$("$E" linear block ABC-122 ABC-121 2>&1) && fail "exited zero when Linear's answer was: $answer"
+    case $out in *"did not record ABC-121 as blocking ABC-122"*) ;; *) fail "did not say the blocker is not there: $out" ;; esac
+  done
+}
+
+# A card cannot block itself, by its ID in any case or by what Linear says
+# it is. The command says so before it records anything.
+linear_block_refuses_a_card_blocking_itself() {
+  saved_key; stub_linear
+  out=$("$E" linear block ABC-122 abc-122 2>&1) && fail "exited zero for a card blocking itself"
+  case $out in *"ABC-122 cannot block itself"*"Nothing was recorded"*) ;; *) fail "did not say a card cannot block itself: $out" ;; esac
+  "$E" linear block ABC-122 ABC-121 ABC-122 >/dev/null 2>&1 && fail "exited zero for a card among its own blockers"
+  [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
+  # Two IDs that Linear finds as one card.
+  linear_answers "$(block_read ABC-122)" "$(block_read ABC-122 | jq -c '.data.issues.nodes[0].identifier = "ABC-121"')"
+  out=$("$E" linear block ABC-122 ABC-121 2>&1) && fail "exited zero for two IDs of one card"
+  case $out in *"cannot block itself"*"Nothing was recorded"*) ;; *) fail "did not say a card cannot block itself: $out" ;; esac
+  ! curl_calls | grep -q issueRelationCreate || fail "recorded a card as its own blocker: $(curl_calls)"
+}
+
+# Every ID is checked before Linear is asked.
+linear_block_refuses_what_is_not_a_block() {
+  saved_key; stub_linear
+  "$E" linear block >/dev/null 2>&1 && fail "accepted no card"
+  out=$("$E" linear block ABC-122 2>&1) && fail "accepted a card with no blocker"
+  case $out in *'usage: ocnus linear block <card> <blocker>'*) ;; *) fail "did not give the usage: $out" ;; esac
+  out=$("$E" linear block ABC ABC-121 2>&1) && fail "accepted the card 'ABC'"
+  case $out in *"'ABC' is not a card ID"*"Nothing was recorded"*) ;; *) fail "did not name the card that is not one: $out" ;; esac
+  out=$("$E" linear block ABC-122 ABC-121 ABC- 2>&1) && fail "accepted the blocker 'ABC-'"
+  case $out in *"'ABC-' is not a card ID"*"Nothing was recorded"*) ;; *) fail "did not name the blocker that is not one: $out" ;; esac
+  "$E" linear block ABC-122 --replace >/dev/null 2>&1 && fail "accepted --replace"
+  [ "$(curl_count)" = 0 ] || fail "asked Linear before refusing: $(curl_calls)"
+}
+
+# A card or a blocker Linear does not have stops the command before it
+# records anything.
+linear_block_refuses_a_card_linear_does_not_have() {
+  saved_key; stub_linear
+  linear_answers "$NO_CARD"
+  out=$("$E" linear block ABC-999 ABC-121 2>&1) && fail "exited zero for a card Linear does not have"
+  case $out in *"Linear has no card ABC-999"*"Nothing was recorded"*) ;; *) fail "did not say Linear has no such card: $out" ;; esac
+  [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times, not once: $(curl_calls)"
+  fresh_answers "$(block_read ABC-122)" "$(block_read ABC-121)" "$NO_CARD"
+  out=$("$E" linear block ABC-122 ABC-121 ABC-998 2>&1) && fail "exited zero for a blocker Linear does not have"
+  case $out in *"Linear has no card ABC-998"*"Nothing was recorded"*) ;; *) fail "did not say Linear has no such blocker: $out" ;; esac
+  ! curl_calls | grep -q issueRelationCreate || fail "recorded a blocker: $(curl_calls)"
+}
+
+# Linear goes after the first blocker is recorded. The command says what it
+# recorded, and why it stopped; a run again skips the blocker there now and
+# records the rest.
+linear_block_says_what_it_recorded_when_linear_goes_partway() {
+  saved_key; stub_linear
+  linear_answers "$(block_read ABC-122)" "$(block_read ABC-120)" "$(block_read ABC-121)" "$(block_made ABC-120 ABC-122)"
+  linear_gone_from 5
+  out=$("$E" linear block ABC-122 ABC-120 ABC-121 2>"$TMP/err") && fail "exited zero when Linear went partway"
+  [ "$out" = 'ABC-122 is now blocked by ABC-120' ] || fail "did not say what it recorded: $out"
+  case $(cat "$TMP/err") in
+    *"could not record ABC-121 as blocking ABC-122: could not reach Linear"*"Run this again with the same cards"*) ;;
+    *) fail "did not say where it stopped, and to run it again: $(cat "$TMP/err")" ;;
+  esac
+  rm -f "$TMP/linear/exit-from"
+  fresh_answers "$(block_read ABC-122 ABC-120)" "$(block_read ABC-120)" "$(block_read ABC-121)" "$(block_made ABC-121 ABC-122)"
+  out=$("$E" linear block ABC-122 ABC-120 ABC-121) || fail "the run again exited non-zero: $out"
+  [ "$(sent_inputs issueRelationCreate)" = '{"issueId":"uuid-ABC-121","relatedIssueId":"uuid-ABC-122","type":"blocks"}' ] ||
+    fail "the run again recorded: $(sent_inputs issueRelationCreate)"
+  [ "$out" = 'ABC-122 is blocked by ABC-120 already
+ABC-122 is now blocked by ABC-121' ] || fail "the run again said: $out"
+}
+
+# A key with Read permission alone reads the cards, and is refused the first
+# blocker. The command says what Linear said, so the skill can record the
+# blockers with its own tools.
+linear_block_with_a_key_without_write_says_so() {
+  saved_key; stub_linear
+  linear_answers "$(block_read ABC-122)" "$(block_read ABC-121)" "$NO_WRITE"
+  linear_status_at 3 400
+  out=$("$E" linear block ABC-122 ABC-121 2>&1) && fail "exited zero when Linear refused the change: $out"
+  case $out in
+    *'Linear answered with an error: Invalid scope: `write` required'*) ;;
+    *) fail "did not say Linear answered with an error: $out" ;;
+  esac
+  case $out in *'is now blocked'*) fail "said it recorded a blocker: $out" ;; esac
+}
+
+BLOCK_CASES="linear_block_records_each_blocker_the_card_lacks linear_block_checks_what_linear_recorded
+  linear_block_refuses_a_card_blocking_itself linear_block_refuses_what_is_not_a_block
+  linear_block_refuses_a_card_linear_does_not_have linear_block_says_what_it_recorded_when_linear_goes_partway
+  linear_block_with_a_key_without_write_says_so"
+
 # --- status and the key -----------------------------------------------------
 
 # A machine with everything linked and herdr-core running, so that only the
@@ -2598,7 +2842,7 @@ env_file_that_is_not_a_file_says_so() {
   case $out in *"$(env_file) is not a file"*) ;; *) fail "did not say the env file is not a file: $out" ;; esac
 }
 
-CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
+CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $BLOCK_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
   linear_key_saves_the_key linear_key_keeps_the_env_file_private linear_key_closes_an_env_file_others_could_read
   linear_key_says_whose_key_it_is linear_key_never_shows_the_key linear_key_gives_curl_the_key_on_stdin
   linear_key_replaces_the_old_key_and_keeps_the_other_lines linear_key_says_when_an_exported_key_is_used_instead

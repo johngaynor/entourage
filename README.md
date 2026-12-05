@@ -16,7 +16,7 @@ Six skills do the work, one for each step an agent runs, and a seventh,
 |---|---|
 | `sdlc-define` | The define step: sets a card's type and writes its Specification |
 | `sdlc-plan` | The plan step: reads the card and the code, and writes the Plan |
-| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it, unless you have turned that approval off |
+| `sdlc-breakdown` | The breakdown step: decides whether the card is one piece or several slices, then asks you to approve it, unless you have turned that approval off, and once it is approved records in Linear the other cards it waits on, and the cards in Todo that wait on it |
 | `sdlc-build` | The build step: builds an approved card in its task, making the change the Plan describes, running the tests and committing, pushing nothing |
 | `sdlc-review` | The review step: checks the build step's work against the card's Done when, writes what it found on the card as its Review, and sends what is not met back to the build step |
 | `sdlc-pr` | The pr step: pushes a reviewed card's branch, opens its pull requests, moves the card to In Review and waits while you merge them, running no watch of its own: ocnus's watch records the merge and finishes the task. It never merges |
@@ -357,7 +357,9 @@ else. This needs `jq`; without it Claude Code asks once.
 
 A task is one piece of work in a space, usually a Linear card. Two commands
 make it, in this order: `task new`, then `task start`, which the write-up phase
-runs once you approve the card, unless you hold it for later.
+runs as soon as you approve the card: approving a card starts it. A card you
+want to hold, leave unapproved. A card that another card blocks waits by
+itself: `task start` holds it until every card that blocks it is done.
 
 To see which cards there are first, `task ls` lists the open cards of the
 space's Linear teams, under their statuses:
@@ -375,9 +377,9 @@ lists a key Linear rejects as a problem, which makes `status` exit non-zero.
 For a key that works, it also checks whether the key can change cards, by
 asking Linear to change a card that cannot exist, which changes nothing. A
 key with Read permission alone lists cards, so `task ls` and the Cards panel
-work with it, but `linear type`, `linear section`, `linear slices` and
-`linear move` fail with it, and the card skills fall back to the agent's own
-Linear tools.
+work with it, but `linear type`, `linear section`, `linear slices`,
+`linear block` and `linear move` fail with it, and the card skills fall
+back to the agent's own Linear tools.
 `status` lists such a key as a problem too, and exits non-zero. `linear key`
 checks the same before it saves a key: it saves one that cannot change cards,
 then says so. Either way, the fix is a key with Write permission, saved with
@@ -404,12 +406,23 @@ running, `task new` starts it, without the variables of a Claude Code session
 it was run from, so that a `claude` in its terminals still saves its
 transcript. See [herdr/README.md](herdr/README.md#writing-the-card-up).
 
+Before it asks you to approve, breakdown looks for the cards this one waits
+on: every other card that the card, or one of its slices, needs merged
+first, a slice of another card too, and any card already approved and in
+Todo that needs this one first. The Breakdown and the summary you approve
+from name them. Nothing is recorded before you approve. Once you do, the
+agent records them in Linear with `ocnus linear block`, before `task start`
+runs: each blocker on the card, or on the slice it blocks, and this card as
+a blocker of each card in Todo that needs it, so that one is not started
+first. `ocnus linear read <card>` shows the cards that block a card and
+the cards it blocks, each with its status.
+
 Recording your approval moves the card in Linear to its team's first
 not-started status (Todo in Lab), and each of its sub-issues with it. When a
 card cannot be moved, the approval is still recorded, and the agent tells you
 which card, and why. `task log` shows that too, under the approval's row.
-Then the agent starts the build phase with `task start`, unless you hold it
-for later. The approval itself closes nothing: the write-up session stays
+Then the agent starts the build phase with `task start`. The approval itself
+closes nothing: the write-up session stays
 open until `task start` has opened the build tab, which then puts it away
 (see below).
 
@@ -418,7 +431,7 @@ With the breakdown approval off (`ocnus approval --breakdown off`, see
 approve a card it has no doubt about: the setting approves it. It writes the
 Breakdown, makes the sub-issues when the card is sliced, records the
 approval, which moves the card as yours does and says the setting gave it,
-and runs `task start` itself, as for an approval to start now. A card it
+and runs `task start` itself, as for your approval. A card it
 has a doubt about still waits for you, with the doubt in the summary: one
 it thinks too big, one that looks like several cards, or a sub-issue that
 looks too big to stay one piece. So do the questions define
@@ -479,8 +492,7 @@ before.
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
 space, opens a tab for it, and starts the agent there that runs the build
-phase. The write-up phase runs it once you approve the card, or gives it to
-you when you chose to start later:
+phase. The write-up phase runs it as soon as you approve the card:
 
 ```sh
 ocnus task start my-space ABC-122
@@ -495,6 +507,13 @@ as a tab named after the task. When herdr-core is not running,
 start, it stops before it makes anything. See
 [herdr/README.md](herdr/README.md#starting-the-work).
 
+`task start` holds a card while a card that blocks it, or the card it was
+sliced from, is not done yet in Linear. It makes no branch, worktree or tab,
+leaves the card in Todo, names each card that holds it, with its status, and
+exits non-zero. Run it again once those cards are done. When Linear is not
+asked, as when the card's type and title are given with no key saved, it
+starts the card with a note that its blockers were not checked.
+
 Once the build tab is open, `task start` puts the card's write-up session
 away, so finished write-up sessions do not pile up. For a sub-issue it is the
 session of the card it was sliced from, whose tab it was written up in. It
@@ -504,16 +523,17 @@ starts `task close` for that card in herdr-core, detached, with no tab:
 ocnus task close my-space ABC-122
 ```
 
-`task close` waits for the write-up agent's turn to end, which with start now
-is the turn in which it ran `task start`. Then it ends the agent's Claude session with `/exit`, waits
+`task close` waits for the write-up agent's turn to end, which is the turn in
+which it ran `task start`. Then it ends the agent's Claude session with `/exit`, waits
 for the tab's shell to come back, and closes the tab, or with the Herdr app
 closed ends its terminal in herdr-core, so opening the app later shows no tab
 for it. The clean exit is what archives the session in the Claude app's list
 of sessions, with Remote Control on. Its transcript stays, so
 `claude --resume` still opens it. A live agent is never killed: when it has
 not exited 30 seconds after `/exit`, or the tab runs a program that reports
-no status, the tab is left open. With start later, the write-up session stays
-open until you run `task start`, from any terminal. When `task start` stops,
+no status, the tab is left open. When `task start` holds the card, the
+write-up session stays open until you run `task start` again, from any
+terminal, once the cards that hold it are done. When `task start` stops,
 before it has made the task or without opening its tab, the write-up session
 stays open. Only the card's own write-up tab is closed: the build tab, other
 cards' write-up tabs and the terminal `task start` ran in stay open, and a

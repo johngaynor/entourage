@@ -92,11 +92,11 @@ guard_refuses_profile_changes() {
 }
 
 # Saving a key, and the card skills' writes to Linear: a card's type, a
-# section on stdin, making a card's slices, as sdlc-breakdown does once the
-# card is approved, and moving a card, as sdlc-pr does once its pull
-# requests are open. Whether archiving is on is read in a worktree; turning
-# it on or off changes the settings file, so it is refused, and so is
-# anything else after it.
+# section on stdin, making a card's slices and recording the cards that block
+# a card, as sdlc-breakdown does once the card is approved, and moving a
+# card, as sdlc-pr does once its pull requests are open. Whether archiving is
+# on is read in a worktree; turning it on or off changes the settings file,
+# so it is refused, and so is anything else after it.
 guard_refuses_linear_changes() {
   guard_machine
   refused linear key <<< "lin_api_Other0123456789"
@@ -108,6 +108,7 @@ guard_refuses_linear_changes() {
    A staff member can add a note to an order.
 2. Staff can edit a note
    A staff member can change a note they wrote."
+  refused linear block ABC-122 ABC-121
   refused linear move ABC-122 review
   refused linear move ABC-122 started
   refused linear move ABC-122 done

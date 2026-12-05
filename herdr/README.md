@@ -171,7 +171,7 @@ opened, and links them with the app open or closed once it has.
   | It says | When | Its exit code |
   |---|---|---|
   | `writes`, that the key can change cards | Linear said there is no such card. | not changed |
-  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `ocnus linear key`. | non-zero |
+  | `problem`, that the key can read cards but not change them | Linear refused the change for want of Write permission. `task ls`, the Cards panel and `linear read` work, but `linear type`, `linear section`, `linear slices`, `linear block` and `linear move` fail, and the card skills fall back to the agent's own Linear tools. Make a key with Write permission in Linear and save it with `ocnus linear key`. | non-zero |
   | `note`, that this was not checked, and why | Linear went out of reach, something between this machine and Linear answered for it, or Linear's answer said neither. It does not say the key cannot change cards. | not changed |
 
   The key itself is never shown.
@@ -265,7 +265,9 @@ that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
 
 A task is one piece of work in a space, usually a Linear card. Two
 commands make it, in this order: `task new`, then `task start`, which the
-write-up phase runs for you once you approve the card, unless you hold it.
+write-up phase runs for you as soon as you approve the card. `task start`
+holds a card that a card not done yet blocks (see
+[Starting the work](#starting-the-work)).
 Two more, `task handoff` and `task log`, record and show how each step ended.
 `task ls` lists the cards there are to start.
 
@@ -418,12 +420,28 @@ ocnus task new <space> <card>
   with the card and space filled in. It tells the agent to start with
   `sdlc-define` and follow each skill's handoff block to the next
   (`sdlc-plan`, then `sdlc-breakdown`), in that one session, and to wait for
-  your approval at the end, then start the build phase unless you hold it.
+  your approval at the end, then start the build phase.
   With the breakdown approval off, it tells the agent that `sdlc-breakdown`
   approves a card it has no doubt about by itself, and that the agent then
-  runs `task start` as for an approval to start now (see
+  runs `task start` as for your approval (see
   [The breakdown approval](#the-breakdown-approval)). Edit that file to change
   what the agent is told.
+- **Breakdown records the cards a card waits on.** `sdlc-breakdown` looks
+  for every other card that the card, or one of its slices, needs merged
+  first: in the card's description, Specification and Plan, and among the
+  open cards of the space's teams (`task ls`), a slice of another card too.
+  The Breakdown names them under the slice they block, or below a card of
+  one piece; one the whole card needs goes on its first slice. It also
+  looks for cards already approved and not started, in Todo, that need this
+  card's work first, and the summary you approve from names both kinds.
+  Nothing is recorded before you approve. Once you do, before the approval
+  is recorded and `task start` runs, it records each with
+  `ocnus linear block` (see the table below): the card's own blockers on
+  the card, or on the slice they block, and this card, or its first slice
+  that the other card needs, as a blocker of each card in Todo that needs
+  it. Since `task start` holds a card while a card that blocks it is not
+  done, that keeps the work in the order it needs. `ocnus linear read`
+  shows a card's blockers, and the cards it blocks.
 - **Your approval moves the card.** Once you approve it, and its sub-issues
   exist when it was sliced, the agent records the approval, and recording it
   moves the card in Linear to its team's first not-started status (Todo in
@@ -434,34 +452,35 @@ ocnus task new <space> <card>
   With the breakdown approval off, an approval the setting gave, on a card
   the agent has no doubt about, moves the card the same way, and its summary
   says that the setting gave it.
-- **Your approval starts the build phase, unless you hold it.** The approval
-  asks whether to start the build phase now. With `approve and start`, or any approval
-  that does not hold it back, the agent runs `ocnus task start` itself
-  once the approval is recorded (see [Starting the work](#starting-the-work)),
-  and the task's new tab opens, in the Herdr app, or in herdr-core while the
-  app is closed, as when you run it yourself. For a card
-  that was sliced, it starts the first sub-issue that is not already started,
-  done or canceled. With `approve, start later`, or an approval that holds it
-  back in other words, the approval is the same and moves the card the same
-  way, but the agent gives you the command to run when you want the build
-  phase to start. The agent passes on what `task start` says still needs you, such as
-  a repo Claude Code will ask about trusting. When `task start` stops, the
-  agent does not run it again: it tells you what it said and what to run once
-  that is fixed. `task log` shows which you chose, in your answer and the
-  approval's summary. A started task adds a `start` row under the card it
+- **Your approval starts the build phase.** The approval asks `approve`,
+  `change breakdown`, `change plan` or `change specification`. Once you
+  approve, the agent records the approval and runs `ocnus task start` itself
+  (see [Starting the work](#starting-the-work)), and the task's new tab
+  opens, in the Herdr app, or in herdr-core while the app is closed, as when
+  you run it yourself. For a card that was sliced, it starts the first
+  sub-issue that is not already started, done or canceled. No approval holds
+  the build phase back: a card you want to hold, leave unapproved, and it
+  stays in Backlog. A card that another card blocks needs no holding back,
+  since `task start` holds it by itself, making nothing and leaving it in
+  Todo, until every card that blocks it, or the card it was sliced from, is
+  done; the agent tells you which cards it named, and you run `task start`
+  once they are. The agent passes on what `task start` says still needs you,
+  such as a repo Claude Code will ask about trusting. When `task start` stops,
+  the agent does not run it again: it tells you what it said and what to run
+  once that is fixed. A started task adds a `start` row under the card it
   started, which for a sliced card is the sub-issue, so it is in that
   sub-issue's log. With the breakdown approval off, the agent asks you
-  nothing on a card it has no doubt about: the setting's approval is one to
-  start now, so it runs `task start` itself. A card it has a doubt about still
-  waits for your answer.
+  nothing on a card it has no doubt about: the setting's approval starts the
+  card as yours does, so it runs `task start` itself. A card it has a doubt
+  about still waits for your answer.
 - **The write-up session is put away once the build phase starts.** The
   approval itself closes nothing. Once `task start` has opened the build tab,
   the write-up agent's session ends when its turn does, and its tab closes
-  (see [Putting the write-up away](#putting-the-write-up-away)). So with
-  `approve and start`, the agent passes on what `task start` said in the turn
-  that ran it, and asks nothing after. With `approve, start later`, the
-  session stays open until you run `task start`, from any terminal. When
-  `task start` stops, it stays open, and the agent says what to run next.
+  (see [Putting the write-up away](#putting-the-write-up-away)). So the
+  agent passes on what `task start` said in the turn that ran it, and asks
+  nothing after. When `task start` holds the card, the session stays open
+  until you run `task start` again, from any terminal. When `task start`
+  stops, it stays open, and the agent says what to run next.
 - **It makes no branch, worktree or task folder.** The card has no type until
   the agent has defined it, and the type is the start of the branch name.
 - **It checks first.** An unknown space, something that is not a card ID,
@@ -478,32 +497,36 @@ ocnus task new <space> <card>
   not asked, and when Linear cannot be asked (the network, a rejected key, no
   `curl` or `jq`), the card starts as before, with a note saying why.
 - **The skills read and write the card through ocnus.** The agent reads
-  the card with one ocnus command, and sets the type, writes each section
-  and makes a sliced card's sub-issues with three more, so the read and the
-  writes go the same way on every run. A fifth, which `sdlc-pr` runs once its
-  pull requests are open, moves the card (see [Hand-offs](#hand-offs)). The
-  agent's own Linear tools are for when ocnus cannot read or write the
-  card, and for other reads, such as a related card:
+  the card with one ocnus command, and sets the type, writes each section,
+  makes a sliced card's sub-issues and records the cards that block a card
+  with four more, so the read and the writes go the same way on every run. A
+  sixth, which `sdlc-pr` runs once its pull requests are open, moves the
+  card (see [Hand-offs](#hand-offs)). The agent's own Linear tools are for
+  when ocnus cannot read or write the card, and for other reads, such as a
+  related card:
 
   | Command | What it does |
   |---|---|
-  | `ocnus linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels, parent and Linear project (each when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title, oldest first, in the order they were made, which is the order `linear slices` makes a card's slices in. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "project": {"name"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type`, `parent` and the Linear project are `null` when the card has none. A card with more than 100 comments, 50 sub-issues or 100 labels is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
+  | `ocnus linear read <card> [--json]` | Prints the card whole: its ID and title, then its status, labels and parent, a line for each card that blocks it, `Blocked by: <ID>  <status>  <title>`, and for each card it blocks, `Blocks: <ID>  <status>  <title>`, done or not, then its Linear project (each when it has one) and URL, the description with its sections as written, each comment with who wrote it and when, oldest first, and each sub-issue with its ID, status and title, oldest first, in the order they were made, which is the order `linear slices` makes a card's slices in. A comment an app made is the app's. Control characters become spaces, as in `task ls`, but the description and the comments keep their line breaks. `--json` prints the same as one line for programs such as a mod, with the text as Linear gave it: `{"id", "title", "url", "status": {"name", "type"}, "type", "labels", "parent": {"id", "title"}, "blockedBy": [{"id", "title", "status": {"name", "type"}}], "blocks": [{"id", "title", "status": {"name", "type"}}], "project": {"name"}, "description", "comments": [{"author", "createdAt", "body"}], "subIssues": [{"id", "title", "status": {"name", "type"}}]}`. `type` is the card's label in the `Type` group, `labels` the names of all its labels, and `type`, `parent` and the Linear project are `null` when the card has none. `blockedBy` and `blocks` come from the card's relations of the kind blocks alone, so a card only related to another is in neither. A card with more than 100 comments, 50 sub-issues, 100 labels, or 50 relations to other cards or from them, is not printed, since what was read would pass for the whole: the command says so and exits non-zero. When it fails it prints nothing on stdout. It needs only Read permission. |
   | `ocnus linear type <card> <feat\|fix\|chore>` | Sets the card's type: its one label in the `Type` label group, the team's or else the workspace's. Any other type comes off; the card's other labels are never touched. A missing label is refused, never made. |
   | `ocnus linear section <card> <Specification\|Plan\|Breakdown\|Review> [--replace]` | Adds the section, its body on stdin, below the description. Specification, Plan and Review are folded away, in the form Linear keeps them in, `+++ ## <name>` … `+++` (one written as `>>>` is read the same); the Breakdown is left open, because you read it to approve the card. The Review, which the review step writes, comes after the Breakdown, and each later round puts its own in the last one's place with `--replace`. A section of that name already there is refused, unless `--replace` puts the new one in its place; `--replace` with none there is refused too. A body is refused when a line in it would end the section early or start a second one: a fold line, and in the Breakdown a `#` or `##` heading. A line inside a fenced code block is never taken for a section. |
   | `ocnus linear slices <card>` | Makes the card's slices, given on stdin, as its sub-issues, in order: for each slice a line `<n>. <name>`, and its description indented below it. Each is made in the card's team, with the name as its title, the description, and the card's type, its one label in the `Type` group; each but the first is marked as blocked by the slice before it. It prints a line for each slice, `Slice <n> of <total>: <ID> <name>`, saying whether it was made or was there already. A slice is there already when the card has a sub-issue with its name as its title, exactly: it is left as it is, and only its blocker is added when it lacks one. So a run that stopped partway, which says what it made and why it stopped, is finished by running it again with the same slices, and no slice is made twice. Any other sub-issue of the card is named, and left alone. It makes nothing when the slices are fewer than two, numbered out of order, of one name twice or without a description, or when the card has no type or more than one, is itself a sub-issue, has more than 50 sub-issues, or has two sub-issues of one slice's name. |
+  | `ocnus linear block <card> <blocker>...` | Records in Linear that each blocker given blocks the card: a relation of the kind blocks, from the blocker to the card, as `linear slices` makes between slices. Every card is read first, so an ID Linear does not have records nothing. A blocker the card has already is skipped, one given twice is recorded once, and nothing is ever removed. It prints a line for each blocker, `<card> is now blocked by <blocker>` or `<card> is blocked by <blocker> already`. A run that stopped partway says what it recorded and why it stopped, and is finished by running it again with the same cards. It records nothing when a card ID is not one, or when a blocker is the card itself. `sdlc-breakdown` runs it once the card is approved, for the cards a card or its slices depend on, and for a card in Todo that needs this one first. |
   | `ocnus linear move <card> <approved\|started\|review\|done>` | Moves the card forward to its team's first not-started status (Todo in Lab, Ready for Dev in PHY), its first started status (In Progress), its last started one (In Review), or its first completed one (Done), picked by its kind and its place in the team's order, not by its name. `approved` moves each of the card's sub-issues after it the same way, by its own team's statuses, and is the move your approval makes. For a slice, `started` and `done` move the card it was sliced from after it the same way: `started` as `task start` does, and `done` as the merge does, only once the slice is closed and every other sub-issue of that card is closed too, done, canceled or a duplicate. While any is open the parent stays where it is, and the command names the open ones, as `ABC-100 stays in In Progress: 2 of its 3 slices are still open (ABC-123, ABC-124)`, and exits zero. A parent with more than 50 sub-issues is not moved, since one it did not read may be open, and neither is the parent of a slice that was not moved. In a team with one started status, `review` is that status. A card already there, further on, done or canceled stays where it is, and the command says so and exits zero. A move that cannot be made, such as with Linear out of reach or a key without Write permission, exits non-zero, saying which card was not moved and why; the other cards still move. |
 
-  The four that write read back what Linear saved before they say they are
+  The five that write read back what Linear saved before they say they are
   done: one type, the one asked for; the section there once, and the text
   above it as it was; each slice made a sub-issue of the card, with the
-  slice's name and the card's type, and each blocker added; the card in the
-  status it was moved to. All four need your key to have Write permission.
+  slice's name and the card's type, and each blocker added; each blocker
+  `linear block` records, from the blocker to the card; the card in the
+  status it was moved to. All five need your key to have Write permission.
   With no key saved, or a key Linear rejects, the skills read the card, and
-  write the type and the sections and make the slices, with the agent's
-  Linear tools instead, and say so in the hand-off's flags; the card is not
-  moved then, and `sdlc-pr` says so. `sdlc-review` writes the Review with
-  them, and `sdlc-breakdown` the Breakdown and the slices, when Linear answers
-  the write with an error too, as it does for a key without Write permission.
+  write the type and the sections, make the slices and record the blockers,
+  with the agent's Linear tools instead, and say so in the hand-off's flags;
+  the card is not moved then, and `sdlc-pr` says so. `sdlc-review` writes
+  the Review with them, and `sdlc-breakdown` the Breakdown, the slices and
+  the blockers, when Linear answers the write with an error too, as it does
+  for a key without Write permission.
 
 ### The Cards panel
 
@@ -562,8 +585,8 @@ Each step of the write-up phase ends by handing off: which step it was, how it
 ended (`done`, `needs-human` or `failed`) and what comes next. Breakdown, the
 last of them, hands off `done` with `start` next once you approve the card,
 or once the setting does, with the breakdown approval off (see below):
-the next step is `ocnus task start`, which the agent runs, or gives
-you to run when you chose to start later. Recording that hand-off moves the card in Linear to its team's first not-started status (Todo
+the next step is `ocnus task start`, which the agent runs as soon as the
+card is approved. Recording that hand-off moves the card in Linear to its team's first not-started status (Todo
 in Lab, Ready for Dev in PHY), and each of its sub-issues with it, by its own
 team's statuses. What happened to each card is said on stderr; when one cannot
 be moved, the hand-off is still recorded, the note names each card that was
@@ -885,8 +908,7 @@ ocnus task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>
 ```
 
 - **The card is its ID**, like `ABC-122`, as for `task new`. The write-up
-  phase runs this command once you approve the card, or gives it to you when
-  you chose to start later. For a card that was sliced, it uses the first
+  phase runs this command as soon as you approve the card. For a card that was sliced, it uses the first
   sub-issue that is not already started, done or canceled. When no Linear key
   is saved, or Linear rejected the key, the command has that card's type and
   title too.
@@ -918,6 +940,27 @@ ocnus task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>
   flag with no value, or an option it does not know stops it too, before
   Herdr or Linear is asked. A branch in place of the card is refused too,
   with a note that `task start` takes the card now.
+- **It holds a card that a card not done yet blocks.** Linear's answer about
+  the card names the cards that block it, and those that block the card it
+  was sliced from. While any of them is not in a completed status, such as
+  Done, `task start` makes no branch, worktree or tab, sends Linear no change,
+  so the card stays in Todo, and exits non-zero. It names each such card,
+  with its status and the card it blocks:
+
+  ```
+  ocnus: ABC-122 is held: a card that blocks it is not done yet, so no task was made for it.
+    blocker   ABC-121, in In Progress, blocks ABC-122
+    blocker   ABC-90, in Todo, blocks ABC-100, the card ABC-122 was sliced from
+  ABC-122 stays in Todo. Run this again once the cards that block it are done.
+  ```
+
+  Run it again once they are done: it then starts the card as usual. A card
+  that is only related to another, or a blocker that is done, holds nothing.
+  When Linear is not asked, because the type and title are given and no key
+  is saved or Linear cannot be asked, the card starts with a note that its
+  blockers were not checked. A card, or the card it was sliced from, with
+  more than 50 relations in Linear starts with a note that a card that
+  blocks it may not have been checked.
 - **Targets say what the task works on.** Each one names a repo of the
   space by its folder name, and optionally groups inside it:
 
@@ -1437,7 +1480,7 @@ ocnus approval [--json | --breakdown on|off]
   approval, so the setting as it is then is the one it goes by, not the one
   when the card was started. With it off, it writes the Breakdown, makes the
   sub-issues when the card is sliced, records its `done` hand-off as an
-  approval to start now, whose summary and `approved: setting` line say the
+  approval, whose summary and `approved: setting` line say the
   setting gave it (see [Hand-offs](#hand-offs)), and runs
   `ocnus task start` itself, without asking. Recording it moves the card
   as your approval does. `task handoff` refuses that line while the approval
