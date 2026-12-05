@@ -15,23 +15,37 @@ card_demo() {
 tab_calls() { cat "$TMP/herdr-calls.log" 2>/dev/null | grep -c '^do tab\.new ' || true; }
 # How many agents herdr-core was asked to start.
 hc_runs() { hc_calls | grep -c '^run ' || true; }
+# The command of the statusLine claude is given, which saves the usage
+# limits Claude Code hands it (usage.sh) and records what the session used as
+# the card $2's of the space $1, in the phase $3, on the account $4 (cost.sh),
+# as the case's copy of ocnus, told where the case's ocnus folder is.
+#   usage_line <space> <card> <phase> <account>
+usage_line() {
+  printf "OCNUS_HOME=%s %s usage record '%s' '%s' '%s' '%s'" "'$HOME/.config/ocnus'" "'$REPO/cli/ocnus'" "$1" "$2" "$3" "$4"
+}
 # The --settings= claude is given on the subscription while the host is not
-# recorded: the statusLine alone, whose command saves the usage limits
-# Claude Code hands it (usage.sh), as the case's copy of ocnus, told where
-# the case's ocnus folder is.
+# recorded, for the card $2 of the space $1 in the phase $3: the hook behind
+# its permission prompts, `task hold` for that card (asks.sh), and the
+# statusLine, whose command is usage_line's for the same words and the
+# account $4. Each runs the case's copy of ocnus, told where the case's
+# ocnus folder is.
+#   usage_settings <space> <card> <phase> <account>
 usage_settings() {
-  printf -- '--settings={"statusLine":{"type":"command","command":"OCNUS_HOME=%s %s usage record"}}' \
-    "'$HOME/.config/ocnus'" "'$REPO/cli/ocnus'"
+  printf -- '--settings={"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"OCNUS_HOME=%s %s task hold %s %s","timeout":604800}]}]},"statusLine":{"type":"command","command":"%s"}}' \
+    "'$HOME/.config/ocnus'" "'$REPO/cli/ocnus'" "$1" "$2" "$(usage_line "$@")"
 }
 # The same, as a string in JSON.
-usage_settings_json() { printf '"%s"' "$(usage_settings | sed 's/"/\\"/g')"; }
+usage_settings_json() { printf '"%s"' "$(usage_settings "$@" | sed 's/"/\\"/g')"; }
 
 task_new_starts_an_agent() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   call=$(last_call)
+  # The argv ends with the session ID, which is new at each start, so the
+  # call is matched with the one it holds.
+  sid=$(printf '%s' "$call" | sed -n 's/.*"--session-id=\([0-9a-f-]*\)".*/\1/p')
   case $call in
-    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json)],\"task\":\""*"\"}") ;;
+    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json demo ABC-122 write-up subscription),\"--session-id=$sid\"],\"task\":\""*"\"}") ;;
     *) fail "wrong last call: $call" ;;
   esac
   # The first message has several lines; the call must still be one line of JSON.
@@ -163,7 +177,9 @@ app_closed() { : > "$TMP/herdr-closed"; }
 # The first message task new gives the agent for the card $1.
 first_message() { sed -e "s/{card}/$1/g" -e "s/{space}/demo/g" "$REPO/prompts/task-new.md"; }
 # Whether the card $1's log has the row task new records when it starts.
-start_logged() { "$E" task log demo "$1" 2>/dev/null | grep -Eq '  new +done, then define$'; }
+# The log is read whole first: grep -q stops at the row, and the log goes on
+# after it, which a pipe would end with SIGPIPE.
+start_logged() { grep -Eq '  new +done, then define$' <<< "$("$E" task log demo "$1" 2>/dev/null)"; }
 HEX32='[0-9a-f]{32}'
 
 task_new_starts_in_herdr_core() {
@@ -185,10 +201,10 @@ task_new_starts_in_herdr_core() {
   hc_run_label herdr.space | grep -Eqx "sp$HEX32" || fail "herdr.space is not an id of Herdr's form: $opts"
   hc_run_label herdr.tab | grep -Eqx "tb$HEX32" || fail "herdr.tab is not an id of Herdr's form: $opts"
   # The wrapper Herdr's tab.new puts around an argv, then env's words, the
-  # harness, its profile's flags, the statusLine and the first message, as
+  # harness, its profile's flags, the settings and the first message, as
   # task_new_starts_an_agent has them.
   want=$(jq -cn --arg mcp "--mcp-config=$REPO/agents/linear-mcp.json" --arg msg "$(first_message ABC-122)" \
-    --arg usage "$(usage_settings)" \
+    --arg usage "$(usage_settings demo ABC-122 write-up subscription)" \
     '["/bin/zsh", "-lic", "\"$@\"; exec \"$0\" -li", "/bin/zsh",
       "env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN",
       "claude", "--agent=ocnus-write-up", "--strict-mcp-config", $mcp, "--model=opus", "--effort=xhigh", $usage, $msg]')
@@ -951,7 +967,7 @@ made_nothing() {
   [ "$(hc_runs)" = 0 ] || fail "started a terminal in herdr-core: $(hc_calls)"
   [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times, not once for the card: $(curl_calls)"
   [ -z "$(changes_sent)" ] || fail "asked Linear to change a card: $(changes_sent)"
-  ! "$E" task log demo "$1" 2>/dev/null | grep -q '  start ' || fail "recorded a start: $("$E" task log demo "$1" 2>&1)"
+  ! grep -q '  start ' <<< "$("$E" task log demo "$1" 2>/dev/null)" || fail "recorded a start: $("$E" task log demo "$1" 2>&1)"
 }
 
 # A card that a card not done yet blocks is held: task start makes nothing,
@@ -1535,14 +1551,18 @@ hooks_in() {
   sed -n 's/^--settings=//p' | jq -r '.hooks | to_entries[] | .key as $e | .value[]
     | (.matcher // "-") as $m | .hooks[] | "\($e) \($m) \(.type) \(.command)"' 2>&1
 }
-# The hooks that mark an agent's time in the marks file $1, as hooks_in
-# prints them.
+# The hooks an agent starts with while recording is on, as hooks_in prints
+# them: the ones that mark its time in the marks file $1, and beside the one
+# that marks a permission prompt, the hook behind the prompt, `task hold` for
+# the card the marks file is named after (asks.sh).
 want_hooks() {
-  local m="'$REPO/cli/host-mark'" f="'$1'"
+  local m="'$REPO/cli/host-mark'" f="'$1'" card=${1##*/}
+  card=${card%.*}
   printf '%s\n' "SessionStart startup|resume command $m start $f" "UserPromptSubmit - command $m prompt $f" \
     "PreToolUse * command $m pre $f" "PostToolUse * command $m post $f" "PostToolUseFailure * command $m post $f" \
-    "PermissionRequest * command $m ask $f" "Stop - command $m stop $f" "StopFailure - command $m stop $f" \
-    "SessionEnd - command $m stop $f"
+    "PermissionRequest * command $m ask $f" \
+    "PermissionRequest * command OCNUS_HOME='$HOME/.config/ocnus' '$REPO/cli/ocnus' task hold demo $card" \
+    "Stop - command $m stop $f" "StopFailure - command $m stop $f" "SessionEnd - command $m stop $f"
 }
 # The marks file of the card $1 of the space demo, in the phase $2.
 marks_file() { printf '%s' "$HOME/.config/ocnus/host/marks/demo/$1.$2"; }
@@ -1555,7 +1575,8 @@ agent_args() {
 # While recording is on, the write-up agent starts with hooks that mark its
 # time in its card's write-up marks file, each running host-mark, in the tab
 # the app opens and in the terminal herdr-core starts. Each hook's command
-# runs as a shell runs it, and writes its mark.
+# runs as a shell runs it, and writes its mark; the hook behind a permission
+# prompt, which is beside them, writes none.
 task_new_marks_the_agents_time_while_recording() {
   card_demo; host_recording_on
   local f c
@@ -1597,19 +1618,21 @@ task_build_marks_the_agents_time_while_recording() {
   [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] || fail "the hooks are not before --continue: $(agent_args)"
 }
 
-# While recording is off, the agent starts with no hooks, and no marks
-# folder is made.
+# While recording is off, the agent starts with none of the hooks that mark
+# its time, only the one behind its permission prompts, and no marks folder
+# is made.
 task_new_adds_no_hooks_while_off() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
-  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings)" ] || fail "the agent started with hooks: $(tab_argv)"
+  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings demo ABC-122 write-up subscription)" ] || fail "the agent started with hooks that mark its time: $(tab_argv)"
   [ ! -e "$HOME/.config/ocnus/host" ] || fail "made the host folder: $(find "$HOME/.config/ocnus/host")"
   agent_stub claude
   WT=$P/demo/tasks/abc-1-x/api
   mkdir -p "$WT"
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || fail "the build agent did not start"
-  [ "$(agent_args | grep -e --settings)" = "$(usage_settings)" ] || fail "the build agent started with hooks: $(agent_args)"
+  [ "$(agent_args | grep -e --settings)" = "$(usage_settings demo ABC-1 build subscription)" ] ||
+    fail "the build agent started with hooks that mark its time: $(agent_args)"
 }
 
 # Another harness has no Claude Code hooks, so its agent starts with none,
@@ -1817,8 +1840,15 @@ task_new_starts_anyway_with_a_key_linear_rejects() {
 
 # --- tasks: the profile's model and effort ----------------------------------
 
-# The argv of the last tab task new opened, as one line of JSON.
-tab_argv() { last_call | sed 's/^do tab\.new //' | jq -c '.argv' 2>&1; }
+# The argv of the last tab task new opened, as one line of JSON. The session
+# ID it gives claude, as --session-id=<ID>, is new at each start, so it is
+# set aside: the ID alone goes in $TMP/tab-session, which is empty when the
+# argv had none, and the argv is printed without it.
+tab_argv() {
+  last_call | sed 's/^do tab\.new //' |
+    jq -r '.argv[] | select(startswith("--session-id=")) | ltrimstr("--session-id=")' > "$TMP/tab-session" 2>/dev/null
+  last_call | sed 's/^do tab\.new //' | jq -c '.argv | map(select(startswith("--session-id=") | not))' 2>&1
+}
 
 # The write-up runs on the write-up's model and effort from the settings
 # file, the defaults when there is no file, and never on the build's.
@@ -1827,13 +1857,13 @@ task_new_starts_with_the_write_up_settings() {
   local mcp="--mcp-config=$REPO/agents/linear-mcp.json"
   rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero with no settings file"
-  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json)]" ] ||
+  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json demo ABC-122 write-up subscription)]" ] ||
     fail "with no settings file the write-up did not start on opus at xhigh: $(tab_argv)"
   "$E" profile set write-up model sonnet >/dev/null && "$E" profile set write-up effort high >/dev/null &&
     "$E" profile set build model haiku >/dev/null && "$E" profile set build effort low >/dev/null ||
     fail "could not set the profiles"
   "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero"
-  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=sonnet\",\"--effort=high\",$(usage_settings_json)]" ] ||
+  [ "$(tab_argv)" = "[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"$mcp\",\"--model=sonnet\",\"--effort=high\",$(usage_settings_json demo ABC-123 write-up subscription)]" ] ||
     fail "the write-up did not start on sonnet at high: $(tab_argv)"
 }
 
@@ -1865,8 +1895,12 @@ task_new_needs_jq_only_for_a_settings_file() {
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
   rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with no settings file and no jq: $(cat "$TMP/err")"
-  # The statusLine is put together without jq too.
-  case $(last_call) in *'"--model=opus","--effort=xhigh",'"$(usage_settings_json)]"*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
+  # The permission hook and the statusLine are put together without jq too,
+  # and so is the session ID after them, which is new at each start: the call
+  # is matched with the one it holds.
+  local sid
+  sid=$(last_call | sed -n 's/.*"--session-id=\([0-9a-f-]*\)".*/\1/p')
+  case $(last_call) in *'"--model=opus","--effort=xhigh",'"$(usage_settings_json demo ABC-122 write-up subscription),\"--session-id=$sid\"]"*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
 }
 
 PROFILE_CASES="task_new_starts_with_the_write_up_settings task_new_stops_on_a_broken_settings_file
@@ -1888,14 +1922,14 @@ export_other_keys() { export ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUT
 # nothing when it has none.
 settings_arg() { jq -r '[.[] | strings | select(startswith("--settings="))] | .[0] // empty | ltrimstr("--settings=")'; }
 
-# Fail unless the JSON $1 is {"apiKeyHelper": <command>}, whose command names
-# the case's copy of ocnus and not the key, and, run with sh -c as
-# claude runs it, prints the saved key, while another key is exported. $2
-# says which run it was.
+# Fail unless the JSON $1 has an apiKeyHelper, a command that names the
+# case's copy of ocnus and not the key, and, run with sh -c as claude runs
+# it, prints the saved key, while another key is exported. $2 says which run
+# it was.
 helper_prints_the_key() {
   local helper out
-  helper=$(printf '%s' "$1" | jq -er 'select(type == "object" and keys == ["apiKeyHelper"]) | .apiKeyHelper | strings' 2>/dev/null) ||
-    { fail "the --settings= JSON is not an apiKeyHelper alone ($2): $1"; return; }
+  helper=$(printf '%s' "$1" | jq -er 'select(type == "object") | .apiKeyHelper | strings' 2>/dev/null) ||
+    { fail "the --settings= JSON has no apiKeyHelper ($2): $1"; return; }
   case $helper in *"$REPO/cli/ocnus"*) ;; *) fail "the apiKeyHelper does not run the case's ocnus ($2): $helper" ;; esac
   case $helper in *"$SAVED_ANTHROPIC"*) fail "the apiKeyHelper holds the key ($2): $helper" ;; esac
   out=$(ANTHROPIC_API_KEY=$EXPORTED_ANTHROPIC ANTHROPIC_AUTH_TOKEN=made-up-token sh -c "$helper" 2>&1) ||
@@ -1915,13 +1949,26 @@ key_seen_nowhere() {
   done
 }
 
+# Fail unless the --settings= JSON $1 is the apiKeyHelper, the hook behind
+# the agent's permission prompts and the statusLine alone, whose command is
+# usage_line's for the space $2, the card $3 and the phase $4 on the account
+# api. $5 says which run it was.
+helper_and_line() {
+  jq -e --arg line "$(usage_line "$2" "$3" "$4" api)" \
+    'keys == ["apiKeyHelper", "hooks", "statusLine"] and (.hooks | keys) == ["PermissionRequest"]
+     and .statusLine == {type: "command", command: $line}' <<< "$1" >/dev/null 2>&1 ||
+    fail "the --settings= JSON is not the apiKeyHelper, the permission hook and the statusLine for $3 on api ($5): $1"
+}
+
 # With billing on api, the write-up agent runs on the saved key: claude
 # starts through env's words, with the profile's flags as on the
-# subscription, and a --settings= whose apiKeyHelper asks ocnus for the
-# key. Neither the key nor an exported one is in an argument, or the
-# environment, of hc, herdr-app or claude. With the app open, the tab's argv
-# says so; with it closed, the argv herdr-core runs is run from env on, as
-# the login shell around it would, with another key exported.
+# subscription, and one --settings= whose apiKeyHelper asks ocnus for the
+# key, beside the permission hook and the statusLine with the card's words
+# and the account, api. Neither the key nor an exported one is in an
+# argument, or the environment, of hc, herdr-app or claude. With the app
+# open, the tab's argv says so; with it closed, the argv herdr-core runs is
+# run from env on, as the login shell around it would, with another key
+# exported.
 task_new_runs_on_the_api_key() {
   card_demo
   agent_stub claude
@@ -1936,6 +1983,7 @@ task_new_runs_on_the_api_key() {
      and length == 12 and (.[11] | startswith("--settings="))' <<< "$argv" >/dev/null ||
     fail "the tab does not start claude on its profile with an apiKeyHelper: $argv"
   helper_prints_the_key "$(settings_arg <<< "$argv")" "the app open"
+  helper_and_line "$(settings_arg <<< "$argv")" demo ABC-122 write-up "the app open"
   key_seen_nowhere "the app open"
   app_closed
   "$E" task new demo ABC-123 >/dev/null || fail "task new exited non-zero with the app closed"
@@ -1948,6 +1996,7 @@ task_new_runs_on_the_api_key() {
     return
   }
   helper_prints_the_key "$(settings_arg <<< "$argv")" "the app closed"
+  helper_and_line "$(settings_arg <<< "$argv")" demo ABC-123 write-up "the app closed"
   eval "cmd=($(jq -r '.[index("env"):] | @sh' <<< "$argv"))"
   # shellcheck disable=SC2016
   sh -c '"$@"' sh "${cmd[@]}" || fail "the agent's command exited non-zero"
@@ -1958,7 +2007,8 @@ task_new_runs_on_the_api_key() {
 }
 
 # With billing on api, the build agent runs on the saved key, as the
-# write-up agent does, and so does a session continued with --continue.
+# write-up agent does, with the statusLine in the same --settings=, and so
+# does a session continued with --continue.
 task_build_runs_on_the_api_key() {
   build_demo
   save_anthropic_key
@@ -1978,6 +2028,7 @@ task_build_runs_on_the_api_key() {
   [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
     fail "the agent was started with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
   helper_prints_the_key "$(agent_arg 6 | sed 's/^--settings=//')" "task build"
+  helper_and_line "$(agent_arg 6 | sed 's/^--settings=//')" demo ABC-1 build "task build"
   key_seen_nowhere "task build"
   (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
   [ "$(cat "$TMP/agent-argc")" = 8 ] || fail "the continued agent was given $(cat "$TMP/agent-argc") arguments, not 8"
@@ -1987,12 +2038,13 @@ task_build_runs_on_the_api_key() {
   [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
     fail "the agent was continued with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
   helper_prints_the_key "$(agent_arg 6 | sed 's/^--settings=//')" "task build --continue"
+  helper_and_line "$(agent_arg 6 | sed 's/^--settings=//')" demo ABC-1 build "task build --continue"
   key_seen_nowhere "task build --continue"
 }
 
 # On the subscription, a saved key changes nothing: the one --settings= is
-# the statusLine alone, with no apiKeyHelper, and the key is nowhere the
-# agents see, for task build or task new.
+# the permission hook and the statusLine alone, with no apiKeyHelper, and the
+# key is nowhere the agents see, for task build or task new.
 task_build_leaves_the_key_out_on_the_subscription() {
   build_demo
   stub_core
@@ -2001,16 +2053,16 @@ task_build_leaves_the_key_out_on_the_subscription() {
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || { fail "the agent did not start"; return; }
   [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
-  [ "$(agent_args | grep -c -e '^--settings')" = 1 ] && [ "$(agent_arg 6)" = "$(usage_settings)" ] ||
-    fail "the agent was not given the statusLine alone: $(agent_args)"
+  [ "$(agent_args | grep -c -e '^--settings')" = 1 ] && [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] ||
+    fail "the agent was not given the permission hook and the statusLine alone: $(agent_args)"
   case $(agent_args) in *apiKeyHelper*) fail "the agent was given an apiKeyHelper: $(agent_args)" ;; esac
   [ "$(cat "$TMP/agent-anthropic" 2>/dev/null)" = 'unset|unset' ] ||
     fail "the agent was started with the Anthropic variables: $(cat "$TMP/agent-anthropic" 2>/dev/null)"
   key_seen_nowhere "task build"
   : > "$TMP/herdr-calls.log"
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
-  [ "--settings=$(tab_argv | settings_arg)" = "$(usage_settings)" ] ||
-    fail "task new gave claude more than the statusLine on the subscription: $(tab_argv)"
+  [ "--settings=$(tab_argv | settings_arg)" = "$(usage_settings demo ABC-122 write-up subscription)" ] ||
+    fail "task new gave claude more than the permission hook and the statusLine on the subscription: $(tab_argv)"
   [ "$(tab_argv | jq -c 'length')" = 12 ] || fail "task new's tab does not start claude as on the subscription: $(tab_argv)"
   key_seen_nowhere "task new"
 }
@@ -2052,22 +2104,29 @@ BILLING_CASES="task_new_runs_on_the_api_key task_build_runs_on_the_api_key
 # --- tasks: the usage status line -------------------------------------------
 
 # Fail unless the --settings= JSON $1 gives claude the statusLine that saves
-# the usage limits, and the command in it, run with sh -c as claude runs it
-# and handed a status line JSON on stdin, exits zero, prints nothing and
-# saves them for `usage --json`, from anywhere and with no OCNUS_HOME of its
-# own. $2 says which run it was.
+# the usage limits and records what the session used as the card $4's of the
+# space $3, in the phase $5, on the account $6, and the command in it, run
+# with sh -c as claude runs it and handed a status line JSON on stdin, exits
+# zero, prints nothing, saves the limits for `usage --json` and records the
+# session as that card's, from anywhere and with no OCNUS_HOME of its own.
+# $2 says which run it was.
+#   status_line_saves_the_usage <JSON> <which run> <space> <card> <phase> <account>
 status_line_saves_the_usage() {
   local line out now
   line=$(printf '%s' "$1" | jq -er '.statusLine | select(.type == "command") | .command | strings' 2>/dev/null) ||
     { fail "the --settings= JSON has no statusLine command ($2): $1"; return; }
-  case $line in *"$REPO/cli/ocnus"*" usage record") ;; *) fail "the statusLine does not run the case's ocnus usage record ($2): $line" ;; esac
-  rm -f "$(usage_file)"
+  [ "$line" = "$(usage_line "$3" "$4" "$5" "$6")" ] ||
+    fail "the statusLine does not run the case's ocnus usage record with the card's words ($2): $line"
+  rm -f "$(usage_file)" "$(cost_file)"
   now=$(date +%s)
-  out=$(status_json 37 $((now + 3600)) 64 $((now + 86400)) | (cd / && env -u OCNUS_HOME sh -c "$line") 2>&1) ||
+  out=$(status_json 37 $((now + 3600)) 64 $((now + 86400)) | jq -c --arg t "$TMP/t.jsonl" '.transcript_path = $t' |
+    (cd / && env -u OCNUS_HOME sh -c "$line") 2>&1) ||
     { fail "the statusLine exited non-zero ($2): $out"; return; }
   [ -z "$out" ] || fail "the statusLine printed something ($2): $out"
   jq -e '.five_hour.used == 37 and .seven_day.used == 64' <<< "$("$E" usage --json 2>&1)" >/dev/null ||
     fail "the statusLine did not save the usage ($2): $("$E" usage --json 2>&1)"
+  [ "$(cost_q "select space || ' ' || card || ' ' || phase from sessions where id = '0b1c2d3e';")" = "$3 $4 $5" ] ||
+    fail "the statusLine did not record the session as $4's ($2): $(cost_q 'select * from sessions;')"
 }
 
 # On the subscription, the write-up agent starts with a --settings= whose
@@ -2076,14 +2135,14 @@ status_line_saves_the_usage() {
 task_new_gives_the_agent_the_usage_status_line() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
-  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings)" ] && [ "$(tab_argv | jq -r '.[-2]')" = --effort=xhigh ] ||
+  [ "$(tab_argv | jq -r '.[-1]')" = "$(usage_settings demo ABC-122 write-up subscription)" ] && [ "$(tab_argv | jq -r '.[-2]')" = --effort=xhigh ] ||
     fail "the agent did not start with the statusLine after its profile's flags: $(tab_argv)"
-  status_line_saves_the_usage "$(tab_argv | settings_arg)" "the app open"
+  status_line_saves_the_usage "$(tab_argv | settings_arg)" "the app open" demo ABC-122 write-up subscription
   app_closed
   "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
-  jq -e --arg usage "$(usage_settings)" '.[-2] == $usage and .[-3] == "--effort=xhigh"' <<< "$(hc_run_argv)" >/dev/null ||
+  jq -e --arg usage "$(usage_settings demo ABC-123 write-up subscription)" '.[-2] == $usage and .[-3] == "--effort=xhigh"' <<< "$(hc_run_argv)" >/dev/null ||
     fail "herdr-core did not start the agent with the statusLine before its first message: $(hc_run_argv)"
-  status_line_saves_the_usage "$(hc_run_argv | settings_arg)" "the app closed"
+  status_line_saves_the_usage "$(hc_run_argv | settings_arg)" "the app closed" demo ABC-123 write-up subscription
 }
 
 # On the subscription, the build agent starts with the statusLine too, and
@@ -2092,10 +2151,10 @@ task_build_gives_the_agent_the_usage_status_line() {
   build_demo
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   agent_ran || { fail "the agent did not start"; return; }
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the agent did not start with the statusLine: $(agent_args)"
-  status_line_saves_the_usage "$(agent_arg 6 | sed 's/^--settings=//')" "task build"
+  [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] || fail "the agent did not start with the statusLine: $(agent_args)"
+  status_line_saves_the_usage "$(agent_arg 6 | sed 's/^--settings=//')" "task build" demo ABC-1 build subscription
   (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the continued agent did not have the statusLine: $(agent_args)"
+  [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] || fail "the continued agent did not have the statusLine: $(agent_args)"
 }
 
 # While the host is recorded, the hooks and the statusLine are in one
@@ -2110,33 +2169,49 @@ task_agents_get_the_hooks_and_the_status_line_in_one_settings() {
   [ "$(tab_argv | jq -r '.[]' | hooks_in)" = "$(want_hooks "$f")" ] || fail "task new's agent lost its hooks: $(tab_argv)"
   tab_argv | settings_arg | jq -e 'keys == ["hooks", "statusLine"]' >/dev/null ||
     fail "task new's --settings= is not the hooks and the statusLine: $(tab_argv | settings_arg)"
-  status_line_saves_the_usage "$(tab_argv | settings_arg)" "task new"
+  status_line_saves_the_usage "$(tab_argv | settings_arg)" "task new" demo ABC-122 write-up subscription
   (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
   [ "$(cat "$TMP/agent-argc")" = 7 ] && [ "$(agent_args | grep -c -e '^--settings=')" = 1 ] ||
     fail "task build did not give claude one --settings=: $(agent_args)"
   [ "$(agent_args | hooks_in)" = "$(want_hooks "$(marks_file ABC-1 build)")" ] || fail "task build's agent lost its hooks: $(agent_args)"
-  status_line_saves_the_usage "$(agent_arg 6 | sed 's/^--settings=//')" "task build"
+  status_line_saves_the_usage "$(agent_arg 6 | sed 's/^--settings=//')" "task build" demo ABC-1 build subscription
 }
 
-# On the API there are no usage limits to read, so neither agent gets a
-# statusLine, whether the host is recorded or not.
-task_agents_get_no_status_line_on_api() {
+# On the API there are no usage limits to read, but each agent's statusLine
+# records what its session used all the same, as spend: both agents get it,
+# with the account api, whether the host is recorded or not. It is in the
+# one --settings= that holds the apiKeyHelper and the hooks, the permission
+# hook among them, since Claude Code reads only the last one it is given.
+task_agents_get_the_status_line_on_api() {
   build_demo; stub_core
   save_anthropic_key
   "$E" billing api >/dev/null || fail "billing api exited non-zero"
-  local rec
+  local rec keys='["apiKeyHelper", "hooks", "statusLine"]'
   for rec in off on; do
     [ "$rec" = off ] || host_recording_on
     : > "$TMP/herdr-calls.log"
     "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero, recording $rec: $(cat "$TMP/err")"
-    case $(tab_argv) in *statusLine*) fail "task new gave claude a statusLine on the API, recording $rec: $(tab_argv)" ;; esac
+    [ "$(tab_argv | jq '[.[] | select(startswith("--settings="))] | length')" = 1 ] ||
+      fail "task new gave claude more than one --settings= on the API, recording $rec: $(tab_argv)"
+    tab_argv | settings_arg | jq -e "keys == $keys" >/dev/null ||
+      fail "task new's --settings= on the API is not $keys, recording $rec: $(tab_argv | settings_arg)"
+    helper_prints_the_key "$(tab_argv | settings_arg)" "task new, recording $rec"
+    status_line_saves_the_usage "$(tab_argv | settings_arg)" "task new, recording $rec" demo ABC-122 write-up api
     (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero, recording $rec"
-    case $(agent_args) in *statusLine*) fail "task build gave claude a statusLine on the API, recording $rec: $(agent_args)" ;; esac
+    [ "$(cat "$TMP/agent-argc")" = 7 ] && [ "$(agent_args | grep -c -e '^--settings=')" = 1 ] ||
+      fail "task build did not give claude one --settings= on the API, recording $rec: $(agent_args)"
+    agent_arg 6 | sed 's/^--settings=//' | jq -e "keys == $keys" >/dev/null ||
+      fail "task build's --settings= on the API is not $keys, recording $rec: $(agent_arg 6)"
+    helper_prints_the_key "$(agent_arg 6 | sed 's/^--settings=//')" "task build, recording $rec"
+    status_line_saves_the_usage "$(agent_arg 6 | sed 's/^--settings=//')" "task build, recording $rec" demo ABC-1 build api
   done
+  [ "$(tab_argv | jq -r '.[]' | hooks_in)" = "$(want_hooks "$(marks_file ABC-122 write-up)")" ] ||
+    fail "task new's agent lost its hooks on the API: $(tab_argv)"
+  [ "$(agent_args | hooks_in)" = "$(want_hooks "$(marks_file ABC-1 build)")" ] || fail "task build's agent lost its hooks on the API: $(agent_args)"
 }
 
 USAGE_LINE_CASES="task_new_gives_the_agent_the_usage_status_line task_build_gives_the_agent_the_usage_status_line
-  task_agents_get_the_hooks_and_the_status_line_in_one_settings task_agents_get_no_status_line_on_api"
+  task_agents_get_the_hooks_and_the_status_line_in_one_settings task_agents_get_the_status_line_on_api"
 
 CARD_CASES="task_new_refuses_a_card_linear_does_not_have task_new_starts_a_card_linear_has
   task_new_asks_linear_nothing_without_a_key task_new_starts_anyway_when_linear_is_out_of_reach
@@ -2453,6 +2528,12 @@ agent_ran() { [ -e "$TMP/agent-folder" ]; }
 # that would put it on the API, as ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN, in
 # agent-anthropic, and the whole environment it sees, as env prints it, in
 # agent-environ.
+#
+# The session ID claude is given, as --session-id=<ID>, is new at each start,
+# so it is set aside: it is not counted or kept among the arguments. The ID
+# alone goes in agent-session, and where the flag stood, with how many
+# arguments there were with it, in agent-session-at, as `7 8` for the seventh
+# of eight. An agent given none leaves neither file.
 agent_stub() {
   cat > "$TMP/bin/$1" <<EOF
 #!/usr/bin/env bash
@@ -2460,10 +2541,19 @@ pwd -P > "$TMP/agent-folder"
 env > "$TMP/agent-environ"
 printf '%s|%s' "\${OCNUS_SPACE-unset}" "\${OCNUS_CARD-unset}" > "$TMP/agent-env"
 printf '%s|%s' "\${ANTHROPIC_API_KEY-unset}" "\${ANTHROPIC_AUTH_TOKEN-unset}" > "$TMP/agent-anthropic"
-rm -f "$TMP"/agent-arg.*
-echo "\$#" > "$TMP/agent-argc"
-n=0
-for a in "\$@"; do n=\$((n + 1)); printf '%s' "\$a" > "$TMP/agent-arg.\$n"; done
+rm -f "$TMP"/agent-arg.* "$TMP/agent-session" "$TMP/agent-session-at"
+n=0 i=0
+for a in "\$@"; do
+  i=\$((i + 1))
+  case \$a in
+    --session-id=*)
+      printf '%s' "\${a#--session-id=}" > "$TMP/agent-session"
+      echo "\$i \$#" > "$TMP/agent-session-at"
+      continue ;;
+  esac
+  n=\$((n + 1)); printf '%s' "\$a" > "$TMP/agent-arg.\$n"
+done
+echo "\$n" > "$TMP/agent-argc"
 printf '%s' "\$a" > "$TMP/agent-message"
 EOF
   chmod +x "$TMP/bin/$1"
@@ -2477,14 +2567,14 @@ task_build_starts_the_agent() {
   [ "$(cat "$TMP/agent-folder")" = "$WT" ] || fail "the agent started in $(cat "$TMP/agent-folder")"
   local msg want d
   # The build profile, the Linear server alone, the build's model and
-  # effort, the statusLine, then the first message last.
+  # effort, the settings, then the first message last.
   [ "$(cat "$TMP/agent-argc")" = 7 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 7"
   [ "$(agent_arg 1)" = --agent=ocnus-build ] || fail "the first argument is '$(agent_arg 1)'"
   [ "$(agent_arg 2)" = --strict-mcp-config ] || fail "the second argument is '$(agent_arg 2)'"
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
   [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the sixth argument is not the statusLine: $(agent_arg 6)"
+  [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] || fail "the sixth argument is not the settings: $(agent_arg 6)"
   msg=$(cat "$TMP/agent-message")
   [ "$(agent_arg 7)" = "$msg" ] || fail "the first message is not the last argument"
   for want in "Linear card ABC-1" "ocnus space \`demo\`" sdlc-build sdlc-review sdlc-pr "ocnus task handoff demo ABC-1"; do
@@ -2500,8 +2590,8 @@ task_build_starts_the_agent() {
   done
 }
 
-# With --continue and a message, task build continues claude's last session
-# in the task, with that message: the build profile, the Linear server alone,
+# With --continue and a message, and no build session recorded, task build
+# continues claude's last session in the task, with that message: the build profile, the Linear server alone,
 # the build's model and effort, the statusLine, then --continue and the
 # message, as
 # ocnus's watch has the tab's shell run it to wake an agent that has
@@ -2519,7 +2609,7 @@ task_build_continues_the_agents_last_session() {
   [ "$(agent_arg 3)" = "--mcp-config=$REPO/agents/linear-mcp.json" ] || fail "the third argument is '$(agent_arg 3)'"
   [ "$(agent_arg 4)" = --model=opus ] || fail "the fourth argument is '$(agent_arg 4)'"
   [ "$(agent_arg 5)" = --effort=xhigh ] || fail "the fifth argument is '$(agent_arg 5)'"
-  [ "$(agent_arg 6)" = "$(usage_settings)" ] || fail "the sixth argument is '$(agent_arg 6)', not the statusLine"
+  [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] || fail "the sixth argument is '$(agent_arg 6)', not the settings"
   [ "$(agent_arg 7)" = --continue ] || fail "the seventh argument is '$(agent_arg 7)', not --continue"
   [ "$(agent_arg 8)" = msg ] || fail "the last argument is '$(agent_arg 8)', not the message"
   [ "$(cat "$TMP/agent-env" 2>/dev/null)" = 'demo|ABC-1' ] ||
@@ -2669,6 +2759,162 @@ BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start
   task_build_refuses_outside_the_cards_task task_build_needs_a_harness task_build_needs_the_skills_linked
   task_build_needs_the_build_profile_linked task_build_starts_another_harness_with_no_profile
   task_build_takes_the_harness_from_the_env_file"
+
+# --- tasks: the agent's Claude Code session ---------------------------------
+
+# The sessions recorded for the card $1 of demo, oldest first, a line each:
+# the phase, the harness and the session ID, or - for a row with none.
+# Nothing when the store, or its sessions table, is not there.
+sessions_of() {
+  local db=$HOME/.config/ocnus/ocnus.db
+  [ -e "$db" ] || return 0
+  sqlite3 -init /dev/null -batch "$db" \
+    "select phase || ' ' || harness || ' ' || coalesce(session, '-') from sessions where card = '$1' order by id" 2>/dev/null
+}
+
+# task new chooses the session ID of the claude it starts: a new version 4
+# UUID in lower case, given as --session-id=<ID>, the last flag before the
+# first message, in the tab the app opens and in the terminal herdr-core
+# starts. Each start gets an ID of its own, and each is recorded as a
+# write-up session of its card, in the order they started.
+task_new_gives_claude_a_session_id() {
+  card_demo
+  local raw first second third
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  raw=$(last_call | sed 's/^do tab\.new //')
+  # Herdr puts the first message, tab.new's task, after the argv.
+  first=$(jq -r '.argv[-1]' <<< "$raw")
+  case $first in --session-id=*) ;; *) fail "the tab's last flag before the first message is not --session-id=: $raw" ;; esac
+  first=${first#--session-id=}
+  [[ $first =~ $UUID4 ]] || fail "the session ID is not a version 4 UUID in lower case: $first"
+  [ "$(jq '[.argv[] | select(startswith("--session-id"))] | length' <<< "$raw")" = 1 ] ||
+    fail "the tab's claude was not given one --session-id=: $raw"
+  jq -e '.argv[-2] | startswith("--settings=")' <<< "$raw" >/dev/null ||
+    fail "the session ID does not come after the profile's flags: $raw"
+  tab_argv >/dev/null
+  [ "$(cat "$TMP/tab-session")" = "$first" ] || fail "tab_argv did not set the session ID aside: $(cat "$TMP/tab-session" 2>&1)"
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "a second task new exited non-zero: $(cat "$TMP/err")"
+  second=$(last_call | sed 's/^do tab\.new //' | jq -r '.argv[-1] | ltrimstr("--session-id=")')
+  [[ $second =~ $UUID4 ]] || fail "the second session ID is not a version 4 UUID in lower case: $second"
+  [ "$second" != "$first" ] || fail "two starts were given one session ID: $first"
+  app_closed
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  jq -e --arg msg "$(first_message ABC-123)" \
+    '.[-1] == $msg and (.[-2] | startswith("--session-id=")) and (.[-3] | startswith("--settings="))
+     and ([.[] | select(startswith("--session-id"))] | length) == 1' "$TMP/hc-run.json" >/dev/null ||
+    fail "herdr-core's claude was not given --session-id= as its last flag before the first message: $(cat "$TMP/hc-run.json")"
+  third=$(jq -r '.[-2] | ltrimstr("--session-id=")' "$TMP/hc-run.json")
+  [[ $third =~ $UUID4 ]] || fail "herdr-core's session ID is not a version 4 UUID in lower case: $third"
+  hc_run_argv >/dev/null
+  [ "$(cat "$TMP/hc-session")" = "$third" ] || fail "hc_run_argv did not set the session ID aside: $(cat "$TMP/hc-session" 2>&1)"
+  [ "$(sessions_of ABC-122)" = "write-up claude $first
+write-up claude $second" ] || fail "ABC-122's write-up sessions were not recorded in order: $(sessions_of ABC-122)"
+  [ "$(sessions_of ABC-123)" = "write-up claude $third" ] ||
+    fail "ABC-123's write-up session was not recorded: $(sessions_of ABC-123)"
+}
+
+# task build chooses the session ID of the claude it starts too, given as the
+# last flag before the first message. A build agent started again gets an ID
+# of its own, and each is recorded as a build session of the card.
+task_build_gives_claude_a_session_id() {
+  build_demo
+  local first second
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || { fail "the agent did not start"; return; }
+  first=$(cat "$TMP/agent-session" 2>/dev/null)
+  [[ $first =~ $UUID4 ]] || fail "the session ID is not a version 4 UUID in lower case: '$first'"
+  # Seven arguments without it: it is the seventh of eight, before the first message.
+  [ "$(cat "$TMP/agent-session-at" 2>/dev/null)" = '7 8' ] ||
+    fail "--session-id= is not the last flag before the first message: argument $(cat "$TMP/agent-session-at" 2>&1)"
+  [ "$(agent_arg 6 | cut -c1-11)" = --settings= ] && [ "$(agent_arg 7)" = "$(cat "$TMP/agent-message")" ] ||
+    fail "the session ID is not between the profile's flags and the first message: $(agent_args)"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "a second task build exited non-zero"
+  second=$(cat "$TMP/agent-session" 2>/dev/null)
+  [[ $second =~ $UUID4 ]] || fail "the second session ID is not a version 4 UUID in lower case: '$second'"
+  [ "$second" != "$first" ] || fail "a build agent started again was given the session ID of the one before: $first"
+  [ "$(sessions_of ABC-1)" = "build claude $first
+build claude $second" ] || fail "the build sessions were not recorded in order: $(sessions_of ABC-1)"
+}
+
+# --session-id= is Claude Code's, so another harness is given none, by task
+# new or by task build. Its start is recorded with no session ID.
+task_gives_another_harness_no_session_id() {
+  card_demo
+  agent_stub codex
+  WT=$P/demo/tasks/abc-1-x/api
+  mkdir -p "$WT"
+  OCNUS_HARNESS=codex "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  case $(last_call) in *'"argv":["codex"],'*) ;; *) fail "codex was not started alone: $(last_call)" ;; esac
+  case $(last_call) in *session-id*) fail "task new gave codex a session ID: $(last_call)" ;; esac
+  (cd "$WT" && OCNUS_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the harness did not start"
+  [ ! -e "$TMP/agent-session" ] || fail "task build gave codex a session ID: $(cat "$TMP/agent-session")"
+  [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "codex was given $(cat "$TMP/agent-argc") arguments, not the first message alone"
+  [ "$(sessions_of ABC-122)" = 'write-up codex -' ] || fail "task new's start was not recorded with no session ID: $(sessions_of ABC-122)"
+  [ "$(sessions_of ABC-1)" = 'build codex -' ] || fail "task build's start was not recorded with no session ID: $(sessions_of ABC-1)"
+}
+
+# task build --continue continues the card's newest build session by its ID,
+# with --resume=<ID> where --continue stood, once ocnus has recorded one and
+# Claude Code still keeps its transcript. With none recorded, as for an agent
+# started before sessions were, or with its transcript gone, it is given
+# --continue, as it always was. Either way it is given no new session ID, and
+# no session is recorded: it is the same conversation.
+task_build_continues_the_recorded_session() {
+  build_demo; stub_core
+  local first second
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero with no session recorded"
+  [ "$(cat "$TMP/agent-argc")" = 8 ] && [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] ||
+    fail "with no session recorded the agent was not given --continue and the message: $(agent_args)"
+  [ ! -e "$TMP/agent-session" ] || fail "a continued session was given a new session ID: $(cat "$TMP/agent-session")"
+  [ -z "$(sessions_of ABC-1)" ] || fail "--continue recorded a session: $(sessions_of ABC-1)"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  first=$(cat "$TMP/agent-session")
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "a second task build exited non-zero"
+  second=$(cat "$TMP/agent-session")
+  # Claude Code keeps neither transcript: there is nothing to continue by ID.
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero with no transcript"
+  [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] ||
+    fail "with no transcript the agent was not given --continue and the message: $(agent_args)"
+  write_transcript "$first" "$WT" >/dev/null
+  write_transcript "$second" "$WT" >/dev/null
+  # Another card's session, and this card's write-up session, are not its
+  # build session, however new.
+  "$E" task new demo ABC-1 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  write_transcript "$(last_call | sed 's/^do tab\.new //' | jq -r '.argv[-1] | ltrimstr("--session-id=")')" "$P/demo" >/dev/null
+  rm -f "$TMP/agent-folder"
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(cat "$TMP/agent-argc")" = 8 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 8: $(agent_args)"
+  [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] || fail "the sixth argument is '$(agent_arg 6)', not the settings"
+  [ "$(agent_arg 7)" = "--resume=$second" ] ||
+    fail "the agent was not given --resume= with the newest build session, $second, where --continue stood: $(agent_args)"
+  [ "$(agent_arg 8)" = msg ] || fail "the last argument is '$(agent_arg 8)', not the message"
+  case $(agent_args) in *--continue*) fail "the agent was given --continue too: $(agent_args)" ;; esac
+  [ ! -e "$TMP/agent-session" ] || fail "a continued session was given a new session ID: $(cat "$TMP/agent-session")"
+  [ "$(sessions_of ABC-1 | grep -c '^build ')" = 2 ] || fail "--continue recorded a session: $(sessions_of ABC-1)"
+}
+
+# A session that cannot be recorded never stops the agent: with no sqlite3,
+# or a store that cannot be written, task build says so and starts it all the
+# same, with its session ID.
+task_build_starts_when_the_session_cannot_be_recorded() {
+  build_demo
+  local out
+  out=$(cd "$WT" && OCNUS_SQLITE=no-such-sqlite3 "$E" task build demo ABC-1 2>&1) || fail "task build exited non-zero without sqlite3: $out"
+  agent_ran || fail "the agent did not start without sqlite3"
+  [[ $(cat "$TMP/agent-session" 2>/dev/null) =~ $UUID4 ]] || fail "the agent was given no session ID without sqlite3"
+  case $out in *"session is not recorded"*) ;; *) fail "did not say the session is not recorded: $out" ;; esac
+  rm -f "$TMP/agent-folder"
+  mkdir -p "$HOME/.config/ocnus/ocnus.db"
+  out=$(cd "$WT" && "$E" task build demo ABC-1 2>&1) || fail "task build exited non-zero with a store it cannot write: $out"
+  agent_ran || fail "the agent did not start with a store it cannot write"
+  case $out in *"could not record the agent's session"*) ;; *) fail "did not say the session was not recorded: $out" ;; esac
+}
+
+SESSION_CASES="task_new_gives_claude_a_session_id task_build_gives_claude_a_session_id
+  task_gives_another_harness_no_session_id task_build_continues_the_recorded_session
+  task_build_starts_when_the_session_cannot_be_recorded"
 
 # --- tasks: targets ---------------------------------------------------------
 
@@ -3261,9 +3507,10 @@ task_start_puts_the_write_up_away() {
   close_started "$(sed -n 2p "$TMP/hc-runs.jsonl")" ABC-122
 }
 
-# When `task start` held the card for a card that blocks it, the write-up
-# agent is idle when the human runs `task start` again, once that card is
-# done, in any terminal: it starts the same `task close`.
+# When `task start` stopped before it opened the build tab, for anything but
+# a card it held, the write-up session stays open, and its agent is idle
+# when the human runs `task start` again, once what stopped it is fixed, in
+# any terminal: it starts the same `task close`.
 task_start_later_puts_the_write_up_away() {
   task_demo api
   linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
@@ -3300,6 +3547,61 @@ task_start_puts_the_parents_write_up_away() {
   "$E" task start demo ABC-122 --type feat --title 'Insert task here' >/dev/null 2>"$TMP/err" ||
     fail "task start exited non-zero with no key: $(cat "$TMP/err")"
   [ -z "$(close_run ABC-100)" ] || fail "started task close for the parent with no key to name it"
+}
+
+# A card `task start` holds, because a card that blocks it is not done yet,
+# waits in Linear, which holds all there is to know of it: nothing is made
+# for it and no build tab is opened. Its write-up session is put away all the
+# same, as it is once a build tab opens, and for a sub-issue the session of
+# the card it was sliced from, since the watch opens a new build tab when it
+# starts the card. It says so after it says the card is held, and that the
+# watch starts the card; with the chain off, it says to start it yourself.
+# Before this change the write-up session stayed open until `task start` was
+# run again.
+task_start_that_holds_puts_the_write_up_away() {
+  task_demo api
+  linear_answers "$(blocked_card_answer ABC-122 'Insert task here' feat Todo '{"ABC-121":"In Progress"}')"
+  write_up_tabs working
+  local run out
+  out=$(HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 2>&1) && fail "task start exited zero for a held card: $out"
+  run=$(close_run ABC-122)
+  [ -n "$run" ] || { fail "did not start task close for a held card: $(cat "$TMP/hc-runs.jsonl" 2>&1) $out"; return; }
+  close_started "$run" ABC-122
+  [ "$(grep -c '' "$TMP/hc-runs.jsonl")" = 1 ] || fail "started more than task close: $(cat "$TMP/hc-runs.jsonl")"
+  case $out in
+    *"ABC-122 is held: a card that blocks it is not done yet, so no task was made for it."*"  blocker   ABC-121, in In Progress, blocks ABC-122"*"ABC-122 stays in Todo. ocnus's watch starts it once the cards that block it are done."*"  write-up  ABC-122's write-up session is put away once its agent's turn ends"*) ;;
+    *) fail "did not say the card is held, that the watch starts it, then that the write-up session is put away: $out" ;;
+  esac
+  case $out in *'Run this again'*) fail "still says to run task start again: $out" ;; esac
+  [ ! -e "$T" ] || fail "made a tasks folder for a held card: $(ls -R "$T" 2>&1)"
+  [ -z "$(git -C "$API" branch --list 'feat/*')" ] || fail "made a branch for a held card: $(git -C "$API" branch --list)"
+  ! grep -q '^do tab\.new ' "$TMP/herdr-calls.log" 2>/dev/null || fail "opened a build tab for a held card: $(cat "$TMP/herdr-calls.log")"
+  ! grep -Eq '^(send|wait|kill) ' "$TMP/hc-calls.log" || fail "task start itself asked an agent something: $(hc_calls)"
+  [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times, not once for the card: $(curl_calls)"
+  [ -z "$(changes_sent)" ] || fail "asked Linear to change a held card: $(changes_sent)"
+  ! "$E" task log demo ABC-122 2>/dev/null | grep -q '  start ' || fail "recorded a start for a held card"
+
+  # A sub-issue was written up in the tab of the card it was sliced from.
+  rm -f "$TMP/hc-runs.jsonl"
+  core_terminals ABC-100:t1 ABC-2:t2
+  herdr_tabs ABC-100:t1 ABC-2:t2
+  close_term t1 working; close_term t2 done
+  linear_answers "$(blocked_card_answer ABC-122 'Insert task here' feat Todo '' ABC-100 '{"ABC-90":"Todo"}')"
+  out=$(HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 2>&1) && fail "task start exited zero for a sub-issue whose parent is blocked: $out"
+  close_started "$(close_run ABC-100)" ABC-100
+  [ -z "$(close_run ABC-122)" ] || fail "started task close for ABC-122, which has no write-up tab"
+  [ -z "$(close_run ABC-2)" ] || fail "started task close for another card's write-up"
+  case $out in *"  write-up  ABC-100's write-up session is put away once its agent's turn ends"*) ;; *) fail "did not say the parent's write-up session is put away: $out" ;; esac
+
+  # With the chain off, the watch will not start the card, and it says so.
+  rm -f "$TMP/hc-runs.jsonl"
+  "$E" chain off >/dev/null || fail "chain off exited non-zero"
+  out=$(HC_TERMINAL_ID=t1 "$E" task start demo ABC-122 2>&1) && fail "task start exited zero for a held card with the chain off: $out"
+  case $out in
+    *"ABC-122 stays in Todo. The chain is off, so ocnus's watch will not start it"*'ocnus chain on'*) ;;
+    *) fail "did not say the watch will not start the card with the chain off: $out" ;;
+  esac
+  close_started "$(close_run ABC-100)" ABC-100
 }
 
 # A task start that stops starts no `task close`, and asks no agent anything:
@@ -3406,7 +3708,8 @@ task_close_refuses_its_own_tab() {
 }
 
 CLOSE_CASES="task_start_puts_the_write_up_away task_start_later_puts_the_write_up_away
-  task_start_puts_the_parents_write_up_away task_start_that_stops_leaves_the_write_up_open
+  task_start_puts_the_parents_write_up_away task_start_that_holds_puts_the_write_up_away
+  task_start_that_stops_leaves_the_write_up_open
   task_close_waits_for_the_turn_then_exits task_close_ends_the_terminals_with_the_app_closed
   task_close_ends_nothing_while_the_agent_runs task_close_refuses_its_own_tab"
 
@@ -3479,13 +3782,14 @@ merges_demo() {
 }
 # Forget what a pass recorded, and what it asked of GitHub, Linear and hc, for
 # another pass in the same case. A pass that recorded the merge finished the
-# task, so the task is put back, as task_back does.
+# task, so the task is put back, as task_back does. Linear answers the move,
+# then the chain's question about the cards ABC-1 blocks: none that waits.
 merges_reset() {
   store_q "delete from handoffs where card = 'ABC-1' and id > (select max(id) from handoffs
     where card = 'ABC-1' and step = 'pr' and status = 'needs-human');" >/dev/null
   gh_reset
   rm -rf "$TMP/linear" "$TMP/curl-calls.log" "$TMP/curl-stdin.log" "$TMP/hc-calls.log"
-  linear_for_moves "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)"
+  linear_for_moves "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)" "$(blocks_answer ABC-1 Done)"
   task_back
 }
 # Put ABC-1's task back once a pass has finished it: a worktree of each repo
@@ -4567,7 +4871,829 @@ task_merges_leaves_what_it_saw_for_task_log() {
   [ ! -e "$HOME/.config/ocnus/merges" ] || fail "left the folder once no card waits: $(ls -AR "$HOME/.config/ocnus/merges")"
 }
 
-SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log"
+# The marks of demo's cards at the pr step, as `task log --json` counts them
+# for the Step counts section, with a comma between.
+pr_marks() { "$E" task log demo --json | jq -r '.counts[] | select(.step == "pr") | .marks | join(",")'; }
+# One pass of the watch after merges_reset. api's pull request is open, with
+# its mergeable $1 and its checks $2, as pr_answer takes them, and web's is
+# open with $3 and $4, or web has no pull request when they are left out.
+ready_pass() {
+  merges_reset
+  gh_answers api "$(pr_answer OPEN "$API_PR" 600 "$1" "$2")"
+  [ $# -lt 4 ] || gh_answers web "$(pr_answer OPEN "$WEB_PR" 600 "$3" "$4")"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with api $1 $2 and web ${3:-with no pull request} ${4:-}, exited $MERGES_CODE: $MERGES_OUT"
+}
+
+# A pass says ready, in the card's file, once every pull request of the card
+# is open and ready to merge: GitHub says that each can be merged, MERGEABLE,
+# and that its checks passed, SUCCESS, or that it has none, as in a repo with
+# no checks. So `task log --json` marks the card ready at the pr step, which
+# the Step counts section shows green, while the list still shows it as
+# waiting on the human. Nothing is recorded: the card still waits on its
+# merge, in one call to GitHub a pass. Before this change the pass said open,
+# and GitHub was not asked what the checks came to.
+task_merges_says_when_a_card_is_ready_to_merge() {
+  merges_demo api web
+  herdr_as stopped
+  local before out
+  before=$(abc1_rows)
+  ready_pass MERGEABLE SUCCESS MERGEABLE SUCCESS
+  abc1_saw ready 'both passed'
+  [ "$(pr_marks)" = ready ] || fail "with both passed, task log marks the card: $(pr_marks)"
+  out=$("$E" task log demo 2>&1)
+  printf '%s\n' "$out" | grep -Eq '^ABC-1 +waiting on the human +for ' ||
+    fail "the list does not show the ready card as waiting on the human: $out"
+  nothing_recorded 'both passed' "$before"
+  [ "$(gh_calls)" = 'graphql acme/api:feat/abc-1-x acme/web:feat/abc-1-x' ] ||
+    fail "did not ask GitHub about both branches in one call: $(gh_calls)"
+  ready_pass MERGEABLE SUCCESS MERGEABLE none
+  abc1_saw ready 'api passed, web has no checks'
+  ready_pass MERGEABLE none MERGEABLE none
+  abc1_saw ready 'neither has checks'
+  [ "$(pr_marks)" = ready ] || fail "with no checks, task log marks the card: $(pr_marks)"
+  ready_pass MERGEABLE SUCCESS
+  abc1_saw ready 'api passed, web has no pull request'
+  nothing_recorded 'api passed, web has no pull request' "$before"
+}
+
+# A pass says open, as before, while a pull request of the card is open and
+# not ready to merge: its checks are still running, PENDING or EXPECTED, or
+# one failed, FAILURE or ERROR; GitHub has not yet said whether it can merge,
+# UNKNOWN; or another pull request of the card has merged already. `task log
+# --json` marks such a card needs-human. One in conflict is conflict, though
+# its checks passed. A pull request whose checks GitHub will not give, as
+# when gh's token may not read them, is open too: never ready, with nothing
+# counted as failed. Nothing is recorded for any of them, and the merge of a
+# card whose pull requests were ready is recorded as before, once they
+# merge, whether or not their checks can be read.
+task_merges_says_open_until_every_pull_request_is_ready() {
+  merges_demo api web
+  herdr_as stopped
+  local before checks
+  before=$(abc1_rows)
+  for checks in PENDING EXPECTED FAILURE ERROR; do
+    ready_pass MERGEABLE SUCCESS MERGEABLE "$checks"
+    abc1_saw open "web's checks $checks"
+    [ "$(pr_marks)" = needs-human ] || fail "with web's checks $checks, task log marks the card: $(pr_marks)"
+    ready_pass MERGEABLE "$checks"
+    abc1_saw open "api's checks $checks, web has no pull request"
+  done
+  ready_pass UNKNOWN SUCCESS MERGEABLE SUCCESS
+  abc1_saw open 'api not yet known to merge'
+  ready_pass MERGEABLE SUCCESS UNKNOWN none
+  abc1_saw open 'web not yet known to merge, with no checks'
+  ready_pass CONFLICTING SUCCESS MERGEABLE SUCCESS
+  abc1_saw "conflict $API_PR" 'api in conflict, its checks passed'
+  [ "$(pr_marks)" = stuck ] || fail "with api in conflict and no agent running, task log marks the card: $(pr_marks)"
+  # GitHub will not say what api's checks came to.
+  ready_pass MERGEABLE forbidden MERGEABLE SUCCESS
+  abc1_saw open "api's checks cannot be read"
+  no_gh_left "api's checks cannot be read"
+  [ "$(pr_marks)" = needs-human ] || fail "with api's checks not readable, task log marks the card: $(pr_marks)"
+  nothing_recorded "api's checks cannot be read" "$before"
+  # One has merged and the other is ready: the card still waits, not ready.
+  merges_reset
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600 MERGEABLE SUCCESS)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 600 MERGEABLE SUCCESS)"
+  merges --once
+  abc1_saw open 'api merged, web ready'
+  [ "$(pr_marks)" = needs-human ] || fail "with api merged and web ready, task log marks the card: $(pr_marks)"
+  nothing_recorded 'api merged, web ready' "$before"
+  # Ready, then merged.
+  ready_pass MERGEABLE SUCCESS MERGEABLE SUCCESS
+  abc1_saw ready 'both ready'
+  nothing_recorded 'both ready' "$before"
+  merges_reset
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600 MERGEABLE forbidden)"
+  gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with both merged, exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once "ready, then merged, api's checks not readable"
+}
+
+# --- tasks: ocnus's watch starts the cards a merge frees ----------------
+
+# ABC-1's task on api, in the space demo, whose team is ABC, with its pull
+# request merged on GitHub and its tab closed. The watch's catch-up has just
+# run, so a pass asks Linear only what recording the merge asks: the move of
+# ABC-1 to Done, which Linear answers, then the answers given, the first to
+# the chain's question about the cards ABC-1 blocks.
+chain_demo() {
+  merges_demo api
+  "$E" space team demo ABC >/dev/null || fail "could not set demo's team"
+  chain_answers "$@"
+}
+# What a pass finds: ABC-1's pull request merged, a catch-up that has just
+# run, and Linear's answers, as chain_demo gives them.
+chain_answers() {
+  ready_ran 0
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600)"
+  linear_answers "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)" "$@"
+}
+# Forget what the last pass recorded and asked, as merges_reset does, for
+# another pass in the same case, with the answers given.
+chain_again() {
+  merges_reset
+  chain_answers "$@"
+}
+# What Linear answers a `task start` of the card $1, titled $2, of the type
+# feat, in Todo: the card, blocked by the cards $3, given with their statuses
+# as blocked_card_answer takes them, with $4 the card it was sliced from,
+# blocked by the cards $5; then the question and the answer of its move to In
+# Progress. They are added to STARTS, an answer each.
+STARTS=()
+start_answers() {
+  STARTS+=("$(blocked_card_answer "$1" "$2" feat Todo "${3:-}" "${4:-}" "${5:-}")"
+    "$(move_answer "$1" Todo)" "$(moved_answer 'In Progress')")
+}
+# The flags of ABC-1's merge, which `task log` shows under it.
+merged_flags() { store_q "select coalesce(flags, '') from handoffs where card = 'ABC-1' and next = 'merged'"; }
+# How many start rows the card $1 has.
+start_rows() { store_q "select count(*) from handoffs where card = '$1' and step = 'start'"; }
+# Fail unless the card $1 was started: its task, $2, has a worktree of the
+# repo $5, api when left out, on its branch, in the space $4, demo when left
+# out, a tab that runs its build step, and a start row. $3 says what the case
+# is.
+chain_started() {
+  local card=$1 task=$2 what=$3 space=${4:-demo} repo=${5:-api} folder
+  folder=$P/$space/tasks/$task/$repo
+  [ "$(branch_of "$folder" 2>&1)" = "feat/$task" ] ||
+    fail "$what: $card has no task on feat/$task in '$space': $(ls "$P/$space/tasks" 2>&1) ${MERGES_OUT:-}"
+  grep -qxF "$(start_tab "$task" "$folder" "ocnus task build $space $card")" "$TMP/herdr-calls.log" 2>/dev/null ||
+    fail "$what: no tab was opened for $card: $(grep '^do ' "$TMP/herdr-calls.log" 2>&1)"
+  [ "$(start_rows "$card")" = 1 ] || fail "$what: $card has $(start_rows "$card") start rows, not one"
+}
+# Fail if anything was started for the card $1: a task folder in any space, a
+# branch, a tab, a terminal in herdr-core, a start row or a change in Linear.
+# $2 says what the case is.
+chain_left() {
+  local card=$1 what=$2 low
+  low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
+  [ -z "$(find "$P"/*/tasks -maxdepth 1 -name "$low-*" 2>/dev/null)" ] ||
+    fail "$what: made a task for $card: $(ls "$P"/*/tasks 2>&1)"
+  [ -z "$(git -C "$API" branch --list "*/$low-*")" ] || fail "$what: made a branch for $card: $(git -C "$API" branch --list)"
+  ! grep "^do tab\.new " "$TMP/herdr-calls.log" 2>/dev/null | grep -qi "\"$low-" || fail "$what: opened a tab for $card"
+  ! grep -qi "task build [a-z]* $card\"" "$TMP/hc-runs.jsonl" 2>/dev/null || fail "$what: started $card in herdr-core"
+  [ "$(start_rows "$card")" = 0 ] || fail "$what: recorded a start for $card"
+  case $(changes_sent) in *"id-$card\""*) fail "$what: asked Linear to change $card: $(changes_sent)" ;; esac
+}
+# Fail unless the flags of ABC-1's merge, and what the watch said, hold $1.
+flag_says() {
+  case $(merged_flags) in *"$1"*) ;; *) fail "the merge's flags do not say '$1': $(merged_flags)" ;; esac
+  case $MERGES_OUT in *"$1"*) ;; *) fail "the watch did not say '$1': $MERGES_OUT" ;; esac
+}
+# Fail if the flags of ABC-1's merge name the card $1.
+flag_leaves_out() {
+  case $(merged_flags) in *"$1"*) fail "the merge's flags name $1: $(merged_flags)" ;; esac
+}
+# One pass of the watch, which records ABC-1's merge. $1 says what the case is.
+chain_pass() {
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "$1: exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once "$1"
+  [ ! -e "$T/abc-1-x" ] || fail "$1: the merged card's task folder is still there: $(ls -A "$T/abc-1-x" 2>&1)"
+}
+
+# Once ABC-1's merge is recorded and its task finished, the watch asks Linear
+# once for the cards ABC-1 was blocking, and starts each one that is ready:
+# in Todo, in a team of a space, with a Specification and a Plan, and with
+# every card that blocks it, or the card it was sliced from, done. ABC-5, a
+# slice of another parent, gets a task, a tab and a start row, and its
+# worktree is cut from origin's default branch as it is after the merge, with
+# a commit pushed since this machine last fetched. ABC-30, which was sliced,
+# starts through ABC-32, the first of its slices, in the order they were
+# made, that is not started, done or canceled. A card ABC-1 is only related
+# to is not started, though it is ready. The merge's flags name each card
+# started, so `task log` shows them. Before this change nothing started them.
+task_merges_starts_the_cards_the_merge_frees() {
+  local card
+  STARTS=()
+  start_answers ABC-5 'Next slice' '{"ABC-1":"Done","ABC-3":"Done"}' ABC-200 '{"ABC-2":"Done"}'
+  start_answers ABC-32 'Second part' '{"ABC-31":"Done"}' ABC-30 '{"ABC-1":"Done"}'
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo '{"ABC-1":"Done","ABC-3":"Done"}' shown ABC-200 '{"ABC-2":"Done"}'),
+    $(waiting_card ABC-30 Todo '{"ABC-1":"Done"}' both '' '' \
+      '[["ABC-33","Todo","both",3],["ABC-32","Todo","both",2],["ABC-31","Done","both",1]]')]")" "${STARTS[@]}"
+  git clone -q "$API.origin.git" "$TMP/other"
+  git -C "$TMP/other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'after the merge'
+  git -C "$TMP/other" push -q origin main
+  [ "$(head_of "$API" origin/main)" != "$(head_of "$TMP/other")" ] || fail "the commit pushed after the merge is fetched already"
+  chain_pass 'a merge that frees two cards'
+  ! has_branch "$API" feat/abc-1-x || fail "the merged card's branch is still there"
+  chain_started ABC-5 abc-5-next-slice 'a slice of another parent'
+  [ "$(head_of "$T/abc-5-next-slice/api")" = "$(head_of "$TMP/other")" ] ||
+    fail "ABC-5 was not cut from origin's default branch as it is after the merge: $(git -C "$T/abc-5-next-slice/api" log --oneline -n 2 2>&1)"
+  chain_started ABC-32 abc-32-second-part 'the first open slice of a sliced card'
+  chain_left ABC-30 'a sliced card'
+  chain_left ABC-31 'a slice that is done'
+  chain_left ABC-33 'a later slice'
+  chain_left ABC-998 'a card that is only related'
+  [ "$(curl_count)" = 9 ] ||
+    fail "asked Linear $(curl_count) times, not 9: two for the move, one for the cards ABC-1 blocks, three for each start: $(curl_calls)"
+  [ "$(curl_calls | grep -c 'relatedIssue')" = 1 ] || fail "did not ask once for the cards ABC-1 blocks: $(curl_calls)"
+  flag_says 'ABC-5 was started'
+  flag_says 'ABC-32 was started, the first open slice of ABC-30'
+  [ "$(merged_flags)" = 'ABC-5 was started; ABC-32 was started, the first open slice of ABC-30' ] ||
+    fail "the merge's flags are not the two starts, in order: $(merged_flags)"
+  for card in ABC-31 ABC-33 ABC-998 ABC-999; do flag_leaves_out "$card"; done
+  case $("$E" task log demo ABC-1 2>&1) in
+    *"flags: "*"ABC-5 was started"*) ;;
+    *) fail "task log does not show what was started: $("$E" task log demo ABC-1 2>&1)" ;;
+  esac
+}
+
+# The watch starts no card that is not ready, and the merge's flags name each
+# one, with why: a card in Backlog, which is not approved; a card with no
+# Plan, with no Specification, or with neither, a heading inside a code block
+# being the card's text and no section; a card whose team no space lists; and
+# a card that a card not done yet still blocks, itself or the card it was
+# sliced from, a canceled blocker among them. A card that is started, done or
+# canceled already does not wait, so it is not named. Linear is asked nothing
+# more than the one question.
+task_merges_names_each_card_it_does_not_start() {
+  local card done='{"ABC-1":"Done"}'
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Backlog "$done"),
+    $(waiting_card ABC-6 Todo "$done" spec), $(waiting_card ABC-7 Todo "$done" plan),
+    $(waiting_card ABC-8 Todo "$done" none), $(waiting_card ABC-9 Todo "$done" fenced),
+    $(waiting_card XYZ-10 Todo "$done"),
+    $(waiting_card ABC-11 Todo '{"ABC-1":"Done","ABC-2":"In Progress","ABC-3":"Todo"}'),
+    $(waiting_card ABC-12 Todo "$done" both ABC-200 '{"ABC-4":"Canceled"}'),
+    $(waiting_card ABC-13 Triage "$done"),
+    $(waiting_card ABC-14 'In Progress' "$done"), $(waiting_card ABC-15 Done "$done"),
+    $(waiting_card ABC-16 Canceled "$done")]")"
+  chain_pass 'cards that are not ready'
+  for card in ABC-5 ABC-6 ABC-7 ABC-8 ABC-9 XYZ-10 ABC-11 ABC-12 ABC-13 ABC-14 ABC-15 ABC-16 ABC-998; do
+    chain_left "$card" "a card that is not ready, $card"
+  done
+  flag_says 'ABC-5 was not started: it is in Backlog, so it is not approved yet'
+  flag_says 'ABC-6 was not started: it has no Plan'
+  flag_says 'ABC-7 was not started: it has no Specification'
+  flag_says 'ABC-8 was not started: it has no Specification and no Plan'
+  flag_says 'ABC-9 was not started: it has no Specification and no Plan'
+  flag_says 'XYZ-10 was not started: its team, XYZ, is in the teams of no space'
+  flag_says 'ABC-11 was not started: ABC-2, in In Progress, still blocks it, and ABC-3, in Todo, still blocks it'
+  flag_says 'ABC-12 was not started: ABC-4, in Canceled, still blocks ABC-200, the card it was sliced from'
+  flag_says 'ABC-13 was not started: it is in Triage, so it is not approved yet'
+  for card in ABC-14 ABC-15 ABC-16 ABC-998 ABC-999; do flag_leaves_out "$card"; done
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  case $("$E" task log demo ABC-1 2>&1) in
+    *'ABC-5 was not started: it is in Backlog'*) ;;
+    *) fail "task log does not show the cards that were not started: $("$E" task log demo ABC-1 2>&1)" ;;
+  esac
+}
+
+# A merge that closes the card it was sliced from frees the cards that card
+# blocks too: ABC-1 is the last open slice of ABC-100, which blocks ABC-50,
+# so ABC-50 starts. While the card it was sliced from is still open, as
+# ABC-100 is with another slice to go, it still blocks them, so they are
+# neither started nor named.
+task_merges_frees_what_the_card_it_closed_blocks() {
+  STARTS=()
+  start_answers ABC-50 'Later card' '{"ABC-100":"Done"}'
+  chain_demo "$(blocks_answer ABC-1 Done '[]' ABC-100 Done "[$(waiting_card ABC-50 Todo '{"ABC-100":"Done"}')]")" \
+    "${STARTS[@]}"
+  chain_pass 'a merge that closes its parent'
+  chain_started ABC-50 abc-50-later-card 'a card the closed parent blocked'
+  flag_says 'ABC-50 was started'
+
+  chain_again "$(blocks_answer ABC-1 Done '[]' ABC-100 'In Progress' "[$(waiting_card ABC-51 Todo '{"ABC-100":"In Progress"}')]")"
+  chain_pass 'a merge that leaves its parent open'
+  chain_left ABC-51 'a card the open parent still blocks'
+  [ -z "$(merged_flags)" ] || fail "a parent that is still open put something on the merge's flags: $(merged_flags)"
+}
+
+# A start that stops is a card not started, with why, and stops nothing
+# else: the merge stays recorded, and the next ready card still starts. Here
+# ABC-5's branch is in the repo already, so `task start` refuses it. A card
+# that `task start` holds, because it reads a blocker the watch did not, is
+# named with the cards that hold it: ABC-32, the first open slice of ABC-30,
+# which ABC-31 still blocks.
+task_merges_says_when_a_start_stops() {
+  STARTS=("$(blocked_card_answer ABC-5 'Next slice' feat Todo '{"ABC-1":"Done"}')")
+  STARTS+=("$(blocked_card_answer ABC-32 'Second part' feat Todo '{"ABC-31":"In Progress"}' ABC-30 '{"ABC-1":"Done"}')")
+  start_answers ABC-6 'Another slice' '{"ABC-1":"Done"}'
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo '{"ABC-1":"Done"}'),
+    $(waiting_card ABC-30 Todo '{"ABC-1":"Done"}' both '' '' '[["ABC-31","In Progress","both",1],["ABC-32","Todo","both",2]]'),
+    $(waiting_card ABC-6 Todo '{"ABC-1":"Done"}')]")" "${STARTS[@]}"
+  git -C "$API" branch feat/abc-5-next-slice main
+  chain_pass 'a start that stops'
+  [ ! -e "$T/abc-5-next-slice" ] || fail "made a task for a card whose start stopped"
+  [ "$(start_rows ABC-5)" = 0 ] || fail "recorded a start for a card whose start stopped"
+  flag_says "ABC-5 was not started: task start stopped: branch 'feat/abc-5-next-slice' already exists in"
+  chain_left ABC-32 'a slice task start holds'
+  flag_says 'ABC-32 was not started, the first open slice of ABC-30: ABC-31, in In Progress, blocks ABC-32'
+  chain_started ABC-6 abc-6-another-slice 'the card after a start that stopped'
+  flag_says 'ABC-6 was started'
+}
+
+# When Linear cannot say which cards the merge frees, the merge is still
+# recorded and its task finished, nothing is started, and the merge's flags
+# say why: Linear out of reach, an answer that is not Linear's, and a card
+# Linear does not have. A card that blocks more cards than are read is said
+# too, and those that were read still start.
+task_merges_says_when_linear_cannot_say_what_the_merge_frees() {
+  chain_demo "$(blocks_answer ABC-1 Done)"
+  linear_gone_from 3
+  chain_pass 'Linear out of reach'
+  flag_says 'the cards ABC-1 was blocking were not looked for: '
+  [ "$(store_q "select count(*) from handoffs where step = 'start' and card != 'ABC-1'")" = 0 ] || fail "started a card with Linear out of reach"
+
+  chain_again '{"data":{"viewer":{"id":"u1"}}}'
+  chain_pass 'an answer that is not about cards'
+  flag_says "the cards ABC-1 was blocking were not looked for: Linear's answer was not one ocnus can read"
+
+  chain_again '{"data":{"issues":{"nodes":[]}}}'
+  chain_pass 'a card Linear does not have'
+  flag_says 'the cards ABC-1 was blocking were not looked for: Linear has no card ABC-1 that the saved key can see'
+
+  STARTS=()
+  start_answers ABC-5 'Next slice' '{"ABC-1":"Done"}'
+  chain_again "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo '{"ABC-1":"Done"}')]" '' '' '[]' cut)" "${STARTS[@]}"
+  chain_pass 'more cards than are read'
+  flag_says 'ABC-1 blocks more cards in Linear than ocnus reads at once, so some were not looked at'
+  chain_started ABC-5 abc-5-next-slice 'a card that was read'
+}
+
+# A card whose relations were not all read may have a blocker among the
+# rest, so it is not started, and neither is a sliced card whose sub-issues
+# were not all read, a sliced card whose first open slice is not approved or
+# has no Plan, or a card that has a task already or whose merge is recorded
+# here, whatever Linear says of it. A sliced card with every slice started
+# or closed does not wait, so it is not named.
+task_merges_starts_nothing_it_cannot_be_sure_of() {
+  local card done='{"ABC-1":"Done"}'
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo "$done" both '' '' '[]' cut),
+    $(waiting_card ABC-30 Todo "$done" both '' '' '[["ABC-31","Done","both",1],["ABC-32","Backlog","both",2],["ABC-33","Todo","both",3]]'),
+    $(waiting_card ABC-40 Todo "$done" both '' '' '[["ABC-41","Canceled","both",1],["ABC-42","Todo","spec",2]]'),
+    $(waiting_card ABC-60 Todo "$done" both '' '' '[["ABC-61","Done","both",1],["ABC-62","In Progress","both",2]]'),
+    $(waiting_card ABC-7 Todo "$done"), $(waiting_card ABC-8 Todo "$done")]" |
+    jq -c '.data.issues.nodes[0].relations.nodes += [.data.issues.nodes[0].relations.nodes[5]
+      | .relatedIssue.identifier = "ABC-70" | .relatedIssue.children.pageInfo.hasNextPage = true]')"
+  mkdir -p "$T/abc-7-made-before"
+  store_q "insert into handoffs (at, space, card, step, status, next)
+    values ('2026-01-01T00:00:00Z', 'demo', 'ABC-8', 'pr', 'done', 'merged');" >/dev/null
+  chain_pass 'cards the watch cannot be sure of'
+  for card in ABC-5 ABC-30 ABC-31 ABC-32 ABC-33 ABC-40 ABC-41 ABC-42 ABC-60 ABC-61 ABC-62 ABC-70 ABC-8; do
+    chain_left "$card" "a card the watch cannot be sure of, $card"
+  done
+  [ "$(start_rows ABC-7)" = 0 ] || fail "recorded a start for a card that has a task already"
+  flag_says 'ABC-5 was not started: it, or the card it was sliced from, has more relations in Linear than ocnus reads, so a card that blocks it may be among the rest'
+  flag_says 'ABC-30 was not started: its first open slice, ABC-32, is in Backlog, so it is not approved yet'
+  flag_says 'ABC-40 was not started: its first open slice, ABC-42, has no Plan'
+  flag_says "ABC-7 was not started: it has a task in 'demo' already, though Linear has it as a card that waits"
+  flag_says "ABC-8 was not started: its merge is recorded in 'demo', though Linear has it as a card that waits"
+  flag_says 'ABC-70 was not started: it has more sub-issues in Linear than ocnus reads, so its first open slice may be among the rest'
+  flag_leaves_out ABC-60
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+}
+
+# A card starts in the merged card's own space when its teams hold the
+# card's team, or else in the one space that lists the team: XYZ-5 starts in
+# other, whose team is XYZ, and ABC-5 in demo, though both spaces list ABC. A
+# team that two other spaces list is in no one space, so its card is not
+# started, and the flags name the spaces.
+task_merges_starts_each_card_in_the_space_of_its_team() {
+  local done='{"ABC-1":"Done"}'
+  STARTS=()
+  start_answers ABC-5 'Next slice' "$done"
+  start_answers XYZ-5 'Elsewhere' "$done"
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo "$done"), $(waiting_card XYZ-5 Todo "$done"),
+    $(waiting_card QRS-5 Todo "$done")]")" "${STARTS[@]}"
+  make_git_repo "$HOME/Dev/web"
+  "$E" space new other >/dev/null && "$E" space add other "$HOME/Dev/web" >/dev/null &&
+    "$E" space team other XYZ ABC QRS >/dev/null || fail "could not make the space other"
+  "$E" space new third >/dev/null && "$E" space team third QRS >/dev/null || fail "could not make the space third"
+  chain_pass 'cards of other teams'
+  chain_started ABC-5 abc-5-next-slice 'a card of a team the merged card'"'"'s space lists'
+  chain_started XYZ-5 xyz-5-elsewhere 'a card of a team one other space lists' other web
+  [ ! -e "$P/other/tasks/abc-5-next-slice" ] || fail "started ABC-5 in the other space that lists its team"
+  chain_left QRS-5 'a card of a team two other spaces list'
+  flag_says 'ABC-5 was started'
+  flag_says 'XYZ-5 was started'
+  flag_says 'QRS-5 was not started: its team, QRS, is in the teams of more than one space (other, third), so ocnus cannot tell which one to start it in'
+}
+
+# With the chain off, the watch starts no card after a merge, and asks
+# Linear nothing about the cards the merge frees: the merge is recorded as it
+# was before the chain. Turned on again, the next merge starts them.
+task_merges_starts_no_card_with_the_chain_off() {
+  STARTS=()
+  start_answers ABC-5 'Next slice' '{"ABC-1":"Done"}'
+  chain_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo '{"ABC-1":"Done"}')]")" "${STARTS[@]}"
+  "$E" chain off >/dev/null || fail "chain off exited non-zero"
+  chain_pass 'the chain off'
+  chain_left ABC-5 'a ready card, with the chain off'
+  [ "$(curl_count)" = 2 ] || fail "asked Linear $(curl_count) times with the chain off, not 2: $(curl_calls)"
+  [ -z "$(merged_flags)" ] || fail "the chain, off, put something on the merge's flags: $(merged_flags)"
+
+  "$E" chain on >/dev/null || fail "chain on exited non-zero"
+  chain_again "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo '{"ABC-1":"Done"}')]")" "${STARTS[@]}"
+  chain_pass 'the chain on again'
+  chain_started ABC-5 abc-5-next-slice 'a ready card, with the chain on again'
+}
+
+# With no Linear key saved, Linear is not used on this machine, so the watch
+# looks for no card to start and says nothing of it: the note on the card's
+# move says no key is saved already.
+task_merges_looks_for_no_card_without_a_key() {
+  merges_demo api
+  "$E" space team demo ABC >/dev/null || fail "could not set demo's team"
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600)"
+  rm -rf "$TMP/linear" "$TMP/curl-calls.log"
+  unset LINEAR_API_KEY
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(abc1_rows | grep -c '^pr done merged$')" = 1 ] || fail "the merge is not recorded once: $(abc1_rows) $MERGES_OUT"
+  [ "$(curl_count)" = 0 ] || fail "asked Linear with no key saved: $(curl_calls)"
+  case $(merged_flags) in *'blocking'* | *'not started'*) fail "the chain put a note on the merge with no key saved: $(merged_flags)" ;; esac
+}
+
+# --- tasks: the catch-up, task ready ----------------------------------------
+
+# The space demo, whose team is ABC, on the repo api, with herdr-core running
+# and Linear answering what is given: the cards that wait, a page to an
+# answer, then what each start asks.
+ready_demo() {
+  task_demo api
+  "$E" space team demo ABC >/dev/null || fail "could not set demo's team"
+  ready_answers "$@"
+}
+# Forget what Linear was asked, and have it answer what is given from now on.
+ready_answers() {
+  rm -rf "$TMP/linear" "$TMP/curl-calls.log" "$TMP/curl-stdin.log"
+  stub_linear
+  linear_answers "$@"
+}
+# Run `task ready` with the arguments given, leaving what it printed on
+# stdout in READY_OUT, all it said in READY_ALL and its exit code in
+# READY_CODE.
+ready() {
+  READY_CODE=0
+  READY_OUT=$("$E" task ready "$@" 2>"$TMP/ready.err") || READY_CODE=$?
+  READY_ALL=$READY_OUT$'\n'$(cat "$TMP/ready.err")
+}
+# The questions that asked Linear for the cards that wait, a line each.
+waiting_asked() { curl_calls | grep -F 'query($teams' || true; }
+
+# `task ready` asks Linear once for the cards of the space's teams that
+# wait, and starts each one that is ready, whatever freed it: ABC-5's
+# blocker was moved to Done by hand, with no merge recorded here, and ABC-8
+# has no blocker at all. Each gets a task, a tab and a start row, as from
+# `task start`. A sliced card starts through its first open slice, once,
+# though that slice is on the list itself. It says what became of every card
+# that waits, a line each, in the order Linear gave them. Before this change
+# there was no `task ready`.
+task_ready_starts_each_card_that_is_ready() {
+  local card
+  STARTS=()
+  start_answers ABC-5 'Next slice' '{"ABC-4":"Done"}'
+  start_answers ABC-32 'Second part' '{"ABC-31":"Done"}' ABC-30 '{"ABC-4":"Done"}'
+  start_answers ABC-8 'Alone' ''
+  ready_demo "$(waiting_page "[$(waiting_card ABC-5 Todo '{"ABC-4":"Done"}'),
+    $(waiting_card ABC-6 Todo '{"ABC-4":"Done","ABC-2":"In Review"}'),
+    $(waiting_card ABC-7 Todo '' spec),
+    $(waiting_card ABC-30 Todo '{"ABC-4":"Done"}' both '' '' \
+      '[["ABC-33","Todo","both",3],["ABC-31","Done","both",1],["ABC-32","Todo","both",2]]'),
+    $(waiting_card ABC-32 Todo '{"ABC-31":"Done"}' both ABC-30 '{"ABC-4":"Done"}'),
+    $(waiting_card ABC-33 Todo '{"ABC-32":"Todo"}' both ABC-30 '{"ABC-4":"Done"}'),
+    $(waiting_card ABC-8 Todo)]")" "${STARTS[@]}"
+  ready demo
+  [ "$READY_CODE" = 0 ] || fail "exited $READY_CODE: $READY_ALL"
+  [ "$READY_OUT" = "ABC-5 was started
+ABC-6 was not started: ABC-2, in In Review, still blocks it
+ABC-7 was not started: it has no Plan
+ABC-32 was started, the first open slice of ABC-30
+ABC-33 was not started: ABC-32, in Todo, still blocks it
+ABC-8 was started" ] || fail "did not say what became of each card that waits: $READY_OUT"
+  chain_started ABC-5 abc-5-next-slice 'a card whose blocker was closed by hand'
+  chain_started ABC-32 abc-32-second-part 'the first open slice of a sliced card'
+  chain_started ABC-8 abc-8-alone 'a card nothing blocks'
+  for card in ABC-6 ABC-7 ABC-30 ABC-31 ABC-33 ABC-999; do chain_left "$card" "a card that is not ready, $card"; done
+  [ "$(waiting_asked | grep -c '')" = 1 ] || fail "did not ask once for the cards that wait: $(curl_calls)"
+  case $(waiting_asked) in
+    *'"variables":{"teams":["ABC"],"types":["unstarted"],"first":20,"after":null}'*) ;;
+    *) fail "did not ask for the cards of ABC that are not started: $(waiting_asked)" ;;
+  esac
+  case $(curl_calls | head -n 1) in *'query($teams'*) ;; *) fail "the cards that wait were not the first question: $(curl_calls)" ;; esac
+  [ "$(curl_count)" = 10 ] || fail "asked Linear $(curl_count) times, not 10: once for the cards, three for each start: $(curl_calls)"
+  case $READY_ALL in *"Starting ABC-5 in 'demo'"*"Opened task 'abc-5-next-slice'"*) ;; *) fail "did not show the start as task start says it: $READY_ALL" ;; esac
+}
+
+# `task ready` leaves the cards the watch leaves at a merge, and says why
+# for each: one that is not approved, one with no Specification or no Plan,
+# one a card still blocks, one whose relations or sub-issues were not all
+# read, one with a task already, and one whose merge is recorded here. A
+# sliced card whose first open slice waits in its own right, and is not
+# ready, is left to that slice's own line: no `task start` is run for it. Its
+# space is the one named, so a card whose team another space lists too still
+# starts in it.
+task_ready_leaves_what_the_watch_leaves() {
+  local card done='{"ABC-4":"Done"}'
+  STARTS=()
+  start_answers ABC-20 'Shared team' "$done"
+  ready_demo "$(waiting_page "[$(waiting_card ABC-5 Backlog "$done"), $(waiting_card ABC-6 Todo "$done" none),
+    $(waiting_card ABC-7 Todo "$done" fenced), $(waiting_card ABC-9 Todo "$done" both ABC-200 '{"ABC-3":"In Progress"}'),
+    $(waiting_card ABC-10 Todo "$done" both '' '' '[]' cut),
+    $(waiting_card ABC-11 Todo "$done"), $(waiting_card ABC-12 Todo "$done"),
+    $(waiting_card ABC-40 Todo "$done" both '' '' '[["ABC-41","Done","both",1],["ABC-42","Todo","plan",2]]'),
+    $(waiting_card ABC-50 Todo "$done" both '' '' '[["ABC-51","Todo","both",1]]'),
+    $(waiting_card ABC-51 Todo '{"ABC-3":"In Progress"}' both ABC-50 "$done"),
+    $(waiting_card ABC-20 Todo "$done")]")" "${STARTS[@]}"
+  "$E" space new other >/dev/null && "$E" space team other ABC >/dev/null || fail "could not make the space other"
+  mkdir -p "$T/abc-11-made-before"
+  # A hand-off makes the store, for the merge of ABC-12 to go in as the watch
+  # records one.
+  printf 'step: build\nstatus: done\nnext: review\nsummary: Built it.\n' | "$E" task handoff demo ABC-12 >/dev/null ||
+    fail "could not record a hand-off for ABC-12"
+  store_q "insert into handoffs (at, space, card, step, status, next)
+    values ('2026-01-01T00:00:00Z', 'demo', 'ABC-12', 'pr', 'done', 'merged');" >/dev/null
+  [ "$(store_q "select count(*) from handoffs where card = 'ABC-12' and next = 'merged'")" = 1 ] ||
+    fail "could not put ABC-12's merge in the store"
+  ready demo
+  [ "$READY_CODE" = 0 ] || fail "exited $READY_CODE: $READY_ALL"
+  [ "$READY_OUT" = "ABC-5 was not started: it is in Backlog, so it is not approved yet
+ABC-6 was not started: it has no Specification and no Plan
+ABC-7 was not started: it has no Specification and no Plan
+ABC-9 was not started: ABC-3, in In Progress, still blocks ABC-200, the card it was sliced from
+ABC-10 was not started: it, or the card it was sliced from, has more relations in Linear than ocnus reads, so a card that blocks it may be among the rest
+ABC-11 was not started: it has a task in 'demo' already, though Linear has it as a card that waits
+ABC-12 was not started: its merge is recorded in 'demo', though Linear has it as a card that waits
+ABC-40 was not started: its first open slice, ABC-42, has no Specification
+ABC-51 was not started: ABC-3, in In Progress, still blocks it
+ABC-20 was started" ] || fail "did not say why each card was left: $READY_OUT"
+  for card in ABC-5 ABC-6 ABC-7 ABC-9 ABC-10 ABC-12 ABC-40 ABC-41 ABC-42 ABC-50 ABC-51; do chain_left "$card" "a card that is left, $card"; done
+  [ "$(curl_count)" = 4 ] || fail "asked Linear $(curl_count) times, not 4: once for the cards, three for the one start: $(curl_calls)"
+  chain_started ABC-20 abc-20-shared-team 'a card of a team another space lists too'
+  [ ! -e "$P/other/tasks" ] || fail "started a card in the space that was not named: $(ls "$P/other/tasks")"
+}
+
+# The cards that wait come a page at a time, and every page is read before
+# any card is judged: a card on the second page starts as one on the first
+# does. With no card waiting, it says so and starts nothing.
+task_ready_reads_every_page() {
+  STARTS=()
+  start_answers ABC-5 'Next slice' ''
+  start_answers ABC-6 'Later page' ''
+  ready_demo "$(waiting_page "[$(waiting_card ABC-5 Todo)]" cursor-1)" "$(waiting_page "[$(waiting_card ABC-6 Todo)]")" "${STARTS[@]}"
+  ready demo
+  [ "$READY_CODE" = 0 ] || fail "exited $READY_CODE: $READY_ALL"
+  [ "$READY_OUT" = "ABC-5 was started"$'\n'"ABC-6 was started" ] || fail "did not start the card of each page: $READY_OUT"
+  [ "$(waiting_asked | grep -c '')" = 2 ] || fail "did not ask for two pages: $(curl_calls)"
+  case $(waiting_asked | sed -n 2p) in *'"after":"cursor-1"'*) ;; *) fail "the second page did not start where the first ended: $(waiting_asked)" ;; esac
+  case $(curl_calls | sed -n 2p) in *'query($teams'*) ;; *) fail "started a card before every page was read: $(curl_calls)" ;; esac
+
+  ready_answers "$(waiting_page '[]')"
+  ready demo
+  [ "$READY_CODE" = 0 ] || fail "exited $READY_CODE with no card waiting: $READY_ALL"
+  [ "$READY_OUT" = "No card of 'demo' waits to start." ] || fail "did not say no card waits: $READY_OUT"
+  [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times with no card waiting"
+}
+
+# A card that is ready and cannot be started is named with why, the others
+# still start, and `task ready` exits non-zero. A card `task start` holds is
+# not one that failed. It starts the cards with the chain off too: the human
+# ran it.
+task_ready_says_when_a_start_stops() {
+  STARTS=("$(blocked_card_answer ABC-5 'Next slice' feat Todo '')")
+  start_answers ABC-6 'Another slice' ''
+  ready_demo "$(waiting_page "[$(waiting_card ABC-5 Todo), $(waiting_card ABC-6 Todo)]")" "${STARTS[@]}"
+  git -C "$API" branch feat/abc-5-next-slice main
+  "$E" chain off >/dev/null || fail "chain off exited non-zero"
+  ready demo
+  [ "$READY_CODE" = 1 ] || fail "exited $READY_CODE, not 1, when a start stopped: $READY_ALL"
+  case $READY_OUT in
+    "ABC-5 was not started: task start stopped: branch 'feat/abc-5-next-slice' already exists in"*$'\n'"ABC-6 was started") ;;
+    *) fail "did not say which start stopped and which card started: $READY_OUT" ;;
+  esac
+  chain_started ABC-6 abc-6-another-slice 'the card after a start that stopped, with the chain off'
+
+  git -C "$API" branch -D feat/abc-5-next-slice >/dev/null
+  ready_answers "$(waiting_page "[$(waiting_card ABC-5 Todo)]")" \
+    "$(blocked_card_answer ABC-5 'Next slice' feat Todo '{"ABC-4":"In Progress"}')"
+  ready demo
+  [ "$READY_CODE" = 0 ] || fail "exited $READY_CODE for a card task start held: $READY_ALL"
+  [ "$READY_OUT" = 'ABC-5 was not started: ABC-4, in In Progress, blocks ABC-5' ] || fail "did not name what holds the card: $READY_OUT"
+  chain_left ABC-5 'a card task start holds'
+}
+
+# What it needs is checked before anything is started, and each lack is said:
+# a space, and only a space, a Linear team for it, a Linear key, a Linear
+# that answers, and herdr-core, which is asked for before Linear is.
+task_ready_says_what_it_lacks() {
+  local out
+  ready_demo "$(waiting_page "[$(waiting_card ABC-5 Todo)]")"
+  out=$("$E" task ready 2>&1) && fail "exited zero with no space: $out"
+  case $out in *'which space?'*) ;; *) fail "did not ask which space: $out" ;; esac
+  out=$("$E" task ready nowhere 2>&1) && fail "exited zero for a space that is not there: $out"
+  case $out in *"no space called 'nowhere'"*) ;; *) fail "did not say there is no such space: $out" ;; esac
+  out=$("$E" task ready demo ABC-5 2>&1) && fail "exited zero with a card after the space: $out"
+  case $out in *'usage: ocnus task ready <space>'*) ;; *) fail "did not give the usage: $out" ;; esac
+  [ "$(curl_count)" = 0 ] || fail "asked Linear before the arguments were checked: $(curl_calls)"
+
+  : > "$TMP/core-stopped"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\ncase $1 in server) echo "hc: no server" >&2; exit 1 ;; esac\n' "$TMP/hc-calls.log" > "$TMP/bin/hc"
+  out=$("$E" task ready demo 2>&1) && fail "exited zero with herdr-core stopped: $out"
+  case $out in *'herdr-core is not running'*) ;; *) fail "did not say herdr-core is not running: $out" ;; esac
+  [ "$(curl_count)" = 0 ] || fail "asked Linear with herdr-core stopped: $(curl_calls)"
+  rm -f "$TMP/core-stopped"
+  stub_core
+
+  linear_gone_from 1
+  out=$("$E" task ready demo 2>&1) && fail "exited zero with Linear out of reach: $out"
+  case $out in *'Linear'*) ;; *) fail "did not say Linear could not be asked: $out" ;; esac
+  [ ! -e "$T" ] || fail "started a card with Linear out of reach: $(ls "$T")"
+
+  ready_answers '{"data":{"viewer":{"id":"u1"}}}'
+  out=$("$E" task ready demo 2>&1) && fail "exited zero for an answer that is not about cards: $out"
+  case $out in *"Linear's answer was not one ocnus can read"*) ;; *) fail "did not say the answer could not be read: $out" ;; esac
+
+  ready_answers "$(waiting_page "[$(waiting_card ABC-5 Todo)]")"
+  out=$(LINEAR_API_KEY='' "$E" task ready demo 2>&1) && fail "exited zero with no key saved: $out"
+  case $out in *'no Linear key is saved'*) ;; *) fail "did not say no key is saved: $out" ;; esac
+  [ "$(curl_count)" = 0 ] || fail "asked Linear with no key saved: $(curl_calls)"
+
+  rm -f "$P/demo/teams"
+  out=$("$E" task ready demo 2>&1) && fail "exited zero for a space with no team: $out"
+  case $out in *"space 'demo' has no Linear team, so there are no cards to start. Set it with: ocnus space team demo <team key>"*) ;; *) fail "did not say how to set the team: $out" ;; esac
+  [ "$(curl_count)" = 0 ] || fail "asked Linear for a space with no team: $(curl_calls)"
+}
+
+# --- tasks: the watch's catch-up --------------------------------------------
+
+# ABC-1's task waits on its pull request, which is still open, in the space
+# demo, whose team is ABC, and Linear answers what is given: the cards that
+# wait, then what each start asks.
+catch_up_demo() {
+  merges_demo api
+  "$E" space team demo ABC >/dev/null || fail "could not set demo's team"
+  catch_up_answers "$@"
+}
+catch_up_answers() {
+  gh_reset
+  gh_answers api "$(pr_answer OPEN "$API_PR" 60)"
+  ready_answers "$@"
+}
+# When the watch's last catch-up began, as it noted it, or nothing.
+ready_noted() { cat "$HOME/.config/ocnus/merges/.ready" 2>/dev/null || true; }
+
+# Each pass of the watch looks for ready cards once its last look is half an
+# hour old, and not before, so Linear is asked once for each space each half
+# hour and not each minute. It starts a card whose blocker was closed with no
+# merge to see, and notes when it looked, so the next pass does not look
+# again. With no note, as on a machine that has never looked, it looks. A
+# card it leaves is said in the watch's terminal, and nothing is recorded for
+# it.
+task_merges_looks_for_ready_cards_each_half_hour() {
+  STARTS=()
+  start_answers ABC-5 'Next slice' '{"ABC-4":"Done"}'
+  catch_up_demo "$(waiting_page "[$(waiting_card ABC-5 Todo '{"ABC-4":"Done"}'),
+    $(waiting_card ABC-6 Todo '{"ABC-2":"In Progress"}')]")" "${STARTS[@]}"
+  local before
+  before=$(abc1_rows)
+  ready_ran 1740
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(curl_count)" = 0 ] || fail "asked Linear 29 minutes after the last look: $(curl_calls)"
+  chain_left ABC-5 'a ready card, 29 minutes after the last look'
+
+  ready_ran 1800
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(waiting_asked | grep -c '')" = 1 ] || fail "did not ask once for the cards that wait, half an hour after the last look: $(curl_calls)"
+  chain_started ABC-5 abc-5-next-slice 'a ready card, half an hour after the last look'
+  chain_left ABC-6 'a card that is still blocked'
+  case $MERGES_OUT in
+    *"Looking for the cards of 'demo' that are ready to start"*'ABC-5 was started'*'ABC-6 was not started: ABC-2, in In Progress, still blocks it'*) ;;
+    *) fail "the watch did not say what it found: $MERGES_OUT" ;;
+  esac
+  [ $(($(date +%s) - $(ready_noted))) -lt 60 ] || fail "did not note when it looked: '$(ready_noted)'"
+  [ "$(store_q "select count(*) from handoffs where card = 'ABC-6'")" = 0 ] || fail "recorded something for a card it left"
+  [ "$(abc1_rows)" = "$before" ] || fail "a pass that looked for ready cards recorded something for the card that waits: $(abc1_rows)"
+
+  catch_up_answers "$(waiting_page '[]')"
+  merges --once
+  [ "$(curl_count)" = 0 ] || fail "asked Linear again in the pass after it looked: $(curl_calls)"
+
+  rm -f "$HOME/.config/ocnus/merges/.ready"
+  merges --once
+  [ "$(waiting_asked | grep -c '')" = 1 ] || fail "did not look with no note of a last look: $(curl_calls)"
+  [ -n "$(ready_noted)" ] || fail "did not note its first look"
+  printf 'soon\n' > "$HOME/.config/ocnus/merges/.ready"
+  catch_up_answers "$(waiting_page '[]')"
+  merges --once
+  [ "$(waiting_asked | grep -c '')" = 1 ] || fail "did not look with a note it cannot read: $(curl_calls)"
+}
+
+# The watch looks for ready cards with no card waiting on its merge too:
+# then nothing else needs it, so `task merges --wake`, which launchd runs
+# every minute, starts it once a look is due, and it ends when it has
+# looked. A wake starts nothing for it while the last look is under half an
+# hour old, with the chain off, with no Linear key saved, or with no space
+# that has a team. Before this change a wake started the watch only while a
+# card waited on its merge.
+task_merges_wake_starts_the_watch_for_a_look_that_is_due() {
+  STARTS=()
+  start_answers ABC-5 'Next slice' '{"ABC-4":"Done"}'
+  watch_demo api
+  "$E" space team demo ABC >/dev/null || fail "could not set demo's team"
+  ready_answers "$(waiting_page "[$(waiting_card ABC-5 Todo '{"ABC-4":"Done"}')]")" "${STARTS[@]}"
+  local out
+  wake() {
+    hc_forget
+    out=$("$E" task merges --wake 2>&1) || fail "$1: exited non-zero: $out"
+    [ -z "$out" ] || fail "$1: said something: $out"
+  }
+  wake 'a look that is due'
+  [ "$(merges_runs | grep -c '')" = 1 ] || fail "did not start the watch for a look that is due: $(hc_calls)"
+  [ "$(hc_run_argv)" = "$(merges_run_want | jq -c '.[(index("--") + 1):]')" ] || fail "the watch does not run task merges: $(hc_run_argv)"
+  [ "$(curl_count)" = 0 ] || fail "a wake asked Linear itself: $(curl_calls)"
+
+  merges
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  chain_started ABC-5 abc-5-next-slice 'a ready card, with no card waiting on its merge'
+  [ -z "$(sleeps)" ] || fail "the watch went on after its look with no card waiting: slept '$(sleeps)'"
+  [ "$(gh_count)" = 0 ] || fail "asked GitHub with no card waiting: $(gh_calls)"
+  [ ! -e "$HOME/.config/ocnus/merges/.alive" ] || fail "noted a pass with no card waiting, so status would show a watch"
+  [ -n "$(ready_noted)" ] || fail "did not note when it looked"
+
+  wake 'a look made just now'
+  [ -z "$(merges_runs)" ] || fail "started the watch again right after its look: $(merges_runs)"
+  ready_ran 1740
+  wake 'a look 29 minutes old'
+  [ -z "$(merges_runs)" ] || fail "started the watch 29 minutes after its look: $(merges_runs)"
+  ready_ran 1800
+  wake 'a look half an hour old'
+  [ "$(merges_runs | grep -c '')" = 1 ] || fail "did not start the watch half an hour after its look: $(hc_calls)"
+
+  "$E" chain off >/dev/null || fail "chain off exited non-zero"
+  wake 'the chain off'
+  [ -z "$(merges_runs)" ] || fail "started the watch for a look with the chain off: $(merges_runs)"
+  ready_answers "$(waiting_page "[$(waiting_card ABC-6 Todo)]")"
+  merges --once
+  [ "$(curl_count)" = 0 ] || fail "the watch looked for ready cards with the chain off: $(curl_calls)"
+  "$E" chain on >/dev/null || fail "chain on exited non-zero"
+
+  out=$(LINEAR_API_KEY='' "$E" task merges --wake 2>&1) || fail "exited non-zero with no key saved: $out"
+  hc_forget
+  LINEAR_API_KEY='' "$E" task merges --wake >/dev/null 2>&1
+  [ -z "$(merges_runs)" ] || fail "started the watch for a look with no Linear key saved: $(merges_runs)"
+  LINEAR_API_KEY='' "$E" task merges --once >/dev/null 2>&1 || fail "the watch exited non-zero with no key saved"
+  [ "$(curl_count)" = 0 ] || fail "the watch looked for ready cards with no key saved: $(curl_calls)"
+
+  rm -f "$P/demo/teams"
+  wake 'no space with a team'
+  [ -z "$(merges_runs)" ] || fail "started the watch for a look with no team in any space: $(merges_runs)"
+  merges --once
+  [ "$(curl_count)" = 0 ] || fail "the watch looked for ready cards with no team in any space: $(curl_calls)"
+}
+
+# The watch looks in every space that has a team, and asks Linear once for
+# each. It names no space of its own, so it starts no card whose team more
+# than one space lists, and says so. Linear out of reach for one space does
+# not stop the look in the next, or the pass.
+task_merges_looks_in_every_space() {
+  STARTS=()
+  start_answers XYZ-5 'Elsewhere' ''
+  catch_up_demo "$(waiting_page "[$(waiting_card ABC-5 Todo), $(waiting_card QRS-5 Todo)]")" \
+    "$(waiting_page "[$(waiting_card XYZ-5 Todo), $(waiting_card QRS-6 Todo)]")" "${STARTS[@]}"
+  make_git_repo "$HOME/Dev/web"
+  "$E" space new other >/dev/null && "$E" space add other "$HOME/Dev/web" >/dev/null &&
+    "$E" space team other XYZ QRS >/dev/null || fail "could not make the space other"
+  "$E" space team demo ABC QRS >/dev/null || fail "could not set demo's teams"
+  "$E" space new empty >/dev/null || fail "could not make the space empty"
+  linear_status_at 1 500
+  ready_ran 3600
+  local before
+  before=$(abc1_rows)
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "exited $MERGES_CODE: $MERGES_OUT"
+  [ "$(waiting_asked | grep -c '')" = 2 ] || fail "did not ask once for each space that has a team: $(curl_calls)"
+  case $(waiting_asked | sed -n 1p) in *'"teams":["ABC","QRS"]'*) ;; *) fail "did not ask for demo's teams first: $(waiting_asked)" ;; esac
+  case $(waiting_asked | sed -n 2p) in *'"teams":["XYZ","QRS"]'*) ;; *) fail "did not ask for other's teams: $(waiting_asked)" ;; esac
+  chain_left ABC-5 'a card of a space Linear did not answer for'
+  chain_started XYZ-5 xyz-5-elsewhere 'a card of the next space' other web
+  chain_left QRS-6 'a card of a team two spaces list'
+  case $MERGES_OUT in
+    *"QRS-6 was not started: its team, QRS, is in the teams of more than one space (demo, other), so ocnus cannot tell which one to start it in"*) ;;
+    *) fail "did not say why a card of a team two spaces list was left: $MERGES_OUT" ;;
+  esac
+  case $MERGES_OUT in *"Looking for the cards of 'empty'"*) fail "looked in a space with no team: $MERGES_OUT" ;; esac
+  [ "$(abc1_rows)" = "$before" ] || fail "a pass that looked in every space recorded something for the card that waits: $(abc1_rows)"
+}
+
+READY_CASES="task_ready_starts_each_card_that_is_ready task_ready_leaves_what_the_watch_leaves
+  task_ready_reads_every_page task_ready_says_when_a_start_stops task_ready_says_what_it_lacks
+  task_merges_looks_for_ready_cards_each_half_hour task_merges_wake_starts_the_watch_for_a_look_that_is_due
+  task_merges_looks_in_every_space"
+
+CHAIN_CASES="task_merges_starts_the_cards_the_merge_frees task_merges_names_each_card_it_does_not_start
+  task_merges_frees_what_the_card_it_closed_blocks task_merges_says_when_a_start_stops
+  task_merges_says_when_linear_cannot_say_what_the_merge_frees task_merges_starts_nothing_it_cannot_be_sure_of
+  task_merges_starts_each_card_in_the_space_of_its_team task_merges_starts_no_card_with_the_chain_off
+  task_merges_looks_for_no_card_without_a_key"
+
+SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log task_merges_says_when_a_card_is_ready_to_merge
+  task_merges_says_open_until_every_pull_request_is_ready"
 
 WAKE_CASES="task_merges_wakes_an_idle_agent task_merges_starts_an_exited_agent_again
   task_merges_wakes_the_agent_once_for_each
@@ -4583,7 +5709,7 @@ MERGES_CASES="task_merges_records_a_merge_no_agent_watches task_merges_finishes_
   task_merges_covers_a_card_from_before_this_change task_new_start_and_build_wake_the_merges_watch
   task_new_starts_a_new_run_after_the_merge task_merges_asks_github_once_a_pass
   task_merges_reads_each_branchs_newest_pull_request task_merges_marks_only_the_card_github_could_not_answer
-  task_merges_asks_about_100_worktrees_a_call"
+  task_merges_asks_about_100_worktrees_a_call $CHAIN_CASES $READY_CASES"
 
 FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_repos
   task_finish_removes_a_branch_with_no_commits task_finish_refuses_uncommitted_changes
@@ -4594,7 +5720,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $HELD_CASES $PROFILE_CASES $BILLING_CASES $USAGE_LINE_CASES
+CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $SESSION_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $HELD_CASES $PROFILE_CASES $BILLING_CASES $USAGE_LINE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

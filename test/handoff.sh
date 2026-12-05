@@ -1311,9 +1311,11 @@ PHY-8 moved to Ready for Dev in Linear (it was Backlog)' ] || fail "did not say 
   [ "$(printf '%s\n' "$out" | grep -c '  breakdown  ')" = 1 ] || fail "the log does not have one breakdown row: $out"
   log_has '  breakdown  done, then start +[0-9]+s$'
   case $out in *needs-human* | *answered*) fail "the log shows a question or an answer for the approval: $out" ;; esac
-  # The approved line comes under the breakdown row, after its summary.
-  [ "$(printf '%s\n' "$out" | tail -n 2)" = "    summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
-$SETTING_LINE" ] || fail "the log does not end with the setting's approval under the breakdown row: $out"
+  # The approved line comes under the breakdown row, after its summary, and
+  # the last line says what the card's agents used.
+  [ "$(printf '%s\n' "$out" | tail -n 3)" = "    summary: Approved by the setting, with the breakdown approval off, to start now. One piece.
+$SETTING_LINE
+    tokens: not recorded for this card" ] || fail "the log does not end with the setting's approval under the breakdown row: $out"
   [ "$(printf '%s\n' "$out" | grep -c 'approved:')" = 1 ] || fail "the log shows an approved line on another row: $out"
 
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero: $out"
@@ -1362,6 +1364,8 @@ log_reads_a_store_from_before_the_approved_line() {
   case $out in *approved:*) fail "the log shows an approval nothing recorded: $out" ;; esac
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store from before: $out"
   j_is '.steps | length' 2; j_is '.steps[1].approved' null
+  # Nor has it a sessions table: the card's sessions are an empty list.
+  j_is '.sessions | tojson' '[]'
   j_is '[.steps[] | has("approved")] | all' true
   out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store from before: $out"
   j_is '.cards[0].step' plan
@@ -1511,6 +1515,8 @@ log_reads_a_store_it_cannot_write() {
   log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store it cannot write: $out"
   j_is '.steps | length' 1; j_is '.steps[0].step' define; j_is '.steps[0].next' plan
+  # The store has no sessions table, and reading it makes none.
+  j_is '.sessions | tojson' '[]'
   out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store it cannot write: $out"
   j_is '[.cards[] | select(.card == "ABC-122") | .step] | join(" ")' define
   [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed a store it cannot write"
@@ -1656,12 +1662,56 @@ log_json_with_nothing_recorded() {
   none=$out
   # An empty list, not a missing one, and every key a reader looks for.
   j_is '.steps | type' array; j_is '.steps | length' 0; j_is .card ABC-122; j_is .state null
-  j_is '[has("space", "card", "state", "waiting", "run", "steps")] | all' true
+  j_is '.sessions | tojson' '[]'
+  j_is '[has("space", "card", "state", "waiting", "run", "steps", "sessions")] | all' true
   make_store
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero for a card with none"
   j_is '.steps | type' array; j_is '.steps | length' 0; j_is .space demo
+  # The store has no sessions table yet, as one made before sessions were
+  # recorded has none: the card's sessions are an empty list all the same.
+  j_is '.sessions | tojson' '[]'
   # No store and a store with nothing for this card look the same to a reader.
   [ "$(j -S .)" = "$(printf '%s' "$none" | jq -S .)" ] || fail "no store gives $none, an empty one gives $out"
+}
+
+# The Claude Code session of each agent ocnus starts on a card is recorded,
+# and task log --json lists them, oldest first: the write-up session task new
+# started, then each build session task build started, each with its session
+# ID, the one claude was given, its phase and when it started. A card with
+# none has an empty list, in a store that has other cards' too. An agent
+# started in another harness has no session ID, so it is not listed.
+log_json_lists_the_cards_sessions() {
+  started_demo
+  local wt=$P/demo/tasks/abc-122-x/api writeup builds re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+  mkdir -p "$wt"
+  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  writeup=$(last_call | sed 's/^do tab\.new //' | jq -r '.argv[-1] | ltrimstr("--session-id=")')
+  (cd "$wt" && "$E" task build demo ABC-122 >/dev/null) || fail "task build exited non-zero"
+  (cd "$wt" && "$E" task build demo ABC-122 >/dev/null) || fail "a second task build exited non-zero"
+  # The stand-in claude logs its arguments: the two build sessions, in order.
+  builds=$(grep -o -- '--session-id=[0-9a-f-]*' "$TMP/claude-calls.log" | sed 's/^--session-id=//' | tr '\n' ' ')
+  # Another card's session, and a start in another harness.
+  "$E" task new demo ABC-9 >/dev/null || fail "task new exited non-zero for another card"
+  stub codex
+  OCNUS_HARNESS=codex "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero for another harness"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_is '.sessions | length' 3
+  j_is '[.sessions[].phase] | join(" ")' 'write-up build build'
+  j_is '[.sessions[].session] | join(" ") + " "' "$writeup $builds"
+  j_is '[.sessions[] | keys == ["at", "phase", "session"]] | all' true
+  j_is '[.sessions[].session] | unique | length' 3
+  local at
+  for at in $(j '.sessions[].at'); do
+    [[ $at =~ $re ]] || fail "a session's time is not UTC in ISO form: $at"
+  done
+  [[ $writeup =~ $UUID4 ]] || fail "the write-up session is not the ID claude was given: $writeup"
+  out=$("$E" task log demo ABC-9 --json) || fail "task log --json exited non-zero for another card"
+  j_is '.sessions | length' 1; j_is '.sessions[0].phase' write-up
+  out=$("$E" task log demo ABC-7 --json) || fail "task log --json exited non-zero for a card with no session"
+  j_is '.sessions | tojson' '[]'
+  # The list of cards and the plain log are as they were.
+  out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
+  j_is '[.cards[] | has("sessions")] | any' false
 }
 
 log_json_keeps_awkward_text() {
@@ -1766,9 +1816,9 @@ log_lists_the_spaces_cards_newest_first() {
   [ "$(printf '%s\n' "$out" | grep -Eo 'ABC-[0-9]+' | tr '\n' ' ')" = 'ABC-3 ABC-2 ABC-1 ' ] ||
     fail "not newest first by each card's latest row, or another space's card is shown: $out"
   # Where each stands, and for how long. A time of a day or more is in days.
-  log_has '^ABC-3 +waiting on the human +for 2m [0-5][0-9]s$'
-  log_has '^ABC-2 +define failed +for [0-9]+d [0-9]{2}h$'
-  log_has '^ABC-1 +plan done, then breakdown +for [0-9]+d [0-9]{2}h$'
+  log_has '^ABC-3 +waiting on the human +for 2m [0-5][0-9]s, tokens not recorded$'
+  log_has '^ABC-2 +define failed +for [0-9]+d [0-9]{2}h, tokens not recorded$'
+  log_has '^ABC-1 +plan done, then breakdown +for [0-9]+d [0-9]{2}h, tokens not recorded$'
   text=$out
 
   out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
@@ -1839,8 +1889,9 @@ planning() {
   put 2026-01-01T10:00:50Z define done plan
 }
 # The log on stdin, with how long each card has stood where it is
-# left out, since that counts on while a case runs.
-untimed() { sed -E 's/ for [0-9][0-9dhms ]*$/ for (time)/'; }
+# left out, since that counts on while a case runs. In the list the card's
+# total follows the time.
+untimed() { sed -E 's/ for [0-9][0-9dhms ]*(, |$)/ for (time)\1/'; }
 # The JSON in $out with the agent left out, sorted.
 no_agent() { printf '%s' "$out" | jq -cS 'del(.agent)'; }
 
@@ -1858,7 +1909,7 @@ log_shows_a_blocked_agent() {
     label=$(blocked_label "$kind")
     rm -f "$TMP/hc-calls.log"
     out=$("$E" task log demo) || fail "task log exited non-zero"
-    log_has "^ABC-122 +$label +for 2m [0-5][0-9]s$"
+    log_has "^ABC-122 +$label +for 2m [0-5][0-9]s, tokens not recorded$"
     out=$("$E" task log demo --json) || fail "task log --json exited non-zero"
     j_is "$CARD | .agent.state" blocked
     j_is "$CARD | .agent.kind" "${kind:-null}"
@@ -1889,7 +1940,7 @@ log_shows_an_agent_that_hit_an_error() {
   herdr_tabs ABC-122:t1
   hc_term t1 error
   out=$("$E" task log demo) || fail "task log exited non-zero"
-  log_has '^ABC-122 +agent hit an error +for 2m [0-5][0-9]s$'
+  log_has '^ABC-122 +agent hit an error +for 2m [0-5][0-9]s, tokens not recorded$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
   j_is .agent.state error; j_is .agent.kind null; j_is .agent.label 'agent hit an error'
   put 2026-01-01T10:02:00Z plan needs-human
@@ -1915,7 +1966,7 @@ log_shows_an_agent_that_stopped() {
   for state in done idle; do
     hc_term t1 "$state"
     out=$("$E" task log demo) || fail "task log exited non-zero"
-    log_has '^ABC-122 +agent stopped without handing off +for 2m [0-5][0-9]s$'
+    log_has '^ABC-122 +agent stopped without handing off +for 2m [0-5][0-9]s, tokens not recorded$'
     out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
     j_is .agent.state stopped; j_is .agent.kind null; j_is .agent.tab ABC-122
     j_is .agent.label 'agent stopped without handing off'
@@ -1944,7 +1995,7 @@ log_looks_at_the_tab_of_the_step_under_way() {
   hc_term t1 done
   hc_term t2 done
   out=$("$E" task log demo) || fail "task log exited non-zero"
-  log_has '^ABC-122 +agent stopped without handing off +for 2m [0-5][0-9]s$'
+  log_has '^ABC-122 +agent stopped without handing off +for 2m [0-5][0-9]s, tokens not recorded$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
   j_is .agent.state stopped; j_is .agent.tab abc-122-fix-it
   [ -z "$(hc_calls | grep -v '^get t2 --json$' | grep -vxF 'ls --json --label ocnus.space=demo')" ] ||
@@ -1969,7 +2020,7 @@ log_shows_an_agent_that_is_not_running() {
   stub_hc_status
   herdr_tabs 1:t5
   out=$("$E" task log demo) || fail "task log exited non-zero"
-  log_has '^ABC-122 +agent not running +for [0-9]+d [0-9]{2}h$'
+  log_has '^ABC-122 +agent not running +for [0-9]+d [0-9]{2}h, tokens not recorded$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
   j_is .agent.state 'not running'; j_is .agent.tab null; j_is .agent.kind null
   j_is .agent.label 'agent not running'
@@ -2018,7 +2069,7 @@ log_gives_a_starting_agent_time() {
     out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
     j_is .agent null; j_is .state started
     out=$("$E" task log demo) || fail "task log exited non-zero"
-    log_has '^ABC-122 +started +for [0-9]s$'
+    log_has '^ABC-122 +started +for [0-9]s, tokens not recorded$'
     q "update handoffs set at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-20 seconds') where card = 'ABC-122' and step = '$step';"
     out=$("$E" task log demo ABC-122 --json); j_is .agent.state 'not running'
   done
@@ -2056,7 +2107,7 @@ log_shows_a_card_with_no_step_under_way_as_today() {
   # Blocked still shows.
   hc_term t4 blocked permission
   out=$("$E" task log demo)
-  log_has '^ABC-4 +agent waiting on a permission prompt +for 2m [0-5][0-9]s$'
+  log_has '^ABC-4 +agent waiting on a permission prompt +for 2m [0-5][0-9]s, tokens not recorded$'
 }
 
 # With no hc or no jq, or with neither herdr-core nor Herdr able to list the
@@ -2162,7 +2213,7 @@ log_reads_agents_from_herdr_core() {
     j_is .agent.tab ABC-122
     out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
     j .agent.for | grep -Eq '^2m [0-5][0-9]s$' || fail "the agent has been blocked for '$(j .agent.for)'"
-    closed_has "^ABC-122 +$label +for \(time\)$"
+    closed_has "^ABC-122 +$label +for \(time\), tokens not recorded$"
     closed_has "^    now: $label, for \(time\)$"
   done
   hc_calls | grep -qx 'ls --json --label ocnus.space=demo' ||
@@ -2174,12 +2225,12 @@ log_reads_agents_from_herdr_core() {
     hc_term t1 "$state"
     open_then_closed ABC-122:t1
     j_is .agent.state stopped; j_is .agent.tab ABC-122; j_is .agent.label 'agent stopped without handing off'
-    closed_has '^ABC-122 +agent stopped without handing off +for \(time\)$'
+    closed_has '^ABC-122 +agent stopped without handing off +for \(time\), tokens not recorded$'
   done
   hc_term t1 working
   open_then_closed ABC-122:t1
   j_is .agent null; j_is 'has("agent")' true
-  closed_has '^ABC-122 +define done, then plan +for \(time\)$'
+  closed_has '^ABC-122 +define done, then plan +for \(time\), tokens not recorded$'
   put 2026-01-01T10:02:00Z plan needs-human
   put 2026-01-01T10:04:00Z plan answered '' approve
   hc_term t1 done
@@ -2190,7 +2241,7 @@ log_reads_agents_from_herdr_core() {
   core_terminals 1:t5
   open_then_closed 1:t5
   j_is .agent.state 'not running'; j_is .agent.tab null
-  closed_has '^ABC-122 +agent not running +for \(time\)$'
+  closed_has '^ABC-122 +agent not running +for \(time\), tokens not recorded$'
   closed_has '^    now: agent not running, for \(time\)$'
   core_terminals ABC-122:t1
   hc_term t1 none '' shell
@@ -2226,7 +2277,7 @@ log_reads_an_unlabelled_tab_while_the_app_is_open() {
   herdr_tabs ABC-122:t1
   hc_term t1 blocked permission
   out=$("$E" task log demo) || fail "task log exited non-zero"
-  log_has '^ABC-122 +agent waiting on a permission prompt +for 2m [0-5][0-9]s$'
+  log_has '^ABC-122 +agent waiting on a permission prompt +for 2m [0-5][0-9]s, tokens not recorded$'
   out=$("$E" task log demo ABC-122) || fail "task log for the card exited non-zero"
   printf '%s\n' "$out" | tail -n 1 | grep -Eq '^    now: agent waiting on a permission prompt, for 2m [0-5][0-9]s$' ||
     fail "the card's log does not end with what its agent is doing: $out"
@@ -2317,7 +2368,7 @@ pr_is() { [ "$(j "$2")" = "$3" ] || fail "$1: $2 is '$(j "$2")', not '$3'"; }
 # case is. The card's JSON is left in $out.
 says_of_pr() {
   local state=$1 label=$2 what=$3 got
-  got=$("$E" task log demo | sed -n 's/^ABC-122  *//p' | sed -E 's/ +for [0-9][0-9dhms ]*$//')
+  got=$("$E" task log demo | sed -n 's/^ABC-122  *//p' | sed -E 's/ +for [0-9][0-9dhms ]*(, .*)?$//')
   [ "$got" = "$label" ] || fail "$what: the list says '$got', not '$label'"
   got=$("$E" task log demo ABC-122 | tail -n 1 | sed -E 's/, for [0-9][0-9dhms ]*$//')
   [ "$got" = "    now: $label" ] || fail "$what: the card's log ends with '$got', not now: and '$label'"
@@ -2463,6 +2514,646 @@ log_shows_a_watched_pull_request_as_today() {
   out=$json; pr_is 'no jq' .agent null
 }
 
+# --- what a card's agents used ----------------------------------------------
+
+# Each agent's status line runs `usage record` with its card's words
+# (reading, in helpers.sh), which adds what the session's transcript says the
+# model turns used to the cost file, and `task log` reads it back beside each
+# row. The cases put the hand-offs in at set times on the first of January,
+# write each turn into a transcript at a time between them (turn_line), and
+# say when each session was first read (first_read).
+
+# The JSON in $out must pass the jq test $1, or the case fails with $2 and
+# the part of the JSON at the jq path $3.
+j_holds() { jq -e "$1" <<< "$out" >/dev/null 2>&1 || fail "$2: $(jq -c "${3:-.}" <<< "$out" 2>&1)"; }
+
+# ABC-122's write-up, begun at ten: the row `task new` records, and the
+# write-up agent's session s1, on the subscription or on the account $1,
+# first read five seconds later, before its first turn.
+written_up() {
+  demo; make_store
+  put 2026-01-01T10:00:00Z new done define
+  reading ABC-122 write-up "${1:-subscription}" s1 0
+  first_read s1 2026-01-01T10:00:05Z
+}
+
+# What a card's agents used in all: the tokens, as one total and as input,
+# output, cache read and cache write, the share of what went in that was read
+# from the cache, and the cost at API prices as Claude Code reported it, in
+# the card's JSON and in words. A message written as three lines is one turn,
+# and the turns of a subagent the agent started are counted. One call gives
+# the totals of every card of the space.
+log_gives_what_a_cards_agents_used() {
+  written_up
+  local t
+  t=$(transcript s1)
+  turn_line "$t" msg_a 2026-01-01T10:01:00Z 10 2000 300000 20000
+  turn_line "$t" msg_a 2026-01-01T10:01:01Z 10 2000 300000 20000
+  turn_line "$t" msg_a 2026-01-01T10:01:02Z 10 2000 300000 20000
+  turn_line "$t" msg_b 2026-01-01T10:02:00Z 20 3000 320000 10000
+  turn_line "$(subagent s1 x1)" msg_c 2026-01-01T10:02:30Z 5 500 0 13000
+  turn_line "$(subagent s1 x1)" msg_d 2026-01-01T10:02:40Z 5 1500 13000 2000
+  reading ABC-122 write-up subscription s1 1.091234
+  put 2026-01-01T10:05:00Z define done plan
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_holds '.spent.tokens == {total: 685040, input: 40, output: 7000, cache_read: 633000, cache_write: 45000,
+    cache_share: 0.9336, short: "685k", text: "678k in (93% from cache), 7k out"}' \
+    "the card's tokens are not those of its four turns, the subagent's two among them, each counted once" .spent.tokens
+  j_holds '.spent.cost == {usd: 1.091234, spent: 0, kind: "api-prices", text: "≈$1.09 at API prices"}' \
+    "the card's cost is not the one Claude Code reported for the session" .spent.cost
+  j_is .spent.partial false
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
+  log_has '^    in all: 678k in \(93% from cache\), 7k out, ≈\$1\.09 at API prices$'
+  # Another card, whose build agent has used a little, and both in one call.
+  put_for ABC-123 2026-01-01T09:00:00Z start done build
+  reading ABC-123 build subscription s2 0
+  first_read s2 2026-01-01T09:00:05Z
+  turn_line "$(transcript s2)" msg_e 2026-01-01T09:10:00Z 100 900 0 1000
+  reading ABC-123 build subscription s2 0.05
+  out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
+  j_holds '[.cards[] | select(.card == "ABC-122") | [.tokens.total, .tokens.short, .cost.text, .partial]]
+    == [[685040, "685k", "≈$1.09 at API prices", false]]' "the list's JSON does not give ABC-122's total" .cards
+  j_holds '[.cards[] | select(.card == "ABC-123") | [.tokens.total, .tokens.cache_share, .cost.usd, .cost.kind, .partial]]
+    == [[2000, 0, 0.05, "api-prices", false]]' "the list's JSON does not give ABC-123's total" .cards
+  out=$("$E" task log demo) || fail "task log with no card exited non-zero"
+  log_has '^ABC-122 +define done, then plan +for [0-9]+d [0-9]{2}h, 685k tokens, ≈\$1\.09 at API prices$'
+  log_has '^ABC-123 +started +for [0-9]+d [0-9]{2}h, 2k tokens, ≈\$0\.05 at API prices$'
+}
+
+# Each step's figures are those of the turns between the row before it and
+# its own, so they show on the row recorded next, and the rows' figures and
+# those of the step the card is in add up to the card's, in tokens and in
+# millionths of a dollar. A step with no turn in it shows 0, as the start row
+# does when the write-up agent said nothing more once the card was approved.
+# A turn of the write-up agent after `task start` recorded its row counts on
+# that row, not on the build.
+log_gives_each_steps_figures() {
+  written_up
+  local w b i
+  w=$(transcript s1) b=$(transcript s2)
+  turn_line "$w" msg_w1 2026-01-01T10:01:00Z 10 100 1000 500
+  reading ABC-122 write-up subscription s1 0.10
+  put 2026-01-01T10:05:00Z define done plan
+  turn_line "$w" msg_w2 2026-01-01T10:06:00Z 20 200 2000 0
+  reading ABC-122 write-up subscription s1 0.25
+  put 2026-01-01T10:10:00Z plan done breakdown
+  turn_line "$w" msg_w3 2026-01-01T10:11:00Z 30 300 3000 0
+  reading ABC-122 write-up subscription s1 0.40
+  put 2026-01-01T10:12:00Z breakdown needs-human
+  put 2026-01-01T10:20:00Z breakdown answered '' approve
+  turn_line "$w" msg_w4 2026-01-01T10:20:30Z 40 400 4000 0
+  reading ABC-122 write-up subscription s1 0.45
+  put 2026-01-01T10:21:00Z breakdown done start
+  put 2026-01-01T10:21:30Z start done build
+  reading ABC-122 build subscription s2 0
+  first_read s2 2026-01-01T10:21:35Z
+  turn_line "$b" msg_b1 2026-01-01T10:30:00Z 60 600 6000 0
+  reading ABC-122 build subscription s2 0.50
+  put 2026-01-01T10:40:00Z build done review
+  turn_line "$b" msg_b2 2026-01-01T10:41:00Z 70 700 7000 0
+  reading ABC-122 build subscription s2 0.80
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_holds '[.steps[] | .step + " " + .status] == ["new done", "define done", "plan done", "breakdown needs-human",
+    "breakdown answered", "breakdown done", "start done", "build done"]' "the rows are not the eight put in" '[.steps[] | .step + " " + .status]'
+  j_holds '[.steps[].tokens.total] == [0, 1610, 2220, 3330, 0, 4440, 0, 6660]' \
+    "each turn's tokens are not on the row recorded next" '[.steps[].tokens.total]'
+  j_holds '[.steps[].cost.usd] == [0, 0.1, 0.15, 0.15, 0, 0.05, 0, 0.5]' \
+    "each reading's cost is not on the row recorded next" '[.steps[].cost.usd]'
+  j_holds '.steps[1].tokens == {total: 1610, input: 10, output: 100, cache_read: 1000, cache_write: 500,
+    cache_share: 0.6623, short: "2k", text: "2k in (66% from cache), 100 out"}' "the define row's tokens" '.steps[1].tokens'
+  # The start row, with no turn before it, shows 0, not null.
+  j_holds '.steps[6].step == "start" and .steps[6].tokens.total == 0 and .steps[6].tokens.text == "0 in (0% from cache), 0 out"
+    and .steps[6].cost == {usd: 0, spent: 0, kind: "api-prices", text: "≈$0.00 at API prices"}' \
+    "the start row does not show 0" '.steps[6]'
+  j_holds '.current.step == "review" and .current.tokens.total == 7770 and .current.cost.usd == 0.3' \
+    "the step the card is in does not show the turn since the latest row" .current
+  # The rows and the step the card is in add up to the card's.
+  j_holds '([.steps[].tokens, .current.tokens]) as $all | .spent.tokens as $sum
+    | [("total", "input", "output", "cache_read", "cache_write") as $k | ($all | map(.[$k]) | add) == $sum[$k]] | all' \
+    "the steps' tokens do not add up to the card's" '[.spent.tokens, [.steps[].tokens.total], .current.tokens.total]'
+  j_holds '.spent.tokens.total == 26030 and ([.steps[].cost.usd, .current.cost.usd] | map(. * 1000000 | round) | add)
+    == (.spent.cost.usd * 1000000 | round) and (.spent.cost.usd * 1000000 | round) == 1250000' \
+    "the steps' costs do not add up to the card's, in millionths of a dollar" '[.spent.cost, [.steps[].cost.usd], .current.cost.usd]'
+  j_is .spent.partial false
+  # In words: a line under each row, then the step the card is in, then the card.
+  local json=$out
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
+  [ "$(printf '%s\n' "$out" | grep -c '^    tokens: ')" = 8 ] || fail "not one tokens line under each of the eight rows: $out"
+  for i in 1 5 6 7; do
+    printf '%s\n' "$out" | grep -qxF "    tokens: $(jq -r ".steps[$i].tokens.text + \", \" + .steps[$i].cost.text" <<< "$json")" ||
+      fail "the log does not give row $i's figures as its JSON words them: $out"
+  done
+  log_has '^    tokens: 2k in \(66% from cache\), 100 out, ≈\$0\.10 at API prices$'
+  log_has '^    so far in review: 7k in \(99% from cache\), 700 out, ≈\$0\.30 at API prices$'
+  log_has '^    in all: 24k in \(97% from cache\), 2k out, ≈\$1\.25 at API prices$'
+  case $out in *'not the whole card'* | *'not recorded'*) fail "says something is not recorded, though every step is: $out" ;; esac
+  # The write-up agent says one thing more, after `task start` recorded its row.
+  turn_line "$w" msg_w5 2026-01-01T10:22:00Z 50 500 5000 0
+  reading ABC-122 write-up subscription s1 0.47
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_holds '.steps[6].tokens.total == 5550 and .steps[6].cost.usd == 0.02 and .steps[7].tokens.total == 6660
+    and .current.tokens.total == 7770 and .spent.tokens.total == 31580' \
+    "the write-up agent's turn after the start row is not on that row" '[.steps[6].tokens, .steps[7].tokens.total, .current.tokens.total]'
+}
+
+# The figures do not wait for a step to end: a turn with no hand-off after it
+# shows at once, in the step the card is in and in the card's total. They are
+# still given once the merge is recorded, when no step is under way and what
+# the agent said after it is on the merge's row, and once Claude Code no
+# longer keeps the transcripts.
+log_gives_the_figures_as_the_agent_works_and_keeps_them() {
+  demo; make_store
+  put 2026-01-01T10:00:00Z start done build
+  reading ABC-122 build subscription s2 0
+  first_read s2 2026-01-01T10:00:05Z
+  local b before
+  b=$(transcript s2)
+  turn_line "$b" msg_b1 2026-01-01T10:01:00Z 10 100 1000 500
+  reading ABC-122 build subscription s2 0.20
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_holds '.current == {step: "build", tokens: .spent.tokens, cost: .spent.cost} and .spent.tokens.total == 1610
+    and .spent.cost.usd == 0.2 and .spent.partial == false and .steps[0].tokens.total == 0' \
+    "a turn with no hand-off after it does not show at once" '[.current, .spent]'
+  out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
+  j_holds '[.cards[] | select(.card == "ABC-122") | [.tokens.total, .cost.usd]] == [[1610, 0.2]]' "the list does not show it at once" .cards
+  turn_line "$(subagent s2 x1)" msg_b2 2026-01-01T10:02:00Z 20 200 2000 0
+  reading ABC-122 build subscription s2 0.30
+  put 2026-01-01T10:10:00Z build done review
+  put 2026-01-01T10:15:00Z review done pr
+  put 2026-01-01T10:16:00Z pr needs-human
+  put 2026-01-01T10:30:00Z pr answered '' merged
+  put 2026-01-01T10:30:10Z pr done merged
+  # What the agent says once its merge is recorded counts on the merge's row.
+  turn_line "$b" msg_b3 2026-01-01T10:31:00Z 30 300 3000 0
+  reading ABC-122 build subscription s2 0.35
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_is .state merged; j_is .current null
+  j_holds '[.steps[].tokens.total] == [0, 3830, 0, 0, 0, 3330] and .spent.tokens.total == 7160
+    and (.spent.cost.usd * 1000000 | round) == 350000 and .spent.partial == false' \
+    "a merged card does not give its figures, with what was said after the merge on the merge's row" '[[.steps[].tokens.total], .spent]'
+  before=$(jq -cS '[(.steps | map([.tokens, .cost])), .current, .spent]' <<< "$out")
+  # Claude Code no longer keeps the transcripts, and the agent is read once more.
+  rm -rf "$TMP/claude"
+  reading ABC-122 build subscription s2 0.35
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero with the transcripts gone"
+  [ "$(jq -cS '[(.steps | map([.tokens, .cost])), .current, .spent]' <<< "$out")" = "$before" ] ||
+    fail "the figures changed once the transcripts were gone: $before became $(jq -cS '[(.steps | map([.tokens, .cost])), .current, .spent]' <<< "$out")"
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
+  log_has '^    in all: 7k in \(91% from cache\), 600 out, ≈\$0\.35 at API prices$'
+  case $out in *'so far in'*) fail "names a step under way on a merged card: $out" ;; esac
+  out=$("$E" task log demo) || fail "task log with no card exited non-zero"
+  log_has '^ABC-122 +merged +for [0-9]+d [0-9]{2}h, 7k tokens, ≈\$0\.35 at API prices$'
+}
+
+# Each cost says which it is, by the account its agent ran on: what the work
+# would cost at API prices, on the subscription, or spend, on an API key. A
+# card whose write-up ran on the subscription and whose build ran on a key
+# has both, and so has a step whose session was continued on the other
+# account. A step that used nothing says what its card's other steps say,
+# and at API prices when they say both. `ocnus billing` changes none of it.
+log_says_which_cost_each_is() {
+  written_up
+  turn_line "$(transcript s1)" msg_w1 2026-01-01T10:01:00Z 10 100 1000 500
+  reading ABC-122 write-up subscription s1 1.09
+  put 2026-01-01T10:05:00Z define done plan
+  put 2026-01-01T10:06:00Z breakdown done start
+  put 2026-01-01T10:07:00Z start done build
+  reading ABC-122 build api s2 0
+  first_read s2 2026-01-01T10:07:05Z
+  local b before
+  b=$(transcript s2)
+  turn_line "$b" msg_b1 2026-01-01T10:08:00Z 10 100 1000 0
+  reading ABC-122 build api s2 0.40
+  put 2026-01-01T10:10:00Z build done review
+  # Its session goes on, first on the key and then on the subscription.
+  turn_line "$b" msg_b2 2026-01-01T10:11:00Z 10 100 1000 0
+  reading ABC-122 build api s2 0.50
+  turn_line "$b" msg_b3 2026-01-01T10:12:00Z 10 100 1000 0
+  reading ABC-122 build subscription s2 0.75
+  put 2026-01-01T10:15:00Z review done pr
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_holds '[.steps[] | .step + " " + .cost.kind] == ["new api-prices", "define api-prices", "breakdown api-prices",
+    "start api-prices", "build spend", "review both"]' "each row does not say which cost it is" '[.steps[] | .step + " " + .cost.kind]'
+  j_holds '.steps[1].cost == {usd: 1.09, spent: 0, kind: "api-prices", text: "≈$1.09 at API prices"}' "the define row's cost" '.steps[1].cost'
+  j_holds '.steps[4].cost == {usd: 0.4, spent: 0.4, kind: "spend", text: "$0.40 spent on the API key"}' "the build row's cost" '.steps[4].cost'
+  j_holds '.steps[5].cost == {usd: 0.35, spent: 0.1, kind: "both", text: "≈$0.35 at API prices, $0.10 of it spent on the API key"}' \
+    "the review row's cost" '.steps[5].cost'
+  j_holds '.spent.cost == {usd: 1.84, spent: 0.5, kind: "both", text: "≈$1.84 at API prices, $0.50 of it spent on the API key"}' \
+    "the card's cost" .spent.cost
+  before=$out
+  out=$("$E" task log demo ABC-122) || fail "task log exited non-zero"
+  log_has '^    tokens: 2k in \(66% from cache\), 100 out, ≈\$1\.09 at API prices$'
+  log_has '^    tokens: 1k in \(99% from cache\), 100 out, \$0\.40 spent on the API key$'
+  log_has '^    in all: .*, ≈\$1\.84 at API prices, \$0\.50 of it spent on the API key$'
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero with billing on api"
+  [ "$out" = "$before" ] || fail "switching billing changed what the card's log gives: $before became $out"
+  # A card whose agents all ran on a key: a step that used nothing says spend too.
+  put_for ABC-123 2026-01-01T09:00:00Z start done build
+  reading ABC-123 build api s3 0
+  first_read s3 2026-01-01T09:00:05Z
+  turn_line "$(transcript s3)" msg_k1 2026-01-01T09:10:00Z 100 900 0 1000
+  reading ABC-123 build api s3 0.05
+  out=$("$E" task log demo ABC-123 --json) || fail "task log --json exited non-zero"
+  j_holds '.steps[0].cost == {usd: 0, spent: 0, kind: "spend", text: "$0.00 spent on the API key"}
+    and .spent.cost == {usd: 0.05, spent: 0.05, kind: "spend", text: "$0.05 spent on the API key"}' \
+    "a card whose agents ran on a key alone does not say spend" '[.steps[0].cost, .spent.cost]'
+}
+
+# Fail unless ABC-122, with its two rows and no session recorded, shows as
+# not recorded: null figures on every row, for the step it is in and for the
+# card, in its JSON and the list's, and said once in words. $1 says what the
+# case is.
+nothing_recorded() {
+  out=$("$E" task log demo ABC-122 --json) || fail "$1: task log --json exited non-zero"
+  j_holds '(.steps | length) == 2 and ([.steps[] | .tokens, .cost] | all(. == null))
+    and ([.steps[] | has("tokens") and has("cost")] | all)' "$1: a row has figures" '[.steps[] | [.tokens, .cost]]'
+  j_holds '.current == {step: "plan", tokens: null, cost: null} and .spent == null and has("spent")' \
+    "$1: the card has figures" '[.current, .spent]'
+  out=$("$E" task log demo ABC-122) || fail "$1: task log exited non-zero"
+  [ "$(printf '%s\n' "$out" | grep -c 'tokens')" = 1 ] || fail "$1: the log does not speak of tokens once: $out"
+  log_has '^    tokens: not recorded for this card$'
+  case $out in *'in all'* | *'so far in'* | *' 0 in '*) fail "$1: the log gives a total for a card with none: $out" ;; esac
+  out=$("$E" task log demo --json) || fail "$1: task log --json with no card exited non-zero"
+  j_holds '[.cards[] | select(.card == "ABC-122") | [.tokens, .cost, .partial]] == [[null, null, true]]' \
+    "$1: the list's JSON gives the card figures" .cards
+  out=$("$E" task log demo) || fail "$1: task log with no card exited non-zero"
+  log_has '^ABC-122 +define done, then plan +for [0-9]+d [0-9]{2}h, tokens not recorded$'
+}
+
+# A step or a card with no figures shows as not recorded, never as 0: a card
+# whose agents ran before any session was recorded, with or without a cost
+# file, and the write-up rows of a card whose build agent's session alone
+# was recorded, whose total says it is not the whole card's.
+log_says_when_figures_are_not_recorded() {
+  demo; make_store
+  put 2026-01-01T10:00:00Z new done define
+  put 2026-01-01T10:05:00Z define done plan
+  nothing_recorded 'no cost file'
+  [ ! -e "$(cost_file)" ] || fail "reading the log made a cost file"
+  # The build agent of another card is recorded, from its start on.
+  put_for ABC-123 2026-01-01T09:00:00Z new done define
+  put_for ABC-123 2026-01-01T09:05:00Z define done plan
+  put_for ABC-123 2026-01-01T09:10:00Z plan done breakdown
+  put_for ABC-123 2026-01-01T09:15:00Z breakdown done start
+  put_for ABC-123 2026-01-01T09:20:00Z start done build
+  reading ABC-123 build subscription s2 0
+  first_read s2 2026-01-01T09:20:05Z
+  turn_line "$(transcript s2)" msg_b1 2026-01-01T09:25:00Z 10 100 1000 500
+  reading ABC-123 build subscription s2 0.20
+  put_for ABC-123 2026-01-01T09:30:00Z build done review
+  nothing_recorded "a cost file with another card's session alone"
+  out=$("$E" task log demo ABC-123 --json) || fail "task log --json exited non-zero"
+  j_holds '[.steps[] | .step + " " + (.tokens.total | tostring)] == ["new null", "define null", "plan null", "breakdown null",
+    "start 0", "build 1610"]' "the write-up rows are not the only ones without figures" '[.steps[] | .step + " " + (.tokens.total | tostring)]'
+  j_holds '[.steps[:4][] | .cost] == [null, null, null, null] and .current.tokens.total == 0
+    and .spent.partial == true and .spent.tokens.total == 1610 and .spent.cost.usd == 0.2' \
+    "the card's total is not the build's alone, marked as part of the card" '[.current, .spent]'
+  out=$("$E" task log demo ABC-123) || fail "task log exited non-zero"
+  [ "$(printf '%s\n' "$out" | grep -cx '    tokens: not recorded')" = 4 ] || fail "not four rows shown as not recorded: $out"
+  log_has '^    in all: 2k in \(66% from cache\), 100 out, ≈\$0\.20 at API prices, not the whole card: 4 steps not recorded$'
+  out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
+  j_holds '[.cards[] | select(.card == "ABC-123") | [.tokens.total, .partial]] == [[1610, true]]' "the list's JSON for ABC-123" .cards
+  out=$("$E" task log demo) || fail "task log with no card exited non-zero"
+  log_has '^ABC-123 +build done, then review +for [0-9]+d [0-9]{2}h, 2k tokens, ≈\$0\.20 at API prices, not the whole card$'
+}
+
+COST_CASES="log_gives_what_a_cards_agents_used log_gives_each_steps_figures
+  log_gives_the_figures_as_the_agent_works_and_keeps_them log_says_which_cost_each_is
+  log_says_when_figures_are_not_recorded"
+
+# --- how many cards are at each step, for the Step counts section -----------
+
+# The counts in the list's JSON in $out, a step to a line: its name, how many
+# cards are on it, their marks between brackets, with a comma between, and
+# its text.
+counts() { printf '%s' "$out" | jq -r '.counts[]? | "\(.step) \(.count) [\(.marks | join(","))] \(.text)"'; }
+# What they are with no card on any step.
+NO_COUNTS='define 0 [] 0
+plan 0 [] 0
+breakdown 0 [] 0
+start 0 [] 0 held
+build 0 [] 0
+review 0 [] 0
+pr 0 [] 0'
+# Read demo's list of cards again, into $out, and fail unless its counts have
+# the steps $2 and no other with a card on it: each as `<step> <count>
+# [<marks>]`, the marks with a comma between, with `; ` between two steps, in
+# the order of the steps, or nothing when no step has a card. The counts must
+# also name the seven steps in order, each with its count as its text, and
+# start with how many are held. $1 says what the case is.
+counts_are() {
+  local what=$1 got
+  out=$("$E" task log demo --json) || { fail "$what: task log --json exited non-zero: $out"; return; }
+  got=$(printf '%s' "$out" |
+    jq -r '[.counts[]? | select(.count > 0) | "\(.step) \(.count) [\(.marks | join(","))]"] | join("; ")')
+  [ "$got" = "$2" ] || fail "$what: the counts are '$got', not '$2'"
+  got=$(printf '%s' "$out" | jq -r '[.counts[]? | .step] | join(" ")')
+  [ "$got" = 'define plan breakdown start build review pr' ] || fail "$what: the counts name the steps '$got'"
+  printf '%s' "$out" | jq -e '[.counts[]? | .text == (if .step == "start" then "\(.count) held" else "\(.count)" end)] | all' >/dev/null ||
+    fail "$what: a step's text is not its count: $(counts)"
+}
+
+# The list's JSON counts the cards at each step, for the Step counts section:
+# counts names the seven steps in order, each with how many cards are on it,
+# a mark for each card and its text. With no store, with only another space's
+# cards and with only merged ones, every step has 0 and no marks. A card
+# stands on the step that comes next after one that is done, or on the step
+# of its question, its answer or its failure, and is counted once: it moves
+# from define to pr as its hand-offs are recorded, and is on no step once its
+# pull requests have merged. With no Herdr to ask, a step under way is marked
+# working, a question needs-human and a failure stuck, and so are pull
+# requests nothing can watch. Before this change the list had no counts.
+log_counts_the_cards_at_each_step() {
+  demo
+  out=$("$E" task log demo --json) || fail "task log --json exited non-zero with no store"
+  [ "$(counts)" = "$NO_COUNTS" ] || fail "with no store, the counts are: $(counts)"
+  j_is '.counts | length' 7; j_is '.cards | length' 0
+  "$E" space new other >/dev/null
+  printf '%s\n' "$DONE_BLOCK" | "$E" task handoff other ABC-1 >/dev/null
+  out=$("$E" task log demo --json) || fail "task log --json exited non-zero"
+  [ "$(counts)" = "$NO_COUNTS" ] || fail "with only another space's cards, the counts are: $(counts)"
+  put_for ABC-7 2026-01-01T09:00:00Z pr done merged
+  out=$("$E" task log demo --json) || fail "task log --json exited non-zero"
+  [ "$(counts)" = "$NO_COUNTS" ] || fail "with only a merged card, the counts are: $(counts)"
+  j_is '.cards | length' 1
+  # One card, from its start to its merge.
+  put 2026-01-01T10:00:00Z new done define;         counts_are 'started' 'define 1 [working]'
+  put 2026-01-01T10:01:00Z define needs-human;      counts_are 'a question at define' 'define 1 [needs-human]'
+  put 2026-01-01T10:02:00Z define answered '' yes;  counts_are 'an answer at define' 'define 1 [working]'
+  put 2026-01-01T10:03:00Z define done plan;        counts_are 'define done' 'plan 1 [working]'
+  put 2026-01-01T10:04:00Z plan failed;             counts_are 'plan failed' 'plan 1 [stuck]'
+  put 2026-01-01T10:05:00Z plan done breakdown;     counts_are 'plan done' 'breakdown 1 [working]'
+  put 2026-01-01T10:06:00Z breakdown needs-human;   counts_are 'a question at breakdown' 'breakdown 1 [needs-human]'
+  put 2026-01-01T10:07:00Z breakdown answered '' approve
+  put 2026-01-01T10:08:00Z breakdown done start;    counts_are 'approved' 'start 1 []'
+  put 2026-01-01T10:09:00Z start done build;        counts_are 'the work started' 'build 1 [working]'
+  put 2026-01-01T10:10:00Z build done review;       counts_are 'build done' 'review 1 [working]'
+  put 2026-01-01T10:11:00Z review done build;       counts_are 'sent back to build' 'build 1 [working]'
+  put 2026-01-01T10:12:00Z build needs-human;       counts_are 'a question at build' 'build 1 [needs-human]'
+  put 2026-01-01T10:13:00Z build answered '' yes
+  put 2026-01-01T10:14:00Z build done review
+  put 2026-01-01T10:15:00Z review failed;           counts_are 'review failed' 'review 1 [stuck]'
+  put 2026-01-01T10:16:00Z review done pr;          counts_are 'review done' 'pr 1 [working]'
+  # With no hc, nothing can watch its pull requests.
+  put 2026-01-01T10:17:00Z pr needs-human;          counts_are 'its pull requests open, no hc' 'pr 1 [stuck]'
+  put 2026-01-01T10:18:00Z pr answered '' merged;   counts_are 'an answer at pr' 'pr 1 [working]'
+  put 2026-01-01T10:19:00Z pr done merged;          counts_are 'merged' ''
+  [ "$(counts)" = "$NO_COUNTS" ] || fail "once it has merged, the counts are: $(counts)"
+  # The plain list is as it was: it has no counts.
+  out=$("$E" task log demo) || fail "task log exited non-zero"
+  [ "$(printf '%s\n' "$out" | grep -c '')" = 3 ] || fail "the plain list is not its heading and two cards: $out"
+  # A space that does not exist is still refused, in words the section shows.
+  out=$("$E" task log nosuch --json 2>&1) && fail "task log --json exited zero for a space that does not exist: $out"
+  [ "$out" = "ocnus: there is no ocnus space called 'nosuch'. See: ocnus space ls" ] ||
+    fail "did not say there is no such space: $out"
+}
+
+# Every card on a step is counted and marked, however many there are: twelve
+# cards on the build step give a count of 12, the text 12 and twelve marks,
+# so that the section can show the dots that fit and "+N" for the rest beside
+# the whole count. A card on another step, a merged one and another space's
+# are not among them.
+log_counts_every_card_on_a_step() {
+  demo; make_store
+  q 'delete from handoffs'
+  "$E" space new other >/dev/null
+  local i twelve=''
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    put_for "ABC-$i" 2026-01-01T10:00:00Z start done build
+    twelve=$twelve${twelve:+,}working
+  done
+  put_for ABC-20 2026-01-01T10:00:00Z build done review
+  put_for ABC-21 2026-01-01T10:00:00Z pr done merged
+  q "insert into handoffs (at, space, card, step, status, next)
+     values ('2026-01-01T10:00:00Z', 'other', 'ABC-30', 'start', 'done', 'build');"
+  counts_are 'twelve cards on build' "build 12 [$twelve]; review 1 [working]"
+  j_is '.counts[] | select(.step == "build") | .count' 12
+  j_is '.counts[] | select(.step == "build") | .text' 12
+  j_is '.counts[] | select(.step == "build") | .marks | length' 12
+  j_is '.cards | length' 14
+}
+
+# A card's mark says how its agent is doing, as the section colours its dot:
+# needs-human while its agent is blocked on a prompt in its tab, whatever
+# kind; working while its step is under way, and for a program in its tab
+# that reports no status; and stuck when the log says its agent hit an
+# error, stopped without handing off or is not running. A card waiting on
+# the human is needs-human whatever its tab is doing, unless its agent hit
+# an error. A step that failed is stuck, unless its agent waits on a prompt.
+# The marks of a step come most urgent first, whatever order its cards came
+# in: stuck, then needs-human, then working.
+log_counts_mark_each_card_by_its_agent() {
+  planning
+  stub_hc_status
+  herdr_tabs ABC-122:t1
+  local kind state
+  for kind in permission question auth ''; do
+    hc_term t1 blocked "$kind"
+    counts_are "blocked on ${kind:-a prompt of no kind}" 'plan 1 [needs-human]'
+    j_is "$CARD | .agent.state" blocked
+  done
+  hc_term t1 working; counts_are 'working' 'plan 1 [working]'
+  hc_term t1 none;    counts_are 'a program that reports no status' 'plan 1 [working]'
+  hc_term t1 error;   counts_are 'hit an error' 'plan 1 [stuck]'
+  for state in done idle; do
+    hc_term t1 "$state"; counts_are "its turn over, $state" 'plan 1 [stuck]'
+  done
+  herdr_tabs 1:t5;    counts_are 'its tab closed' 'plan 1 [stuck]'
+  j_is "$CARD | .agent.state" 'not running'
+  # Waiting on the human.
+  put 2026-01-01T10:02:00Z plan needs-human
+  counts_are 'a question, its tab closed' 'plan 1 [needs-human]'
+  herdr_tabs ABC-122:t1
+  hc_term t1 idle;             counts_are 'a question, its agent idle' 'plan 1 [needs-human]'
+  hc_term t1 blocked question; counts_are 'a question, its agent blocked' 'plan 1 [needs-human]'
+  hc_term t1 error;            counts_are 'a question, its agent hit an error' 'plan 1 [stuck]'
+  # A step that failed.
+  put 2026-01-01T10:03:00Z plan failed
+  hc_term t1 idle;               counts_are 'failed, its agent idle' 'plan 1 [stuck]'
+  hc_term t1 blocked permission; counts_are 'failed, its agent blocked' 'plan 1 [needs-human]'
+  herdr_tabs 1:t5;               counts_are 'failed, its tab closed' 'plan 1 [stuck]'
+  # Four cards on build, the working one first: the most urgent mark is first.
+  q 'delete from handoffs'
+  put_for ABC-1 2026-01-01T11:00:00Z start done build
+  put_for ABC-2 2026-01-01T11:01:00Z build needs-human
+  put_for ABC-3 2026-01-01T11:02:00Z start done build
+  put_for ABC-4 2026-01-01T11:03:00Z build answered '' yes
+  herdr_tabs abc-1-x:t1 abc-4-z:t4
+  hc_term t1 working
+  hc_term t4 blocked permission
+  counts_are 'four cards on build' 'build 4 [stuck,needs-human,needs-human,working]'
+  j_is '[.cards[] | .agent.state // "none"] | join(" ")' 'blocked not running none none'
+}
+
+# A card whose pull requests wait on the human is marked by what can see
+# them, as the log says it: stuck when one is closed without merging or in
+# conflict with no agent running to wake, and when nothing is watching them;
+# needs-human while ocnus's watch watches them and they are open.
+log_counts_mark_a_card_by_its_pull_requests() {
+  pr_waits
+  q "delete from handoffs where card = 'ABC-1'"
+  merges_alive 10
+  pr_tab closed
+  merges_file demo ABC-122 10 open;                     counts_are 'open' 'pr 1 [needs-human]'
+  merges_file demo ABC-122 10 "conflict $API7";         counts_are 'in conflict' 'pr 1 [stuck]'
+  j_is "$CARD | .agent.state" conflict
+  merges_file demo ABC-122 10 "closed $API7 $WEB8";     counts_are 'closed' 'pr 1 [stuck]'
+  merges_file demo ABC-122 10 'failed api: HTTP 401: Bad credentials (https://api.github.com/graphql)'
+  counts_are 'GitHub could not be asked' 'pr 1 [stuck]'
+  merges_file demo ABC-122 10 open
+  merges_alive 600;                                     counts_are 'no watch running' 'pr 1 [stuck]'
+  j_is "$CARD | .agent.state" unwatched
+  merges_alive 10
+  : > "$TMP/core-stopped";                              counts_are 'herdr-core stopped' 'pr 1 [stuck]'
+  rm "$TMP/core-stopped"
+  # An agent idle in the tab is the watch's to wake for a conflict.
+  pr_tab idle
+  merges_file demo ABC-122 10 "conflict $API7";         counts_are 'in conflict, its agent idle' 'pr 1 [needs-human]'
+}
+
+# A card at the pr step is marked ready, which the section shows green, once
+# ocnus's watch says its pull requests are ready to merge: its file says
+# ready, from a pass in the last three minutes. It is needs-human while the
+# file says open, or is older than that, and stuck once the watch itself has
+# stopped. An agent blocked or with an error counts first, and an agent idle
+# in the tab changes nothing. A ready card has no agent state: the list, the
+# card's own log and their JSON show it as waiting on the human, as before.
+# Of several cards at pr, ready comes after needs-human and before working.
+log_counts_mark_a_card_ready_to_merge() {
+  pr_waits
+  q "delete from handoffs where card = 'ABC-1'"
+  merges_alive 10
+  local tab
+  for tab in closed idle shell; do
+    pr_tab "$tab"
+    merges_file demo ABC-122 10 ready; counts_are "ready, tab $tab" 'pr 1 [ready]'
+    j_is "$CARD | .agent" null; j_is "$CARD | has(\"agent\")" true
+    j_is "$CARD | .state" 'waiting on the human'
+    pr_as_today "ready, tab $tab"
+    merges_file demo ABC-122 10 open;  counts_are "open, tab $tab" 'pr 1 [needs-human]'
+  done
+  pr_tab closed
+  merges_file demo ABC-122 600 ready;  counts_are 'ready long ago' 'pr 1 [needs-human]'
+  merges_alive 600
+  merges_file demo ABC-122 10 ready;   counts_are 'ready, the watch stopped' 'pr 1 [stuck]'
+  merges_alive 10
+  pr_tab blocked permission;           counts_are 'ready, its agent blocked' 'pr 1 [needs-human]'
+  pr_tab error;                        counts_are 'ready, its agent hit an error' 'pr 1 [stuck]'
+  # Only a card whose pull requests wait on the human is ready.
+  pr_tab closed
+  put 2026-01-01T11:40:00Z pr answered '' 'a change'
+  put 2026-01-01T11:45:00Z build needs-human
+  counts_are 'a question at build, its file ready' 'build 1 [needs-human]'
+  put 2026-01-01T11:50:00Z build answered '' yes
+  put 2026-01-01T11:55:00Z pr needs-human
+  counts_are 'at pr again' 'pr 1 [ready]'
+  # Four cards at pr: one in conflict, one open, one ready and one whose
+  # agent is still opening its pull requests.
+  put_for ABC-2 2026-01-01T12:00:00Z review done pr
+  put_for ABC-3 2026-01-01T12:01:00Z pr needs-human
+  put_for ABC-4 2026-01-01T12:02:00Z pr needs-human
+  core_terminals abc-2-y:t2
+  hc_term t2 working
+  merges_file demo ABC-3 10 open
+  merges_file demo ABC-4 10 "conflict $API7"
+  counts_are 'four cards at pr' 'pr 4 [stuck,needs-human,ready,working]'
+  # With no jq, no agent is read and no card is ready.
+  local json
+  hide_cmd jq
+  json=$("$E" task log demo --json)
+  export PATH=$TMP/bin:/usr/bin:/bin
+  out=$json
+  [ "$(printf '%s' "$out" | jq -r '.counts[] | select(.step == "pr") | "\(.count) [\(.marks | join(","))]"')" = \
+    '4 [needs-human,needs-human,needs-human,working]' ] || fail "with no jq, pr's counts are: $(counts)"
+}
+
+# The start row has no marks: it counts the cards that are approved and
+# held, their work not yet started. A card whose latest hand-off is
+# breakdown done with start next, or setup, its old name, is counted there,
+# with the text "1 held", whatever its write-up tab is doing: closed, open
+# with its agent's turn over, or blocked on a prompt. Once `task start`
+# records its start, the card is on build.
+log_counts_the_cards_held_at_start() {
+  demo; make_store
+  q 'delete from handoffs'
+  put 2026-01-01T10:02:34Z plan done breakdown
+  put 2026-01-01T10:05:00Z breakdown done start
+  counts_are 'approved, with no Herdr' 'start 1 []'
+  j_is '.counts[] | select(.step == "start") | .text' '1 held'
+  stub_hc_status
+  herdr_tabs 1:t5;              counts_are 'its write-up tab closed' 'start 1 []'
+  herdr_tabs ABC-122:t1
+  hc_term t1 done;              counts_are 'its write-up tab open' 'start 1 []'
+  hc_term t1 blocked question;  counts_are 'its write-up agent blocked' 'start 1 []'
+  j_is "$CARD | .agent.state" blocked
+  j_is '.counts[] | select(.step == "start") | .text' '1 held'
+  put_for ABC-5 2026-01-01T10:06:00Z breakdown done setup
+  counts_are 'a second card, held under its old name' 'start 2 []'
+  j_is '.counts[] | select(.step == "start") | .text' '2 held'
+  herdr_tabs abc-122-fix-it:t2
+  hc_term t2 working
+  put 2026-01-01T11:00:00Z start done build
+  counts_are 'once task start has recorded its start' 'start 1 []; build 1 [working]'
+  j_is '.counts[] | select(.step == "start") | .text' '1 held'
+}
+
+# The Step counts section draws the counts that `ocnus task log <space>
+# --json` gives, for the space that is showing, and holds no rules of its
+# own: it names no step, no status and no agent state outside the sample
+# that `herdr-app check` draws, counts no card itself, runs ocnus, or the
+# copy it is linked from, and nothing else, and reads no file. It looks every
+# 2 seconds, reads again every 6, and at once when Herdr's tabs in the space
+# have changed, and not while the window is hidden. Each mark has the colour
+# the README gives it: red for stuck, amber for needs-human, green for ready
+# and blue for working. In place of the rows it has a line for a space that
+# is not an ocnus space, and one for an ocnus too old to give the counts. The
+# sample holds every mark, a row with more dots than fit, and a held count.
+step_counts_mod_asks_ocnus() {
+  local f=$ROOT/herdr/mods/step-counts/main.js code sample look runner rest runs want
+  [ -f "$f" ] || { fail "there is no herdr/mods/step-counts/main.js"; return; }
+  for want in '["task", "log", space, "--json"]' '["space", "ls", "--json"]' \
+    'const LINKED_AT = "/herdr/mods/step-counts";' '${appHome()}/mods/step-counts' \
+    'cx.timer.every(LOOK_MS, ' '"This space is not an ocnus space."' \
+    'const OLD_CLI = "This ocnus is too old for the step counts. Run: ocnus update";' \
+    'stuck: t.ansi1' '"needs-human": t.ansi3' 'ready: t.ansi2' 'working: t.ansi4' \
+    '.border_t(1).border_color(t.border)' '`+${'; do
+    grep -qF -- "$want" "$f" || fail "main.js does not have: $want"
+  done
+  grep -qE '^const LOOK_MS = 2000;' "$f" || fail "main.js does not look every 2 seconds"
+  grep -qE '^const REREAD_MS = 6000;' "$f" || fail "main.js does not read again every 6 seconds"
+  # Its code, without comments or the sample `herdr-app check` draws.
+  code=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$f")
+  for want in '"define"' '"plan"' '"breakdown"' '"start"' '"build"' '"review"' '"pr"' '"merged"' '"setup"' \
+    held '"done"' '"failed"' '"answered"' '"blocked"' '"error"' '"stopped"' '"not running"' '"unwatched"' \
+    '"conflict"' '"closed"' '.cards' '.agent' '.next' ocnus.db readTextFile writeTextFile watchFolder; do
+    case $code in *"$want"*) fail "main.js names $want outside its sample: that is ocnus's to say" ;; esac
+  done
+  # What it reads again for, and when it does not read.
+  look=$(printf '%s\n' "$code" | awk '/^  look\(cx\) \{/{ on = 1 } on { print } on && /^  }/{ exit }')
+  [ -n "$look" ] || { fail "main.js has no look(cx)"; return; }
+  for want in 'herdrSees(' 'Date.now() - this.readAt >= REREAD_MS' 'seen !== this.seen' \
+    'window()?.visible === false' 'narrow()'; do
+    case $look in *"$want"*) ;; *) fail "look() does not have: $want" ;; esac
+  done
+  # It runs a command only in ocnus(): ocnus, and readlink to find the copy
+  # it is linked from, and nothing else.
+  runner=$(printf '%s\n' "$code" | awk '/^  async ocnus\(args\) \{/{ on = 1 } on { print } on && /^  }/{ exit }')
+  [ -n "$runner" ] || { fail "main.js has no ocnus(args)"; return; }
+  rest=$(printf '%s\n' "$code" | awk '/^  async ocnus\(args\) \{/{ on = 1 } !on { print } on && /^  }/{ on = 0 }')
+  case $rest in *'exec('*) fail "main.js runs a command outside ocnus(): $(printf '%s\n' "$rest" | grep -F 'exec(')" ;; esac
+  runs=$(printf '%s\n' "$runner" | grep -o 'exec([^,]*' | grep -vx 'exec(this\.cmd' | grep -vx 'exec("readlink"')
+  [ -z "$runs" ] || fail "ocnus() runs something other than ocnus: $runs"
+  # The sample: every mark, a row of twelve, and a held count.
+  sample=$(awk '/^const SAMPLE = /{ on = 1 } on { print } on && /^};/{ exit }' "$f")
+  for want in '"stuck"' '"needs-human"' '"ready"' '"working"' 'count: 12' 'held"'; do
+    case $sample in *"$want"*) ;; *) fail "main.js's sample does not have: $want" ;; esac
+  done
+  for want in define plan breakdown start build review pr; do
+    case $sample in *"step: \"$want\""*) ;; *) fail "main.js's sample has no row for $want" ;; esac
+  done
+}
+
 CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   handoff_records_a_question handoff_records_a_failure handoff_refuses_a_missing_line
   handoff_refuses_what_it_does_not_know handoff_refuses_a_line_that_does_not_belong
@@ -2513,7 +3204,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_shows_a_pull_request_through_to_its_merge
   log_marks_a_step_that_includes_waiting
   log_shows_a_question_still_waiting
-  log_json_is_the_same_view_on_one_line log_json_with_nothing_recorded
+  log_json_is_the_same_view_on_one_line log_json_with_nothing_recorded log_json_lists_the_cards_sessions
   log_json_keeps_awkward_text
   a_start_row_shows_no_time a_task_start_row_keeps_the_run
   log_lists_the_spaces_cards_newest_first log_list_with_nothing_recorded
@@ -2524,4 +3215,9 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_reads_agents_from_herdr_core log_reads_an_unlabelled_tab_while_the_app_is_open
   log_stores_none_of_the_agent_state
   log_names_a_pull_request_with_no_agent_to_wake log_says_when_nothing_watches_the_pull_requests
-  log_shows_a_watched_pull_request_as_today"
+  log_shows_a_watched_pull_request_as_today
+  log_counts_the_cards_at_each_step log_counts_every_card_on_a_step
+  log_counts_mark_each_card_by_its_agent log_counts_mark_a_card_by_its_pull_requests
+  log_counts_mark_a_card_ready_to_merge log_counts_the_cards_held_at_start
+  step_counts_mod_asks_ocnus
+  $COST_CASES"

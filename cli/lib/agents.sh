@@ -49,7 +49,11 @@
 #         is not running, ocnus's watch is not running, or gh could not
 #         ask GitHub. That holds whatever the agent in the tab is doing.
 #     Otherwise, with ocnus's watch watching, the card shows as it does
-#     with no agent state.
+#     with no agent state. Such a card is noted as ready to merge when the
+#     watch's last pass saw every pull request of the card open and ready
+#     (MERGES_READY). That is not an agent state: the log says nothing of
+#     it, and only the counts in the list's JSON show it, as the mark
+#     ready (counts_sql in handoff.sh).
 #   - No card gets an agent state when jq is missing. None but those whose
 #     pull requests wait on the human get one when hc is missing, or when
 #     neither place can list the space's tabs: herdr-core cannot list its
@@ -224,12 +228,16 @@ card_seen() {
 # subshell. With Herdr's tabs not read (AGENTS_ON 0), only a card whose pull
 # requests wait on the human has anything to say: with no tab to look in, no
 # agent is running.
+#
+# AGENT_READY is 1 for a card ready to merge: its pull requests wait on the
+# human, it has no agent state, and ocnus's watch says they are ready
+# (merges_seen). It is 0 for any other card, and AGENT_JSON is null with it.
 #   card_agent <card> <the card in lower case> <step> <status> <next>
 #              <seconds since the hand-off> <space>
-AGENT_JSON=null AGENT_LABEL='' AGENT_FOR=''
+AGENT_JSON=null AGENT_LABEL='' AGENT_FOR='' AGENT_READY=0
 card_agent() {
   local card=$1 low=$2 step=$3 status=$4 next=$5 since=$6 space=$7
-  AGENT_JSON=null AGENT_LABEL='' AGENT_FOR=''
+  AGENT_JSON=null AGENT_LABEL='' AGENT_FOR='' AGENT_READY=0
   # Its pull requests wait on the human.
   local waits=0
   [ "$step $status" != 'pr needs-human' ] || waits=1
@@ -280,6 +288,9 @@ card_agent() {
           names=${names:+$names, }$PULL_NAME
         done
         ;;
+      # Nothing to say of its agent or its pull requests: it is ready to
+      # merge when the watch says so.
+      '') AGENT_READY=$MERGES_READY ;;
     esac
   fi
 
@@ -318,18 +329,20 @@ card_agent() {
 }
 
 # Work out the agent of every card in a view of the log, as AGENTS_SQL: the
-# SQL for the table agents (card, agent) that the log's query joins, with
-# each card whose agent has something to say and its JSON. The space's tabs
-# are read here, once. AGENT_NOW is the last such agent's label and how long
-# it has been so, as the list shows them, for the `now:` line of the log of
-# one card. Nothing is worked out without jq, which reads hc's answers, as
-# ocnus's watch on the merges needs it to run.
+# SQL for the table agents (card, agent, ready) that the log's query joins,
+# with each card whose agent has something to say and its JSON, with ready
+# 0, and each card ready to merge, which has no agent state: its agent is
+# null and its ready 1, for the list's counts (counts_sql in handoff.sh).
+# The space's tabs are read here, once. AGENT_NOW is the last agent's label
+# and how long it has been so, as the list shows them, for the `now:` line
+# of the log of one card. Nothing is worked out without jq, which reads hc's
+# answers, as ocnus's watch on the merges needs it to run.
 #   agents_table <view> <space> <the space's folder>
-AGENTS_SQL='agents (card, agent) as (select null, null where 0)'
+AGENTS_SQL='agents (card, agent, ready) as (select null, null, null where 0)'
 AGENT_NOW=''
 agents_table() {
   local view=$1 name=$2 dir=$3 rows sep=$'\x1f' card low step status next since values='' only=''
-  AGENTS_SQL='agents (card, agent) as (select null, null where 0)' AGENT_NOW=''
+  AGENTS_SQL='agents (card, agent, ready) as (select null, null, null where 0)' AGENT_NOW=''
   [ -n "$view" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   agents_read "$name" "$dir"
@@ -341,10 +354,13 @@ agents_table() {
     from shown where after is null $only order by id;") || return 0
   while IFS=$sep read -r card low step status next since; do
     [ -n "$card" ] || continue
-    card_agent "$card" "$low" "$step" "$status" "$next" "$since" "$name" || AGENT_JSON=null
-    [ "$AGENT_JSON" != null ] || continue
-    values="$values${values:+, }($(sql_str "$card"), $(sql_str "$AGENT_JSON"))"
-    AGENT_NOW="$AGENT_LABEL, for $AGENT_FOR"
+    card_agent "$card" "$low" "$step" "$status" "$next" "$since" "$name" || AGENT_JSON=null AGENT_READY=0
+    if [ "$AGENT_JSON" != null ]; then
+      values="$values${values:+, }($(sql_str "$card"), $(sql_str "$AGENT_JSON"), 0)"
+      AGENT_NOW="$AGENT_LABEL, for $AGENT_FOR"
+    elif [ "$AGENT_READY" = 1 ]; then
+      values="$values${values:+, }($(sql_str "$card"), null, 1)"
+    fi
   done <<< "$rows"
-  [ -z "$values" ] || AGENTS_SQL="agents (card, agent) as (values $values)"
+  [ -z "$values" ] || AGENTS_SQL="agents (card, agent, ready) as (values $values)"
 }
