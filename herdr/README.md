@@ -1634,7 +1634,7 @@ turn it on, and works on macOS only.
 ocnus host                    # whether recording is on, and what it has
 ocnus host on                 # turn recording on
 ocnus host off                # turn it off, and delete every reading
-ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
+ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, what used the most, and where the steps' time went
 ocnus tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1863,8 +1863,7 @@ ocnus tests run <command>     # run a test command, and record the test run
   - **The fingerprint of its command.** Before the job starts,
     `/usr/bin/shasum -a 256` hashes the command's arguments, each ended by a
     NUL, and the first 15 hex digits of the hash, as a number, are the run's
-    `cmd`. The same arguments give the same number, so `host report` can set
-    runs of the same command in the same repo against each other, and the
+    `cmd`. The same arguments give the same number, and the
     command's text cannot be read back from it. It is all that is kept of
     the command line. `shasum` runs as part of watching the run, so its CPU
     is in the run's `watch_secs`; without it, `cmd` is empty and the run is
@@ -1978,68 +1977,6 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
-Then come the agents working at once, under `Agents working at once:`, to
-tell how many agents to run at once:
-
-- **A line for each number of agents working** in the period, from none
-  up: how long that many were working, and how long and how much of that
-  time the CPU or the memory was at its limit. Each reading counts for the
-  part of it in the period, as above.
-- **Readings from before the agents working were counted** hold no count.
-  They are left out of these lines, never counted as none working, and
-  their time is on a line of its own, `not counted`.
-- **How much slower test runs were.** Under each number from 2 up comes
-  how much slower test runs were than with one agent working, as
-  `test runs 30% slower than with 1 working, from 3 runs of 1 command
-  against 3 with 1 working`, or as `faster` when they were faster:
-  - **A test run counts at one number of agents working**: the one that
-    covers most of its time, from when it started for as long as it took,
-    over the readings that counted them, and the larger number on a tie. A
-    run under 10 seconds, shorter than a reading, counts at the number of
-    the reading that holds most of it. Runs that started in the period
-    count, but a run cut short, one still going, one with no `cmd`, from
-    before the fingerprints were kept, and one that overlaps no reading
-    with a count of the agents working are left out.
-  - **A command is a repo and a `cmd`**, so only runs of the same command
-    in the same repo are set against each other. A command counts at a
-    number when it ran at least 3 times with that many working and 3 times
-    with one. Its ratio is the median time of its runs at that number over
-    the median of its runs at one, and the figure is the median of those
-    commands' ratios, with the runs and the commands it rests on, and the
-    runs with one working. Medians keep one odd run, such as one that
-    failed early, from moving the figure.
-  - **With no such command**, it says it cannot tell yet for that number.
-  - **A store from before the fingerprints** has no `cmd`, and the report
-    leaves these lines out. It never alters the store: the next test run or
-    recorder start adds the column.
-- **The last line names the number from which the host was the limit**:
-  the fewest working at which the CPU or memory was at its limit for at
-  least a quarter of the time. With no such number, it says the host was
-  not the limit at any number of working agents in the period, and with no
-  reading that counted them, it says so.
-
-Then come the longest stretches when the CPU or the memory was at its limit:
-
-- **A stretch** is readings in a row, each starting where the one before
-  ended, each with the CPU or memory at its limit. A reading under the
-  limit, or time with no reading, ends it. Each reading counts for the part
-  of it in the period.
-- **The 5 longest** in the period are listed, longest first, or fewer when
-  there are fewer. Each says when it started, how long it lasted, and
-  whether the CPU, the memory or both were at their limit in it.
-- **Under each, the work going then**: every card, with its step, or its
-  phase when its card was in none of that phase's steps, then every test
-  run, by its card, its repo and when it started. Each has its share of all
-  cores over the stretch, each reading's share counted for that reading's
-  seconds, and the most memory it held in one reading. Each card also says
-  for how much of the stretch its agent was working, as `working 50% of
-  it`, or `working not read` for shares from before that was read. A share
-  that names no card is left out, and a stretch with no card or test run
-  going says so.
-- **With none**, the report says the host was never at its limit for CPU or
-  memory in the period. Disk is not among the stretches: under 10% free is
-  not caused by a moment's work.
-
 Then come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
@@ -2073,66 +2010,6 @@ Then comes where the steps' time went:
   With no split in the period, or a store made before the splits, the
   report says no step was split.
 
-Then, after a blank line, it says whether the network may be the cause, as
-a slow wait on the model can be the network rather than the host:
-
-- **A slow wait** took over twice the median of every wait in
-  `model_waits`, so 90 days at most. The median is the wait halfway in order
-  of length, the later of the two for an even count. A wait of exactly twice
-  it is not slow.
-- **It counts for the network** when there is a reading over it, in whole or
-  in part, and every reading over it had the CPU, memory and disk below
-  their limit, as above. A slow wait with no reading over it does not count.
-- **The period's waits** are those that ended in it, whenever they started.
-- **With any that count**, it says how many of the period's waits on the
-  model were slow while the host was below its limit, and the median, to a
-  tenth of a second under a minute: `The network may be the cause: 14 of 412
-  waits on the model were slow (over twice the median of 6.2s) while CPU,
-  memory and disk were below their limit.` With none, or a store made before
-  the waits on the model, it says nothing.
-- **It cannot tell a slow network from a slow model**: the line says only
-  that the network may be the cause.
-
-Last comes the verdict on the host, one line after a blank one, with the
-numbers behind it, so that money goes on what slows the agents' work on the
-host. It is the first of these that holds:
-
-- **Too little data yet**, with fewer than 10 steps with their time split in
-  the period, each one card's own, or under 1 hour of the agents' time on
-  the host. It says how many steps and how long, against the 10 and the
-  hour. With no split in the period, or a store made before the splits,
-  both are none.
-- **The one to upgrade first**: of CPU, memory and disk, the one at its
-  limit, as above, for the most of the agents' time on the host, when that
-  is at least 10% of it; the CPU before memory, and memory before the disk,
-  when two were at their limit as long. The line gives its share of the
-  agents' time on the host, that time, and the other two's shares:
-  `upgrade memory first: it was at its limit for 23.0% of the agents' 6h
-  10m on the host (CPU 8.0%, disk 0.0%)`.
-- **The power state was the limit**, in place of an upgrade, when over half
-  of that one's time at its limit was on battery, in Low Power Mode, or with
-  the thermal state at serious or critical: plugging in, turning Low Power
-  Mode off or letting the machine cool costs nothing. The line gives how
-  much of that time it was, too. At exactly half it is an upgrade. A
-  reading from before the power state was read counts as on power.
-- **The network was the limit**, when none of the three was at its limit
-  for 10% of the agents' time on the host, and the slow waits that count for
-  the network, as above, are at least 10% of the period's waits on the
-  model: `the network was the limit: 12.0% of the 100 waits on the model
-  were slow (over twice the median of 6.2s) while CPU, memory and disk were
-  below their limit, and each was at its limit for under 10% of the agents'
-  2h 46m on the host (CPU 0.0%, memory 4.0%, disk 0.0%)`. Then no host
-  upgrade is bought that would not have helped. A store made before the
-  waits on the model never has it.
-- **No upgrade is needed**, otherwise, with the three shares.
-
-The agents' time on the host is the seconds their tools ran, from the
-splits, an agent's second each: two agents on the host for a second are two
-seconds of it. A reading counts for the verdict by the agents' time on the
-host in it, each split counted for the part of its reading in the period,
-so time at the limit while the agents waited on the model or on you, or
-with no split, counts for none of it.
-
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   recorded   9h 41m of 7d 00h
@@ -2144,15 +2021,6 @@ The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
 
 By day:
   ...
-
-Longest stretches with CPU or memory at its limit:
-  2026-11-29 14:02:40 for 12m 30s, CPU at its limit
-    LAB-150 build step                           CPU 61.4%, memory 3412 MB
-    LAB-151 write-up phase                       CPU 4.2%, memory 1204 MB
-    LAB-150 ocnus test run 2026-11-29 14:02  CPU 52.8%, memory 1830 MB
-  2026-11-28 10:41:10 for 4m 20s, CPU and memory at their limit
-    LAB-149 review step                          CPU 48.0%, memory 1890 MB
-    LAB-149 ocnus test run 2026-11-28 10:41  CPU 41.5%, memory 1795 MB
 
 Steps that used the most CPU time:
   LAB-150 build step       CPU time 1h 12m, ran 2h 40m
@@ -2178,10 +2046,6 @@ Where the steps' time went:
   LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
   LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
   1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
-
-The network may be the cause: 14 of 412 waits on the model were slow (over twice the median of 6.2s) while CPU, memory and disk were below their limit.
-
-Verdict: too little data yet: 2 steps had their time split, with 1h 02m of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.
 ```
 
 - **In a worktree**, `./cli/ocnus host` and `./cli/ocnus host report`
