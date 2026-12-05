@@ -89,8 +89,9 @@ and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds ocnus's panels: the Ocnus spaces panel, the Cards
-and Steps panels, the Usage section above Memory and CPU, the Layout dropdown
-and the settings button. Herdr's own Agents section is not on it. Herdr starts on
+and Steps panels, the Step counts section right above the Usage section,
+which is above Memory and CPU, the Layout dropdown and the settings button.
+Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
 
@@ -183,7 +184,8 @@ stops `task new` and `task build` before an agent starts, saying what in it is
 wrong, and `ocnus status` says so too. The file is read with `jq`. In
 Herdr, the settings button, a cog at the right end of the tab bar, shows and
 changes the same values, and below them archiving, the tests setting, the
-breakdown approval and billing, which follow here, each with a click; see
+breakdown approval, billing and the chain, which follow here, each with a
+click; see
 [herdr/README.md](herdr/README.md#the-settings-button).
 
 The same file says whether a merged card is archived in Linear, as
@@ -303,6 +305,30 @@ In Herdr, the settings button shows which is set and switches it with a
 click, through `billing subscription` and `billing api`; the key is saved in a
 terminal, with `billing key`.
 
+The file also says whether the chain is on, as `"chain": true` or `false`:
+whether ocnus's watch starts each card once the cards that block it are
+done, so that you do not come back to start it. It is on until you turn it
+off: with no `"chain"` in the file, or no file, and `install` and `update`
+never write one.
+
+```sh
+ocnus chain        # say whether it is on (--json for programs)
+ocnus chain off    # have the watch start no card
+ocnus chain on     # have it start them again
+```
+
+With it on, the watch starts a card that `task start` held once its blockers
+are done: at the merge of the last one, or within about half an hour when
+the last one was closed some other way; see [Tasks](#tasks). With it
+off, the watch starts no card, and a held card waits in Todo until you start
+it, with `task start` or with `ocnus task ready <space>`, which starts
+every card of the space's teams that is ready. `--json` prints it as one
+line, such as `{"file":"…/settings.json","chain":true}`. `on` and `off` leave
+the rest of the file as it is, and anything else is refused, with the file
+left as it was; a `"chain"` that is not `true` or `false` makes the file not
+valid settings. In Herdr, the settings button shows it as Start blocked
+cards, and switches it with a click.
+
 On the subscription, the Usage section, above Memory and CPU in the `default`
 layout's sidebar, shows how much of your Claude subscription's five-hour and
 weekly usage limits is used, as a percentage and a bar each, and when each
@@ -368,7 +394,8 @@ A task is one piece of work in a space, usually a Linear card. Two commands
 make it, in this order: `task new`, then `task start`, which the write-up phase
 runs as soon as you approve the card: approving a card starts it. A card you
 want to hold, leave unapproved. A card that another card blocks waits by
-itself: `task start` holds it until every card that blocks it is done.
+itself: `task start` holds it until every card that blocks it is done, and
+ocnus's watch starts it then.
 
 To see which cards there are first, `task ls` lists the open cards of the
 space's Linear teams, under their statuses:
@@ -505,6 +532,20 @@ the card's own log and in the Steps and Cards panels, which draw what
 request is closed or in conflict, the card shows as waiting on you, as
 before.
 
+On the `default` layout, the Step counts section, right above Usage in the
+sidebar, shows where every card of the space that is showing stands, at a
+glance: the seven steps, from `define` to `pr`, each with a dot for every
+card that stands on it, and how many there are. A dot is amber when its card
+needs you, waiting on you or with its agent blocked on a prompt in its tab;
+blue while its agent is working; green, at `pr`, once the card is ready to
+merge, with its pull requests all open, none in conflict and every check on
+them passed; and red when `task log` says its agent is stuck or has stopped,
+or that a pull request of the card's is closed, in conflict or unwatched.
+`start` has no dots: it says how many approved cards are held, their work
+not yet started. The section draws what `task log <space> --json` counts,
+and updates on its own. See
+[herdr/README.md](herdr/README.md#the-step-counts-section).
+
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
 space, opens a tab for it, and starts the agent there that runs the build
@@ -526,7 +567,8 @@ start, it stops before it makes anything. See
 `task start` holds a card while a card that blocks it, or the card it was
 sliced from, is not done yet in Linear. It makes no branch, worktree or tab,
 leaves the card in Todo, names each card that holds it, with its status, and
-exits non-zero. Run it again once those cards are done. When Linear is not
+exits non-zero. ocnus's watch starts the card once those cards are done,
+unless the chain is off, as the watch's paragraphs below say. When Linear is not
 asked, as when the card's type and title are given with no key saved, it
 starts the card with a note that its blockers were not checked.
 
@@ -547,9 +589,10 @@ for it. The clean exit is what archives the session in the Claude app's list
 of sessions, with Remote Control on. Its transcript stays, so
 `claude --resume` still opens it. A live agent is never killed: when it has
 not exited 30 seconds after `/exit`, or the tab runs a program that reports
-no status, the tab is left open. When `task start` holds the card, the
-write-up session stays open until you run `task start` again, from any
-terminal, once the cards that hold it are done. When `task start` stops,
+no status, the tab is left open. When `task start` holds the card, it puts
+the write-up session away too, since all there is to know of a held card is
+in Linear, its status and its blockers, and the watch opens a new build tab
+once it starts the card. When `task start` stops,
 before it has made the task or without opening its tab, the write-up session
 stays open. Only the card's own write-up tab is closed: the build tab, other
 cards' write-up tabs and the terminal `task start` ran in stay open, and a
@@ -746,8 +789,9 @@ launchd agent that `install` and `update` write (see
 back within a minute of herdr-core starting, whether the Herdr app, the
 phone or an `ocnus` command started it, and a watch that died comes back
 the same way. `--wake` only wakes it, and says nothing. It starts only
-while a card waits on its merge and herdr-core is running, never starts
-herdr-core, and never runs twice. Every minute, it asks GitHub about the
+while a card waits on its merge, or once its half-hourly look for ready
+cards is due, as below, and herdr-core is running;
+it never starts herdr-core, and never runs twice. Every minute, it asks GitHub about the
 pull requests of every card whose latest hand-off is the pr step's question,
 in any space and however long ago, in one call, with `gh api graphql`,
 however many cards wait and in however many spaces and repos; past 100
@@ -777,8 +821,9 @@ come back, never killed, then `task finish` (below) removes the task and
 closes its tab, with the Herdr app open or closed. When `task finish` refuses,
 as for work it would lose, or the agent does not exit, the task is left as it
 is, and `task log` shows why, as `task not finished: …` in the merge's flags;
-run `task finish` yourself once you have dealt with it. It ends once no card
-waits, and `--once` checks once. Once a card's merge is recorded,
+run `task finish` yourself once you have dealt with it. Then it starts the
+cards the merged card was blocking that are ready, as the chain's paragraphs
+below say. It ends once no card waits, and `--once` checks once. Once a card's merge is recorded,
 `task handoff` refuses any other block for it, saying the merge is recorded
 already, so it is recorded once. Then the agent records nothing more and
 runs no `task finish`.
@@ -806,7 +851,76 @@ requests, in `~/.config/ocnus/merges/<space>/<card>`. For
 `ocnus status`, a pass whose call to GitHub failed leaves when, whether
 `gh` needs signing in, and `gh`'s words, in
 `~/.config/ocnus/merges/.gh`, which the next pass whose call works, or
-that asks GitHub nothing, removes. All of them go once no card waits.
+that asks GitHub nothing, removes. All of them go once no card waits. When
+the watch last looked for ready cards stays, in
+`~/.config/ocnus/merges/.ready`.
+
+**The chain.** A card that `task start` held starts by itself once the cards
+that block it are done: the watch starts it, with `task start`, as you would.
+Once the watch has recorded a card's merge and finished its task, it asks
+Linear once for the cards that card was blocking, and, when the merge closed
+the card it was sliced from, for the cards that card was blocking too. It
+starts each one that is ready:
+
+- it is in a not-started status, which is where your approval puts it: Todo
+  in Lab, so a card still in Backlog is never started;
+- its team is in a space's teams (`ocnus space team`);
+- its description has a Specification and a Plan;
+- every card that blocks it, or the card it was sliced from, is done. A
+  blocker that was canceled is not done, so it still holds the card.
+
+A ready card that was sliced starts through its first sub-issue that is not
+started, done or canceled, as breakdown picks one. Each card starts in the
+merged card's own space when its teams hold the card's team, or else in the
+one space that lists the team, and from its repos' default branches as they
+are after the merge, since `task start` fetches first. A card under another
+parent card starts the same way: only its blockers count. There is no limit on
+how many cards start at once.
+
+The watch never starts a card that is not ready. It names each one it leaves,
+with why, and each one it starts, in the merge's flags, so `task log` shows
+them under the merge:
+
+```
+2026-03-02T10:14:09Z  pr         done, then merged      0s
+    summary: Merged on GitHub: https://github.com/acme/api/pull/7. Recorded by ocnus's watch.
+    flags: ABC-123 was started; ABC-124 was not started: ABC-121, in In Review, still blocks it; ABC-125 was not started: it has no Plan
+```
+
+A card it leaves because it cannot be sure of it is named too: one whose
+team more than one other space lists, one with more relations or sub-issues
+in Linear than it reads, one that has a task on this machine already, and one
+`task start` stopped on, with what `task start` said. When Linear cannot be
+asked, the flags say that the cards were not looked for. With no Linear key
+saved, it looks for none and says nothing.
+
+A start can be missed at the merge: `task start` stopped, Linear could not be
+asked, the chain was off, or the last blocker was closed some other way, such
+as by hand in Linear, with no merge for the watch to see. The catch-up starts
+those:
+
+```sh
+ocnus task ready my-space
+```
+
+It asks Linear for the cards of the space's teams that wait in a not-started
+status, 20 to a question, with their blockers, and starts each one that is
+ready, by the same rules, in that space. It says what became of each card that
+waits, a line each, and exits non-zero when a card that was ready could not
+be started. The watch runs it too, for every space that has a team, once its
+last look is half an hour old, with a card waiting on its merge or not: so a
+ready card starts within about half an hour whatever freed it, at the cost
+of one question to Linear for each space each half hour, while no more than
+20 of its cards wait. The watch names no
+space of its own, so it leaves a card whose team more than one space lists:
+start that one yourself. What its look found is in its terminal,
+`hc attach ocnus-merges`, and is recorded nowhere, since a card that
+starts records its own start.
+
+`ocnus chain off` turns the chain off: the watch then starts no card, at
+a merge or at its half-hourly look. `task ready` still starts the ready cards
+when you run it. See [Setting up a machine](#setting-up-a-machine) for the
+setting.
 
 To have something changed instead of merging, say what in the tab. The agent
 makes the change on the task's branch, with its test, runs the whole test
@@ -870,7 +984,8 @@ ocnus's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/ocnus` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
 with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
-`--json`), `billing` (alone or with `--json`), `usage` (alone or with
+`--json`), `billing` (alone or with `--json`), `chain` (alone or with
+`--json`), `usage` (alone or with
 `--json`), `task ls`, `task log`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:

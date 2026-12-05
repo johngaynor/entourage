@@ -828,6 +828,140 @@ billing_key_print_ignores_the_mode() {
   printf '%s' "$out" | jq -e '.key == false' >/dev/null || fail "billing --json took the exported key as saved: $out"
 }
 
+# --- the chain --------------------------------------------------------------
+
+# Whether `ocnus chain` and its --json form both say the chain is $1 (on or
+# off), the JSON naming the settings file.
+chain_says() {
+  local want=$1 json=false out
+  [ "$want" = off ] || json=true
+  out=$("$E" chain 2>&1) || { fail "chain exited non-zero: $out"; return; }
+  case $out in "The chain is $want:"*) ;; *) fail "chain did not say the chain is $want: $out" ;; esac
+  out=$("$E" chain --json 2>&1) || { fail "chain --json exited non-zero: $out"; return; }
+  [ "$(printf '%s\n' "$out" | grep -c '')" = 1 ] || fail "chain --json is not one line: $out"
+  printf '%s' "$out" | jq -e --arg f "$(settings)" --argjson on "$json" '.file == $f and .chain == $on' >/dev/null ||
+    fail "chain --json does not say $json for $(settings): $out"
+}
+
+# Run `chain` with the arguments given, which it must refuse with a message
+# holding $1, leaving the settings file byte for byte as it was.
+refuses_chain() {
+  local want=$1 before out
+  shift
+  before=$(cksum < "$(settings)")
+  if out=$("$E" chain "$@" 2>&1); then fail "chain $* exited zero: $out"; fi
+  case $out in *"$want"*) ;; *) fail "chain $* did not say $want: $out" ;; esac
+  [ "$(cksum < "$(settings)")" = "$before" ] || fail "chain $* changed the file: $(cat "$(settings)")"
+}
+
+# The chain is on with no file, and with the file install makes, which has no
+# "chain" in it; update adds none either. Before this change there was no
+# chain, and `ocnus chain` printed the help.
+chain_is_on_by_default() {
+  chain_says on
+  [ ! -e "$(settings)" ] || fail "chain made the file"
+  "$E" install >/dev/null
+  chain_says on
+  jq -e 'has("chain") | not' "$(settings)" >/dev/null || fail "install wrote \"chain\": $(cat "$(settings)")"
+  "$E" update --no-pull >/dev/null || fail "update exited non-zero"
+  chain_says on
+  jq -e 'has("chain") | not' "$(settings)" >/dev/null || fail "update wrote \"chain\": $(cat "$(settings)")"
+  case $("$E" help 2>&1) in
+    *'ocnus chain [on|off|--json]'*) ;;
+    *) fail "the help does not name ocnus chain" ;;
+  esac
+}
+
+# off and on set "chain" in the file, and say what the watch does now, and
+# every other setting stays as it was.
+chain_off_and_on_keep_the_rest() {
+  "$E" install >/dev/null
+  "$E" profile set build effort high >/dev/null || fail "could not set the build's effort to start from"
+  "$E" linear archive on >/dev/null || fail "could not turn archiving on to start from"
+  "$E" tests queue >/dev/null || fail "could not have the test runs queue to start from"
+  "$E" approval --breakdown off >/dev/null || fail "could not turn the breakdown approval off to start from"
+  local before
+  before=$(jq -c '{profiles, archive, tests, approval}' "$(settings)")
+  out=$("$E" chain off) || fail "chain off exited non-zero: $out"
+  case $out in "The chain is off now. ocnus's watch starts no card"*) ;; *) fail "chain off did not say the chain is off: $out" ;; esac
+  [ "$(jq -c '.chain' "$(settings)")" = false ] || fail "the file does not hold \"chain\": false: $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive, tests, approval}' "$(settings)")" = "$before" ] || fail "chain off changed the rest: $(cat "$(settings)")"
+  chain_says off
+  case $("$E" chain) in *'ocnus task ready <space>'*'Turn it on with: ocnus chain on'*) ;; *) fail "chain, off, does not say how to start the ready cards and how to turn it on: $("$E" chain)" ;; esac
+  out=$("$E" chain on) || fail "chain on exited non-zero: $out"
+  case $out in "The chain is on now."*) ;; *) fail "chain on did not say the chain is on: $out" ;; esac
+  [ "$(jq -c '.chain' "$(settings)")" = true ] || fail "the file does not hold \"chain\": true: $(cat "$(settings)")"
+  [ "$(jq -c '{profiles, archive, tests, approval}' "$(settings)")" = "$before" ] || fail "chain on changed the rest: $(cat "$(settings)")"
+  chain_says on
+  case $("$E" chain) in *'Turn it off with: ocnus chain off'*) ;; *) fail "chain, on, does not say how to turn it off: $("$E" chain)" ;; esac
+  "$E" profile ls >/dev/null || fail "profile ls exited non-zero after the changes"
+  archive_says on
+  tests_says queue
+  approval_says off
+}
+
+# With no file yet, turning it off makes one, with every profile on the
+# defaults.
+chain_off_makes_a_missing_file() {
+  "$E" chain off >/dev/null || fail "chain off exited non-zero with no file"
+  [ "$(jq -c '.chain' "$(settings)" 2>&1)" = false ] || fail "the file made does not hold \"chain\": false: $(cat "$(settings)" 2>&1)"
+  [ "$(all_values)" = "$(printf '%s\n' 'build opus xhigh' 'reviewer opus xhigh' 'verifier opus xhigh' 'write-up opus xhigh')" ] ||
+    fail "the file made does not name every profile on the defaults: $(cat "$(settings)" 2>&1)"
+  chain_says off
+}
+
+# Anything but on or off, or nothing, is refused, and the file is left as it
+# was.
+chain_refuses_anything_else() {
+  "$E" install >/dev/null
+  local v
+  for v in yes true ON On 1 false '' 'on off' --on --off; do refuses_chain 'on or off' "$v"; done
+  refuses_chain 'usage: ocnus chain' on --json
+  refuses_chain 'usage: ocnus chain' --json off
+  refuses_chain 'usage: ocnus chain' on off
+  "$E" chain off >/dev/null
+  refuses_chain 'on or off' yes
+  [ "$(jq -c '.chain' "$(settings)")" = false ] || fail "a refusal undid the setting: $(cat "$(settings)")"
+}
+
+# A "chain" that is not true or false makes the file not valid settings:
+# chain and status say so, and nothing mends it on top.
+chain_says_a_broken_value() {
+  stub_core
+  "$E" install >/dev/null
+  local body want
+  while IFS='|' read -r body want; do
+    settings_file "$body"
+    if out=$("$E" chain 2>&1); then fail "chain exited zero with the file '$body': $out"; continue; fi
+    case $out in *"$(settings) is not valid settings: $want"*) ;; *) fail "the file '$body' did not give '$want': $out" ;; esac
+    if out=$("$E" chain --json 2>&1); then fail "chain --json exited zero with the file '$body': $out"; fi
+    if out=$("$E" status 2>&1); then fail "status exited zero with the file '$body'"; fi
+    case $out in *"problem    $(settings) is not valid settings: $want"*) ;; *) fail "status did not report '$want': $out" ;; esac
+    refuses_chain "$want" off
+  done <<'EOF'
+{"chain":"off"}|its "chain" is "off", which is not true or false
+{"chain":0,"profiles":{}}|its "chain" is 0, which is not true or false
+{"chain":null}|its "chain" is null, which is not true or false
+{"chain":{"on":false}}|its "chain" is {"on":false}, which is not true or false
+EOF
+  settings_file '{"chain":false,"archive":true,"tests":"queue","profiles":{"build":{"effort":"high"}}}'
+  "$E" status >/dev/null || fail "status reported a file with \"chain\": false"
+  "$E" profile ls >/dev/null || fail "profile ls refused a file with \"chain\": false"
+  archive_says on
+  tests_says queue
+  chain_says off
+}
+
+chain_needs_jq() {
+  "$E" install >/dev/null
+  hide_cmd jq
+  out=$("$E" chain 2>&1) && fail "chain exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "did not say jq is missing: $out" ;; esac
+  out=$("$E" chain --json 2>&1) && fail "chain --json exited zero without jq: $out"
+  case $out in *"jq is not installed"*) ;; *) fail "--json did not say jq is missing: $out" ;; esac
+  refuses_chain 'jq is not installed' off
+}
+
 # --- in Herdr ---------------------------------------------------------------
 
 # The default layout puts the settings button at the right end of the tab
@@ -862,7 +996,8 @@ agent_settings_mod_asks_ocnus() {
     '["approval", "--breakdown", "on"]' '["approval", "--breakdown", "off"]' \
     '["linear", "archive", "on"]' '["linear", "archive", "off"]' \
     '["tests", "share"]' '["tests", "queue"]' \
-    '["billing", "--json"]' '["billing", "api"]' '["billing", "subscription"]'; do
+    '["billing", "--json"]' '["billing", "api"]' '["billing", "subscription"]' \
+    '["chain", "--json"]' '["chain", "on"]' '["chain", "off"]'; do
     grep -qF -- "$want" "$f" || fail "main.js does not use $want"
   done
   # Its code, without comments or the sample `herdr-app check` draws.
@@ -924,4 +1059,6 @@ CASES="profile_ls_shows_each_profile profile_ls_json_lists_profiles_models_and_e
   billing_api_and_subscription_keep_the_rest billing_api_makes_a_missing_file
   billing_refuses_anything_else billing_says_a_broken_value billing_needs_jq
   billing_key_print_ignores_the_mode
+  chain_is_on_by_default chain_off_and_on_keep_the_rest chain_off_makes_a_missing_file
+  chain_refuses_anything_else chain_says_a_broken_value chain_needs_jq
   layouts_place_agent_settings agent_settings_mod_asks_ocnus agent_settings_button_is_a_cog"

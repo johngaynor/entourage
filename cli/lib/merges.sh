@@ -49,6 +49,14 @@
 # card no longer waits, so the human finishes that task. No agent records the
 # merge or runs `task finish` (sdlc-pr).
 #
+# Then it runs the chain (merge_chain, in chain.sh): it starts each card the
+# merged card was blocking that is ready, and adds each card started, and
+# each one left with why, to the merged row's flags. A pass also runs the
+# chain's catch-up, `task ready` for every space that has a Linear team, once
+# the last one is READY_EVERY seconds old, half an hour, whether or not a
+# card waits on its merge (ready_due, ready_pass): it starts the ready cards
+# that no merge started.
+#
 # A merge is recorded once. The watch's two rows go in one transaction, and
 # only while the card's latest row is still pr needs-human, so an answer the
 # agent recorded first keeps the card from being recorded until it asks
@@ -58,7 +66,8 @@
 #
 # After a pass it sleeps MERGES_PAUSE, a minute, then runs itself again with
 # exec, so that each pass runs the code the machine has then, even after
-# `ocnus update`. It exits once no card waits. --once makes one pass.
+# `ocnus update`. It exits once no card waits, having run a catch-up that
+# was due. --once makes one pass.
 #
 # `task handoff` wakes it once it has recorded a pr needs-human, and `task
 # new`, `task start` and `task build` wake it next to the host recorder, as
@@ -66,12 +75,15 @@
 # The launchd agent that install and update write wakes it every minute too,
 # with `task merges --wake`, so it is back within a minute of herdr-core
 # starting after a restart, however herdr-core was started, and one that died
-# comes back the same way. A wake never starts herdr-core, and hc lets one
-# live terminal hold a name, so there is never more than one watch.
+# comes back the same way. With no card waiting, a wake starts it only for a
+# catch-up that is due, and it ends once it has run it. A wake never starts
+# herdr-core, and hc lets one live terminal hold a name, so there is never
+# more than one watch.
 #
 # What it saw is left for `task log`, which says when nothing can see a
-# card's pull requests (merges_seen, read by card_agent in agents.sh), and
-# for `ocnus status`, which says whether the watch runs (merges_status).
+# card's pull requests, and counts the card as ready to merge once every one
+# of them is open and ready (merges_seen, read by card_agent in agents.sh),
+# and for `ocnus status`, which says whether the watch runs (merges_status).
 # As a pass begins it writes the time to merges/.alive, and after each card's
 # turn it writes merges/<space>/<card>: on one line, the time, then what it
 # saw (merges_saw). A pass whose call to GitHub failed as a whole writes
@@ -79,8 +91,9 @@
 # gh's words. A pass whose call worked, or that asked GitHub nothing, removes
 # it. All of them go once no card waits, as the watch ends then. They are
 # files, not rows in the store, and `task log` and `status` read them afresh
-# each time. .alive and .gh start with a dot, so that neither is ever a
-# space's folder.
+# each time. merges/.ready holds when the last catch-up began, and stays
+# whatever waits. .alive, .gh and .ready start with a dot, so that none is
+# ever a space's folder.
 
 MERGES_TERMINAL=ocnus-merges
 MERGES_USAGE='usage: ocnus task merges [--once | --wake]'
@@ -129,8 +142,9 @@ task_worktrees() {
   }
 }
 
-# Start ocnus's watch on the merges while a card waits on its merge,
-# unless it runs already. Nothing waits on it: it starts in the background,
+# Start ocnus's watch on the merges while a card waits on its merge, or
+# once its catch-up is due (ready_due), unless it runs already. Nothing waits
+# on it: it starts in the background,
 # and a wake that fails, as a second one does since the name is taken, is
 # ignored. It never starts herdr-core: with herdr-core not running, nothing is
 # woken. The watch gets the PATH of what woke it, which found gh, since
@@ -138,7 +152,7 @@ task_worktrees() {
 # OCNUS_HOME, so that it reads the same store.
 merges_wake() {
   have_hc && have_sqlite || return 0
-  [ -n "$(merges_waiting 2>/dev/null)" ] || return 0
+  [ -n "$(merges_waiting 2>/dev/null)" ] || ready_due || return 0
   hc_cmd server status --json >/dev/null 2>&1 || return 0
   local env=(PATH="$PATH")
   [ -z "${OCNUS_HOME:-}" ] || env+=(OCNUS_HOME="$OCNUS_HOME")
@@ -155,8 +169,9 @@ merges_wake() {
 # it into the user's own domain, gui/<uid>. launchd runs it once it is
 # loaded, as at login, and every MERGES_PAUSE, a minute, after that. It runs
 # `ocnus task merges --wake` (merges_wake), which starts the watch only
-# while a card waits on its merge and herdr-core runs, so the watch is back
-# within a minute of herdr-core starting. It never starts herdr-core.
+# while a card waits on its merge, or once its catch-up is due, and
+# herdr-core runs, so the watch is back within a minute of herdr-core
+# starting. It never starts herdr-core.
 MERGES_LABEL=com.johngaynor.ocnus.merges
 MERGES_PLIST=$HOME/Library/LaunchAgents/$MERGES_LABEL.plist
 # What launchd runs, with /bin/sh: the ocnus that wrote it is $0, the
@@ -337,7 +352,7 @@ merge_finish() {
 # when it recorded nothing.
 #   merge_record <space> <card ID, in upper case> <each pull request's URL, a space between>
 merge_record() {
-  local space=$1 card=$2 urls=$3 at s c summary id notes line kept=''
+  local space=$1 card=$2 urls=$3 at s c summary id notes line kept='' chain
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   s=$(sql_str "$space") c=$(sql_str "$card")
   summary="Merged on GitHub: ${urls// /, }. Recorded by ocnus's watch."
@@ -366,6 +381,13 @@ merge_record() {
     say "$card's task is left as it is, and task log says why"
     kept=${kept:+$kept; }$(plain_note "task not finished: $FINISH_LEFT")
   }
+  # The task is finished first, so that each card the merge frees starts
+  # from what is merged, with the merged card's own worktree out of the way.
+  chain=$(merge_chain "$space" "$card") || true
+  [ -z "$chain" ] || printf '%s\n' "$chain"
+  while IFS= read -r line; do
+    [ -z "$line" ] || kept=${kept:+$kept; }$(plain_note "$line")
+  done <<< "$chain"
   [ "${#kept}" -le "$HANDOFF_LINE_MAX" ] || kept="${kept:0:$((HANDOFF_LINE_MAX - 3))}..."
   [ -z "$kept" ] ||
     store "$STORE" "update handoffs set flags = coalesce(flags || '; ', '') || $(sql_str "$kept") where id = $id;" ||
@@ -408,7 +430,8 @@ woke_keep() {
 
 # Remove the .woke file, and the file of what the watch saw, of each card
 # that no longer waits on its merge. With none waiting, the watch ends, so
-# .alive and .gh go too, then each folder left with nothing in it.
+# .alive and .gh go too, then each folder left with nothing in it. .ready
+# stays, since it says when the last catch-up ran, whatever waits.
 #   merges_tidy <the cards that wait, as merges_waiting prints them>
 merges_tidy() {
   local waiting=$1 f space card sep=$'\x1f'
@@ -426,12 +449,70 @@ merges_tidy() {
   rmdir "$ENT_HOME"/merges/*/ "$ENT_HOME/merges" 2>/dev/null || true
 }
 
+# --- the catch-up -----------------------------------------------------------
+
+# How old the watch's last catch-up is, in seconds, when it runs the next.
+READY_EVERY=1800
+
+# Whether the watch's catch-up is due: its last one began READY_EVERY seconds
+# ago or more, or none has, as merges/.ready says, and there is something for
+# it to do. There is nothing to do with the chain off, with no Linear key
+# saved, or with no space that has a Linear team. Nor without gh or jq: the
+# watch stops before its catch-up without either, so a wake would start it
+# every minute for nothing. A note that cannot be read, or that is from the
+# future, as after the clock was set back, is no note.
+ready_due() {
+  local at='' now d
+  { read -r at < "$ENT_HOME/merges/.ready"; } 2>/dev/null || at=''
+  case $at in
+    '' | *[!0-9]* | 0?* | ????????????*) ;;
+    *)
+      now=$(date +%s)
+      [ "$at" -gt "$now" ] || [ $((now - at)) -ge "$READY_EVERY" ] || return 1
+      ;;
+  esac
+  [ -n "${LINEAR_API_KEY:-}" ] || return 1
+  command -v gh >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
+  settings_load 2>/dev/null && [ "$SET_CHAIN" = true ] || return 1
+  for d in "$SPACES"/*/; do
+    [ -d "$d" ] || continue
+    [ -z "$(space_teams "${d%/}" 2>/dev/null)" ] || return 0
+  done
+  return 1
+}
+
+# The watch's catch-up: for every space that has a Linear team, start each
+# card that waits and is ready, as `task ready <space>` does (ready_cards in
+# chain.sh), but for a card whose team more than one space lists. It notes
+# when it began in merges/.ready first, so that a catch-up Linear cannot
+# answer is tried again in READY_EVERY seconds and not at every pass. What
+# each space's cards came to is said, a line each, and nothing is recorded:
+# a card that starts records its own start.
+ready_pass() {
+  local d name dir
+  merges_write .ready "$(date +%s)"
+  for d in "$SPACES"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    name=${d##*/}
+    [ -n "$(space_teams "$d" 2>/dev/null)" ] || continue
+    dir=$(space_dir "$name" 2>/dev/null) || continue
+    say "Looking for the cards of '$name' that are ready to start"
+    # In a shell of its own: it stops, as die does, when Linear cannot be asked.
+    (ready_cards "$name" "$dir" watch) || true
+  done
+  return 0
+}
+
 # What a check of a card's pull requests saw, as MERGES_SAW, for the card's
 # file: closed and the URL of each closed without merging, as a closed one
 # comes first; else conflict and each in conflict; else failed and why
-# GitHub could not be asked about one; else open while one is open, merged
-# once all have, or none when the card has none. It is none too for a card
-# the pass did not check, as one whose task is not on this machine.
+# GitHub could not be asked about one; else ready when every pull request of
+# the card is open and ready to merge, as GitHub said of each (GITHUB_READ),
+# or open while one is open and that does not hold, as when another has
+# merged; else merged once all have, or none when the card has none. It is
+# none too for a card the pass did not check, as one whose task is not on
+# this machine.
 #   merges_saw <the check's lines>
 MERGES_SAW=none
 merges_saw() {
@@ -445,6 +526,7 @@ merges_saw() {
   if [ -n "$closed" ]; then MERGES_SAW="closed $closed"
   elif [ -n "$conflict" ]; then MERGES_SAW="conflict $conflict"
   elif [ "$CHECK_FAILED" -gt 0 ]; then MERGES_SAW="failed $(plain_note "$CHECK_WHY")"
+  elif [ "$CHECK_OPEN" -gt 0 ] && [ "$CHECK_READY" = "$CHECK_OPEN" ] && [ "$CHECK_MERGED" = 0 ]; then MERGES_SAW=ready
   elif [ "$CHECK_OPEN" -gt 0 ]; then MERGES_SAW=open
   elif [ "$CHECK_MERGED" -gt 0 ]; then MERGES_SAW=merged
   else MERGES_SAW=none
@@ -483,8 +565,8 @@ MERGES_NOW='' MERGES_CORE=''
 # is:
 #   ''                 ocnus's watch is watching them, or nothing is
 #                      known: it ran a pass within MERGES_FRESH seconds and
-#                      saw them open, merged or none, or has not seen the
-#                      card in that time
+#                      saw them ready, open, merged or none, or has not seen
+#                      the card in that time
 #   closed, conflict   ocnus's watch is running and, within MERGES_FRESH
 #                      seconds, saw one closed without merging or in
 #                      conflict: MERGES_PULLS are their URLs, a space between
@@ -493,13 +575,15 @@ MERGES_NOW='' MERGES_CORE=''
 #                      ocnus's watch has not begun a pass within
 #                      MERGES_FRESH seconds, or GitHub could not be asked, as
 #                      its last pass saw
-# Whether an agent runs to be woken is card_agent's to say.
+# MERGES_READY is 1 when ocnus's watch is running and, within MERGES_FRESH
+# seconds, saw every pull request of the card open and ready to merge, and 0
+# otherwise. Whether an agent runs to be woken is card_agent's to say.
 #   merges_seen <space> <card ID, in upper case>
 MERGES_FRESH=$((3 * MERGES_PAUSE))
-MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
+MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY='' MERGES_READY=0
 merges_seen() {
   local space=$1 card=$2 at what rest
-  MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
+  MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY='' MERGES_READY=0
   MERGES_SEEN=unwatched
   have_hc || { MERGES_WHY="Herdr's hc not installed"; return 0; }
   if [ -z "$MERGES_CORE" ]; then
@@ -519,6 +603,7 @@ merges_seen() {
   case $what in
     closed | conflict) [ -z "$rest" ] || MERGES_SEEN=$what MERGES_PULLS=$rest ;;
     failed) MERGES_SEEN=unwatched MERGES_WHY=${rest:-gh failed} ;;
+    ready) MERGES_READY=1 ;;
   esac
 }
 
@@ -708,7 +793,9 @@ merge_wake_agent() {
 
 # What GitHub said of a card's pull requests, from the card's lines of
 # github_pulls: a line for each pull request, merged, open, closed or
-# conflict, then its URL, and the CHECK_* counts. A branch with no pull request is skipped, since the work
+# conflict, then its URL, and the CHECK_* counts. An open one that GitHub
+# called ready is open here too, and is counted in CHECK_READY as well. A
+# branch with no pull request is skipped, since the work
 # did not change that repo. One that GitHub could not be asked about is
 # counted in CHECK_FAILED, with the first why in CHECK_WHY, and said on
 # stderr; CHECK_SIGN_IN is 1 for it when gh needs signing in.
@@ -716,13 +803,14 @@ merge_wake_agent() {
 merges_pulls() {
   local key state rest
   CHECK_OPEN=0 CHECK_CLOSED=0 CHECK_MERGED=0 CHECK_CONFLICT=0 CHECK_FAILED=0
-  CHECK_SIGN_IN=0 CHECK_WHY=''
+  CHECK_READY=0 CHECK_SIGN_IN=0 CHECK_WHY=''
   while read -r key state rest; do
     case $state in
       merged) CHECK_MERGED=$((CHECK_MERGED + 1)); say "merged $rest" ;;
       closed) CHECK_CLOSED=$((CHECK_CLOSED + 1)); say "closed $rest" ;;
       conflict) CHECK_CONFLICT=$((CHECK_CONFLICT + 1)); say "conflict $rest" ;;
       open) CHECK_OPEN=$((CHECK_OPEN + 1)); say "open $rest" ;;
+      ready) CHECK_OPEN=$((CHECK_OPEN + 1)); CHECK_READY=$((CHECK_READY + 1)); say "open $rest" ;;
       none) ;;
       *)
         CHECK_FAILED=$((CHECK_FAILED + 1))
@@ -773,6 +861,7 @@ merges_check() {
 # its terminal. A pass asks GitHub about the pull requests of every card that
 # waits on its merge, in one call (github_pulls), then checks each card in
 # turn; then it sleeps a minute and runs itself again, until no card waits.
+# Before that, a pass runs the chain's catch-up when one is due (ready_pass).
 # With --wake it only wakes the watch, as the launchd agent has it do every
 # minute (merges_wake), and says nothing.
 task_merges() {
@@ -793,6 +882,8 @@ task_merges() {
   local waiting
   waiting=$(merges_waiting) || die "could not read the hand-offs in $STORE. It may not be ocnus's store."
   merges_tidy "$waiting"
+  # The catch-up, when one is due, whether or not a card waits on its merge.
+  ! ready_due || ready_pass
   [ -n "$waiting" ] || return 0
   merges_write .alive "$(date +%s)"
 

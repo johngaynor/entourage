@@ -127,6 +127,7 @@ guard_refuses_task_changes() {
   refused task new demo ABC-122
   refused task start demo ABC-122
   refused task close demo ABC-122
+  refused task ready demo
   refused task handoff demo ABC-122 <<< "$BLOCK"
   refused task merges
   refused task merges --once
@@ -163,6 +164,18 @@ approval_is_refused_in_a_worktree() {
   refused approval --breakdown off --json
   refused approval --json --breakdown off
   refused approval nonsense
+}
+
+# Turning the chain off or on changes the settings file, so `chain off` and
+# `chain on` are refused, and so is anything else after it. Only `chain`
+# alone, or with --json, reads.
+chain_is_refused_in_a_worktree() {
+  guard_machine
+  refused chain off
+  refused chain on
+  refused chain off --json
+  refused chain --json off
+  refused chain nonsense
 }
 
 # Setting the billing changes the settings file, and saving a key the env
@@ -254,6 +267,8 @@ approval
 approval --json
 billing
 billing --json
+chain
+chain --json
 usage
 usage --json
 task ls demo
@@ -306,6 +321,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'$ ocnus tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
   case $usual in *'$ ocnus approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
   case $usual in *'$ ocnus billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
+  case $usual in *'$ ocnus chain'$'\n''The chain is on'*'"chain":true'*) ;; *) fail "chain did not say the chain is on: $usual" ;; esac
   case $usual in *'$ ocnus usage'$'\n''Claude usage limits, read (time) ago:'$'\n''  five-hour  12% used'*'"used":34'*) ;; *) fail "usage did not give the reading: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
@@ -565,7 +581,7 @@ guard_quotes_the_command_it_gives() {
 CASES="guard_refuses_install_and_update guard_refuses_space_changes
 guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_changes
 tests_is_refused_in_a_worktree approval_is_refused_in_a_worktree billing_is_refused_in_a_worktree
-usage_record_is_refused_in_a_worktree
+chain_is_refused_in_a_worktree usage_record_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
 guard_lets_host_report_run guard_lets_a_cards_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made

@@ -35,7 +35,8 @@ project.
 One of the eight stages a card goes through, in this order: define, plan,
 breakdown, start, build, review, pr and merged. Each step but start and merged
 is the skill of its name, such as `sdlc-define`. Start is the
-`ocnus task start` command, which the human runs. Merged is where a card
+`ocnus task start` command, which the write-up agent runs once the card is
+approved, and the chain for a card that was held. Merged is where a card
 ends: it is only ever named as the next step.
 
 A hand-off names its step on its `step:` line, as in `step: define`.
@@ -74,6 +75,22 @@ Review is never a noun on its own either:
 
 What the `ocnus-reviewer` subagent finds is called by its name: what the
 reviewer found.
+
+## Chain
+
+What starts a card once the cards that block it are done, so that the human
+does not come back to start it. ocnus's watch on the merges runs it: at a
+merge, for the cards the merged card was blocking, and at the catch-up. It
+starts only a **ready** card: one in a not-started status such as Todo, in a
+team of a space, with a Specification and a Plan, whose blockers, and those
+of the card it was sliced from, are all done. The `"chain"` setting turns it
+off, `ocnus chain` says which it is, and the settings button calls it
+Start blocked cards.
+
+**The catch-up** is the same check for every card of a space's teams that
+waits, whatever freed it: `ocnus task ready <space>`, which the watch runs
+for every space each half hour. A **held** card is one `task start` made
+nothing for, because a card that blocks it is not done yet.
 
 ## Brief
 

@@ -23,7 +23,7 @@ HANDOFF_KEYS='step status next summary flags approved question options answer re
 # start (record_start). Breakdown hands on to it once the human approves the
 # card, or the setting does, but it is only ever what comes next in a block, since it is a command
 # that records its own row, not a skill: the write-up agent runs it, or the
-# human does again once it has held a card for a card that blocks it. A review that finds the work done hands on to pr, the step that pushes
+# chain does once it has held a card for a card that blocks it (chain.sh). A review that finds the work done hands on to pr, the step that pushes
 # the task's branch, opens its pull requests and waits for the human to merge
 # them. merged is where a card ends: pr hands on to it once every pull request
 # has merged. It too is only ever what comes next, since nothing runs after it.
@@ -343,7 +343,8 @@ merge_linear() {
 # the merges folder beside the store, merges/.alive, the time its latest pass
 # began, and merges/<space>/<card>, the time and what that pass saw of the
 # card's pull requests. They are never rows in the store, and nothing in the
-# log reads them but the agent.
+# log reads them but the agent, and the counts in the list's JSON, which mark
+# each card from the same table (counts_sql).
 
 # SQL for a number of seconds as text: 50s, 1m 44s, 1h 02m, 3d 04h. @ stands
 # for the column that holds the seconds.
@@ -413,10 +414,86 @@ log_view() {
 
 LOG_USAGE='usage: ocnus task log <space> [<card>] [--json]'
 
+# The steps a card can stand on, in the order a card goes through them: the
+# seven that the Step counts section in Herdr lists. merged is not one of
+# them: a card whose pull requests have merged stands on no step.
+COUNT_STEPS='define plan breakdown start build review pr'
+
+# How many of the space's cards stand on each of COUNT_STEPS, and how each
+# card's agent is doing, for the list's JSON: its counts, which the Step
+# counts section in Herdr draws, holding no rules of its own. It prints the
+# SQL for the table counted (step, nth, count, marks), a row for each step,
+# with nth its place among them. It reads the tables latest, each card's
+# latest row, and agents, what Herdr and ocnus's watch say of each card
+# (agents.sh), so it follows them in the query.
+#
+# A card stands on the step that comes next when its latest hand-off is
+# done, with setup, start's old name, counted as start, and on that
+# hand-off's own step otherwise: the step that asked, was answered or
+# failed. So a card whose next step is merged stands on no step.
+#
+# count is how many cards stand on the step, and marks is a JSON list with a
+# mark for each of them. A card's mark is the first of these that holds:
+#   - none, at start: the card is held, approved with its work not started,
+#     whatever the agent of its write-up phase is doing
+#   - needs-human  its agent is blocked on a prompt in its tab
+#   - stuck        its agent has any other state, as the log says it: it hit
+#                  an error, stopped without handing off or is not running,
+#                  or a pull request of the card's is closed, in conflict or
+#                  unwatched; or its step failed
+#   - ready        it waits on the human at pr, and ocnus's watch says its
+#                  pull requests are ready to merge (the agents table's ready)
+#   - needs-human  it waits on the human
+#   - working      anything else: its step is under way
+# A step's marks come most urgent first: stuck, needs-human, ready, working.
+counts_sql() {
+  local s n=0 steps=''
+  for s in $COUNT_STEPS; do
+    n=$((n + 1))
+    steps="$steps${steps:+, }('$s', $n)"
+  done
+  printf "steps (step, nth) as (values %s),
+    placed as (
+      select status, json_extract(agent, '\$.state') as doing, coalesce(ready, 0) as ready,
+        case when status = 'done' then case when next = 'setup' then 'start' else next end
+          else step end as stand
+      from latest left join agents using (card)),
+    marked as (
+      select stand,
+        case when stand = 'start' then null
+          when doing = 'blocked' then 'needs-human'
+          when doing is not null or status = 'failed' then 'stuck'
+          when status = 'needs-human' and stand = 'pr' and ready = 1 then 'ready'
+          when status = 'needs-human' then 'needs-human'
+          else 'working' end as mark
+      from placed),
+    counted as (
+      select steps.step, nth, (select count(*) from marked where stand = steps.step) as count,
+        (select json_group_array(mark) from (
+          select mark from marked where stand = steps.step and mark is not null
+          order by case mark when 'stuck' then 1 when 'needs-human' then 2 when 'ready' then 3 else 4 end)) as marks
+      from steps)" "$steps"
+}
+
+# The counts of a space with no card on any step, as the list's JSON gives
+# them, for a machine with no store yet: every step with 0 and no marks. A
+# step's text is its count, and start's how many cards are held.
+counts_none() {
+  local s text out=''
+  for s in $COUNT_STEPS; do
+    text=0
+    [ "$s" != start ] || text='0 held'
+    out="$out${out:+,}{\"step\":\"$s\",\"count\":0,\"marks\":[],\"text\":\"$text\"}"
+  done
+  printf '[%s]' "$out"
+}
+
 # The space's cards that have hand-offs, newest first by their latest row:
 # where each stands and how long it has stood there, or what its agent is
 # doing when Herdr says it is stuck or has stopped. With --json, the same as
-# one line of JSON, with the agent beside where the card stands.
+# one line of JSON, with the agent beside where the card stands, and then
+# counts: the seven steps in order, each with how many cards stand on it, a
+# mark for each card and its text (counts_sql).
 #   log_cards <space> <json: 1 or 0> <view>
 log_cards() {
   local name=$1 json=$2 list
@@ -426,17 +503,21 @@ log_cards() {
       from shown where after is null), $AGENTS_SQL"
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
-      printf '{"space":"%s","cards":[]}\n' "$(json_str "$name")"
+      printf '{"space":"%s","cards":[],"counts":%s}\n' "$(json_str "$name")" "$(counts_none)"
       return
     fi
-    store "$STORE" "$list
+    store "$STORE" "$list, $(counts_sql)
       select json_object('space', $(sql_str "$name"),
         'cards', (select json_group_array(json(c)) from (
           select json_object('card', card, 'at', at, 'state', state,
             'waiting', nullif(waiting, ''), 'for', $(sql_took since), 'seconds', since,
             'run', run, 'step', step, 'status', status, 'next', next,
             'agent', json(agent)) as c
-          from latest left join agents using (card) order by at desc, id desc)));" ||
+          from latest left join agents using (card) order by at desc, id desc)),
+        'counts', (select json_group_array(json(c)) from (
+          select json_object('step', step, 'count', count, 'marks', json(marks),
+            'text', case when step = 'start' then count || ' held' else '' || count end) as c
+          from counted order by nth)));" ||
       die "could not read the hand-offs in $STORE. It may not be ocnus's store."
     return
   fi

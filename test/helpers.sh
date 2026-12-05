@@ -692,6 +692,78 @@ NO_SUCH_CARD='{"errors":[{"message":"Entity not found: Issue","path":["issueUpda
 # The calls that asked Linear to change a card, one line each.
 changes_sent() { curl_calls | grep issueUpdate || true; }
 
+# --- the chain --------------------------------------------------------------
+
+# A card that waits to start, as the chain's questions list it: the card $1,
+# in Lab's status named $2, blocked by the cards $3, given with their
+# statuses, as JSON in Linear's order, like {"ABC-1":"Done"}, or by none when
+# empty. $4 says which sections its description has: both, when left out,
+# spec or plan for that one alone, none, shown for both in the form Linear's
+# own tools write, with \r at the end of each line, or fenced for both inside
+# a code block alone, which are the card's text and no sections. $5 is the
+# card it was sliced from, or none when empty, blocked by the cards $6, given
+# as $3 is. $7 is its sub-issues, a JSON list in the order Linear sends them,
+# each [<ID>, <status>, <sections>, <n>]: n is its place in the order they
+# were made, 1 when left out, and its sections both when left out. $8, when
+# it is cut, says Linear has more of the card's relations than it sent. Each
+# card is also related to ABC-999, which is not done, as a card that does not
+# block it.
+waiting_card() {
+  local none='{}'
+  jq -cn --arg card "$1" --arg now "$2" --argjson blockers "${3:-$none}" --arg sections "${4:-both}" \
+    --arg parent "${5:-}" --argjson above "${6:-$none}" --argjson subs "${7:-[]}" --arg cut "${8:-}" \
+    --argjson states "$LAB_STATUSES" '
+    def status($name): $states[] | select(.name == $name) | {name, type};
+    def text($s): "What is wanted.\n\n" + (
+      if $s == "both" then "+++ ## Specification\n\n**Why:** x\n\n+++\n\n+++ ## Plan\n\n**Approach:** y\n\n+++"
+      elif $s == "spec" then "+++ ## Specification\n\n**Why:** x\n\n+++"
+      elif $s == "plan" then "+++ ## Plan\n\n**Approach:** y\n\n+++"
+      elif $s == "shown" then ">>> ## Specification\r\n\r\n**Why:** x\r\n\r\n>>>\r\n\r\n>>> ## Plan\r\n\r\n**Approach:** y\r\n\r\n>>>\r"
+      elif $s == "fenced" then "```\n+++ ## Specification\n+++\n+++ ## Plan\n+++\n```"
+      else "" end) + "\n\n## Breakdown\n\nOne piece.";
+    def relations($by; $more): {nodes: ([{type: "related", issue: {identifier: "ABC-999", state: status("Todo")}}]
+        + [$by | to_entries[] | {type: "blocks", issue: {identifier: .key, state: status(.value)}}]),
+      pageInfo: {hasNextPage: $more}};
+    {identifier: $card, description: text($sections), state: status($now),
+     inverseRelations: relations($blockers; $cut == "cut"),
+     parent: (if $parent == "" then null else {identifier: $parent, inverseRelations: relations($above; false)} end),
+     children: {nodes: [$subs[] | {identifier: .[0], state: status(.[1]), description: text(.[2] // "both"),
+         createdAt: ("2026-01-0\(.[3] // 1)T00:00:00.000Z")}],
+       pageInfo: {hasNextPage: false}}}'
+}
+# Linear's answer to the chain's question about a merged card: the card $1, in
+# Lab's status named $2, which blocks the cards $3, a JSON list of
+# waiting_card's, or none when left out. $4 is the card it was sliced from,
+# or none when empty, in the status named $5, which blocks the cards $6,
+# given as $3 is. $7, when it is cut, says Linear has more of the card's
+# relations than it sent. Each of the two is also related to ABC-998, a card
+# that is ready but that it does not block.
+blocks_answer() {
+  jq -cn --arg card "$1" --arg now "$2" --argjson waits "${3:-[]}" --arg parent "${4:-}" --arg then "${5:-}" \
+    --argjson above "${6:-[]}" --arg cut "${7:-}" --argjson related "$(waiting_card ABC-998 Todo)" \
+    --argjson states "$LAB_STATUSES" '
+    def status($name): $states[] | select(.name == $name) | {name, type};
+    def relations($cards; $more): {nodes: ([{type: "related", relatedIssue: $related}]
+        + [$cards[] | {type: "blocks", relatedIssue: .}]), pageInfo: {hasNextPage: $more}};
+    {data: {issues: {nodes: [{identifier: $card, state: status($now), relations: relations($waits; $cut == "cut"),
+      parent: (if $parent == "" then null
+        else {identifier: $parent, state: status($then), relations: relations($above; false)} end)}]}}}'
+}
+# Linear's answer with one page of the cards that wait to start: $1, a JSON
+# list of waiting_card's, and $2, where the next page starts, or nothing when
+# this page is the last.
+waiting_page() {
+  jq -cn --argjson cards "$1" --arg next "${2:-}" \
+    '{data: {issues: {nodes: $cards,
+       pageInfo: {hasNextPage: ($next != ""), endCursor: (if $next == "" then null else $next end)}}}}'
+}
+# The watch's catch-up last ran $1 seconds ago, as a pass notes it.
+#   ready_ran <age>
+ready_ran() {
+  mkdir -p "$HOME/.config/ocnus/merges"
+  printf '%s\n' "$(($(date +%s) - $1))" > "$HOME/.config/ocnus/merges/.ready"
+}
+
 # --- archiving --------------------------------------------------------------
 
 # A card as the archive's questions list it: the card $1, in Lab's status
@@ -763,7 +835,14 @@ curl_count() { curl_calls | grep -c '' || true; }
 # each repository() of the query, by the owner, name and branch passed for
 # it with -f, from the answers of the repo of that name: its pull requests on
 # that branch, or on any branch when they name none (pr_on), newest first and
-# as many as the query asks for. A call counts once for each repo it names,
+# as many as the query asks for. Each has its url, its state and its
+# mergeable, and, only when the query asks for statusCheckRollup { state },
+# what its checks came to: the answer's own statusCheckRollup, which is null
+# for a pull request with no checks, or one still PENDING when the answer has
+# none. A pull request whose answer has a checksError gets null for them, and
+# the whole answer an error at its statusCheckRollup with those words, after
+# which gh exits 1, as it does when its token may not read the checks. A
+# call counts once for each repo it names,
 # however many times. With $TMP/gh/<repo>/N.missing, GitHub cannot find the
 # repo at its Nth call: its part of the answer is null, with an error, and gh
 # exits 1 once it has printed the answer, as it does.
@@ -820,6 +899,9 @@ re='first: ([0-9]+)'
 [[ $query =~ $re ]] && first=${BASH_REMATCH[1]}
 re='orderBy: \{field: CREATED_AT, direction: (ASC|DESC)\}'
 [[ $query =~ $re ]] && order=${BASH_REMATCH[1]}
+rollup=false
+re='statusCheckRollup \{ state \}'
+[[ $query =~ $re ]] && rollup=true
 re='([A-Za-z0-9_]+): repository\(owner: \$([A-Za-z0-9_]+), name: \$([A-Za-z0-9_]+)\) \{ pullRequests\(headRefName: \$([A-Za-z0-9_]+)'
 aliases=() owners=() names=() branches=() rest=$query
 while [[ $rest =~ $re ]]; do
@@ -848,10 +930,21 @@ for ((i = 0; i < ${#aliases[@]}; i++)); do
   fi
   entries+=("$(answer_at "${names[i]}" "$n" |
     jq -c --arg a "${aliases[i]}" --arg b "${branches[i]}" --arg order "$order" --argjson first "$first" \
-      '{alias: $a, data: {pullRequests: {nodes: (map(select((.headRefName // $b) == $b))
+      --argjson rollup "$rollup" \
+      '(map(select((.headRefName // $b) == $b))
         | (if $order == "" then . else sort_by(.createdAt) | (if $order == "DESC" then reverse else . end) end)
-        | (if $first == null then . else .[:$first] end)
-        | map({url, state, mergeable: (.mergeable // "MERGEABLE")}))}}}')")
+        | (if $first == null then . else .[:$first] end)) as $prs
+      | {alias: $a, data: {pullRequests: {nodes: ($prs
+          | map({url, state, mergeable: (.mergeable // "MERGEABLE")}
+              + (if $rollup | not then {}
+                 elif has("checksError") then {statusCheckRollup: null}
+                 elif has("statusCheckRollup") then {statusCheckRollup}
+                 else {statusCheckRollup: {state: "PENDING"}} end)))}}}
+        + (if $rollup | not then {} else
+            ([$prs | to_entries[] | select(.value | has("checksError"))
+              | {type: "FORBIDDEN", path: [$a, "pullRequests", "nodes", .key, "statusCheckRollup"],
+                 message: .value.checksError}]
+             | if length > 0 then {error: .[0]} else {} end) end)')")
 done
 body=$(printf '%s\n' "${entries[@]}" |
   jq -cs '{data: (map({(.alias): .data}) | add)} + (map(.error // empty) | if length > 0 then {errors: .} else {} end)')
@@ -907,11 +1000,20 @@ gh_no_repo_at() { mkdir -p "$TMP/gh/$1"; : > "$TMP/gh/$1/$2.missing"; }
 gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
 
 # GitHub's answer for one pull request: state $1 (OPEN, MERGED or
-# CLOSED), URL $2, opened $3 seconds ago, and whether it can be merged, $4
-# (MERGEABLE when left out, CONFLICTING, or UNKNOWN while GitHub works it out).
+# CLOSED), URL $2, opened $3 seconds ago, whether it can be merged, $4
+# (MERGEABLE when left out or empty, CONFLICTING, or UNKNOWN while GitHub
+# works it out), and what its checks came to, $5, as GitHub's
+# statusCheckRollup says it: PENDING when left out, so that the pull request
+# is open and not yet ready to merge, SUCCESS, FAILURE, ERROR or EXPECTED,
+# none for a pull request with no checks, whose statusCheckRollup is null, or
+# forbidden for one whose checks GitHub will not give gh's token.
 pr_answer() {
   jq -cn --arg state "$1" --arg url "$2" --argjson ago "$3" --arg mergeable "${4:-MERGEABLE}" \
-    '[{url: $url, state: $state, mergeable: $mergeable, createdAt: ((now | floor) - $ago | todate)}]'
+    --arg checks "${5:-PENDING}" \
+    '[{url: $url, state: $state, mergeable: $mergeable, createdAt: ((now | floor) - $ago | todate)}
+      + (if $checks == "forbidden" then {checksError: "Resource not accessible by personal access token"}
+         elif $checks == "none" then {statusCheckRollup: null}
+         else {statusCheckRollup: {state: $checks}} end)]'
 }
 
 # The answer $2, as pr_answer makes it, on the branch $1 alone: the stand-in
@@ -961,7 +1063,7 @@ EOF
 
 # What ocnus's watch on the merges leaves for `task log`, as `task
 # merges` writes it. merges_file: its pass $3 seconds ago saw, for the card
-# $2 of the space $1, what $4 says: open, merged, closed <urls>,
+# $2 of the space $1, what $4 says: ready, open, merged, closed <urls>,
 # conflict <urls>, failed <gh's error> or none.
 #   merges_file <space> <card> <age> <what>
 merges_file() {
