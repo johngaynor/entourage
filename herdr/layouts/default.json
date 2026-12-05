@@ -71,6 +71,16 @@
           ]
         },
         {
+          "id": "step-counts",
+          "type": "block",
+          "size": {
+            "px": 72
+          },
+          "content": {
+            "mod": "step-counts"
+          }
+        },
+        {
           "id": "usage",
           "type": "block",
           "size": {
@@ -78,6 +88,16 @@
           },
           "content": {
             "mod": "usage"
+          }
+        },
+        {
+          "id": "memory",
+          "type": "block",
+          "size": {
+            "px": 64
+          },
+          "content": {
+            "mod": "memory"
           }
         },
         {

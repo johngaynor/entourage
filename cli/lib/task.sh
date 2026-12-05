@@ -853,13 +853,17 @@ task_build() {
 
 # List the open cards of a space's Linear teams, grouped by status: the
 # cards `task new` can be given. Linear itself is asked in linear.sh. --json
-# prints the list as one line for programs; the cards mod reads it.
+# prints the list as one line for programs; the cards mod reads it. Only
+# --json asks for the detail, where each card stands: its parent and its
+# place among the parent's sub-issues, the cards that block it, and whether
+# it is held. That costs up to two more questions to Linear, and the plain
+# list shows none of it, so the plain list asks for the list alone.
 task_ls() {
-  local name=${1:-} json=0 dir team keys list
+  local name=${1:-} json=0 detail=false dir team keys list
   local -a teams=()
   dir=$(space_dir "$name")
   case ${2:-} in
-    --json) json=1 ;;
+    --json) json=1 detail=true ;;
     '') ;;
     *) die "unknown option for task ls: $2" ;;
   esac
@@ -870,7 +874,7 @@ task_ls() {
   while IFS= read -r team; do [ -z "$team" ] || teams+=("$team"); done <<< "$keys"
   [ "${#teams[@]}" -gt 0 ] ||
     die "space '$name' has no Linear team, so there are no cards to list. Set it with: ocnus space team $name <team key>, like: ocnus space team $name ABC"
-  list=$(linear_open_cards "$name" "${teams[@]}") || exit 1
+  list=$(linear_open_cards "$name" "$detail" "${teams[@]}") || exit 1
   if [ "$json" = 1 ]; then
     printf '%s\n' "$list"
     return

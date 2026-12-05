@@ -25,12 +25,12 @@ works_through_the_path_link() {
 # and a profile, each with a name no real one has.
 update_links_what_is_new() {
   "$E" install >/dev/null
-  mkdir "$REPO/herdr/mods/memory" && echo x > "$REPO/herdr/mods/memory/main.js"
-  echo '{}' > "$REPO/herdr/mods/memory/mod.json"
+  mkdir "$REPO/herdr/mods/made-up-mod" && echo x > "$REPO/herdr/mods/made-up-mod/main.js"
+  echo '{}' > "$REPO/herdr/mods/made-up-mod/mod.json"
   mkdir "$REPO/skills/made-up-skill" && echo x > "$REPO/skills/made-up-skill/SKILL.md"
   echo x > "$REPO/agents/made-up-profile.md"
   "$E" update --no-pull >/dev/null || fail "update exited non-zero"
-  is_link_to "$APP/mods/memory" "$REPO/herdr/mods/memory" || fail "new mod not linked"
+  is_link_to "$APP/mods/made-up-mod" "$REPO/herdr/mods/made-up-mod" || fail "new mod not linked"
   is_link_to "$SK/made-up-skill" "$REPO/skills/made-up-skill" || fail "new skill not linked"
   is_link_to "$AG/made-up-profile.md" "$REPO/agents/made-up-profile.md" || fail "new profile not linked"
 }
@@ -97,11 +97,13 @@ update_swaps_the_projects_mod_for_ocnus_spaces() {
 
 # The default layout holds ocnus's panels: the Ocnus spaces panel in
 # the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
-# only a layout places it; the Layout dropdown, Cards, Steps, Usage and CPU
-# in the sidebar, with Usage right above CPU and as small; and the settings
-# button at the end of the tab bar, with only the names mod, which draws
-# nothing, after it. Herdr's Agents section, the agents mod, is on it
-# nowhere.
+# only a layout places it; the Layout dropdown, Cards, Steps, the step
+# counts, Usage, Memory and CPU in the sidebar, with the step counts right
+# above Usage, in a block of 72px, a line taller, Usage right above Memory
+# and Memory right above CPU, all three as small, 64px, and the step counts,
+# Usage and Memory placed by the layouts alone; and the settings button at
+# the end of the tab bar, with only the names mod, which draws nothing, after
+# it. Herdr's Agents section, the agents mod, is on it nowhere.
 default_layout_places_ocnus_panels() {
   local layout=$ROOT/herdr/layouts/default.json
   jq -e '
@@ -113,25 +115,49 @@ default_layout_places_ocnus_panels() {
     "$layout" >/dev/null ||
     fail "default.json does not place ocnus-spaces in the sidebar, once and with no projects or spaces mod"
   local mod
-  for mod in layout-switch cards steps usage cpu; do
+  for mod in layout-switch cards steps step-counts usage memory cpu; do
     jq -e --arg mod "$mod" '
       [.. | objects | select(.id? == "sidebar") | .. | objects | select(.content.mod? == $mod)] | length == 1' \
       "$layout" >/dev/null || fail "default.json does not place the $mod mod in the sidebar, once"
     jq -e --arg mod "$mod" '[.. | objects | select(.content.mod? == $mod)] | length == 1' "$layout" >/dev/null ||
       fail "default.json places the $mod mod more than once"
   done
+  # Usage is the sidebar's own child right before Memory, so it shows right
+  # above it, in a block as small.
   jq -e '
     [.. | objects | select(.id? == "sidebar")][0].children as $side
-    | ([$side[].id] | index("cpu")) as $cpu
-    | $cpu != null and $cpu > 0 and $side[$cpu - 1].id == "usage" and $side[$cpu - 1].type == "block"
-      and $side[$cpu - 1].content.mod == "usage" and $side[$cpu - 1].size == {px: 64}
-      and $side[$cpu].size == {px: 64}' \
+    | ([$side[].id] | index("memory")) as $memory
+    | $memory != null and $memory > 0 and $side[$memory - 1].id == "usage" and $side[$memory - 1].type == "block"
+      and $side[$memory - 1].content.mod == "usage" and $side[$memory - 1].size == {px: 64}
+      and $side[$memory].size == {px: 64}' \
     "$layout" >/dev/null ||
-    fail "default.json does not place the usage mod in a block of 64px, as small as CPU, right above it in the sidebar"
+    fail "default.json does not place the usage mod in a block of 64px, as small as Memory, right above it in the sidebar"
+  # The step counts are the sidebar's own child right before Usage, so they
+  # show right above it, in a block of 72px.
+  jq -e '
+    [.. | objects | select(.id? == "sidebar")][0].children as $side
+    | ([$side[].id] | index("usage")) as $usage
+    | $usage != null and $usage > 0 and $side[$usage - 1].id == "step-counts" and $side[$usage - 1].type == "block"
+      and $side[$usage - 1].content.mod == "step-counts" and $side[$usage - 1].size == {px: 72}' \
+    "$layout" >/dev/null ||
+    fail "default.json does not place the step-counts mod in a block of 72px right above Usage in the sidebar"
+  jq -e '.place == "none" and .title == "Step counts"' "$ROOT/herdr/mods/step-counts/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/step-counts/mod.json is not titled Step counts and placed by the layouts alone: $(cat "$ROOT/herdr/mods/step-counts/mod.json" 2>&1)"
   [ "$(jq '[.. | objects | select(.content.mod? == "agents" or .id? == "agents")] | length' "$layout")" = 0 ] ||
     fail "default.json still places Herdr's agents mod"
   jq -e '.place == "none" and .title == "Usage"' "$ROOT/herdr/mods/usage/mod.json" >/dev/null 2>&1 ||
     fail "herdr/mods/usage/mod.json is not titled Usage and placed by the layouts alone: $(cat "$ROOT/herdr/mods/usage/mod.json" 2>&1)"
+  # Memory is the sidebar's own child right before CPU, so it shows right
+  # above it, and both are blocks of 64px.
+  jq -e '
+    [.. | objects | select(.id? == "sidebar")][0].children as $side
+    | ($side | map(.content.mod? // "") | index("memory")) as $at
+    | $at != null and $side[$at + 1].content.mod? == "cpu"
+      and ([$side[$at], $side[$at + 1]] | map(.type == "block" and .size == {px: 64}) | all)' \
+    "$layout" >/dev/null 2>&1 ||
+    fail "default.json does not place the memory mod in a block of 64px, as small as CPU, right above it in the sidebar"
+  jq -e '.place == "none" and .title == "Memory"' "$ROOT/herdr/mods/memory/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/memory/mod.json is not titled Memory and placed by the layouts alone: $(cat "$ROOT/herdr/mods/memory/mod.json" 2>&1)"
   jq -e '
     [.. | objects | select(.id? == "top")] as $top
     | ($top | length) == 1 and $top[0].type == "row"

@@ -4617,7 +4617,109 @@ task_merges_leaves_what_it_saw_for_task_log() {
   [ ! -e "$HOME/.config/ocnus/merges" ] || fail "left the folder once no card waits: $(ls -AR "$HOME/.config/ocnus/merges")"
 }
 
-SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log"
+# The marks of demo's cards at the pr step, as `task log --json` counts them
+# for the Step counts section, with a comma between.
+pr_marks() { "$E" task log demo --json | jq -r '.counts[] | select(.step == "pr") | .marks | join(",")'; }
+# One pass of the watch after merges_reset. api's pull request is open, with
+# its mergeable $1 and its checks $2, as pr_answer takes them, and web's is
+# open with $3 and $4, or web has no pull request when they are left out.
+ready_pass() {
+  merges_reset
+  gh_answers api "$(pr_answer OPEN "$API_PR" 600 "$1" "$2")"
+  [ $# -lt 4 ] || gh_answers web "$(pr_answer OPEN "$WEB_PR" 600 "$3" "$4")"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with api $1 $2 and web ${3:-with no pull request} ${4:-}, exited $MERGES_CODE: $MERGES_OUT"
+}
+
+# A pass says ready, in the card's file, once every pull request of the card
+# is open and ready to merge: GitHub says that each can be merged, MERGEABLE,
+# and that its checks passed, SUCCESS, or that it has none, as in a repo with
+# no checks. So `task log --json` marks the card ready at the pr step, which
+# the Step counts section shows green, while the list still shows it as
+# waiting on the human. Nothing is recorded: the card still waits on its
+# merge, in one call to GitHub a pass. Before this change the pass said open,
+# and GitHub was not asked what the checks came to.
+task_merges_says_when_a_card_is_ready_to_merge() {
+  merges_demo api web
+  herdr_as stopped
+  local before out
+  before=$(abc1_rows)
+  ready_pass MERGEABLE SUCCESS MERGEABLE SUCCESS
+  abc1_saw ready 'both passed'
+  [ "$(pr_marks)" = ready ] || fail "with both passed, task log marks the card: $(pr_marks)"
+  out=$("$E" task log demo 2>&1)
+  printf '%s\n' "$out" | grep -Eq '^ABC-1 +waiting on the human +for ' ||
+    fail "the list does not show the ready card as waiting on the human: $out"
+  nothing_recorded 'both passed' "$before"
+  [ "$(gh_calls)" = 'graphql acme/api:feat/abc-1-x acme/web:feat/abc-1-x' ] ||
+    fail "did not ask GitHub about both branches in one call: $(gh_calls)"
+  ready_pass MERGEABLE SUCCESS MERGEABLE none
+  abc1_saw ready 'api passed, web has no checks'
+  ready_pass MERGEABLE none MERGEABLE none
+  abc1_saw ready 'neither has checks'
+  [ "$(pr_marks)" = ready ] || fail "with no checks, task log marks the card: $(pr_marks)"
+  ready_pass MERGEABLE SUCCESS
+  abc1_saw ready 'api passed, web has no pull request'
+  nothing_recorded 'api passed, web has no pull request' "$before"
+}
+
+# A pass says open, as before, while a pull request of the card is open and
+# not ready to merge: its checks are still running, PENDING or EXPECTED, or
+# one failed, FAILURE or ERROR; GitHub has not yet said whether it can merge,
+# UNKNOWN; or another pull request of the card has merged already. `task log
+# --json` marks such a card needs-human. One in conflict is conflict, though
+# its checks passed. A pull request whose checks GitHub will not give, as
+# when gh's token may not read them, is open too: never ready, with nothing
+# counted as failed. Nothing is recorded for any of them, and the merge of a
+# card whose pull requests were ready is recorded as before, once they
+# merge, whether or not their checks can be read.
+task_merges_says_open_until_every_pull_request_is_ready() {
+  merges_demo api web
+  herdr_as stopped
+  local before checks
+  before=$(abc1_rows)
+  for checks in PENDING EXPECTED FAILURE ERROR; do
+    ready_pass MERGEABLE SUCCESS MERGEABLE "$checks"
+    abc1_saw open "web's checks $checks"
+    [ "$(pr_marks)" = needs-human ] || fail "with web's checks $checks, task log marks the card: $(pr_marks)"
+    ready_pass MERGEABLE "$checks"
+    abc1_saw open "api's checks $checks, web has no pull request"
+  done
+  ready_pass UNKNOWN SUCCESS MERGEABLE SUCCESS
+  abc1_saw open 'api not yet known to merge'
+  ready_pass MERGEABLE SUCCESS UNKNOWN none
+  abc1_saw open 'web not yet known to merge, with no checks'
+  ready_pass CONFLICTING SUCCESS MERGEABLE SUCCESS
+  abc1_saw "conflict $API_PR" 'api in conflict, its checks passed'
+  [ "$(pr_marks)" = stuck ] || fail "with api in conflict and no agent running, task log marks the card: $(pr_marks)"
+  # GitHub will not say what api's checks came to.
+  ready_pass MERGEABLE forbidden MERGEABLE SUCCESS
+  abc1_saw open "api's checks cannot be read"
+  no_gh_left "api's checks cannot be read"
+  [ "$(pr_marks)" = needs-human ] || fail "with api's checks not readable, task log marks the card: $(pr_marks)"
+  nothing_recorded "api's checks cannot be read" "$before"
+  # One has merged and the other is ready: the card still waits, not ready.
+  merges_reset
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600 MERGEABLE SUCCESS)"
+  gh_answers web "$(pr_answer OPEN "$WEB_PR" 600 MERGEABLE SUCCESS)"
+  merges --once
+  abc1_saw open 'api merged, web ready'
+  [ "$(pr_marks)" = needs-human ] || fail "with api merged and web ready, task log marks the card: $(pr_marks)"
+  nothing_recorded 'api merged, web ready' "$before"
+  # Ready, then merged.
+  ready_pass MERGEABLE SUCCESS MERGEABLE SUCCESS
+  abc1_saw ready 'both ready'
+  nothing_recorded 'both ready' "$before"
+  merges_reset
+  gh_answers api "$(pr_answer MERGED "$API_PR" 600 MERGEABLE forbidden)"
+  gh_answers web "$(pr_answer MERGED "$WEB_PR" 600)"
+  merges --once
+  [ "$MERGES_CODE" = 0 ] || fail "with both merged, exited $MERGES_CODE: $MERGES_OUT"
+  merge_recorded_once "ready, then merged, api's checks not readable"
+}
+
+SEEN_CASES="task_merges_leaves_what_it_saw_for_task_log task_merges_says_when_a_card_is_ready_to_merge
+  task_merges_says_open_until_every_pull_request_is_ready"
 
 WAKE_CASES="task_merges_wakes_an_idle_agent task_merges_starts_an_exited_agent_again
   task_merges_wakes_the_agent_once_for_each
