@@ -1311,7 +1311,8 @@ linear_slices() {
 # sdlc-breakdown records every other card a card or a slice depends on, in
 # another parent card too, as one that blocks it, so that the cards start in
 # the order the work needs: `task start` holds a card while a card that
-# blocks it is not done. A blocker is a relation of the kind "blocks", from
+# blocks it is not done, and the chain starts it once they all are
+# (chain.sh). A blocker is a relation of the kind "blocks", from
 # the blocker to the card, as linear slices makes between slices. Nothing
 # here ever removes one.
 
@@ -1412,6 +1413,202 @@ linear_block() {
       die "Linear did not record $blocker as blocking $card, as its answer shows. Look at $card in Linear, then run this again with the same cards to add it."
     say "$card is now blocked by $blocker"
   done
+}
+
+# --- the cards that wait to start -------------------------------------------
+#
+# The chain (chain.sh) starts a card once every card that blocks it is done.
+# Two questions tell it which cards wait: linear_blocks, for the cards that a
+# card whose merge was just recorded blocks, and linear_waiting, for every
+# card of some teams that is in a not-started status, whatever blocks it.
+# Neither changes anything in Linear.
+
+# How much of each list the two questions read. Linear caps what one question
+# may cost, and counts a list inside a list again for every card of the outer
+# one (SLICE_RELATIONS), so each is kept small: of a card that has merged, and
+# of the card it was sliced from, the relations that name the cards it blocks;
+# of a card that waits, and of the card it was sliced from, the relations that
+# name the cards that block it; a card's sub-issues; and how many cards that
+# wait are asked for at a time. A card with more than was read says so
+# (CHAIN_DEFS), and a card that was not read is found by the next question
+# that asks about every card that waits.
+CHAIN_RELATIONS=10
+CHAIN_BLOCKERS=20
+CHAIN_SUBS=20
+WAITING_PAGE=20
+# The kinds of status a card that waits to start is in: approved, and not
+# started. A card in Backlog is not approved, and is never asked for.
+WAITING_TYPES='["unstarted"]'
+
+# A card's relations of every kind that name it as the related card
+# (CARD_BLOCKERS_READ).
+CHAIN_BLOCKERS_READ='inverseRelations(first: '$CHAIN_BLOCKERS') {
+            nodes { type issue { identifier state { name type } } } pageInfo { hasNextPage } }'
+# A card that waits, as both questions read it: its status, its description,
+# which holds its sections, the cards that block it and those that block the
+# card it was sliced from, and its sub-issues, each with its status, its
+# description and when it was made.
+CHAIN_CARD='identifier description state { name type }
+          '$CHAIN_BLOCKERS_READ'
+          parent { identifier
+            '$CHAIN_BLOCKERS_READ' }
+          children(first: '$CHAIN_SUBS') {
+            nodes { identifier createdAt description state { name type } } pageInfo { hasNextPage } }'
+# A card's relations of every kind that it is the first card of. Those of the
+# kind "blocks" name a card it blocks, as their relatedIssue.
+CHAIN_BLOCKS_READ='relations(first: '$CHAIN_RELATIONS') {
+        nodes { type relatedIssue {
+          '$CHAIN_CARD' } }
+        pageInfo { hasNextPage } }'
+# The question for linear_blocks: a card, the card it was sliced from, and
+# the cards each of the two blocks.
+BLOCKS_QUERY='query($team: String!, $number: Float!) {
+  issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
+    nodes { identifier state { name type }
+      '$CHAIN_BLOCKS_READ'
+      parent { identifier state { name type }
+        '$CHAIN_BLOCKS_READ' } }
+  }
+}'
+# The question for linear_waiting: one page of the cards of some teams that
+# are in a status of the kinds given, in the order they were made, which
+# nothing changes while the pages are fetched (LIST_QUERY).
+WAITING_QUERY='query($teams: [String!], $types: [String!], $first: Int, $after: String) {
+  issues(first: $first, after: $after, orderBy: createdAt,
+      filter: {team: {key: {in: $teams}}, state: {type: {in: $types}}}) {
+    nodes { '$CHAIN_CARD' }
+    pageInfo { hasNextPage endCursor }
+  }
+}'
+
+# What both shapes below are made of. waiting turns a card, as CHAIN_CARD
+# reads it, into
+#   {id, status, type, spec, plan, parent, blockers, cut, subs, subsCut}
+# status and type are the name and the kind of its status, made plain, as
+# every text of Linear's here is. spec and plan say whether its description
+# has a Specification and a Plan: the heading `linear section` writes for
+# each (SECTION_FORMS), which a line inside a fenced code block never is.
+# parent is the ID of the card it was sliced from, or null. blockers are the
+# cards that block it, and those that block its parent, each as CARD_SHAPE
+# has it: {id, status, type, of}, done or not. cut is true when it or its
+# parent has more relations than were read. subs are its sub-issues, in the
+# order they were made, which is the order `linear slices` makes a card's
+# slices in, each as {id, status, type, spec, plan}, and subsCut is true when
+# it has more than were read. A card, a blocker or a sub-issue whose ID is
+# not a card ID is left out: an ID is handed to `task start`.
+CHAIN_DEFS=$PLAIN_DEF'
+  def has_section($name; $open): '$SECTION_FORMS'
+    (split("\n") | map(rtrimstr("\r"))) as $lines
+    | ($lines | in_code) as $code
+    | any(range(0; $lines | length); ($code[.] | not) and ($lines[.] | is_heading));
+  def is_id: type == "string" and test("^[A-Za-z][A-Za-z0-9]*-[0-9]+$");
+  def status: {status: ((.state.name? | strings | plain) // ""), type: ((.state.type? | strings) // "")};
+  def sections: ((.description? | strings) // "") as $text
+    | {spec: ($text | has_section("Specification"; "false")), plan: ($text | has_section("Plan"; "false"))};
+  def blockers: .identifier as $of
+    | [.inverseRelations.nodes[]? | select(.type? == "blocks") | .issue | select(.identifier? | is_id)
+       | {id: .identifier} + status + {of: $of}];
+  def cut: .inverseRelations.pageInfo.hasNextPage? == true;
+  def above: if (.parent | type) == "object" and (.parent.identifier? | is_id) then .parent else null end;
+  def waiting: above as $above
+    | {id: .identifier} + status + sections
+      + {parent: (if $above == null then null else $above.identifier end),
+         blockers: (blockers + (if $above == null then [] else ($above | blockers) end)),
+         cut: (cut or ($above != null and ($above | cut))),
+         subs: ([.children.nodes[]? | select(.identifier? | is_id)] | sort_by(.createdAt? // "")
+           | map({id: .identifier} + status + sections)),
+         subsCut: (.children.pageInfo.hasNextPage? == true)};
+  def once: reduce .[] as $c ([]; if any(.[]; .id == $c.id) then . else . + [$c] end);'
+
+# Turn Linear's answer to BLOCKS_QUERY into {card, cards, cut}, or "none"
+# when Linear has no such card. cards are the cards the card blocks, each as
+# waiting has it, in Linear's order, each once. When the card it was sliced
+# from is in a completed status, as once the merge of its last open slice has
+# closed it, the cards that card blocks come after them: the merge has freed
+# them too. While it is open, it still blocks them, so they are left out. A
+# card that is only related is never one of them. cut is true when Linear has
+# more of the relations than were read, so that a card it blocks may be
+# missing. An answer with no list of cards in it is not Linear saying it has
+# none, so it is an error (CARD_SHAPE).
+BLOCKS_SHAPE=$CHAIN_DEFS'
+  def blocked: [.relations.nodes[]? | select(.type? == "blocks") | .relatedIssue
+    | select((type == "object") and (.identifier? | is_id)) | waiting];
+  def more: .relations.pageInfo.hasNextPage? == true;
+  if (.issues.nodes | type) != "array" then error("no list of cards")
+  elif (.issues.nodes | length) == 0 then "none"
+  else .issues.nodes[0]
+    | (if (.parent | type) == "object" and (.parent.state.type? == "completed") then .parent else null end) as $closed
+    | {card: .identifier,
+       cards: ((blocked + (if $closed == null then [] else ($closed | blocked) end)) | once),
+       cut: (more or ($closed != null and ($closed | more)))}
+  end'
+
+# Turn the pages Linear answered WAITING_QUERY with, one line of JSON each,
+# into {cards}: every card that waits, as waiting has it, in the order they
+# were made, each once. A page with no list of cards in it is an error.
+WAITING_SHAPE=$CHAIN_DEFS'
+  if any(.[]; (.issues.nodes | type) != "array") then error("no list of cards")
+  else {cards: ([.[].issues.nodes[] | select((type == "object") and (.identifier? | is_id)) | waiting] | once)}
+  end'
+
+# Print the cards a card blocks, as one line of JSON (BLOCKS_SHAPE), or stop
+# and say why:
+#   {"card":"ABC-122","cut":false,"cards":[{"id":"ABC-123","status":"Todo","type":"unstarted",
+#     "spec":true,"plan":true,"parent":"ABC-100",
+#     "blockers":[{"id":"ABC-122","status":"Done","type":"completed","of":"ABC-123"}],"cut":false,
+#     "subs":[],"subsCut":false}]}
+# It asks Linear once.
+#   linear_blocks <card ID, in upper case>
+linear_blocks() {
+  local card=$1 key vars data found
+  linear_tools
+  key=$(linear_saved_key) || exit 1
+  vars=$(jq -cn --arg team "${card%-*}" --arg number "${card##*-}" \
+    '{team: $team, number: ($number | tonumber)}' 2>/dev/null) ||
+    die "'$card' is not a card ID like ABC-122."
+  data=$(linear_ask "$key" "$BLOCKS_QUERY" "$vars") || exit 1
+  # Judged by what jq prints: some versions exit zero on an empty answer.
+  found=$(printf '%s' "$data" | jq -c "$BLOCKS_SHAPE" 2>/dev/null) || found=
+  case $found in
+    '{'*) printf '%s\n' "$found" ;;
+    '"none"') die "Linear has no card $card that the saved key can see." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
+  esac
+}
+
+# Print every card of some Linear teams that waits to start, as one line of
+# JSON (WAITING_SHAPE), or stop and say why:
+#   {"cards":[{"id":"ABC-123","status":"Todo","type":"unstarted","spec":true,"plan":true,...}]}
+# It asks Linear once for every WAITING_PAGE cards that wait, so once while
+# there are no more than that.
+#   linear_waiting <team key>...
+linear_waiting() {
+  local key teams vars data pages='' after='' more asked=0 found
+  linear_tools
+  key=$(linear_saved_key) || exit 1
+  teams=$(printf '%s\n' "$@" | jq -Rcn '[inputs]')
+  while :; do
+    asked=$((asked + 1))
+    [ "$asked" -le "$LINEAR_PAGES" ] ||
+      die "Linear still had more cards that wait to start after $LINEAR_PAGES pages of $WAITING_PAGE, which is more than ocnus reads."
+    vars=$(jq -cn --argjson teams "$teams" --argjson types "$WAITING_TYPES" --argjson first "$WAITING_PAGE" \
+      --arg after "$after" \
+      '{teams: $teams, types: $types, first: $first, after: (if $after == "" then null else $after end)}')
+    data=$(linear_ask "$key" "$WAITING_QUERY" "$vars") || exit 1
+    pages+=$data$'\n'
+    more=$(printf '%s' "$data" | jq -r '.issues.pageInfo.hasNextPage == true' 2>/dev/null) ||
+      die "Linear's answer was not one ocnus can read."
+    [ "$more" = true ] || break
+    # Judging what came so far would pass a part of the cards for all of them.
+    after=$(printf '%s' "$data" | jq -r '.issues.pageInfo.endCursor | strings' 2>/dev/null) || after=
+    [ -n "$after" ] ||
+      die "Linear said it had more cards that wait to start but not where the next ones start, so some would be missed."
+  done
+  found=$(printf '%s' "$pages" | jq -cs "$WAITING_SHAPE" 2>/dev/null) || found=
+  case $found in
+    '{'*) printf '%s\n' "$found" ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
+  esac
 }
 
 # --- moving a card ----------------------------------------------------------

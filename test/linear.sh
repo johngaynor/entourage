@@ -2983,6 +2983,112 @@ BLOCK_CASES="linear_block_records_each_blocker_the_card_lacks linear_block_check
   linear_block_refuses_a_card_linear_does_not_have linear_block_says_what_it_recorded_when_linear_goes_partway
   linear_block_with_a_key_without_write_says_so"
 
+# --- the cards a merged card was blocking: what the chain reads -------------
+
+# The space demo, whose team is ABC, with ABC-1's task on the repo api, which
+# is on GitHub as acme/api, its pull request merged there, and its agent's
+# hand-off that asks the human to merge it. So a pass of ocnus's watch
+# records the merge, moves ABC-1 to Done, which Linear answers, then asks
+# Linear for the cards ABC-1 was blocking, which Linear answers with $1. The
+# watch's catch-up has just run, so the pass asks Linear nothing else.
+blocks_demo() {
+  local api=$HOME/Dev/api
+  "$E" space new demo >/dev/null
+  mkdir -p "$HOME/Dev"
+  git init -q -b main "$api.seed"
+  git -C "$api.seed" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git clone -q --bare "$api.seed" "$api.origin.git"
+  git clone -q "$api.origin.git" "$api"
+  rm -rf "$api.seed"
+  "$E" space add demo "$api" >/dev/null
+  "$E" space team demo ABC >/dev/null || fail "could not set demo's team"
+  saved_key; stub_linear; stub_core; stub_gh; stub_sleep
+  linear_answers "$(card_answer ABC-1 X feat)"
+  "$E" task start demo ABC-1 >/dev/null 2>&1 || fail "task start exited non-zero"
+  git -C "$api" config "url.$api.origin.git.insteadOf" https://github.com/acme/api.git
+  git -C "$api" remote set-url origin https://github.com/acme/api.git
+  printf 'step: pr\nstatus: needs-human\nquestion: Merge it.\noptions: merged | stop here\n' |
+    "$E" task handoff demo ABC-1 >/dev/null || fail "could not record that the pull request waits"
+  gh_answers api "$(pr_answer MERGED https://github.com/acme/api/pull/7 600)"
+  rm -rf "$TMP/linear" "$TMP/curl-calls.log" "$TMP/curl-stdin.log"
+  stub_linear
+  linear_answers "$(move_answer ABC-1 'In Review')" "$(moved_answer Done)" "$1"
+  ready_ran 0
+}
+# One pass of the watch, which records ABC-1's merge. What it said is in
+# BLOCKS_OUT, and the flags of the merge, as `task log` shows them, in
+# BLOCKS_FLAGS.
+blocks_pass() {
+  BLOCKS_OUT=$(HC_TERMINAL_ID=t9 "$E" task merges --once 2>&1) || fail "the watch exited non-zero: $BLOCKS_OUT"
+  BLOCKS_FLAGS=$("$E" task log demo ABC-1 2>&1 | sed -n '/done, then merged/,$p' | sed -n 's/^ *flags: //p')
+  case $("$E" task log demo ABC-1 2>&1) in
+    *'done, then merged'*) ;;
+    *) fail "the watch did not record the merge: $BLOCKS_OUT" ;;
+  esac
+}
+
+# Once the watch has recorded a card's merge, it asks Linear once for the
+# cards that card was blocking, by the card's team and number, as a card is
+# looked up: each one's status, its description, which holds its sections,
+# the cards that block it and those that block the card it was sliced from,
+# and its sub-issues, and the same for the cards its own parent blocks. The
+# key goes to curl on stdin, and the question changes nothing.
+linear_blocks_asks_for_the_cards_a_card_blocks() {
+  blocks_demo "$(blocks_answer ABC-1 Done)"
+  blocks_pass
+  local asked want
+  asked=$(curl_calls | grep -F relatedIssue)
+  [ "$(curl_calls | grep -c relatedIssue)" = 1 ] || fail "did not ask once for the cards ABC-1 blocks: $(curl_calls)"
+  [ "$(curl_calls | grep -n relatedIssue | cut -d: -f1)" = 3 ] || fail "did not ask after the card's move: $(curl_calls)"
+  case $asked in *'"variables":{"team":"ABC","number":1}'*) ;; *) fail "did not ask by ABC-1's team and number: $asked" ;; esac
+  for want in 'issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}})' \
+    'nodes { identifier state { name type }' 'relations(first: 10) {' 'nodes { type relatedIssue {' \
+    'identifier description state { name type }' 'inverseRelations(first: 20) {' \
+    'nodes { type issue { identifier state { name type } } } pageInfo { hasNextPage } }' \
+    'children(first: 20) {' 'nodes { identifier createdAt description state { name type } } pageInfo { hasNextPage } }' \
+    'parent { identifier state { name type }'; do
+    case $asked in *"$want"*) ;; *) fail "the question does not hold '$want': $asked" ;; esac
+  done
+  [ "$(printf '%s' "$asked" | grep -o 'relations(first: 10)' | grep -c '')" = 2 ] ||
+    fail "did not ask for the cards the card it was sliced from blocks too: $asked"
+  case $asked in *mutation*) fail "the question changes something: $asked" ;; esac
+  [ "$(key_given_to_curl)" = "$KEY" ] || fail "curl was not given the key on stdin"
+  case $(curl_calls) in *"$KEY"*) fail "passed the key to curl as an argument" ;; esac
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+  [ -z "$BLOCKS_FLAGS" ] || fail "a card that blocks nothing put something on the merge's flags: $BLOCKS_FLAGS"
+}
+
+# What it reads from the answer, shown by what the watch says of each card.
+# A relation of the kind blocks names a card the merged card blocks, and one
+# of another kind does not, so ABC-998 is never judged. A section counts in
+# the form Linear's own tools write, with \r at the end of each line, and a
+# heading inside a code block does not. A card's blockers are its own and
+# those of the card it was sliced from, of the kind blocks alone, so ABC-999
+# holds nothing. Its sub-issues are read in the order they were made, not
+# Linear's. The cards that the card it was sliced from blocks come too, once
+# that card is closed. A card twice in the answer is judged once, and what
+# is not a card, or has no card's ID, is left out.
+linear_blocks_reads_each_card_as_linear_has_it() {
+  local done='{"ABC-1":"Done"}' flags
+  blocks_demo "$(blocks_answer ABC-1 Done "[$(waiting_card ABC-5 Todo '{"ABC-1":"Done","ABC-2":"In Progress"}' shown),
+    $(waiting_card ABC-6 Todo "$done" fenced),
+    $(waiting_card ABC-7 Todo "$done" both ABC-200 '{"ABC-3":"Todo"}'),
+    $(waiting_card ABC-30 Todo "$done" both '' '' \
+      '[["ABC-33","Backlog","both",3],["ABC-31","Done","both",1],["ABC-32","Backlog","both",2]]')]" \
+    ABC-100 Done "[$(waiting_card ABC-50 Backlog '{"ABC-100":"Done"}')]" |
+    jq -c '.data.issues.nodes[0].relations.nodes as $n
+      | .data.issues.nodes[0].relations.nodes += [$n[1], {type: "blocks", relatedIssue: null},
+          ($n[1] | .relatedIssue.identifier = "not a card"), ($n[1] | .relatedIssue.identifier = 7),
+          ($n[2] | .type = "duplicate" | .relatedIssue.identifier = "ABC-8")]')"
+  blocks_pass
+  flags=$BLOCKS_FLAGS
+  [ "$flags" = "ABC-5 was not started: ABC-2, in In Progress, still blocks it; ABC-6 was not started: it has no Specification and no Plan; ABC-7 was not started: ABC-3, in Todo, still blocks ABC-200, the card it was sliced from; ABC-30 was not started: its first open slice, ABC-32, is in Backlog, so it is not approved yet; ABC-50 was not started: it is in Backlog, so it is not approved yet" ] ||
+    fail "did not read each card as Linear has it: $flags"
+  [ "$(curl_count)" = 3 ] || fail "asked Linear $(curl_count) times, not 3: $(curl_calls)"
+}
+
+WAITING_CASES="linear_blocks_asks_for_the_cards_a_card_blocks linear_blocks_reads_each_card_as_linear_has_it"
+
 # --- status and the key -----------------------------------------------------
 
 # A machine with everything linked and herdr-core running, so that only the
@@ -3294,7 +3400,7 @@ env_file_that_is_not_a_file_says_so() {
   case $out in *"$(env_file) is not a file"*) ;; *) fail "did not say the env file is not a file: $out" ;; esac
 }
 
-CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $BLOCK_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
+CASES="$CARD_LOOKUP_CASES $WRITE_CASES $SLICE_CASES $BLOCK_CASES $WAITING_CASES $READ_CASES $MOVE_CASES $STATUS_KEY_CASES $KEY_WRITE_CASES
   linear_key_saves_the_key linear_key_keeps_the_env_file_private linear_key_closes_an_env_file_others_could_read
   linear_key_says_whose_key_it_is linear_key_never_shows_the_key linear_key_gives_curl_the_key_on_stdin
   linear_key_replaces_the_old_key_and_keeps_the_other_lines linear_key_says_when_an_exported_key_is_used_instead

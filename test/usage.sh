@@ -1,7 +1,9 @@
 # Tests for the usage reading (cli/lib/usage.sh): `usage record`, which an
 # agent's statusLine runs with the status line JSON on stdin, `usage` and
 # `usage --json`, which say what the last reading holds, and the Usage
-# section that draws it. Sourced by test/run.sh.
+# section that draws it. Also for what `usage record` adds to the cost file
+# when it is given its agent's words (cli/lib/cost.sh), against the real
+# sqlite3, and the spend `usage` gives from it. Sourced by test/run.sh.
 
 # `usage --json`, which must exit zero, as one line.
 usage_json() {
@@ -147,7 +149,7 @@ usage_with_no_reading_says_so() {
   local view out body
   view=$(usage_json)
   jq -e --arg file "$(usage_file)" '. == {file: $file, read_at: null, age: null, stale: false,
-    five_hour: null, seven_day: null, note: "No reading yet"}' <<< "$view" >/dev/null ||
+    five_hour: null, seven_day: null, note: "No reading yet", spend: null}' <<< "$view" >/dev/null ||
     fail "usage --json with no reading: $view"
   out=$("$E" usage 2>&1) || fail "usage exited non-zero with no reading: $out"
   case $out in "No reading of your Claude usage limits yet."*"Claude subscription"*) ;; *) fail "usage with no reading: $out" ;; esac
@@ -266,12 +268,13 @@ when_label() {
 
 usage_refuses_anything_else() {
   local args out
-  for args in "nonsense" "--json --json" "record now" "--JSON"; do
+  for args in "nonsense" "--json --json" "record now" "--JSON" "record demo ABC-1 build" "show demo ABC-1 build api"; do
     # shellcheck disable=SC2086
     out=$("$E" usage $args 2>&1 </dev/null) && fail "usage $args exited zero: $out"
     case $out in *"usage: ocnus usage [--json]"*) ;; *) fail "usage $args did not say what it takes: $out" ;; esac
   done
   [ ! -e "$(usage_file)" ] || fail "a refusal wrote a reading"
+  [ ! -e "$(cost_file)" ] || fail "a refusal made a cost file"
 }
 
 # Without jq, `usage` stops and says so. `usage record`, an agent's status
@@ -326,8 +329,239 @@ usage_mod_asks_ocnus() {
     fail "herdr/mods/usage/mod.json is not titled Usage and placed by the layouts alone"
 }
 
+# --- what `usage record` adds to the cost file ------------------------------
+
+# What the cost file holds for the session $1: its input, output, cache read
+# and cache write tokens, then its cost in millionths of a dollar.
+spent_of() {
+  cost_q "select coalesce(sum(input), 0) || ' ' || coalesce(sum(output), 0) || ' ' || coalesce(sum(cache_read), 0)
+    || ' ' || coalesce(sum(cache_write), 0) || ' ' || coalesce(sum(cost), 0) from spent where session = '$1';"
+}
+# Fail unless the cost file holds $2 for the session $1, as spent_of gives
+# it. $3 says what was just done.
+spent_is() { [ "$(spent_of "$1")" = "$2" ] || fail "$3: the session $1 has '$(spent_of "$1")', not '$2'"; }
+
+# A session's first reading counts nothing: it saves the session, with its
+# card, phase and transcript, marks each transcript file as read to its end
+# and takes the cost so far as the base, so that nothing a continued or
+# copied session did before is counted. From then on each turn is counted
+# once: a turn already there is not, nor a later part of its last message,
+# and a turn written since is. A total below the last seen is a session
+# whose count began again, and is added whole.
+usage_record_counts_a_session_from_its_first_reading() {
+  local t
+  t=$(transcript s1)
+  turn_line "$t" msg_old1 2026-01-01T10:00:00Z 1 10 100 50
+  turn_line "$t" msg_old2 2026-01-01T10:01:00Z 2 20 200 0
+  turn_line "$(subagent s1 x1)" msg_old3 2026-01-01T10:01:30Z 3 30 300 0
+  reading ABC-1 build subscription s1 2.50
+  [ "$(cost_q "select id || '|' || space || '|' || card || '|' || phase || '|' || transcript || '|' || cost || '|' || readings from sessions;")" = \
+    "s1|demo|ABC-1|build|$t|2500000|1" ] || fail "the first reading did not save the session: $(cost_q 'select * from sessions;')"
+  cost_q 'select first_at from sessions;' | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z' ||
+    fail "the first reading is not timed in UTC as a hand-off is: $(cost_q 'select first_at from sessions;')"
+  spent_is s1 '0 0 0 0 0' 'the first reading'
+  [ "$(cost_q "select count(*) from files where bytes > 0;")" = 2 ] ||
+    fail "the first reading did not mark both transcript files as read: $(cost_q 'select * from files;')"
+  # Another part of the last message, then a new turn, and a subagent's.
+  turn_line "$t" msg_old2 2026-01-01T10:01:01Z 2 20 200 0
+  turn_line "$t" msg_new1 2026-01-01T10:02:00Z 10 100 1000 500
+  turn_line "$(subagent s1 x1)" msg_new2 2026-01-01T10:02:30Z 20 200 2000 0
+  turn_line "$(subagent s1 x2)" msg_new3 2026-01-01T10:02:40Z 30 300 3000 0
+  reading ABC-1 build subscription s1 2.60
+  spent_is s1 '60 600 6000 500 100000' 'the second reading'
+  [ "$(cost_q "select account || '|' || handoff from spent;")" = 'subscription|0' ] ||
+    fail "the turns are not kept by the account, with no hand-off to follow: $(cost_q 'select * from spent;')"
+  cost_q 'select day from spent;' | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2}' || fail "the day is not a date: $(cost_q 'select day from spent;')"
+  # The count began again.
+  reading ABC-1 build subscription s1 0.03
+  spent_is s1 '60 600 6000 500 130000' 'a total below the last seen'
+  reading ABC-1 build subscription s1 0.05
+  spent_is s1 '60 600 6000 500 150000' 'the reading after it'
+}
+
+# No turn is counted twice: not when `usage record` runs again on the same
+# transcript, not a message whose lines are read in two readings, not a line
+# still being written, which is read once it is whole, and not when a
+# reading began before another reading of its session was saved, as when
+# Claude Code runs two at once: it adds nothing, and the next goes on from
+# the bytes saved.
+usage_record_counts_each_turn_once() {
+  local t sqlite
+  t=$(transcript s1)
+  reading ABC-1 build subscription s1 0
+  turn_line "$t" msg_a 2026-01-01T10:01:00Z 10 100 1000 500
+  reading ABC-1 build subscription s1 0.10
+  spent_is s1 '10 100 1000 500 100000' 'the first turn'
+  reading ABC-1 build subscription s1 0.10
+  spent_is s1 '10 100 1000 500 100000' 'the same transcript read again'
+  # A message's first line, a reading, then its second line and another message.
+  turn_line "$t" msg_b 2026-01-01T10:02:00Z 20 200 2000 0
+  reading ABC-1 build subscription s1 0.15
+  turn_line "$t" msg_b 2026-01-01T10:02:01Z 20 200 2000 0
+  turn_line "$t" msg_c 2026-01-01T10:03:00Z 30 300 3000 0
+  reading ABC-1 build subscription s1 0.30
+  spent_is s1 '60 600 6000 500 300000' 'a message read in two readings'
+  # Half a line, a reading, then the rest of it.
+  turn_line "$TMP/one" msg_d 2026-01-01T10:04:00Z 40 400 4000 0
+  head -c 100 "$TMP/one" >> "$t"
+  reading ABC-1 build subscription s1 0.30
+  spent_is s1 '60 600 6000 500 300000' 'half a line'
+  tail -c +101 "$TMP/one" >> "$t"
+  reading ABC-1 build subscription s1 0.40
+  spent_is s1 '100 1000 10000 500 400000' 'the rest of the line'
+  # A stand-in sqlite3 that, the first time it is run, answers, and then has
+  # another reading of the session saved before the reading that ran it goes on.
+  turn_line "$t" msg_e 2026-01-01T10:05:00Z 50 500 5000 0
+  sqlite=$(command -v sqlite3)
+  session_json s1 "$t" 0.55 > "$TMP/between.json"
+  cat > "$TMP/bin/sqlite-between" <<EOF
+#!/usr/bin/env bash
+if [ ! -e "$TMP/between" ]; then
+  : > "$TMP/between"
+  out=\$("$sqlite" "\$@")
+  code=\$?
+  env -u OCNUS_SQLITE "$E" usage record demo ABC-1 build subscription < "$TMP/between.json"
+  [ -z "\$out" ] || printf '%s\\n' "\$out"
+  exit "\$code"
+fi
+exec "$sqlite" "\$@"
+EOF
+  chmod +x "$TMP/bin/sqlite-between"
+  OCNUS_SQLITE=sqlite-between reading ABC-1 build subscription s1 0.60
+  [ -e "$TMP/between" ] || fail "the stand-in sqlite3 was not run"
+  spent_is s1 '150 1500 15000 500 550000' 'a reading that began before another was saved'
+  reading ABC-1 build subscription s1 0.60
+  spent_is s1 '150 1500 15000 500 600000' 'the reading after it'
+}
+
+# An agent whose figures cannot be recorded works as before: `usage record`
+# with its words still saves the limits, prints nothing and exits zero, with
+# a transcript that is not there, with words that are not a space, a card, a
+# phase and an account, with no session in the JSON, with a cost file that
+# cannot be written, and with no sqlite3. It records the session only in the
+# first of those.
+usage_record_never_stops_an_agent() {
+  local now json out words n=10
+  now=$(date +%s)
+  # Hand `usage record` a status line JSON with the limits $n% used and the
+  # session $1, after the words in $2, and fail unless it is quiet and the
+  # limits are saved. $3 says what the case is.
+  quiet_record() {
+    n=$((n + 1))
+    json=$(status_json "$n" $((now + 3600)) "$n" $((now + 86400)) | jq -c --arg s "$1" --arg t "$(transcript "$1")" \
+      '.transcript_path = $t | if $s == "" then del(.session_id) else .session_id = $s end')
+    # shellcheck disable=SC2086
+    out=$(printf '%s' "$json" | "$E" usage record $2 2>&1) || fail "$3: usage record exited non-zero: $out"
+    [ -z "$out" ] || fail "$3: usage record printed something: $out"
+    [ "$(jq -r '.five_hour.used' "$(usage_file)" 2>&1)" = "$n" ] || fail "$3: the limits were not saved: $(cat "$(usage_file)" 2>&1)"
+  }
+  quiet_record s1 'demo ABC-1 build subscription' 'a transcript that is not there'
+  [ "$(cost_q 'select id from sessions;')" = s1 ] || fail "the session was not recorded with no transcript: $(cost_q 'select * from sessions;')"
+  quiet_record s1 'demo ABC-1 build subscription' 'a transcript that is not there, read again'
+  for words in 'Demo ABC-1 build subscription' 'demo ABC build subscription' 'demo ABC-1 review subscription' \
+      'demo ABC-1 build free' "demo ABC-1 build ''"; do
+    eval "set -- $words"
+    quiet_record s2 "$words" "the words '$words'"
+  done
+  quiet_record '' 'demo ABC-1 build subscription' 'no session in the JSON'
+  [ "$(cost_q 'select id from sessions;')" = s1 ] || fail "a session was recorded that should not be: $(cost_q 'select * from sessions;')"
+  # A cost file that cannot be written: a folder is in its place.
+  rm -f "$(cost_file)"; mkdir "$(cost_file)"
+  quiet_record s3 'demo ABC-1 build subscription' 'a cost file that cannot be written'
+  [ -z "$(ls -A "$(cost_file)")" ] || fail "something was written where the cost file should be: $(ls -A "$(cost_file)")"
+  rmdir "$(cost_file)"
+  hide_cmd sqlite3
+  quiet_record s4 'demo ABC-1 build subscription' 'no sqlite3'
+  [ ! -e "$(cost_file)" ] || fail "a cost file was made without sqlite3"
+}
+
+# The hand-off store of the case, and one statement against it.
+handoffs_q() { sqlite3 -init /dev/null -batch "$HOME/.config/ocnus/ocnus.db" "$1" 2>&1; }
+# Cents as dollars: 445 is $4.45.
+dollars() { printf '$%d.%02d' $(($1 / 100)) $(($1 % 100)); }
+
+# With billing on api, `usage` and `usage --json` give what the agents
+# started on an API key have spent today and this week, from Monday, in this
+# machine's time: yesterday's spend is not today's, and last Sunday's is not
+# this week's. Beside today's total is the card that has spent the most
+# today, and beside the week's how many cards it is for and how many of
+# those have merged. A session on the subscription is in none of it, and on
+# the subscription there is no spend at all.
+usage_gives_the_spend_on_the_api_key() {
+  noon_zone
+  local now t wd back today yesterday monday sunday view out
+  now=$(date +%s)
+  t=$((now - ZONE_OFF * 3600))
+  wd=$(((t / 86400 + 4) % 7))
+  back=$(((wd + 6) % 7))
+  today=$(utc_date "$t" %Y-%m-%d)
+  yesterday=$(utc_date $((t - 86400)) %Y-%m-%d)
+  monday=$(utc_date $((t - back * 86400)) %Y-%m-%d)
+  sunday=$(utc_date $((t - (back + 1) * 86400)) %Y-%m-%d)
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  # Nothing spent yet, and no cost file.
+  view=$(usage_json)
+  jq -e --arg monday "$monday" '.spend == {today: {usd: 0, text: "$0.00", top: null},
+    week: {usd: 0, text: "$0.00", from: $monday, cards: 0, merged: 0}}' <<< "$view" >/dev/null ||
+    fail "in $TZ, usage --json with nothing spent: $view"
+  [ ! -e "$(cost_file)" ] || fail "usage made a cost file"
+  # Have the session $1 of the card $2 of the space $3 spend $4 dollars on
+  # the account $5, on the day $6.
+  spend_on() {
+    session_json "$1" "$(transcript "$1")" 0 | "$E" usage record "$3" "$2" build "$5" || fail "usage record exited non-zero"
+    session_json "$1" "$(transcript "$1")" "$4" | "$E" usage record "$3" "$2" build "$5" || fail "usage record exited non-zero"
+    cost_q "update spent set day = '$6' where session = '$1';" >/dev/null
+  }
+  spend_on a ABC-1 demo 3.10 api "$today"
+  spend_on b ABC-2 demo 1.10 api "$today"
+  spend_on c ABC-3 demo 2.00 api "$yesterday"
+  spend_on d ABC-4 demo 7.00 api "$sunday"
+  spend_on e ABC-5 demo 0.50 api "$monday"
+  spend_on f ABC-6 demo 9.00 subscription "$today"
+  spend_on g ABC-1 other 0.25 api "$today"
+  # ABC-2 and ABC-4 have merged. ABC-1 waits on its pull request, and ABC-5
+  # merged and was then written up again.
+  "$E" space new demo >/dev/null
+  printf 'step: define\nstatus: done\nnext: plan\nsummary: Made the store.\n' | "$E" task handoff demo ABC-9 >/dev/null ||
+    fail "could not make the hand-off store"
+  handoffs_q "insert into handoffs (at, space, card, step, status, next) values
+    ('2026-01-01T10:00:00Z', 'demo', 'ABC-1', 'pr', 'needs-human', null),
+    ('2026-01-01T10:00:00Z', 'demo', 'ABC-2', 'pr', 'needs-human', null),
+    ('2026-01-01T10:10:00Z', 'demo', 'ABC-2', 'pr', 'done', 'merged'),
+    ('2026-01-01T10:10:00Z', 'demo', 'ABC-4', 'pr', 'done', 'merged'),
+    ('2026-01-01T10:10:00Z', 'demo', 'ABC-5', 'pr', 'done', 'merged'),
+    ('2026-01-01T10:20:00Z', 'demo', 'ABC-5', 'new', 'done', 'define');" >/dev/null
+  # In cents: today's, and the week's, which holds yesterday's unless today
+  # is Monday, when Monday's is today's too.
+  local day=445 week=495 cards=4
+  [ "$wd" != 1 ] || day=495
+  [ "$wd" = 1 ] || week=695 cards=5
+  view=$(usage_json)
+  jq -e --argjson day "$day" --arg daytext "$(dollars "$day")" '.spend.today
+    == {usd: ($day / 100), text: $daytext, top: {space: "demo", card: "ABC-1", usd: 3.1, text: "$3.10"}}' <<< "$view" >/dev/null ||
+    fail "in $TZ on weekday $wd, today's spend is not $(dollars "$day"), most of it ABC-1's: $(jq -c .spend.today <<< "$view")"
+  jq -e --argjson week "$week" --arg weektext "$(dollars "$week")" --arg monday "$monday" --argjson cards "$cards" '.spend.week
+    == {usd: ($week / 100), text: $weektext, from: $monday, cards: $cards, merged: 1}' <<< "$view" >/dev/null ||
+    fail "in $TZ on weekday $wd, the week's spend is not $(dollars "$week") from $monday for $cards cards, 1 merged: $(jq -c .spend.week <<< "$view")"
+  out=$("$E" usage 2>&1) || fail "usage exited non-zero: $out"
+  printf '%s\n' "$out" | grep -qxF "Spent on the API key today: $(dollars "$day"), most of it on ABC-1 in demo (\$3.10)" ||
+    fail "usage does not give today's spend: $out"
+  printf '%s\n' "$out" | grep -qxF "Spent on the API key this week, from Monday $monday: $(dollars "$week"), on $cards cards, 1 of them merged" ||
+    fail "usage does not give the week's spend: $out"
+  # On the subscription there is none, whatever the cost file holds.
+  "$E" billing subscription >/dev/null || fail "billing subscription exited non-zero"
+  view=$(usage_json)
+  jq -e '.spend == null and has("spend")' <<< "$view" >/dev/null || fail "usage --json gives a spend on the subscription: $view"
+  out=$("$E" usage 2>&1) || fail "usage exited non-zero on the subscription: $out"
+  case $out in *'Spent on the API key'*) fail "usage gives a spend on the subscription: $out" ;; esac
+}
+
+COST_CASES="usage_record_counts_a_session_from_its_first_reading usage_record_counts_each_turn_once
+  usage_record_never_stops_an_agent usage_gives_the_spend_on_the_api_key"
+
 CASES="usage_record_saves_both_limits usage_record_replaces_the_last_reading
   usage_record_keeps_the_reading_without_limits usage_record_writes_a_whole_file
   usage_with_no_reading_says_so usage_shows_a_reset_limit_as_reset usage_says_how_old_the_reading_is
   usage_says_when_each_limit_resets usage_refuses_anything_else usage_needs_jq
-  usage_says_billing_is_on_the_api usage_mod_asks_ocnus"
+  usage_says_billing_is_on_the_api usage_mod_asks_ocnus
+  $COST_CASES"
