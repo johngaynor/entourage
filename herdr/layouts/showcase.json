@@ -77,6 +77,16 @@
           }
         },
         {
+          "id": "test-runs",
+          "type": "block",
+          "size": {
+            "px": 27
+          },
+          "content": {
+            "mod": "test-runs"
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {
