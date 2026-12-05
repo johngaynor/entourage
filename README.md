@@ -93,7 +93,11 @@ and Steps panels, the Step counts section right above the Usage section,
 which is above Memory and CPU, the Layout dropdown and the settings button.
 Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
-`ctrl-shift-l`, pressed until `default` shows.
+`ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
+`vibe` too: three columns for steering every agent without reading code,
+with no files, diffs or split terminals, and the dropdown again, to come
+back to `default`. The `layouts/vibe.json` row in
+[herdr/README.md](herdr/README.md#whats-here) says what each column holds.
 
 Neither `install` nor `update` needs the Herdr app open, or even opened
 before. The mods and layouts go in Herdr's folder, `~/.config/herdr-app`,
@@ -347,8 +351,9 @@ than making a second one.
 
 In Herdr, the `+` at the top of the Ocnus spaces panel does the same
 without a terminal: choose a repo's folder, name the space in the New space
-dialog, and it opens. The panel is the `ocnus-spaces` mod, on the
-`default` layout; Herdr's own list of spaces is its `spaces` mod.
+dialog, and it opens. The panel is the `ocnus-spaces` mod, on both of
+ocnus's layouts, `default` and `vibe`; Herdr's own list of spaces is its
+`spaces` mod.
 
 Your spaces live in `~/.config/ocnus/spaces`, outside this repo, so
 they are never published and survive updates.

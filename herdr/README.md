@@ -1,7 +1,7 @@
 # herdr
 
 Shared setup for the [Herdr](https://herdr.dev) desktop app: mods (panels) and
-a layout (a whole-window arrangement of mods).
+layouts (whole-window arrangements of mods).
 
 ## What's here
 
@@ -18,6 +18,7 @@ a layout (a whole-window arrangement of mods).
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
 | `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section, the Memory mod and the CPU mod in the sidebar, with the Step counts right above Usage, Usage above Memory and CPU, and Memory right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/vibe.json` | Three columns side by side, each the window's full height, for steering every agent without reading code. The left one is the sidebar, 268px wide as `default`'s is: Herdr's brand, the layout dropdown, the Ocnus spaces panel and, at its bottom, the Step counts section, the Usage section, the Memory mod and the CPU mod, stacked in that order with nothing between them. The middle one is the place for the card list (LAB-237) above the place for Brainstorm (LAB-240), and the right one is the place for Needs you (LAB-238), which turns into the opened agent (LAB-239). Those three places are still empty: each is a column with nothing in it, which its card swaps for the mod's block, so the layout names no mod that is not installed. It shows no files, diffs or split terminals: it has no Files panel, no Changes panel, no tab bar and no block for a tab's terminals, shown or hidden, so code is only in the pull requests. It has no settings button and no footer either: the settings button is on `default`, and Herdr's Settings still opens by its key. The `names` mod is beside the brand, in a block 1px wide. `layouts/vibe.svg`, beside it, is its picture in Herdr's Settings: `ocnus install` and `ocnus update` link it, and `ocnus status` lists it, as they do a layout. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -29,7 +30,7 @@ profiles in [../agents/](../agents/), into `~/.claude/agents`: the ones
 ## How it works
 
 Herdr reads its whole interface from files in `~/.config/herdr-app`. This repo
-holds the mods and the layout we own, and each machine symlinks them into that
+holds the mods and the layouts we own, and each machine symlinks them into that
 folder. The linked files are the tracked files, so a `git pull` is all it
 takes to update a machine.
 
@@ -62,7 +63,7 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
 
 2. Open Herdr once and sign in, now or after the next two steps. The first
    start creates `~/.config/herdr-app` and fills it with Herdr's own mods
-   and layouts. ocnus links its own mods and layout into that folder, so
+   and layouts. ocnus links its own mods and layouts into that folder, so
    they wait until it is there.
 
 3. Install ocnus (needs Node):
@@ -100,7 +101,9 @@ Per-machine things stay out of the repo: the Herdr account, `settings.json`,
 5. Switch Herdr to the `default` layout, which holds ocnus's panels:
    press `ctrl-shift-l` until it shows. Herdr starts on its own layout, which
    has no Layout dropdown; on `default` the dropdown is at the top of the
-   sidebar.
+   sidebar. It lists `vibe` too, ocnus's other layout, which shows no files,
+   diffs or split terminals (see [What's here](#whats-here)). `vibe` has the
+   dropdown in the same place: pick `default` there to come back.
 
 ## Keeping a machine up to date
 
@@ -237,11 +240,11 @@ that name, and its `CLAUDE.md` and `AGENTS.md` link to it.
   space is made: `ocnus space new <name> <path>...`. Every one is
   checked first, and a path that is not a repo stops it with nothing made.
 - **Make one in Herdr:** click the `+` at the top of the Ocnus spaces
-  panel (on the `default` layout) and choose a repo's folder. The New space
-  dialog suggests a name from the folder, lists the repo, and can add more.
-  Create makes the space with `ocnus space new` and shows it; whatever
-  the command refuses (a name in use, a folder that is not a repo) is shown
-  in the dialog.
+  panel (on the `default` and `vibe` layouts) and choose a repo's folder.
+  The New space dialog suggests a name from the folder, lists the repo, and
+  can add more. Create makes the space with `ocnus space new` and shows it;
+  whatever the command refuses (a name in use, a folder that is not a repo)
+  is shown in the dialog.
 - **Open it:** `ocnus space open <name>` rebuilds the links and shows
   the space in Herdr, making Herdr's space for it if it is not open. Herdr's
   space has the space's folder as its folder. A Herdr space with that folder
@@ -390,7 +393,8 @@ ocnus task new <space> <card>
     It renames only a space or tab nobody has named, so a name you give
     stays, and asks for each name once while it runs, so one you give
     Herdr's own name again keeps it. It runs while a layout places it, and
-    the `default` layout does, in the tab bar. The Cards panel finds a
+    both of ocnus's layouts do: `default` in the tab bar, and `vibe` beside
+    the brand at the top of the sidebar. The Cards panel finds a
     card's tab in the Herdr space whose folder is the space's, as it always
     has.
   - **Closing or quitting the app stops no agent.** herdr-core keeps the
