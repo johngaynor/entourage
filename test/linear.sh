@@ -907,8 +907,8 @@ section_saved() {
 # Linear's answer when card ABC-122 is read whole, for linear read: its type
 # and another label, a parent, a Linear project, a description with a
 # folded section and an open one, two comments, the newer first and the older
-# made by an app, and two sub-issues. $1, a jq filter, changes the card
-# before it is sent.
+# made by an app, and two sub-issues, oldest first, each with when it was
+# made. $1, a jq filter, changes the card before it is sent.
 READ_DESCRIPTION='Managers keep asking for the order list.
 
 +++ ## Specification
@@ -933,8 +933,8 @@ read_answer() {
         user: null, botActor: {name: "GitHub"}}],
        pageInfo: {hasNextPage: false}},
      children: {nodes: [
-       {identifier: "ABC-123", title: "Slice one", state: {name: "Todo", type: "unstarted"}},
-       {identifier: "ABC-124", title: "Slice two", state: {name: "Backlog", type: "backlog"}}],
+       {identifier: "ABC-123", title: "Slice one", createdAt: "2024-02-20T08:00:00.000Z", state: {name: "Todo", type: "unstarted"}},
+       {identifier: "ABC-124", title: "Slice two", createdAt: "2024-02-20T08:00:01.000Z", state: {name: "Backlog", type: "backlog"}}],
        pageInfo: {hasNextPage: false}}}
     | '"${1:-.}"'
     | {data: {issues: {nodes: [.]}}}'
@@ -1513,7 +1513,8 @@ linear_read_keeps_control_characters_out_of_the_text() {
     | .project.name = "Sh\u001b[2Jop"
     | .description = "One \u001b[31mred\u0007 line\r\nTwo\r\n"
     | .comments.nodes = [{body: "Bell\u0007rings\nSecond line", createdAt: "2024-03-01T09:30:00.000Z", user: {name: "Ada\nLovelace"}, botActor: null}]
-    | .children.nodes = [{identifier: "ABC-123", title: "Slice\u009bone", state: {name: "To\tdo", type: "unstarted"}}]')"
+    | .children.nodes = [{identifier: "ABC-123", title: "Slice\u009bone", createdAt: "2024-02-20T08:00:00.000Z",
+                          state: {name: "To\tdo", type: "unstarted"}}]')"
   out=$("$E" linear read ABC-122) || fail "linear read exited non-zero: $out"
   want='ABC-122  Real Status: Done
 Status: In Progress
@@ -1565,7 +1566,7 @@ linear_read_refuses_a_card_linear_does_not_have() {
 linear_read_refuses_an_answer_it_cannot_read() {
   saved_key; stub_linear
   for answer in '{"data":{"issues":null}}' "$(read_answer '.comments.nodes = null')" "$(read_answer '.state = null')" \
-      "$(read_answer '.project.name = 7')"; do
+      "$(read_answer '.project.name = 7')" "$(read_answer 'del(.children.nodes[0].createdAt)')"; do
     rm -f "$TMP/linear/"*.json
     linear_answers "$answer"
     out=$("$E" linear read ABC-122 2>"$TMP/err") && fail "exited zero on the answer: $answer"
@@ -1621,6 +1622,35 @@ linear_read_json_gives_null_for_what_a_card_has_none_of() {
     fail "the JSON is: $out"
 }
 
+# A card's sub-issues come oldest first, in the order they were made, which
+# is the order linear slices makes a card's slices in, so that the brief can
+# count a slice's place among them. Linear may list them in another order, and
+# here gives them in none of the orders their IDs, titles or its own give.
+linear_read_lists_sub_issues_in_the_order_they_were_made() {
+  local subs
+  saved_key; stub_linear
+  subs='.children.nodes = [
+    {identifier: "ABC-124", title: "Slice three", createdAt: "2024-03-01T08:00:00.000Z", state: {name: "Todo", type: "unstarted"}},
+    {identifier: "ABC-130", title: "Slice one", createdAt: "2024-02-29T23:59:59.000Z", state: {name: "Done", type: "completed"}},
+    {identifier: "ABC-127", title: "Slice two", createdAt: "2024-03-01T07:59:59.500Z", state: {name: "In Progress", type: "started"}}]'
+  linear_answers "$(read_answer "$subs")" "$(read_answer "$subs")"
+  out=$("$E" linear read ABC-122) || fail "linear read exited non-zero: $out"
+  want='Sub-issues (3)
+  ABC-130  Done  Slice one
+  ABC-127  In Progress  Slice two
+  ABC-124  Todo  Slice three'
+  [ "$(printf '%s\n' "$out" | sed -n '/^Sub-issues/,$p')" = "$want" ] || fail "printed: $out"
+  out=$("$E" linear read ABC-122 --json) || fail "linear read --json exited non-zero: $out"
+  [ "$(printf '%s' "$out" | jq -c '[.subIssues[] | .id]')" = '["ABC-130","ABC-127","ABC-124"]' ] ||
+    fail "the JSON's sub-issues are not oldest first: $out"
+  [ "$(printf '%s' "$out" | jq -c '[.subIssues[] | keys_unsorted] | unique')" = '[["id","title","status"]]' ] ||
+    fail "the JSON's sub-issues have other keys than id, title and status: $out"
+  case $(sent_body 1 | jq -r '.query') in
+    *'children(first: 50) { nodes { '*createdAt*'} pageInfo'*) ;;
+    *) fail "did not ask when each sub-issue was made: $(sent_body 1 | jq -r '.query')" ;;
+  esac
+}
+
 # The skills fall back to the Linear tools on the words these two say.
 linear_read_without_a_key_says_how_to_save_one() {
   stub_linear; linear_answers "$(read_answer)"
@@ -1642,6 +1672,7 @@ READ_CASES="linear_read_prints_the_card_laid_out linear_read_says_what_a_card_ha
   linear_read_refuses_a_card_linear_does_not_have linear_read_refuses_an_answer_it_cannot_read
   linear_read_refuses_what_is_not_a_read
   linear_read_json_is_one_line_a_program_can_read linear_read_json_gives_null_for_what_a_card_has_none_of
+  linear_read_lists_sub_issues_in_the_order_they_were_made
   linear_read_without_a_key_says_how_to_save_one linear_read_with_a_rejected_key_says_so"
 
 # --- moving a card: linear move ---------------------------------------------

@@ -1403,6 +1403,47 @@ a_needs_human_stop_opens_with_a_brief() {
   grep -qF 'Every `needs-human` stop' "$brief" || fail "the brief skill does not say every needs-human stop opens with one"
 }
 
+# For a slice, the brief reads the card it was sliced from and gives the
+# card's place among that card's slices, counted in the order breakdown made
+# them, which is the order `ocnus linear read <parent>` lists them in. It
+# names what has shipped under the parent, and for a card with slices of its
+# own, which of those have, saying so when none has. A Done slice is named by
+# its ID and number, not its title, so that many of them still fit.
+brief_places_a_slice_among_its_parents_slices() {
+  local brief=$REPO/skills/brief/SKILL.md section want
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  section=$(awk '/^### In a session ocnus started for a card$/ { on = 1; next } on && /^##/ { exit } on' "$brief")
+  [ -n "$section" ] || { fail "the brief skill has no section \"In a session ocnus started for a card\""; return; }
+  for want in 'ocnus linear read <parent>' 'in the order breakdown made them' \
+      '`slice N of M of <parent ID> <parent title>`' "the parent's other slices that are Done" \
+      'For a card with slices of its own' 'none has shipped yet' 'by ID and slice number'; do
+    case $section in *"$want"*) ;; *) fail "the brief skill's section for a card does not say: $want" ;; esac
+  done
+}
+
+# Every example brief in the skill, a slice's among them, has its three parts
+# in no more than five lines.
+brief_examples_fit_in_five_lines() {
+  local brief=$REPO/skills/brief/SKILL.md examples
+  [ -f "$brief" ] || { fail "there is no skills/brief/SKILL.md"; return; }
+  # Each fenced block, as one line: how many lines it has, a tab, its text.
+  examples=$(awk '
+    /^```/ { if (on) { gsub(/\t/, " ", text); print n "\t" text; on = 0 } else { on = 1; n = 0; text = "" }; next }
+    on { n++; text = text " " $0 }' "$brief")
+  [ -n "$examples" ] || { fail "the brief skill has no example brief"; return; }
+  printf '%s\n' "$examples" | grep -qE 'slice [0-9]+ of [0-9]+ of ' ||
+    fail "no example brief is a slice's, with its place among its parent's slices"
+  while IFS="$(printf '\t')" read -r n text; do
+    [ "$n" -le 5 ] || fail "an example brief has $n lines, more than five: $text"
+    case $text in
+      *'**Task:**'*'**So far:**'*'**Now:**'*) ;;
+      *) fail "an example brief lacks one of its three parts: $text" ;;
+    esac
+  done <<EOF
+$examples
+EOF
+}
+
 CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_writes_its_section_with_the_command no_skill_writes_a_section_itself
   each_skill_revises_its_section_with_replace each_skill_falls_back_without_a_key
@@ -1442,4 +1483,5 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   breakdown_still_asks_a_doubt_with_the_approval_off breakdown_hands_off_the_settings_approval
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_ocnus_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
-  a_needs_human_stop_opens_with_a_brief"
+  a_needs_human_stop_opens_with_a_brief
+  brief_places_a_slice_among_its_parents_slices brief_examples_fit_in_five_lines"

@@ -483,7 +483,7 @@ READ_QUERY='query($team: String!, $number: Float!) {
       parent { identifier title }
       project { name }
       comments(first: '$READ_COMMENTS') { nodes { body createdAt user { name } botActor { name } } pageInfo { hasNextPage } }
-      children(first: '$READ_SUBS') { nodes { identifier title state { name type } } pageInfo { hasNextPage } }
+      children(first: '$READ_SUBS') { nodes { identifier title createdAt state { name type } } pageInfo { hasNextPage } }
     }
   }
 }'
@@ -492,8 +492,11 @@ READ_QUERY='query($team: String!, $number: Float!) {
 # such card, {"more": <what>} when it has more comments, sub-issues or labels
 # than were asked for, or {"card": <the card>}, the card as linear read --json
 # prints it. A comment's author is the app Linear credits with it, or else
-# the user who wrote it. Comments come oldest first. An answer with a card in
-# it that is not in this form did not come from Linear. $group is TYPE_GROUP.
+# the user who wrote it. Comments come oldest first, and so do sub-issues, in
+# the order they were made, which is the order linear slices makes a card's
+# slices in, whatever order Linear lists them in; when each was made is left
+# out. An answer with a card in it that is not in this form did not come from
+# Linear. $group is TYPE_GROUP.
 READ_SHAPE='
   def text: if type == "string" then . else error("unreadable") end;
   def list: if (.nodes | type) == "array" then .nodes[] else error("unreadable") end;
@@ -517,7 +520,9 @@ READ_SHAPE='
         comments: ([.comments | list
           | {author: (.botActor.name? // .user.name? // "unknown" | text),
              createdAt: (.createdAt | text), body: (.body // "" | text)}] | sort_by(.createdAt)),
-        subIssues: [.children | list | {id: (.identifier | text), title: (.title | text), status: (.state | status)}]
+        subIssues: ([.children | list
+          | {id: (.identifier | text), title: (.title | text), status: (.state | status),
+             createdAt: (.createdAt | text)}] | sort_by(.createdAt) | map(del(.createdAt)))
       }}
       end
   end'
