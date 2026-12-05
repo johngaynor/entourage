@@ -169,7 +169,7 @@ WRITE_QUERY='mutation { issueUpdate(id: "00000000-0000-0000-0000-000000000000", 
 
 # What is said of a key that can read cards but not change them, by `status`
 # as a problem and by `linear key` once it has saved such a key.
-NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section, linear slices and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: ocnus linear key"
+NO_WRITE_WHY="The key can read cards but not change them, so linear type, linear section, linear slices, linear block and linear move fail with it. Make a key with Write permission in $KEY_PLACE, then save it with: ocnus linear key"
 
 # How Linear's answer to WRITE_QUERY reads, as one word and what follows it:
 #   cannot  a refusal: an error of type or code forbidden, or one whose
@@ -494,14 +494,18 @@ linear_key() {
 # it. `task ls` uses it too.
 PLAIN_DEF='def plain: explode | map(if . < 32 or (. > 126 and . < 160) then 32 else . end) | implode;'
 
-# How many labels, comments and sub-issues a read asks Linear for. A card
-# with more than that is not printed, since what was read would pass for the
-# whole of it.
+# How many labels, comments, sub-issues and relations a read asks Linear
+# for. A card with more than that is not printed, since what was read would
+# pass for the whole of it. The relations are asked for each way: those from
+# the card to another card, and those from another card to it.
 READ_LABELS=100
 READ_COMMENTS=100
 READ_SUBS=50
+READ_RELATIONS=50
 
-# The question for linear read: the card whole.
+# The question for linear read: the card whole. Its relations of the kind
+# "blocks" name the cards it blocks, as their relatedIssue, and its inverse
+# relations of that kind the cards that block it, as their issue.
 READ_QUERY='query($team: String!, $number: Float!) {
   issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
     nodes {
@@ -512,29 +516,38 @@ READ_QUERY='query($team: String!, $number: Float!) {
       project { name }
       comments(first: '$READ_COMMENTS') { nodes { body createdAt user { name } botActor { name } } pageInfo { hasNextPage } }
       children(first: '$READ_SUBS') { nodes { identifier title createdAt state { name type } } pageInfo { hasNextPage } }
+      relations(first: '$READ_RELATIONS') { nodes { type relatedIssue { identifier title state { name type } } } pageInfo { hasNextPage } }
+      inverseRelations(first: '$READ_RELATIONS') { nodes { type issue { identifier title state { name type } } } pageInfo { hasNextPage } }
     }
   }
 }'
 
 # From the answer to READ_QUERY, on stdin, print "none" when Linear has no
-# such card, {"more": <what>} when it has more comments, sub-issues or labels
-# than were asked for, or {"card": <the card>}, the card as linear read --json
-# prints it. A comment's author is the app Linear credits with it, or else
-# the user who wrote it. Comments come oldest first, and so do sub-issues, in
-# the order they were made, which is the order linear slices makes a card's
-# slices in, whatever order Linear lists them in; when each was made is left
-# out. An answer with a card in it that is not in this form did not come from
-# Linear. $group is TYPE_GROUP.
+# such card, {"more": <what>} when it has more comments, sub-issues, labels
+# or relations than were asked for, or {"card": <the card>}, the card as
+# linear read --json prints it. A comment's author is the app Linear credits
+# with it, or else the user who wrote it. Comments come oldest first, and so
+# do sub-issues, in the order they were made, which is the order linear
+# slices makes a card's slices in, whatever order Linear lists them in; when
+# each was made is left out. blockedBy are the cards that block it and blocks
+# the cards it blocks, from its relations of the kind "blocks" alone, done or
+# not, each as a sub-issue is, in the order Linear lists them. An answer with
+# a card in it that is not in this form did not come from Linear. $group is
+# TYPE_GROUP.
 READ_SHAPE='
   def text: if type == "string" then . else error("unreadable") end;
   def list: if (.nodes | type) == "array" then .nodes[] else error("unreadable") end;
   def status: if type == "object" then {name: (.name | text), type: (.type | text)} else error("unreadable") end;
+  def other: if type == "object" then {id: (.identifier | text), title: (.title | text), status: (.state | status)}
+    else error("unreadable") end;
   if (.issues.nodes | type) != "array" then error("no list of cards")
   elif (.issues.nodes | length) == 0 then "none"
   else .issues.nodes[0]
     | if .comments.pageInfo.hasNextPage? == true then {more: "comments"}
       elif .children.pageInfo.hasNextPage? == true then {more: "sub-issues"}
       elif .labels.pageInfo.hasNextPage? == true then {more: "labels"}
+      elif .relations.pageInfo.hasNextPage? == true or .inverseRelations.pageInfo.hasNextPage? == true
+        then {more: "relations"}
       else {card: {
         id: (.identifier | text),
         title: (.title | text),
@@ -543,6 +556,8 @@ READ_SHAPE='
         type: ([.labels | list | select(.parent.name? == $group) | .name] | first),
         labels: [.labels | list | .name | text],
         parent: (if .parent == null then null else {id: (.parent.identifier | text), title: (.parent.title | text)} end),
+        blockedBy: [.inverseRelations | list | select((.type | text) == "blocks") | .issue | other],
+        blocks: [.relations | list | select((.type | text) == "blocks") | .relatedIssue | other],
         project: (if .project == null then null else {name: (.project.name | text)} end),
         description: (.description // "" | text),
         comments: ([.comments | list
@@ -555,7 +570,8 @@ READ_SHAPE='
       end
   end'
 
-# The card from READ_SHAPE, on stdin, laid out like the card: its head, the
+# The card from READ_SHAPE, on stdin, laid out like the card: its head, with
+# a line for each card that blocks it and each card it blocks, the
 # description as written, the comments, each with its body indented under who
 # wrote it and when, and the sub-issues. Every field is made plain, but the
 # description and the comments keep their line breaks, without the \r Linear
@@ -569,6 +585,8 @@ READ_TEXT=$PLAIN_DEF'
   "Status: \(.status.name | plain)",
   "Labels: \(if .labels == [] then "none" else .labels | map(plain) | join(", ") end)",
   (.parent // empty | "Parent: \(.id | plain)  \(.title | plain)"),
+  (.blockedBy[] | "Blocked by: \(.id | plain)  \(.status.name | plain)  \(.title | plain)"),
+  (.blocks[] | "Blocks: \(.id | plain)  \(.status.name | plain)  \(.title | plain)"),
   (.project // empty | "Project: \(.name | plain)"),
   "URL:    \(.url | plain)",
   "",
@@ -585,13 +603,17 @@ READ_TEXT=$PLAIN_DEF'
 # Print a card whole, laid out like the card, or with --json as one line of
 # JSON, for a mod:
 #   {"id":"ABC-122","title":"…","url":"…","status":{"name":"In Progress","type":"started"},
-#    "type":"feat","labels":["feat"],"parent":{"id":"ABC-100","title":"…"},"project":{"name":"…"},
+#    "type":"feat","labels":["feat"],"parent":{"id":"ABC-100","title":"…"},
+#    "blockedBy":[{"id":"ABC-121","title":"…","status":{"name":"In Progress","type":"started"}}],
+#    "blocks":[{"id":"ABC-130","title":"…","status":{"name":"Todo","type":"unstarted"}}],
+#    "project":{"name":"…"},
 #    "description":"…",
 #    "comments":[{"author":"…","createdAt":"…","body":"…"}],
 #    "subIssues":[{"id":"ABC-123","title":"…","status":{"name":"Todo","type":"unstarted"}}]}
 # type is the card's label in the Type group, or null; parent and project, the
-# card's Linear project, are null for a card with none. When it fails it
-# prints nothing on stdout.
+# card's Linear project, are null for a card with none. blockedBy are the
+# cards that block it, and blocks the cards it blocks, done or not. When it
+# fails it prints nothing on stdout.
 #   ocnus linear read <card> [--json]
 linear_read() {
   local card=${1:-} json=0 key vars data shape more=''
@@ -617,6 +639,7 @@ linear_read() {
     '{"more":"comments"}') more="$READ_COMMENTS comments" ;;
     '{"more":"sub-issues"}') more="$READ_SUBS sub-issues" ;;
     '{"more":"labels"}') more="$READ_LABELS labels" ;;
+    '{"more":"relations"}') more="$READ_RELATIONS relations" ;;
     *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it." ;;
   esac
   [ -z "$more" ] ||
@@ -630,11 +653,12 @@ linear_read() {
 
 # --- the card skills' writes ------------------------------------------------
 #
-# The card skills write three things: a card's type label, a section of its
-# description, and its slices, the sub-issues sdlc-breakdown makes of it. Each
-# is one command here, so that it goes the same way on every run, and each
-# reads back what Linear saved before it says it is done. The slices are the
-# one thing created; nothing else in Linear is changed.
+# The card skills write four things: a card's type label, a section of its
+# description, its slices, the sub-issues sdlc-breakdown makes of it, and the
+# cards that block a card. Each is one command here, so that it goes the same
+# way on every run, and each reads back what Linear saved before it says it
+# is done. The slices and the blockers are the only things created; nothing
+# else in Linear is changed, and nothing is removed.
 
 # The types a card can have. Each is the start of the card's branch name.
 CARD_TYPES='feat fix chore'
@@ -1116,6 +1140,114 @@ linear_slices() {
     .others[] | "Left alone: \(.identifier | plain) \(.title | plain), a sub-issue of \($card) that is not one of its slices"'
 }
 
+# --- recording blockers -----------------------------------------------------
+#
+# sdlc-breakdown records every other card a card or a slice depends on, in
+# another parent card too, as one that blocks it, so that the cards start in
+# the order the work needs: `task start` holds a card while a card that
+# blocks it is not done. A blocker is a relation of the kind "blocks", from
+# the blocker to the card, as linear slices makes between slices. Nothing
+# here ever removes one.
+
+# The question for linear block: a card's id, and the cards that block it
+# now, by their ids. It finds each blocker's id too. A card with more
+# relations than are read may have a blocker among the rest; asking for it
+# again costs nothing, since Linear keeps one relation of a kind between two
+# cards (SLICE_RELATIONS).
+BLOCK_QUERY='query($team: String!, $number: Float!) {
+  issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
+    nodes { id identifier
+      inverseRelations(first: '$CARD_RELATIONS') { nodes { type issue { id } } } }
+  }
+}'
+
+# From the answer to BLOCK_QUERY, on stdin, the card as {"state": "ok", id,
+# blockers}, blockers being the ids of the cards that block it, or
+# {"state": "none"} when Linear has no such card. An answer with a card in it
+# that is not in this form did not come from Linear.
+BLOCK_SHAPE='
+  def text: if type == "string" then . else error("unreadable") end;
+  if (.issues.nodes | type) != "array" then error("no list of cards")
+  elif (.issues.nodes | length) == 0 then {state: "none"}
+  else .issues.nodes[0]
+    | {state: "ok", id: (.id | text),
+       blockers: [.inverseRelations.nodes[]? | select(.type? == "blocks") | .issue.id? | strings]}
+  end'
+
+# Print a card as BLOCK_SHAPE has it, one line of JSON, or stop and say why.
+#   block_card <key> <card ID, in upper case>
+block_card() {
+  local key=$1 card=$2 vars data found
+  vars=$(jq -cn --arg team "${card%-*}" --arg number "${card##*-}" '{team: $team, number: ($number | tonumber)}') ||
+    die "'$card' is not a card ID like ABC-122. Nothing was recorded."
+  data=$(linear_ask "$key" "$BLOCK_QUERY" "$vars") || exit 1
+  # Judged by what jq prints: some versions exit zero on an empty answer.
+  found=$(printf '%s' "$data" | jq -c "$BLOCK_SHAPE" 2>/dev/null) || found=
+  case $(printf '%s' "$found" | jq -r '.state' 2>/dev/null) in
+    ok) printf '%s\n' "$found" ;;
+    none) die "Linear has no card $card that the saved key can see. Check the ID, then run this again. Nothing was recorded." ;;
+    *) die "Linear's answer was not one ocnus can read. Something between this machine and Linear may be answering for it. Nothing was recorded." ;;
+  esac
+}
+
+# Record in Linear that each blocker given blocks the card: a relation of the
+# kind blocks, from the blocker to the card. Every card is read before
+# anything is recorded, so an ID Linear does not have records nothing. A
+# blocker the card has already is skipped, one given twice is recorded once,
+# and each one recorded is read back before the next. A card never blocks
+# itself. Nothing is removed. It prints one line for each blocker:
+#   <card> is now blocked by <blocker>
+#   <card> is blocked by <blocker> already
+# A run that stopped partway is finished by running it again with the same
+# cards.
+#   ocnus linear block <card> <blocker>...
+linear_block() {
+  local card=${1:-} given blocker blockers='' key found card_id had ids='' id vars made
+  [ "$#" -ge 2 ] ||
+    die "usage: ocnus linear block <card> <blocker>..., like: ocnus linear block ABC-122 ABC-121, which records that ABC-121 blocks ABC-122"
+  [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122. Nothing was recorded."
+  card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
+  shift
+  for given in "$@"; do
+    [[ $given =~ $CARD_RE ]] || die "'$given' is not a card ID like ABC-121. Nothing was recorded."
+    blocker=$(printf '%s' "$given" | tr '[:lower:]' '[:upper:]')
+    [ "$blocker" != "$card" ] || die "$card cannot block itself. Nothing was recorded."
+    in_list "$blocker" "$blockers" || blockers="$blockers $blocker"
+  done
+  linear_tools
+  key=$(linear_saved_key) || exit 1
+  found=$(block_card "$key" "$card") || exit 1
+  card_id=$(printf '%s' "$found" | jq -r '.id')
+  had=$(printf '%s' "$found" | jq -r '.blockers[]')
+  # Each blocker's id, in the order given, before anything is recorded.
+  for blocker in $blockers; do
+    found=$(block_card "$key" "$blocker") || exit 1
+    id=$(printf '%s' "$found" | jq -r '.id')
+    [ "$id" != "$card_id" ] || die "$blocker is $card in Linear, and $card cannot block itself. Nothing was recorded."
+    ids="$ids $id"
+  done
+  # The ids are Linear's, with no spaces in them, one for each blocker, in
+  # the same order.
+  # shellcheck disable=SC2086
+  set -- $ids
+  for blocker in $blockers; do
+    id=$1
+    shift
+    if printf '%s\n' "$had" | grep -qxF -- "$id"; then
+      say "$card is blocked by $blocker already"
+      continue
+    fi
+    vars=$(jq -cn --arg from "$id" --arg to "$card_id" '{input: {issueId: $from, relatedIssueId: $to, type: "blocks"}}')
+    made=$(linear_ask "$key" "$SLICE_BLOCK" "$vars" 2>&1) ||
+      die "could not record $blocker as blocking $card: $(first_sentence "$made"). Run this again with the same cards to record the rest: it skips the blockers already there."
+    [ "$(printf '%s' "$made" | jq -r --arg from "$id" --arg to "$card_id" '
+        .issueRelationCreate.issueRelation | type == "object" and .type? == "blocks"
+          and .issue.id? == $from and .relatedIssue.id? == $to' 2>/dev/null)" = true ] ||
+      die "Linear did not record $blocker as blocking $card, as its answer shows. Look at $card in Linear, then run this again with the same cards to add it."
+    say "$card is now blocked by $blocker"
+  done
+}
+
 # --- moving a card ----------------------------------------------------------
 #
 # ocnus moves a card at four points: the hand-off that records the
@@ -1414,9 +1546,10 @@ cmd_linear() {
     type) shift; linear_type "$@" ;;
     section) shift; linear_section "$@" ;;
     slices) shift; linear_slices "$@" ;;
+    block) shift; linear_block "$@" ;;
     move) shift; linear_move_cmd "$@" ;;
     read) shift; linear_read "$@" ;;
     archive) shift; linear_archive_cmd "$@" ;;
-    *) die "usage: ocnus linear key, or: ocnus linear read <card> [--json], or: ocnus linear type <card> <feat|fix|chore>, or: ocnus linear section <card> <Specification|Plan|Breakdown|Review> [--replace], or: ocnus linear slices <card>, or: ocnus linear move <card> <approved|started|review|done>, or: ocnus linear archive [on|off|--json] (see: ocnus help)" ;;
+    *) die "usage: ocnus linear key, or: ocnus linear read <card> [--json], or: ocnus linear type <card> <feat|fix|chore>, or: ocnus linear section <card> <Specification|Plan|Breakdown|Review> [--replace], or: ocnus linear slices <card>, or: ocnus linear block <card> <blocker>..., or: ocnus linear move <card> <approved|started|review|done>, or: ocnus linear archive [on|off|--json] (see: ocnus help)" ;;
   esac
 }

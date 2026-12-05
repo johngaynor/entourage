@@ -53,8 +53,9 @@ Usage:
                                        or with no card the cards that have hand-offs and where each stands
   ocnus linear key                     save your Linear API key, so ocnus can read and write Linear cards
                                        (it says when the key can read cards but not change them)
-  ocnus linear read <card> [--json]    print a card whole: its head, description, comments and
-                                       sub-issues (--json for programs)
+  ocnus linear read <card> [--json]    print a card whole: its head, with the cards that block it
+                                       and that it blocks, description, comments and sub-issues
+                                       (--json for programs)
   ocnus linear type <card> <feat|fix|chore>
                                        set a card's type, its label in the Type group
   ocnus linear section <card> <Specification|Plan|Breakdown|Review> [--replace]
@@ -62,6 +63,9 @@ Usage:
   ocnus linear slices <card>           make a card's slices as its sub-issues, each with the card's
                                        type and blocked by the one before; the slices on stdin,
                                        and a run again makes only the ones still missing
+  ocnus linear block <card> <blocker>...
+                                       record in Linear that each blocker blocks the card, skipping
+                                       one it has already; it removes none
   ocnus linear move <card> <approved|started|review|done>
                                        move a card forward in Linear: to its team's first
                                        not-started status (Todo) with its sub-issues, its first
@@ -109,8 +113,8 @@ status. It needs two things set once. `linear key` asks for a Linear API key
 and saves it (make one in Linear, under Settings, Account, Security & access,
 Personal API keys; Read permission is enough to list cards and for
 `linear read`, which the card skills read a card with, and the card skills'
-writes, `linear type`, `linear section`, `linear slices` and `linear move`,
-need Write too).
+writes, `linear type`, `linear section`, `linear slices`, `linear block` and
+`linear move`, need Write too).
 `linear key` and `status` check whether the key can change cards, by asking
 Linear to change a card that cannot exist, which changes nothing. A key that
 can read cards but not change them is still saved, and `linear key` says
