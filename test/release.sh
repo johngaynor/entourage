@@ -1,5 +1,6 @@
 # Tests for how a merge build is numbered and published: the script the
-# publish workflow runs, and the workflow's own text. Sourced by test/run.sh.
+# publish workflow runs, and the workflow's own text. And for what the package
+# leaves out. Sourced by test/run.sh.
 
 NEXT_VERSION=$ROOT/.github/scripts/merge-build-version.sh
 WORKFLOW=$ROOT/.github/workflows/publish.yml
@@ -343,6 +344,26 @@ exit 1
     'npm publish --access public --tag next'
 }
 
+# --- what the package leaves out --------------------------------------------
+
+# The banner README.md opens with is two GIFs in assets/, which GitHub and
+# npmjs.com show from the repo, so no install needs them. The package holds
+# what "files" in package.json names, so no entry there may be assets/, be
+# under it, or match everything, as `*` and `.` do. With no "files" at all the
+# package would hold every file in the repo. An entry that fails is shown as
+# JSON, so that an empty one shows too.
+package_leaves_out_the_banner() {
+  local bad
+  bad=$(jq -r '
+    if (.files | type) != "array" then "there is no list, so the package would hold every file"
+    else [.files[] | select(
+      (sub("^(\\./|/)+"; "") | sub("/+$"; "")) as $entry
+      | $entry == "" or $entry == "." or $entry == "assets" or ($entry | startswith("assets/"))
+        or ($entry | test("^[*/]+$"))) | tojson] | join(" ")
+    end' "$ROOT/package.json" 2>&1) || { fail "could not read \"files\" in package.json: $bad"; return; }
+  [ -z "$bad" ] || fail "\"files\" in package.json would put the banner's GIFs in the package: $bad"
+}
+
 CASES="merge_build_at_the_release_commit_is_next_0
   merge_build_counts_commits_since_the_tag
   merge_build_counts_a_merged_branch_as_git_describe_does
@@ -364,4 +385,5 @@ CASES="merge_build_at_the_release_commit_is_next_0
   publish_workflow_fetches_history_and_tags
   publish_workflow_publishes_only_after_the_tests_pass
   publish_workflow_releases_only_a_stable_tagged_version
-  publish_workflow_publishes_a_merge_build_only_as_next"
+  publish_workflow_publishes_a_merge_build_only_as_next
+  package_leaves_out_the_banner"

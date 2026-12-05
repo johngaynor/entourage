@@ -749,20 +749,23 @@ review_pushes_nothing() {
   grep -qF 'changes no code' "$skill" || fail "sdlc-review does not say it changes no code"
 }
 
-# The review step runs the whole suite unless its own session saw it pass on
-# what the worktree holds now, in the build step's last run or the pr step's
-# after a conflict merge. A run in another session it does not take on trust.
-review_runs_the_suite_unless_this_session_saw_it_pass() {
+# The review step runs the whole suite unless a step saw it pass on exactly
+# what the worktree holds now: the build step's last run, or the pr step's
+# after a conflict merge, in any session. The hand-off names the tree the run
+# passed on, and the review step compares it with the tree of HEAD, so a file
+# changed after the run, by a fix or a commit hook, means it runs again.
+review_runs_the_suite_unless_the_tree_passed() {
   local second want
   second=$(awk '/^## / { if (on) exit } /^## 2\. Run the tests/ { on = 1 } on' "$REPO/skills/sdlc-review/SKILL.md")
   [ -n "$second" ] || { fail "sdlc-review has no section 2 that runs the tests"; return; }
-  for want in "Run the repo's whole test suite in each worktree with commits, unless this session has already seen it pass on exactly what that worktree holds now. That is so only when all of these hold:" \
-      "This session ran the build step, or the pr step after a conflict merge, and that step's last whole run passed" \
-      'Nothing changed a file in the worktree after that run' 'every commit since the run is one that step made' \
-      'A commit hook that refused a commit, so that a file was fixed after the run, means the run no longer counts.' \
-      'The repo runs no commit hook that can change what is committed' '`git status` shows no changes.' \
+  for want in "Run the repo's whole test suite in each worktree with commits, unless a step has already seen it pass on exactly what that worktree holds now." \
+      'take the last `done` hand-off from the build step, or from the pr step after a conflict merge' \
+      'git rev-parse --short HEAD^{tree}' 'whichever session ran the tests' \
+      'by a fix or by a commit hook, gives another tree and means the run no longer counts' \
+      '`git status` shows no changes.' \
       "Then don't run it again, and say so on the Review's round line" \
-      "When the build step ran in another session, when anything changed after that run, or when you can't tell, run it yourself: the review step is what shows it." \
+      "When no hand-off names a tree, when the trees differ, or when you can't tell, run it yourself: the review step is what shows it." \
+      'every file the task'"'"'s commits change is documentation' \
       'When you run it, run it once, and keep what it prints'; do
     case $second in
       *"$want"*) ;;
@@ -771,7 +774,31 @@ review_runs_the_suite_unless_this_session_saw_it_pass() {
   done
   case $second in
     *'though the build step said it passed'*) fail "sdlc-review's section 2 still runs the suite whatever its session saw" ;;
+    *'This session ran the build step'*) fail "sdlc-review's section 2 still trusts only its own session's run" ;;
   esac
+}
+
+# The build step names the tree its last whole run passed on, so the review
+# step can use that run, and a change to docs alone runs only the tests that
+# read the files it changes. A skill or a prompt is not docs.
+build_names_the_tree_and_runs_less_for_docs_alone() {
+  local third want
+  third=$(build_section 3)
+  for want in '`git add -A && git write-tree`' "say in the hand-off's \`summary\` which tree it passed on" \
+      'gives another tree, and the review step runs the suite again' \
+      '**A change to docs alone.**' 'Documentation is a file nothing runs or loads' \
+      'A Markdown file a program loads or an agent follows, such as a skill, a prompt or a template, is not documentation.' \
+      'search the repo'"'"'s tests for its path and its name with `git grep -l`' \
+      'or the whole suite when the repo can'"'"'t run less'; do
+    case $third in
+      *"$want"*) ;;
+      *) fail "sdlc-build's section 3 does not say: $want" ;;
+    esac
+  done
+  grep -qF 'the tree the tests passed on' "$REPO/skills/sdlc-build/SKILL.md" ||
+    fail "sdlc-build's done hand-off does not name the tree the tests passed on"
+  grep -qF 'the tree the tests passed on' "$REPO/skills/sdlc-pr/SKILL.md" ||
+    fail "sdlc-pr's done hand-off for a merge does not name the tree the tests passed on"
 }
 
 # A review that finds every Done when item met hands on to the pull request.
@@ -1548,7 +1575,7 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   build_phase_runs_its_tests_through_ocnus
   a_test_the_human_let_stand_does_not_stop_the_work
   build_takes_a_later_round_from_the_review
-  review_pushes_nothing review_runs_the_suite_unless_this_session_saw_it_pass
+  review_pushes_nothing review_runs_the_suite_unless_the_tree_passed build_names_the_tree_and_runs_less_for_docs_alone
   review_sends_what_is_not_met_back_to_build
   review_asks_the_human_after_one_send_back review_writes_what_it_found_on_the_card
   pr_opens_nothing_unless_the_review_met_every_item pr_pushes_only_the_worktrees_with_commits

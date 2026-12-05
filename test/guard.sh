@@ -196,6 +196,22 @@ billing_is_refused_in_a_worktree() {
   refused billing nonsense
 }
 
+# Saving a usage reading changes the usage file, so `usage record`, which
+# only an agent's statusLine runs, is refused, whatever is on stdin, and so
+# is anything else after `usage`. Only `usage` alone, or with --json, reads.
+usage_record_is_refused_in_a_worktree() {
+  guard_machine
+  local now
+  now=$(date +%s)
+  status_json 12 $((now + 3600)) 34 $((now + 86400)) > "$TMP/status.json"
+  refused usage record < "$TMP/status.json"
+  refused usage record < /dev/null
+  refused usage --json record
+  refused usage record --json
+  refused usage nonsense
+  [ ! -e "$(usage_file)" ] || fail "a refused usage record saved a reading: $(cat "$(usage_file)")"
+}
+
 # The guard lists what may run, so a command it does not know is refused,
 # such as one added after it. `project` is no command, so its ls is not a
 # read either.
@@ -253,6 +269,8 @@ billing
 billing --json
 chain
 chain --json
+usage
+usage --json
 task ls demo
 task ls demo --json
 task log demo
@@ -261,7 +279,8 @@ task log demo ABC-122
 task log demo ABC-122 --json'
 
 # Run every read, and print what each printed and how it exited. How long a
-# card has stood where it is counts on from now, so it is left out.
+# card has stood where it is, and how old the usage reading is, count on
+# from now, so they are left out.
 all_reads() {
   local r code
   while IFS= read -r r; do
@@ -270,7 +289,8 @@ all_reads() {
     "$E" $r 2>&1 && code=0 || code=$?
     printf '[exit %s]\n' "$code"
   done <<< "$READS" |
-    sed -E -e 's/ for [0-9][0-9dhms ]*$/ for (time)/' -e 's/"for":"[^"]*","seconds":[0-9]+/"for":(time)/g'
+    sed -E -e 's/ for [0-9][0-9dhms ]*$/ for (time)/' -e 's/"for":"[^"]*","seconds":[0-9]+/"for":(time)/g' \
+      -e 's/read [0-9][0-9dhms ]* ago/read (time) ago/' -e 's/"age":"[^"]*"/"age":(time)/'
 }
 
 # They print what the usual copy prints, and leave the machine exactly as it
@@ -282,6 +302,10 @@ guard_runs_the_reads_and_changes_nothing() {
   linear_answers "$TEAM_CARDS"
   # ABC-122's tab is open, for `task log` to ask hc about.
   herdr_tabs abc-122-insert-task-here:t1
+  # A usage reading, as an agent's statusLine saves one, for `usage` to read.
+  local now
+  now=$(date +%s)
+  status_json 12 $((now + 3600)) 34 $((now + 86400)) | "$E" usage record || fail "could not save a usage reading to start from"
   local usual worktree before
   usual=$(all_reads)
   as_worktree
@@ -298,6 +322,7 @@ guard_runs_the_reads_and_changes_nothing() {
   case $usual in *'$ ocnus approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
   case $usual in *'$ ocnus billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
   case $usual in *'$ ocnus chain'$'\n''The chain is on'*'"chain":true'*) ;; *) fail "chain did not say the chain is on: $usual" ;; esac
+  case $usual in *'$ ocnus usage'$'\n''Claude usage limits, read (time) ago:'$'\n''  five-hour  12% used'*'"used":34'*) ;; *) fail "usage did not give the reading: $usual" ;; esac
   # `task log` asks Herdr whether it is running and what tabs it has open,
   # herdr-core which terminals are labelled with the space, and hc what each
   # of a card's terminals is doing, and `status` asks herdr-core whether it is
@@ -499,7 +524,7 @@ guard_quotes_the_command_it_gives() {
 CASES="guard_refuses_install_and_update guard_refuses_space_changes
 guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_changes
 tests_is_refused_in_a_worktree approval_is_refused_in_a_worktree billing_is_refused_in_a_worktree
-chain_is_refused_in_a_worktree
+chain_is_refused_in_a_worktree usage_record_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
 guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made

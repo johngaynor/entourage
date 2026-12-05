@@ -107,9 +107,8 @@ tests_set() {
 # readings is there too. The job's row goes in test_runs as it starts, with
 # its card, repo, start and the job's pid, and the fingerprint of its
 # command, cmd: the first 15 hex digits of the SHA-256 of its arguments, each
-# ended by a NUL, as a number. It is the same for the same command, so that
-# `host report` can set runs of the same command in the same repo against
-# each other, and the command's text cannot be read back from it. It is all
+# ended by a NUL, as a number. It is the same for the same command,
+# and the command's text cannot be read back from it. It is all
 # that is kept of the command line. While the job runs, the sampler adds up
 # the memory of its processes every second, and writes the most it saw to
 # the row. When the job ends, the row gets its end and the figures, and what

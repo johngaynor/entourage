@@ -506,6 +506,22 @@ KEY=lin_api_Test0123456789
 # ocnus's own environment file in the throwaway HOME.
 env_file() { printf '%s' "$HOME/.config/ocnus/.env"; }
 
+# A status line JSON, on one line, as Claude Code hands one to a statusLine
+# command on the subscription: the five-hour limit $1% used and resetting at
+# $2, and the weekly one $3% used and resetting at $4, in seconds since 1970,
+# among the rest of what it hands over.
+status_json() {
+  jq -cn --argjson f "$1" --argjson fr "$2" --argjson w "$3" --argjson wr "$4" '{
+    session_id: "0b1c2d3e", transcript_path: "/tmp/t.jsonl", cwd: "/tmp",
+    model: {id: "claude-opus-5-5", display_name: "Opus"},
+    workspace: {current_dir: "/tmp", project_dir: "/tmp"}, version: "2.1.337",
+    cost: {total_cost_usd: 0.42, total_duration_ms: 1000},
+    rate_limits: {five_hour: {used_percentage: $f, resets_at: $fr},
+                  seven_day: {used_percentage: $w, resets_at: $wr}}}'
+}
+# The usage reading `usage record` saves, in the case's ocnus folder.
+usage_file() { printf '%s' "$HOME/.config/ocnus/usage.json"; }
+
 # A machine where the key is already saved, as `linear key` leaves it.
 saved_key() {
   mkdir -p "$HOME/.config/ocnus"
