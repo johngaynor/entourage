@@ -1266,7 +1266,7 @@ needs_you_mod_asks_ocnus() {
   NEEDS_YOU_CODE=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$f")
   for want in '["space", "ls", "--json"]' '["task", "asks", space, "--json"]' '["task", "ls", space, "--json"]' \
     'const LINKED_AT = "/herdr/mods/needs-you";' '${appHome()}/mods/needs-you' 'cx.timer.every(LOOK_MS, ' \
-    '`Needs you · ${questions.length}`' 'ordered(questions)' \
+    '`Needs you · ${questions.length}`' 'ordered(questions).map((q) => this.entry(' \
     '["permission", "Permission"]' '["approval", "Approve?"]' '["choice", "Asking"]' '["merge", "Merge?"]' \
     'q.kind === "merge" ? t.done : t.blocked' \
     'const NOT_A_SPACE = "This space is not an ocnus space.";' \
@@ -1281,13 +1281,17 @@ needs_you_mod_asks_ocnus() {
   grep -qE '^const TITLES_MS = 60000;' "$f" || fail "main.js does not read the titles every minute"
   # Which questions wait, and what became of an answer, are ocnus's to say.
   for want in ocnus.db readTextFile writeTextFile watchFolder 'asks/' '"needs-human"' '"answered"' '"merged"' \
-    '"task", "log"' '"task", "hold"' 'hc(' '.sort(' '.reverse('; do
+    '"task", "log"' '"task", "hold"' 'hc(' '.sort(' '.reverse(' '.toSorted(' '.toReversed('; do
     case $NEEDS_YOU_CODE in *"$want"*) fail "main.js names $want outside its sample: that is ocnus's to say" ;; esac
   done
-  # Most urgent first: ocnus's order, oldest first, with the merges after the rest.
-  printf '%s\n' "$NEEDS_YOU_CODE" | grep -qxF '  ...questions.filter((q) => q.kind !== "merge"),' &&
-    printf '%s\n' "$NEEDS_YOU_CODE" | grep -qxF '  ...questions.filter((q) => q.kind === "merge"),' ||
-    fail "ordered() does not keep ocnus's order with the merges moved after the rest"
+  # Most urgent first: the entries are drawn from ordered(), which is the
+  # questions that are not merges, in ocnus's order, oldest first, then the
+  # merges, in the same order.
+  body=$(printf '%s\n' "$NEEDS_YOU_CODE" | awk '/^const ordered = /{ on = 1 } on { print } on && /^\];/{ exit }')
+  [ "$body" = 'const ordered = (questions) => [
+  ...questions.filter((q) => q.kind !== "merge"),
+  ...questions.filter((q) => q.kind === "merge"),
+];' ] || fail "ordered() does not keep ocnus's order with the merges moved after the rest: $body"
 
   # The buttons answer with the options as ocnus gives them.
   allow=$(sed -n "s/^ASK_ALLOW='\([^']*\)'.*/\1/p" "$ROOT/cli/lib/asks.sh")
