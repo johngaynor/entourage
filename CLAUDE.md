@@ -39,6 +39,18 @@ another is going waits its turn, saying so, then has every processor, and a
 run with `OCNUS_TEST_JOBS` set waits too. The setting is `"tests"` in
 `settings.json`, which `test/run.sh` reads with `jq` as it starts.
 
+To see where a run's time goes, ask it for each case's times with
+`OCNUS_TEST_TIMES=<file> npm test`. The run empties the file as it starts,
+or refuses a file it cannot write, with exit 2, before any case runs. Then it
+writes a line for each case as it counts it, in the order listed:
+`<wall> <user> <sys> <passed|failed> <area> <case>`, the times in seconds,
+as bash's `time` gives them for the case alone, from when it has its slot to
+its end, and `-` for a time its worker left none of. It prints what it prints
+without the setting, and no case sees it.
+[test/TIMES.md](test/TIMES.md) says where a whole run's time went, how each
+of its numbers was taken, so that it can be taken again after a change, and
+what would make a run finish sooner.
+
 The `justfile` at the root has the `setup` recipe ocnus asks every repo
 for. It installs nothing today, since the tests need nothing installed in the
 checkout; anything a new worktree comes to need goes there. Its

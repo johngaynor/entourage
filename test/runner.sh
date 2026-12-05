@@ -720,6 +720,73 @@ runner_lists_the_runs_going() {
   [ "$code" = 0 ] || fail "the second run failed: $out"
 }
 
+# --- each case's times --------------------------------------------------------
+
+# What a run printed, with the pid in what the shell says of a case it killed
+# made the same each time.
+same_pids() { printf '%s\n' "$1" | sed -E 's/: *[0-9]+ Killed/: PID Killed/'; }
+
+# Asked to, a run writes a line for each case to the file named: its wall,
+# user and sys times in seconds, whether it passed, its area and its name, in
+# the order the cases are listed, not the order they end. Otherwise it prints
+# what it prints when it is not asked.
+runner_writes_each_case_times_when_asked() {
+  fake_suite
+  cat > "$R/test/install.sh" <<'EOF'
+slow() { sleep 1; }
+bad() { fail "it failed"; }
+dies() { kill -9 $$; }
+CASES="slow bad dies"
+EOF
+  echo 'last() { :; }; CASES=last' > "$R/test/task.sh"
+  export OCNUS_TEST_JOBS=4
+  run_suite install task
+  local plain=$out plain_code=$code times=$TMP/times w u s rest
+  local re='^[0-9]+\.[0-9]+ [0-9]+\.[0-9]+ [0-9]+\.[0-9]+$'
+  case $plain in *Killed*) ;; *) fail "the shell did not say the case was killed, without the setting: $plain" ;; esac
+  # A file there already is emptied, not added to.
+  echo 'an old line' > "$times"
+  export OCNUS_TEST_TIMES=$times
+  run_suite install task
+  [ "$code" = "$plain_code" ] || fail "exited $code with the setting, and $plain_code without"
+  [ "$(same_pids "$out")" = "$(same_pids "$plain")" ] ||
+    fail "printed other than it does without the setting:
+--- with it
+$out
+--- without it
+$plain"
+  [ "$(cut -d ' ' -f 4- "$times")" = "passed install slow
+failed install bad
+failed install dies
+passed task last" ] || fail "not a line per case, in the order listed: $(cat "$times")"
+  while read -r w u s rest; do
+    [[ "$w $u $s" =~ $re ]] || fail "the times are not three numbers of seconds: $w $u $s $rest"
+  done < "$times"
+  read -r w rest < "$times"
+  [ "${w%%.*}" -ge 1 ] 2>/dev/null || fail "the case that sleeps a second took less: $w"
+}
+
+# A file the run cannot write is refused before any case runs, as a bad
+# OCNUS_TEST_JOBS is.
+runner_refuses_a_times_file_it_cannot_write() {
+  fake_suite
+  echo 'a() { : > "$FAKE/ran"; }; CASES=a' > "$R/test/install.sh"
+  export OCNUS_TEST_TIMES=$TMP/nowhere/times
+  run_suite install
+  [ "$code" = 2 ] || fail "exited $code, not 2: $out"
+  case $out in *OCNUS_TEST_TIMES*) ;; *) fail "did not name the setting: $out" ;; esac
+  case $out in *passed*) fail "ran cases anyway: $out" ;; esac
+  [ ! -e "$FAKE/ran" ] || fail "the case ran"
+}
+
+# The repo's instructions say how to ask for the times, and point to the
+# report of where a run's time goes, which is there.
+runner_times_are_in_the_instructions_for_agents() {
+  grep -qF OCNUS_TEST_TIMES "$ROOT/CLAUDE.md" || fail "CLAUDE.md does not say how to ask for each case's times"
+  grep -qF test/TIMES.md "$ROOT/CLAUDE.md" || fail "CLAUDE.md does not point to test/TIMES.md"
+  [ -s "$ROOT/test/TIMES.md" ] || fail "test/TIMES.md is not there"
+}
+
 CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_listed
   runner_counts_failures_and_exits_non_zero runner_hides_what_a_passing_case_prints
   runner_counts_a_fail_in_a_subshell runner_says_where_it_was_stopped
@@ -737,4 +804,6 @@ CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_liste
   runner_runs_one_at_a_time_in_the_order_they_started runner_waits_its_turn_with_its_own_number
   runner_starts_the_next_run_once_the_one_ahead_is_killed
   runner_starts_the_next_run_once_the_one_ahead_is_stopped_with_ctrl_c
-  runner_shares_unless_set_to_queue runner_lists_the_runs_going"
+  runner_shares_unless_set_to_queue runner_lists_the_runs_going
+  runner_writes_each_case_times_when_asked runner_refuses_a_times_file_it_cannot_write
+  runner_times_are_in_the_instructions_for_agents"
