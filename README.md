@@ -92,7 +92,8 @@ and the two phase profiles in [agents/](agents/), which it links into
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds ocnus's panels: the Ocnus spaces panel, the Cards
 and Steps panels, the Step counts section right above the Usage section,
-which is above Memory and CPU, the Layout dropdown and the settings button.
+which is above Memory and CPU, the Test runs section right under CPU, the
+Layout dropdown and the settings button.
 Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows. The Layout dropdown lists
@@ -271,7 +272,10 @@ turn, having its turn or running with `OCNUS_TEST_JOBS`, how long ago it
 started, and how many processors it holds, such as `5/10`. A run that
 started before a switch and still goes the way it started, sharing though the
 runs now queue, or waiting though they now share, is marked `old mode`. With
-no run going it says so in one line.
+no run going it says so in one line. In Herdr, the Test runs section, right
+under CPU in the `default` layout's sidebar, shows the same, reading
+`ocnus tests ls --json` every 2 seconds: one line with no run going, and a
+row taller for each run going, as far as the window has room.
 
 The file also says whether breakdown, the last step of the write-up phase,
 asks you to approve each card, as `"approval": {"breakdown": true}` or

@@ -21,7 +21,8 @@ the `host` tests the real `git`, `perl` and `shasum` too, the `linear`,
 the real `git` and `jq`, the `guard` and `brief` tests all three, the
 `after-merge` tests the real `git`, the `runner` tests the real `perl` and
 `jq`, and the `banner` tests the real `script`, `stty`, `perl` and `jq`; they
-have to be in `/usr/bin` or `/bin`. The `memory` tests use the real `node`, which they
+have to be in `/usr/bin` or `/bin`. The `memory` tests, and the `test-runs`
+cases that run the Test runs section's `fit.js`, use the real `node`, which they
 find on the `PATH` the run starts with, wherever it is, and they fail,
 saying so, when there is none. The `banner` cases run ocnus in a terminal,
 which `in_terminal` in `test/helpers.sh` makes with `script`.

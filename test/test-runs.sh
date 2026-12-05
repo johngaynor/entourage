@@ -2,7 +2,9 @@
 # ocnus's own tests going on this machine, from the pool test/run.sh keeps,
 # and how each uses the processors. A run going is a sleep started in the
 # folder its line should name, with an entry in the case's pool, and a gone
-# run is an entry whose process has ended. Sourced by test/run.sh.
+# run is an entry whose process has ended. Then for the Test runs section
+# (herdr/mods/test-runs), which draws what `tests ls --json` prints. Sourced
+# by test/run.sh.
 
 # The case's pool and settings file, in its own HOME.
 runs_pool() { printf '%s' "$HOME/.config/ocnus/test-runs"; }
@@ -327,6 +329,209 @@ tests_ls_with_no_runs_says_so() {
   stops_with "$want"
 }
 
+# --- the Test runs section --------------------------------------------------
+
+# The Test runs section, which draws what `tests ls --json` prints. How tall
+# its block may grow, and how many rows show, is worked out in fit.js, which
+# imports nothing, so node runs it here on the repo's own default.json. What
+# main.js runs and draws is read from its source, since only Herdr can run
+# it.
+TEST_RUNS_MOD=$ROOT/herdr/mods/test-runs
+
+# node, which runs fit.js: the binary of the one on the PATH the run starts
+# with, as test/memory.sh finds it, since setup narrows the PATH to /usr/bin
+# and /bin. Empty when there is no node.
+NODE=$(node -p 'process.execPath' 2>/dev/null) || NODE=
+
+# fit_js <layout> <checks>: what node prints for the checks, which are
+# JavaScript run after fit.js as one module, so they call what it exports by
+# name. layout is the layout given, as JSON, and FIT_OTHERS, when it is set,
+# is in the checks' environment. Fails, saying why, when there is no node or
+# no fit.js.
+fit_js() {
+  [ -n "$NODE" ] ||
+    { echo "there is no node on the PATH the tests started with, and it takes one to run fit.js"; return 1; }
+  [ -f "$TEST_RUNS_MOD/fit.js" ] || { echo "there is no herdr/mods/test-runs/fit.js"; return 1; }
+  {
+    cat "$TEST_RUNS_MOD/fit.js"
+    printf '\n%s\n%s\n' 'const layout = JSON.parse(process.env.FIT_LAYOUT);' "$2"
+  } | FIT_LAYOUT=$1 "$NODE" --input-type=module 2>&1
+}
+
+# The section's code in the files named, without the lines that are comments.
+test_runs_code() {
+  local f
+  for f in "$@"; do grep -v '^ *//' "$TEST_RUNS_MOD/$f"; done
+}
+
+# The section sits in the default layout's sidebar directly under CPU: in
+# the one block of the layout that names the mod, the sidebar's own child
+# right after CPU's, and shown. Its px is one line, as fit.js sizes the block
+# with no run going, so it starts as small as it can be. Its mod.json leaves
+# placing it to the layouts, and titles it Test runs. Its root draws the line
+# above it that the Usage section's does, as CPU's does.
+test_runs_section_sits_under_cpu() {
+  local layout=$ROOT/herdr/layouts/default.json one want
+  one=$(fit_js '{}' 'console.log(fit(0, 1000).px);') || { fail "$one"; return; }
+  jq -e --argjson one "$one" '
+    def nodes: ., (.children[]? | nodes);
+    ([nodes | select(.content.mod? == "test-runs")] | length) == 1
+      and ([nodes | select(.id? == "sidebar")][0].children as $side
+        | ($side | map(.content.mod? // "") | index("cpu")) as $cpu
+        | $cpu != null and ($side[$cpu + 1] | .id == "test-runs" and .type == "block"
+            and .content == {mod: "test-runs"} and .size == {px: $one} and (.hidden | not)))' \
+    "$layout" >/dev/null 2>&1 ||
+    fail "default.json does not place the test-runs mod once, in a shown block of $one px that is the sidebar's child right after cpu: $(jq -c '[.. | objects | select(.id? == "sidebar")][0].children | map([.id, .size])' "$layout")"
+  jq -e '.place == "none" and .title == "Test runs"' "$TEST_RUNS_MOD/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/test-runs/mod.json is not titled Test runs and placed by the layouts alone: $(cat "$TEST_RUNS_MOD/mod.json" 2>&1)"
+  [ -f "$TEST_RUNS_MOD/main.js" ] || { fail "there is no herdr/mods/test-runs/main.js"; return; }
+  want='.bg(t.chrome).border_t(1).border_color(t.border)'
+  grep -qF -- "$want" "$ROOT/herdr/mods/usage/main.js" || fail "the Usage section's root no longer has: $want"
+  grep -qF -- "$want" "$TEST_RUNS_MOD/main.js" ||
+    fail "main.js's root does not draw the line above it that the Usage section's does: $want"
+}
+
+# The section is as tall as what it shows, by resizing its own block to the
+# px fit.js gives: one line with no run going, a row taller for each run
+# going, and smaller again as runs end. The room the block may take is the
+# window's height less what every other child of its column needs at least:
+# the px of each block of the sidebar, and the min of each list in the
+# column of lists; a hidden one needs none. So in a window too short for a
+# row for every run, the rows that fit show, the first ones in the order
+# the runs started, and a line under them says how many more there are,
+# with every other child of the sidebar at its px and the lists at their
+# min. With no room for that line either, the first line says how many there
+# are, and the block is never less than one line. A block that is not a
+# column's child, or a window whose height is not known, gets no px, and
+# every row. The showcase places the block in its sidebar, so it grows there
+# too.
+test_runs_section_fits_the_window() {
+  local layout others out want
+  layout=$(cat "$ROOT/herdr/layouts/default.json")
+  # What every other child of the sidebar needs at least, from the layout:
+  # each block's px, and the column of lists at its lists' min.
+  others=$(jq '[.. | objects | select(.id? == "sidebar")][0].children
+    | map(select(.content.mod? != "test-runs") | .size.px // ([.children[]?.min] | add)) | add' <<< "$layout")
+  out=$(FIT_OTHERS=$others fit_js "$layout" '
+    const others = Number(process.env.FIT_OTHERS);
+    const show = (s) => JSON.stringify([s.rows, s.more, s.px]);
+    const mine = (l) => find(l, (n) => n.content?.mod === "test-runs");
+    const at = mine(layout);
+    const tall = others + 400;
+    console.log(room(at, tall) === tall - others, [0, 1, 2, 5, 3, 0].map((n) => show(fit(n, room(at, tall)))).join(" "));
+    const short = others + 84;
+    const six = fit(6, room(at, short));
+    console.log(room(at, short), show(six), others + six.px <= short);
+    const rooms = [[3, 74], [4, 74], [6, 50], [6, 42], [6, 10], [0, 10], [3, null]];
+    console.log(rooms.map(([n, r]) => show(fit(n, r))).join(" "));
+    console.log(rooms.map(([n, r]) => below(fit(n, r))).join(" "));
+    const hidden = JSON.parse(process.env.FIT_LAYOUT);
+    const footer = find(hidden, (n) => n.id === "sidebar-footer").node;
+    footer.hidden = true;
+    console.log(room(mine(hidden), short) - room(at, short) === footer.size.px);
+    const row = { id: "root", type: "row", children: [
+      { id: "a", type: "block", size: { px: 30 } },
+      { id: "test-runs", type: "block", content: { mod: "test-runs" }, size: { px: 27 } }] };
+    console.log(room(mine(row), 1000), room(find(layout, () => false), 1000), room(at, null), show(fit(3, null)));') ||
+    { fail "$out"; return; }
+  want="true [0,0,27] [1,0,43] [2,0,59] [5,0,106] [3,0,74] [0,0,27]
+84 [2,4,74] true
+[3,0,74] [2,2,74] [0,6,43] [0,6,27] [0,6,27] [0,0,27] [3,0,null]
+false true true false false false false
+true
+null null null [3,0,null]"
+  [ "$out" = "$want" ] ||
+    fail "fit.js did not size the block as it should, with every other child of the sidebar needing $others px. It gave:
+$out
+and not:
+$want"
+  # The showcase, which places every mod, places the section in its sidebar
+  # too, as a child of that column, so that it grows there as on default.
+  out=$(fit_js "$(cat "$ROOT/herdr/layouts/showcase.json" 2>/dev/null || echo null)" '
+    const at = find(layout, (n) => n.content?.mod === "test-runs");
+    console.log(at?.parent?.id, at?.parent?.type, room(at, 1000) !== null);') || { fail "$out"; return; }
+  [ "$out" = 'sidebar column true' ] ||
+    fail "showcase.json does not place the test-runs mod as a child of its sidebar, so that it can grow: $out"
+  for want in 'const MOD = "test-runs";' 'find(layout(), (n) => n.content?.mod === MOD)' \
+    'fit(count, room(at, this.tall))' 'run("layout.resize", { id: at.node.id, px })' 'runs.slice(0, shown.rows)' \
+    'globalThis.window.viewport_size().height / (Number(settings().zoom) || 1)'; do
+    grep -qF -- "$want" "$TEST_RUNS_MOD/main.js" 2>/dev/null || fail "main.js does not have: $want"
+  done
+}
+
+# The section draws what `ocnus tests ls --json` gives, every 2 seconds
+# while the window can be seen, and works nothing out about the runs: it
+# runs ocnus, or the copy it is linked from, and nothing else, and names
+# nothing of the pool, of ps or lsof, or of the settings file. fit.js
+# imports nothing, which is what lets node run it here. When ocnus cannot
+# read the runs or the setting, the section shows what it said on its one
+# line, and an ocnus from before `tests ls`, which answers with its usage or
+# its help, as one too old for the section.
+test_runs_mod_asks_ocnus() {
+  local f=$TEST_RUNS_MOD/main.js code runner rest runs want from
+  [ -f "$f" ] || { fail "there is no herdr/mods/test-runs/main.js"; return; }
+  [ -f "$TEST_RUNS_MOD/fit.js" ] || { fail "there is no herdr/mods/test-runs/fit.js"; return; }
+  for want in '["tests", "ls", "--json"]' 'const READ_MS = 2000;' 'cx.timer.every(READ_MS, ' \
+    'if (this.busy || window()?.visible === false) return;' 'if (checking()) return;' \
+    'const LINKED_AT = "/herdr/mods/test-runs";'; do
+    grep -qF -- "$want" "$f" || fail "main.js does not have: $want"
+  done
+  # Its code, without comments or the sample `herdr-app check` draws.
+  code=$(awk '/^const SAMPLE = /{ skip = 1 } !skip && !/^ *\/\//{ print } skip && /^};/{ skip = 0 }' "$f")
+  code="$code
+$(test_runs_code fit.js)"
+  for want in /runs/ /slots/ lsof settings.json readTextFile writeTextFile watchFolder; do
+    case $code in *"$want"*) fail "the section names $want outside its sample: that is ocnus's to read" ;; esac
+  done
+  ! grep -qw ps <<< "$code" || fail "the section names ps: $(grep -w ps <<< "$code")"
+  runner=$(printf '%s\n' "$code" | awk '/^  async ocnus\(args\) \{/{ on = 1 } on { print } on && /^  }/{ exit }')
+  [ -n "$runner" ] || { fail "main.js has no ocnus(args)"; return; }
+  rest=$(printf '%s\n' "$code" | awk '/^  async ocnus\(args\) \{/{ on = 1 } !on { print } on && /^  }/{ on = 0 }')
+  case $rest in *'exec('*) fail "the section runs a command outside ocnus(): $(printf '%s\n' "$rest" | grep -F 'exec(')" ;; esac
+  runs=$(printf '%s\n' "$runner" | grep -o 'exec([^,]*' | grep -vx 'exec(this\.cmd' | grep -vx 'exec("readlink"')
+  [ -z "$runs" ] || fail "ocnus() runs something other than ocnus: $runs"
+  from=$(test_runs_code main.js | sed -n 's/^import .* from "\(.*\)";$/\1/p' | LC_ALL=C sort | tr '\n' ' ')
+  [ "$from" = './fit.js gpui-base gpui-kit herdr ' ] ||
+    fail "main.js imports from something other than Herdr's modules and fit.js: $from"
+  ! grep -qE '^import |require\(|process\.' <<< "$(test_runs_code fit.js)" ||
+    fail "fit.js imports something, or reads the process it runs in, so node cannot run it as Herdr does"
+  for want in 'const OLD_CLI = "This ocnus is too old for Test runs. Run: ocnus update";' \
+    'text.startsWith("set up and maintain") || text.startsWith("usage:") ? OLD_CLI' \
+    'else error = r.code === 0 ? OLD_CLI : failure(r);' \
+    'const count = this.error || narrow() ? 0 : this.view?.runs.length ?? 0;' \
+    '.text_color(t.blocked).truncate().tooltip(error).child(error)'; do
+    grep -qF -- "$want" "$f" || fail "main.js does not have: $want"
+  done
+}
+
+# herdr/README.md's table has a row for the mod, its row for the default
+# layout names the section right under CPU, and The Test runs section says
+# what a row shows and when the block grows. README.md's sentence on the
+# default layout, under Setting up a machine, names the section right under
+# CPU too. A sentence may wrap onto the next line, so each is read as one.
+readmes_describe_the_test_runs_section() {
+  local row part text want
+  row=$(grep -F '| `mods/test-runs/` |' "$ROOT/herdr/README.md") || row=
+  [ -n "$row" ] || fail "herdr/README.md's table has no row for mods/test-runs/"
+  case $row in *'[The Test runs section](#the-test-runs-section)'*) ;;
+    *) fail "herdr/README.md's row for mods/test-runs/ does not point to The Test runs section: $row" ;; esac
+  row=$(grep -F '| `layouts/default.json` |' "$ROOT/herdr/README.md") || row=
+  case $row in *'the Test runs section right under CPU'*) ;;
+    *) fail "herdr/README.md's row for layouts/default.json does not name the Test runs section right under CPU: $row" ;; esac
+  part=$(awk '/^#+ / { on = ($0 == "### The Test runs section") } on' "$ROOT/herdr/README.md")
+  [ -n "$part" ] || { fail "herdr/README.md has no The Test runs section"; return; }
+  text=$(printf '%s' "$part" | tr '\n' ' ')
+  for want in 'ocnus tests ls --json' 'every 2 seconds' '+N more' 'how long ago it started' \
+    'the processors it holds' '`old mode`' 'No test runs going' 'a row taller'; do
+    case $text in *"$want"*) ;; *) fail "herdr/README.md's The Test runs section does not say: $want" ;; esac
+  done
+  text=$(awk '/^## / { on = ($0 == "## Setting up a machine") } on' "$ROOT/README.md" | tr '\n' ' ')
+  grep -qE 'the Test runs section +right +under +CPU' <<< "$text" ||
+    fail "README.md's Setting up a machine does not name the Test runs section right under CPU"
+}
+
 CASES="tests_ls_lists_the_runs_going tests_ls_says_how_each_run_is_going
   tests_ls_marks_a_run_from_before_the_switch readmes_describe_tests_ls
-  tests_ls_with_no_runs_says_so"
+  tests_ls_with_no_runs_says_so test_runs_section_sits_under_cpu
+  test_runs_section_fits_the_window test_runs_mod_asks_ocnus
+  readmes_describe_the_test_runs_section"

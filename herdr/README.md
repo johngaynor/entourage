@@ -10,6 +10,7 @@ layouts (whole-window arrangements of mods).
 | `mods/cpu/` | Live CPU usage with a scrolling history. macOS only (reads `/usr/bin/top`). |
 | `mods/memory/` | Live memory use with a scrolling history, like the CPU mod's: memory used out of the Mac's total, in GB, as Activity Monitor's Memory Used counts it. Each reading is a bar as high as the share of the Mac's memory in use, coloured by macOS's memory pressure: green for normal, yellow for warning, red for critical. Under the figure, `claude` is the resident memory of every process whose command is `claude`: ocnus's agents, while their harness is `claude`, and any Claude Code session you opened yourself, but not what they run, such as a test run, which counts in memory used alone. So it is not the recorder's `mem_agents_mb`, which counts every process under a terminal labelled with one of your spaces (see [Recording the host](#recording-the-host)). `swap` is the swap in use. It reads macOS itself, so it shows the same whether recording is on or off. macOS only (reads `sysctl`, `vm_stat` and `ps`). |
 | `mods/usage/` | The Usage section, above Memory and CPU, and as small: how much of your Claude subscription's five-hour and weekly usage limits is used, as a percentage and a bar each, and when each resets, as the agents ocnus starts last read them. See [The Usage section](#the-usage-section). |
+| `mods/test-runs/` | The Test runs section, right under CPU: the runs of ocnus's own tests going on this machine, a row each with its card or folder, how it is going, how long ago it started and the processors it holds, and whether `ocnus tests` has them share the processors or queue. It is one line with no run going, a row taller for each run going, and never takes room another section of the sidebar needs. See [The Test runs section](#the-test-runs-section). |
 | `mods/layout-switch/` | A dropdown that shows the current layout and switches to another. |
 | `mods/ocnus-spaces/` | The Ocnus spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
@@ -17,8 +18,8 @@ layouts (whole-window arrangements of mods).
 | `mods/step-counts/` | The Step counts section, right above Usage and about as small: the seven steps, each with a dot for every card of the space that is showing that stands on it, coloured by how the card's agent is doing, and how many there are. See [The Step counts section](#the-step-counts-section). |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing but a note saying what it does, and that only where a layout asks for it, as `showcase` does. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section, the Memory mod and the CPU mod in the sidebar, with the Step counts right above Usage, Usage above Memory and CPU, and Memory right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
-| `layouts/showcase.json` | For seeing each mod working before you choose what to put in a layout of your own: it places every mod ocnus ships, each in a block of its own that shows as soon as the layout opens, and each is the mod itself, on this machine's own data, as on `default`. It is `default` with two changes: the Usage section, the Memory mod and the CPU mod leave the sidebar for a row along the bottom, under the terminals, and `names` sits at the end of that row, where it draws a note saying that it draws nothing, and what it does. `npm test` fails, naming the mod, when a mod in `mods/` is not on it, so a card that adds a mod adds it here too. |
+| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section, the Memory mod, the CPU mod and the Test runs section in the sidebar, with the Step counts right above Usage, Usage above Memory and CPU, Memory right above CPU, and the Test runs section right under CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/showcase.json` | For seeing each mod working before you choose what to put in a layout of your own: it places every mod ocnus ships, each in a block of its own that shows as soon as the layout opens, and each is the mod itself, on this machine's own data, as on `default`. It is `default` with two changes: the Usage section, the Memory mod and the CPU mod leave the sidebar for a row along the bottom, under the terminals, which leaves the Test runs section right under the Step counts, and `names` sits at the end of that row, where it draws a note saying that it draws nothing, and what it does. `npm test` fails, naming the mod, when a mod in `mods/` is not on it, so a card that adds a mod adds it here too. |
 | `layouts/vibe.json` | Three columns side by side, each the window's full height, for steering every agent without reading code. The left one is the sidebar, 268px wide as `default`'s is: Herdr's brand, the layout dropdown, the Ocnus spaces panel and, at its bottom, the Step counts section, the Usage section, the Memory mod and the CPU mod, stacked in that order with nothing between them. The middle one is the place for the card list (LAB-237) above the place for Brainstorm (LAB-240), and the right one is the place for Needs you (LAB-238), which turns into the opened agent (LAB-239). Those three places are still empty: each is a column with nothing in it, which its card swaps for the mod's block, so the layout names no mod that is not installed. It shows no files, diffs or split terminals: it has no Files panel, no Changes panel, no tab bar and no block for a tab's terminals, shown or hidden, so code is only in the pull requests. It has no settings button and no footer either: the settings button is on `default`, and Herdr's Settings still opens by its key. The `names` mod is beside the brand, in a block 1px wide. `layouts/vibe.svg`, beside it, is its picture in Herdr's Settings: `ocnus install` and `ocnus update` link it, and `ocnus status` lists it, as they do a layout. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
@@ -1956,7 +1957,8 @@ ocnus tests ls [--json]
   `card` is null outside a task, `state` is `share`, `wait`, `jobs` or
   `turn`, and `doing` gives its words, `mark` is `"old mode"` or null, and
   `tip` says what the mark means, `age` is how long ago the run started, as
-  text, and `holds` is its `slots` out of `cpus`, such as `"5/10"`.
+  text, and `holds` is its `slots` out of `cpus`, such as `"5/10"`. The
+  Test runs section draws it (see [The Test runs section](#the-test-runs-section)).
 - **In Herdr, the settings button shows it and switches it** between share
   and queue with a click, through these commands (see
   [The settings button](#the-settings-button)).
@@ -1969,6 +1971,54 @@ ocnus tests ls [--json]
   The build phase's skills run every test command through it. A run of
   `npm test` through it shares the processors, or waits its turn, as it
   does run alone.
+
+### The Test runs section
+
+On the `default` layout, the Test runs section sits in the sidebar right
+under CPU, with the same line above it as the Usage and CPU sections: the
+runs of ocnus's own tests going on this machine, and whether `ocnus tests`
+has them share the processors or queue. So you can see why the CPU looks as
+it does, and why a run still shares after a switch to queue, without leaving
+Herdr.
+
+- **Its first line is `Test runs`, with `share` or `queue` at its right**:
+  which way `ocnus tests` is set (see
+  [Test runs one at a time](#test-runs-one-at-a-time)). With no run going,
+  that one line is all it is, and says `No test runs going`.
+- **A row for each run going**, in the order the runs started, which is the
+  order the waiting ones get their turns. A row shows the run's card, such
+  as `LAB-241`, when it was started in a task's folder, and its folder's
+  name otherwise; how it is going, `sharing`, `waiting`, `its turn` or
+  `OCNUS_TEST_JOBS`, with `old mode` after it in yellow for a run started
+  before a switch that still goes the way it started; how long ago it
+  started, its wait for a turn included, such as `13m 02s`; and the
+  processors it holds out of the machine's, such as `5/10`. Over a marked
+  row, the tooltip says what the mark means.
+- **It is as tall as what it shows**, with no click: one line with no run
+  going, a row taller for each run going, and smaller again as runs end. It
+  resizes its own block, and Herdr keeps that size as a click of the
+  layout's, in `~/.config/herdr-app/layouts/.state/`, never in
+  `default.json`.
+- **It never takes room another section needs.** It grows only into what
+  the window has left once every other section of the sidebar has its size
+  and each list its least height. When that is short of a row for every run,
+  the rows that fit show, the first ones in that order, and a last line,
+  `+N more`, says how many more runs there are; with room for one line
+  alone, that line says it. A window made taller or shorter shows more rows
+  or fewer from the next read.
+- **It reads every 2 seconds** while the window can be seen, with
+  `ocnus tests ls --json`, and works nothing out itself: each run's name,
+  how it is going, its mark and what the mark means, how long ago it started
+  and the processors it holds come from the command. So a run that starts,
+  ends or gets its turn, and a switch of the setting, show within a few
+  seconds. When `ocnus` is not on Herdr's `PATH`, it runs the copy the mod
+  is linked from.
+- **When it cannot read the runs or the setting**, its one line says why,
+  as `ocnus tests ls` does, and an `ocnus` from before `tests ls` says to
+  run `ocnus update`. The rest of the sidebar works as before.
+- **On the sidebar's rail** it shows only how many runs are going.
+- **It only shows.** The settings button, `ocnus tests share` and
+  `ocnus tests queue` switch the setting.
 
 ### The breakdown approval
 
