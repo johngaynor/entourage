@@ -959,6 +959,12 @@ EOF
   chmod +x "$TMP/bin/ps"
 }
 
+# The machine has this many processors, as test/run.sh and `tests ls` see it.
+stub_getconf() {
+  printf '#!/usr/bin/env bash\necho %s\n' "$1" > "$TMP/bin/getconf"
+  chmod +x "$TMP/bin/getconf"
+}
+
 # What ocnus's watch on the merges leaves for `task log`, as `task
 # merges` writes it. merges_file: its pass $3 seconds ago saw, for the card
 # $2 of the space $1, what $4 says: open, merged, closed <urls>,

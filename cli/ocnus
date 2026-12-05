@@ -75,6 +75,10 @@ Usage:
   ocnus tests [share|queue|--json]     say whether the runs of ocnus's own tests on this
                                        machine share its processors or go one at a time, or set it
                                        (--json for programs)
+  ocnus tests ls [--json]              list the runs of ocnus's own tests going on this machine,
+                                       each with its card or folder, whether it is sharing, waiting,
+                                       having its turn or running with OCNUS_TEST_JOBS, how long
+                                       ago it started and the processors it holds (--json for programs)
   ocnus tests run <command> [<arg>...] run a test command as it is, and record the test run while
                                        the host is recorded, as the build phase's skills do
   ocnus approval [--json | --breakdown on|off]
@@ -388,6 +392,19 @@ how many runs are ahead of it, and starts no case until none that started
 before it is going; then it has every processor. A run with
 OCNUS_TEST_JOBS set waits its turn too. Each run reads the file as it
 starts.
+`tests ls` lists the runs going, from test-runs in ocnus's folder, in the
+order they started, which is the order the waiting ones get their turns.
+Each line names the run's card, such as LAB-241, when it was started in a
+task's folder, and its folder's name otherwise, then says whether it is
+sharing the processors, waiting its turn, having its turn or running with
+OCNUS_TEST_JOBS, how long ago it started, its wait included, and how many
+processors it holds out of the machine's, such as 5/10. A run still going
+the other way from the setting, since it started before the switch, is
+marked old mode: one that runs beside a run that started before it, with
+queue, and one that waits its turn, with share. With no run going it says so
+in one line, and `tests ls --json` says the same as one line for programs.
+It only reads: a run whose process has gone, as after kill -9, has no line,
+and its entry stays in the pool.
 The file holds "approval" too, as {"breakdown": true} or false: whether
 breakdown, the last step of the write-up phase, asks you to approve each card
 and waits for your answer. `approval --breakdown off` turns that off and
@@ -444,9 +461,9 @@ file cannot set.
 The copy of ocnus in a git worktree of the ocnus repo, run as
 ./cli/ocnus, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
-profile ls, linear archive alone or with --json, tests alone or with
---json, approval alone or with --json, billing alone or with --json, usage
-alone or with --json, task ls and task log. Every other command
+profile ls, linear archive alone or with --json, tests and tests ls, each
+alone or with --json, approval alone or with --json, billing alone or with
+--json, usage alone or with --json, task ls and task log. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 OCNUS_LIVE=1, set for that one run, runs it for real. The installed
 ocnus is never stopped, whatever folder it is run from.

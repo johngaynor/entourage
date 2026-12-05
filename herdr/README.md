@@ -1426,6 +1426,7 @@ processors, as `"tests": "share"` or `"queue"` beside `"profiles"`.
 
 ```sh
 ocnus tests [share|queue|--json]
+ocnus tests ls [--json]
 ```
 
 - **They share until you choose otherwise.** With no `"tests"` in the file,
@@ -1457,11 +1458,45 @@ ocnus tests [share|queue|--json]
   is already going, or waiting, keeps to what it started with. A run that
   does not find `"queue"` there, with no file, no `jq` or a file that is not
   valid settings, shares.
+- **`tests ls` lists the runs going**, from `test-runs` in
+  `~/.config/ocnus`, in the order they started, which is the order the
+  waiting ones get their turns, under the setting's sentence as `tests` says
+  it. A line names its run's card, such as `LAB-241`, when the run was
+  started in a task's folder, in a worktree there or in the folder itself,
+  and its folder's name otherwise, such as `ocnus` for a clone. Then it says
+  how the run is going, in one of four words: `sharing` the processors,
+  `waiting` its turn, `its turn`, for the first run going with `queue`,
+  which has the processors, or `OCNUS_TEST_JOBS`, for a run with that set.
+  Last come how long ago the run started, its wait for a turn included, such
+  as `13m 02s ago`, and how many processors it holds now out of the
+  machine's, such as `5/10 processors`: one for each case it has going, so a
+  run with `OCNUS_TEST_JOBS` set can hold more than there are.
+- **`old mode` marks a run started before the switch** that still goes the
+  way it started, since a run reads the setting only as it starts. With
+  `queue`, it is a run sharing the processors, or running with
+  `OCNUS_TEST_JOBS`, beside a run that started before it; with `share`, a run
+  still waiting its turn. A run that waited its turn under `queue` and now
+  has the processors reads `its turn`, and is not marked. The mark changes
+  nothing: it says why a run still shares, or waits, after the switch.
+- **With no run going, `tests ls` says so in one line**, with the setting's
+  sentence. A run whose process has gone, as after `kill -9`, has no line,
+  and its entry stays in the pool until a test run removes it: `tests ls`
+  only reads. When it cannot read the settings or the pool, or has no `jq`,
+  it says why in one line, as `tests` does, and exits non-zero.
+- **`tests ls --json` prints the same as one line** for programs:
+  `{"file":"…/settings.json","tests":"queue","cpus":10,"note":null,"runs":[…]}`,
+  with `note` `"No test runs going"` when there are none. Each run is
+  `{"number","pid","name","card","folder","state","doing","mark","tip","age","slots","holds"}`:
+  `card` is null outside a task, `state` is `share`, `wait`, `jobs` or
+  `turn`, and `doing` gives its words, `mark` is `"old mode"` or null, and
+  `tip` says what the mark means, `age` is how long ago the run started, as
+  text, and `holds` is its `slots` out of `cpus`, such as `"5/10"`.
 - **In Herdr, the settings button shows it and switches it** between share
   and queue with a click, through these commands (see
   [The settings button](#the-settings-button)).
-- **In a worktree**, `./cli/ocnus tests`, alone or with `--json`, reads as
-  the installed copy does; `share`, `queue` and `run` are refused.
+- **In a worktree**, `./cli/ocnus tests` and `./cli/ocnus tests ls`, each
+  alone or with `--json`, read as the installed copy does; `share`, `queue`
+  and `run` are refused.
 - **`tests run <command>` is something else**: it runs a test command,
   whole suite or part, in any repo, and records the test run in the host's
   readings while recording is on (see [Recording the host](#recording-the-host)).
