@@ -767,7 +767,14 @@ curl_count() { curl_calls | grep -c '' || true; }
 # each repository() of the query, by the owner, name and branch passed for
 # it with -f, from the answers of the repo of that name: its pull requests on
 # that branch, or on any branch when they name none (pr_on), newest first and
-# as many as the query asks for. A call counts once for each repo it names,
+# as many as the query asks for. Each has its url, its state and its
+# mergeable, and, only when the query asks for statusCheckRollup { state },
+# what its checks came to: the answer's own statusCheckRollup, which is null
+# for a pull request with no checks, or one still PENDING when the answer has
+# none. A pull request whose answer has a checksError gets null for them, and
+# the whole answer an error at its statusCheckRollup with those words, after
+# which gh exits 1, as it does when its token may not read the checks. A
+# call counts once for each repo it names,
 # however many times. With $TMP/gh/<repo>/N.missing, GitHub cannot find the
 # repo at its Nth call: its part of the answer is null, with an error, and gh
 # exits 1 once it has printed the answer, as it does.
@@ -886,6 +893,9 @@ re='first: ([0-9]+)'
 [[ $query =~ $re ]] && first=${BASH_REMATCH[1]}
 re='orderBy: \{field: CREATED_AT, direction: (ASC|DESC)\}'
 [[ $query =~ $re ]] && order=${BASH_REMATCH[1]}
+rollup=false
+re='statusCheckRollup \{ state \}'
+[[ $query =~ $re ]] && rollup=true
 re='([A-Za-z0-9_]+): repository\(owner: \$([A-Za-z0-9_]+), name: \$([A-Za-z0-9_]+)\) \{ pullRequests\(headRefName: \$([A-Za-z0-9_]+)'
 aliases=() owners=() names=() branches=() rest=$query
 while [[ $rest =~ $re ]]; do
@@ -916,17 +926,28 @@ for ((i = 0; i < ${#aliases[@]}; i++)); do
   method=$(cat "$TMP/gh/${names[i]}/method" 2>/dev/null || echo MERGE)
   entries+=("$(answer_at "${names[i]}" "$n" |
     jq -c --arg a "${aliases[i]}" --arg b "${branches[i]}" --arg order "$order" --argjson first "$first" \
-      --argjson mergeable "$mergeable" --arg method "$method" \
-      '{alias: $a, data: ({pullRequests: {nodes: (map(select((.headRefName // $b) == $b))
+      --argjson mergeable "$mergeable" --arg method "$method" --argjson rollup "$rollup" \
+      '(map(select((.headRefName // $b) == $b))
         | (if $order == "" then . else sort_by(.createdAt) | (if $order == "DESC" then reverse else . end) end)
-        | (if $first == null then . else .[:$first] end)
-        | map(if $mergeable == 0 then {url, state, mergeable: (.mergeable // "MERGEABLE")}
-            else ("PR_" + (.url | capture("/(?<r>[^/]+)/pull/(?<n>[0-9]+)$") | "\(.r)_\(.n)")) as $id
-              | {id: $id, url, state,
-                 mergeStateStatus: (.mergeStateStatus // (if .mergeable == "CONFLICTING" then "DIRTY" else "CLEAN" end)),
-                 headRefOid: (.headRefOid // ("head-of-" + $id))}
-            end))}}
-        + (if $mergeable == 0 then {} else {viewerDefaultMergeMethod: $method} end))}')")
+        | (if $first == null then . else .[:$first] end)) as $prs
+      | {alias: $a, data: ({pullRequests: {nodes: ($prs
+          | map(if $mergeable == 0 then
+                {url, state, mergeable: (.mergeable // "MERGEABLE")}
+                + (if $rollup | not then {}
+                   elif has("checksError") then {statusCheckRollup: null}
+                   elif has("statusCheckRollup") then {statusCheckRollup}
+                   else {statusCheckRollup: {state: "PENDING"}} end)
+              else ("PR_" + (.url | capture("/(?<r>[^/]+)/pull/(?<n>[0-9]+)$") | "\(.r)_\(.n)")) as $id
+                | {id: $id, url, state,
+                   mergeStateStatus: (.mergeStateStatus // (if .mergeable == "CONFLICTING" then "DIRTY" else "CLEAN" end)),
+                   headRefOid: (.headRefOid // ("head-of-" + $id))}
+              end))}}
+          + (if $mergeable == 0 then {} else {viewerDefaultMergeMethod: $method} end))}
+        + (if $rollup | not then {} else
+            ([$prs | to_entries[] | select(.value | has("checksError"))
+              | {type: "FORBIDDEN", path: [$a, "pullRequests", "nodes", .key, "statusCheckRollup"],
+                 message: .value.checksError}]
+             | if length > 0 then {error: .[0]} else {} end) end)')")
 done
 body=$(printf '%s\n' "${entries[@]}" |
   jq -cs '{data: (map({(.alias): .data}) | add)} + (map(.error // empty) | if length > 0 then {errors: .} else {} end)')
@@ -982,11 +1003,20 @@ gh_no_repo_at() { mkdir -p "$TMP/gh/$1"; : > "$TMP/gh/$1/$2.missing"; }
 gh_reset() { rm -rf "$TMP/gh" "$TMP/gh-calls.log" "$TMP/gh-queries.log" "$TMP/sleep-calls.log"; mkdir -p "$TMP/gh"; }
 
 # GitHub's answer for one pull request: state $1 (OPEN, MERGED or
-# CLOSED), URL $2, opened $3 seconds ago, and whether it can be merged, $4
-# (MERGEABLE when left out, CONFLICTING, or UNKNOWN while GitHub works it out).
+# CLOSED), URL $2, opened $3 seconds ago, whether it can be merged, $4
+# (MERGEABLE when left out or empty, CONFLICTING, or UNKNOWN while GitHub
+# works it out), and what its checks came to, $5, as GitHub's
+# statusCheckRollup says it: PENDING when left out, so that the pull request
+# is open and not yet ready to merge, SUCCESS, FAILURE, ERROR or EXPECTED,
+# none for a pull request with no checks, whose statusCheckRollup is null, or
+# forbidden for one whose checks GitHub will not give gh's token.
 pr_answer() {
   jq -cn --arg state "$1" --arg url "$2" --argjson ago "$3" --arg mergeable "${4:-MERGEABLE}" \
-    '[{url: $url, state: $state, mergeable: $mergeable, createdAt: ((now | floor) - $ago | todate)}]'
+    --arg checks "${5:-PENDING}" \
+    '[{url: $url, state: $state, mergeable: $mergeable, createdAt: ((now | floor) - $ago | todate)}
+      + (if $checks == "forbidden" then {checksError: "Resource not accessible by personal access token"}
+         elif $checks == "none" then {statusCheckRollup: null}
+         else {statusCheckRollup: {state: $checks}} end)]'
 }
 
 # The answer $2, as pr_answer makes it, on the branch $1 alone: the stand-in
@@ -1059,7 +1089,7 @@ EOF
 
 # What ocnus's watch on the merges leaves for `task log`, as `task
 # merges` writes it. merges_file: its pass $3 seconds ago saw, for the card
-# $2 of the space $1, what $4 says: open, merged, closed <urls>,
+# $2 of the space $1, what $4 says: ready, open, merged, closed <urls>,
 # conflict <urls>, failed <gh's error> or none.
 #   merges_file <space> <card> <age> <what>
 merges_file() {

@@ -8,12 +8,18 @@
 # GitHub is asked once a minute, however many cards wait, in however many
 # spaces and repos. The call names each worktree's repo, from its origin
 # (github_repo), and its branch, and asks for that branch's newest pull
-# request. Its answer is read by these rules (GITHUB_READ): only the newest
-# pull request counts, an open one that GitHub says conflicts with its
-# default branch is conflict, and one whose mergeable is still UNKNOWN,
-# while GitHub works that out, is open. Asking
-# GitHub sits here alone, so that another host, such as GitLab, can sit
-# beside it later.
+# request, with whether it can be merged and what its checks came to. Its
+# answer is read by these rules (GITHUB_READ): only the newest pull request
+# counts, an open one that GitHub says conflicts with its default branch is
+# conflict, and one whose mergeable is still UNKNOWN, while GitHub works
+# that out, is open. An open one is ready to merge, ready, when GitHub says
+# that it can be merged, MERGEABLE, and that every check on its newest
+# commit passed: its statusCheckRollup, which sums up its check runs and
+# commit statuses, is SUCCESS, or null, as for a pull request with no
+# checks. It is open while a check is pending, and once one has failed. A
+# review that the repo's rules ask for is not a check, so ready does not say
+# that GitHub would let it merge. Asking GitHub sits here alone, so that
+# another host, such as GitLab, can sit beside it later.
 #
 # `gh search prs` asks across repos too, but it cannot say whether an open
 # pull request is in conflict.
@@ -55,21 +61,28 @@ github_repo() {
 }
 
 # GitHub's answer to github_ask's call, read as one line for each branch it
-# asked about, p0 to p<$n - 1>, in order: merged, open, closed or conflict,
-# then the pull request's URL; none when the branch has none; or failed and
-# GitHub's words when it answered that repo with an error, such as one it
-# cannot find. A closed pull request is closed, whatever GitHub says of its
-# conflicts. An answer that is empty, or holds no data, is an error, so that
-# the whole call counts as failed. With $merge, the answer is
-# github_mergeable's, and an open pull request's line is open, then GitHub's
-# mergeStateStatus for it, the repo's viewerDefaultMergeMethod, the pull
-# request's id, the commit at its head, and its URL.
+# asked about, p0 to p<$n - 1>, in order: merged, ready, open, closed or
+# conflict, then the pull request's URL; none when the branch has none; or
+# failed and GitHub's words when it answered that repo with an error, such
+# as one it cannot find. A closed pull request is closed, whatever GitHub
+# says of its conflicts, and an open one is ready only when it can be merged
+# and its checks passed, or it has none. An error that GitHub gives for a
+# pull request's checks alone, as when gh's token may not read them, fails
+# nothing: the pull request is read without them, so an open one is open,
+# never ready, and a merged one is still merged. An answer that is empty, or
+# holds no data, is an error, so that the whole call counts as failed. With
+# $merge, the answer is github_mergeable's, and an open pull request's line
+# is open, then GitHub's mergeStateStatus for it, the repo's
+# viewerDefaultMergeMethod, the pull request's id, the commit at its head,
+# and its URL: never ready or conflict, which mergeStateStatus says better.
 GITHUB_READ='input
   | if (.data | type) != "object" then error("no data") else . end
   | . as $all
   | ($all.errors // []) as $errors
   | range(0; $n) | "p\(.)" as $alias
-  | ([$errors[] | select((.path // [])[0] == $alias) | .message] | first) as $own
+  | [$errors[] | select((.path // [])[0] == $alias)] as $mine
+  | ([$mine[] | select(any(.path[]; . == "statusCheckRollup") | not) | .message] | first) as $own
+  | any($mine[]; any(.path[]; . == "statusCheckRollup")) as $unchecked
   | $all.data[$alias] as $repo
   | if $own != null then "failed \($own)"
     elif $repo == null then "failed \(([$errors[] | .message] | first) // "GitHub gave no answer for it")"
@@ -80,6 +93,8 @@ GITHUB_READ='input
         elif $merge then
           "open \($pr.mergeStateStatus // "UNKNOWN") \($repo.viewerDefaultMergeMethod // "MERGE") \($pr.id // "-") \($pr.headRefOid // "-") \($pr.url)"
         elif $pr.state == "OPEN" and $pr.mergeable == "CONFLICTING" then "conflict \($pr.url)"
+        elif $pr.state == "OPEN" and $pr.mergeable == "MERGEABLE" and ($unchecked | not)
+          and ($pr.statusCheckRollup == null or $pr.statusCheckRollup.state == "SUCCESS") then "ready \($pr.url)"
         else "open \($pr.url)" end
     end
   | split("\r") | join(" ") | split("\n") | join(" ")'
@@ -96,11 +111,13 @@ GITHUB_CALL_WHY=''
 # or in calls of GITHUB_BATCH when more are given. Each line on stdin is a
 # key, which holds no space, the worktree, and its branch, with the unit
 # separator between them. It prints a line for each, in the same order:
-#   <key> merged|open|closed|conflict <the pull request's URL>
+#   <key> merged|ready|open|closed|conflict <the pull request's URL>
 #   <key> none                       the branch has no pull request
 #   <key> failed <the worktree's folder>: <why>
-# A call that fails as a whole, such as with GitHub out of reach, fails
-# every line it asked about, with gh's words, which GITHUB_CALL_WHY keeps.
+# ready is an open pull request that can be merged and whose checks passed
+# (GITHUB_READ). A call that fails as a whole, such as with GitHub out of
+# reach, fails every line it asked about, with gh's words, which
+# GITHUB_CALL_WHY keeps.
 # GITHUB_SIGN_IN is 1 then when gh needs signing in: it exits 4 when it has
 # no sign-in (gh help exit-codes), and names HTTP 401 when GitHub refuses its
 # token. A repo that GitHub answers with an error fails only its own lines,
@@ -143,7 +160,7 @@ github_pulls() {
 #   github_ask <a folder for gh's answers> <true|false> <ask>...
 github_ask() {
   local scratch=$1 merge=$2 sep=$'\x1f' ask i owner name branch n=0 at=() args=() vars='' body='' code=0 why answer line
-  local fields='nodes { url state mergeable } }'
+  local fields='nodes { url state mergeable statusCheckRollup { state } } }'
   [ "$merge" != true ] || fields='nodes { id url state mergeStateStatus headRefOid } } viewerDefaultMergeMethod'
   shift 2
   for ask in "$@"; do
