@@ -9,7 +9,7 @@ machine running from a clone gets whatever `git pull` brings.
 Run the tests with `npm test`, or one area with `npm test -- task` (the areas
 are the files in `test/`: `install`, `space`, `task`, `skills`, `handoff`,
 `linear`, `runner`, `release`, `guard`, `after-merge`, `profile`, `host`,
-`usage`, `brief`).
+`usage`, `memory`, `brief`).
 A run shows only the cases that fail, each with all it printed, and its last
 line says how many cases passed and how many failed, so one run tells you
 everything: keep its output, in a file if it is long, rather than run it
@@ -19,7 +19,9 @@ and `jq`, the `host` tests the real `git`, `perl` and `shasum` too, the `linear`
 `skills`, `profile` and `usage` tests the real `jq`, the `release` tests the real
 `git` and `jq`, the `guard` and `brief` tests all three, the `after-merge` tests the
 real `git`, and the `runner` tests the real `perl` and `jq`; they have to be
-in `/usr/bin` or `/bin`.
+in `/usr/bin` or `/bin`. The `memory` tests use the real `node`, which they
+find on the `PATH` the run starts with, wherever it is, and they fail,
+saying so, when there is none.
 No test reaches Linear: a
 stand-in `curl` answers from canned files. Cases run side by side, each in a
 process of its own, so a case must not depend on another case or on anything

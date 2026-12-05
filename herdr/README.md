@@ -8,14 +8,16 @@ a layout (a whole-window arrangement of mods).
 | Path | What it is |
 |---|---|
 | `mods/cpu/` | Live CPU usage with a scrolling history. macOS only (reads `/usr/bin/top`). |
-| `mods/usage/` | The Usage section, right above CPU and as small: how much of your Claude subscription's five-hour and weekly usage limits is used, as a percentage and a bar each, and when each resets, as the agents ocnus starts last read them. See [The Usage section](#the-usage-section). |
+| `mods/memory/` | Live memory use with a scrolling history, like the CPU mod's: memory used out of the Mac's total, in GB, as Activity Monitor's Memory Used counts it. Each reading is a bar as high as the share of the Mac's memory in use, coloured by macOS's memory pressure: green for normal, yellow for warning, red for critical. Under the figure, `claude` is the resident memory of every process whose command is `claude`: ocnus's agents, while their harness is `claude`, and any Claude Code session you opened yourself, but not what they run, such as a test run, which counts in memory used alone. So it is not the recorder's `mem_agents_mb`, which counts every process under a terminal labelled with one of your spaces (see [Recording the host](#recording-the-host)). `swap` is the swap in use. It reads macOS itself, so it shows the same whether recording is on or off. macOS only (reads `sysctl`, `vm_stat` and `ps`). |
+| `mods/usage/` | The Usage section, above Memory and CPU, and as small: how much of your Claude subscription's five-hour and weekly usage limits is used, as a percentage and a bar each, and when each resets, as the agents ocnus starts last read them. See [The Usage section](#the-usage-section). |
 | `mods/layout-switch/` | A dropdown that shows the current layout and switches to another. |
 | `mods/ocnus-spaces/` | The Ocnus spaces panel: every space in your config, open or not. Click one to show it; `+` makes a new one. It is not `spaces`, which is Herdr's own list of the spaces it has open. |
 | `mods/cards/` | The open Linear cards of the space that is showing, under their statuses. Start writes a card up with `task new`; Open shows the tab of a card already started. |
 | `mods/steps/` | The steps of the card whose tab is selected: what each did, how long it took, and how long it waited on you. With no card's tab selected, the space's cards and where each stands. |
+| `mods/step-counts/` | The Step counts section, right above Usage and about as small: the seven steps, each with a dot for every card of the space that is showing that stands on it, coloured by how the card's agent is doing, and how many there are. See [The Step counts section](#the-step-counts-section). |
 | `mods/agent-settings/` | The settings button, a cog at the right end of the tab bar, and the popup it opens: the model and effort of each phase profile and dev profile, then the breakdown approval, archiving, the tests setting and billing, each of which a click changes. See [The settings button](#the-settings-button). |
 | `mods/names/` | Draws nothing. It gives the spaces and tabs the app takes in from herdr-core, for agents started while the app was closed, the names ocnus gave them. See [Writing the card up](#writing-the-card-up). |
-| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Usage section and the CPU mod in the sidebar, with Usage right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
+| `layouts/default.json` | Herdr's own layout with ocnus's panels: the Ocnus spaces panel, the `ocnus-spaces` mod, in place of Herdr's own list of spaces; the layout dropdown, the Cards and Steps panels, the Step counts section, the Usage section, the Memory mod and the CPU mod in the sidebar, with the Step counts right above Usage, Usage above Memory and CPU, and Memory right above CPU; and the settings button beside the tabs. Herdr's Agents section, its `agents` mod, is not on it. The tab bar is a row of Herdr's `tabs`, `agent-settings` and `names`, in a block 1px wide, since a mod runs only while a layout places it. |
 | `spaces/template/` | The starting `SPACE.md` for every new space. |
 
 The skills are in [../skills/](../skills/), outside this folder. They are
@@ -324,8 +326,28 @@ ocnus task ls <space> [--json]
   `HTTPS_PROXY`, is still used.
 - **`--json` prints the list as one line for programs**: the space, under the
   key `space`, its teams, and each status with its `name`, its `type`
-  (`triage`, `backlog`, `unstarted` or `started`) and its `cards`, each with an
-  `id`, a `title` and a `url`. When it fails it prints nothing on stdout.
+  (`triage`, `backlog`, `unstarted` or `started`) and its `cards`. Each card
+  has an `id`, a `title` and a `url`, and then where it stands, which the
+  plain list does not show:
+
+  | Key | What it is |
+  |---|---|
+  | `parent` | The card it is a sub-issue of, as `{"id", "title", "subIssues", "done"}`, or `null` for a card with none. The parent is named whatever its status and its team: one that is done or canceled, or in a team the space does not list, is not in the list itself, and is still named here. `subIssues` is how many sub-issues the parent has, and `done` is how many of them are done. Every sub-issue counts towards `subIssues`, whatever its status and its team, a canceled one too. Only one in a completed status counts towards `done`, which is where a card is once its pull requests have merged. |
+  | `place` | Where the card comes among its parent's sub-issues, from 1, in the order they were made. That is the order `ocnus linear read` lists a card's sub-issues in, so the place agrees with the `slice N of M` a brief gives. It is `null` for a card with no parent, and for one that Linear's answer about the sub-issues no longer has, as when its parent changed while the list was read. With the parent's counts, a card can be shown as `place`/`subIssues`, and its parent as `done`/`subIssues` merged. |
+  | `blockedBy` | The cards that block it, each with its `id`, its `title` and its `status`, which is the `name` and the `type` of the status it is in: `[{"id", "title", "status": {"name", "type"}}]`, the form `linear read --json` gives them in. A blocker is listed done or not, and whatever team it is in. A card that is only related to it is not a blocker. A card nothing blocks has an empty list. |
+  | `held` | `true` when the card is in a not-started status, such as Todo, and a card that blocks it, or that blocks its parent, is not done. That is when `task start` holds a card (see [Starting the work](#starting-the-work)): a blocker that is canceled holds it, and one that is done does not. A card in any other status is never held, whatever blocks it. |
+  | `waitsOn` | For a card that is held, the blockers that are not done, its own and then its parent's, each once, in the form of `blockedBy`. Empty for a card that is not held. |
+  | `blockersCut` | `true` when the card may have blockers that were not read, so that `blockedBy` and `waitsOn` may not be all of them and `held` goes by the ones that were read. That is so when Linear has more than 20 relations from other cards to the card, or to the parent of a card in a not-started status, or when Linear's answer left the card or that parent out. |
+
+  To say this, `--json` asks Linear up to two more questions after the
+  list, each only when the list has something to ask about. The first is for
+  the sub-issues of every parent the cards name, all in one question. It is
+  read page by page to the last sub-issue, so a place or a count never stops
+  short. The second is for the blockers of the cards that another card is
+  related to, and of the parents of the cards in a not-started status, 50
+  cards at a time. When either fails, or cannot be read to its end, the
+  command fails rather than print a list without it. When it fails it prints
+  nothing on stdout.
 - **Two teams' cards share a group when their statuses have the same name and
   the same type**, such as a Backlog of type `backlog` in each. A status only
   one team has is a group of its own, and so is one whose name another team
@@ -717,7 +739,10 @@ ocnus task log <space> [<card>]
   every such card in one call, with `gh api graphql`, however many cards wait
   and in however many spaces and repos (past 100 worktrees, in calls of 100).
   It names each worktree's repo by its `origin` on GitHub, and only a
-  branch's newest pull request counts. A
+  branch's newest pull request counts. The same call asks whether each can
+  be merged and what its checks came to, which is how a pass knows that a
+  card is ready to merge (see
+  [The Step counts section](#the-step-counts-section)). A
   repo that GitHub answers with an error, or a worktree whose origin is not on
   GitHub, leaves only its own card as it is, and `task log` says why. It
   records the card's merge, as your answer
@@ -840,7 +865,10 @@ ocnus task log <space> [<card>]
   before. `task log` learns what ocnus's watch saw from the files
   each pass leaves: `~/.config/ocnus/merges/.alive`, the time its
   latest pass began, and `~/.config/ocnus/merges/<space>/<card>`, the
-  time and what it saw of the card's pull requests. Beside them, a pass
+  time and what it saw of the card's pull requests: `closed` or `conflict`
+  with each such pull request's URL, `failed` and why GitHub could not be
+  asked, `ready` once every one of them is open and ready to merge, `open`
+  while one is open and that does not hold, `merged`, or `none`. Beside them, a pass
   whose call to GitHub failed leaves `~/.config/ocnus/merges/.gh`, for
   `ocnus status`: the time, `sign-in` when `gh` needs signing in or else
   `failed`, and `gh`'s words. The next pass whose call works, or that asks
@@ -861,7 +889,14 @@ ocnus task log <space> [<card>]
   when closed), its `label`, `for`, `seconds` and `pulls`: the URLs of the
   pull requests its label names, an empty list for any state but `closed`
   and `conflict`. The card's own `state`, `for` and `seconds` keep
-  their meaning. None of it is stored: it is read from Herdr and those
+  their meaning. With no card, `--json` gives `counts` too, beside `cards`:
+  the seven steps in order, each with its `step`, its `count`, how many
+  cards stand on it, its `marks`, one for each of those cards (`stuck`,
+  `needs-human`, `ready` or `working`, most urgent first, and none at
+  `start`), and its `text`, the count as the Step counts section shows it,
+  such as `2 held` at `start` (see
+  [The Step counts section](#the-step-counts-section)). None of it is
+  stored: it is read from Herdr and those
   files each time, and no row or step's time changes with it. With `jq`
   missing, every card shows as before. With `hc` missing, or with neither
   herdr-core able to list its terminals nor the app open and able to list
@@ -958,6 +993,86 @@ ocnus task log <space> [<card>]
   in the space every second or two, and read `task log` again as soon as a
   tab opens, closes or is renamed, or one of its terminals reports another
   status. They also read it again every 6 seconds.
+
+### The Step counts section
+
+On the `default` layout, the Step counts section sits in the sidebar right
+above Usage, under a line like the one above Usage, and is about as small:
+how many cards are at each step in the space that is showing, and how each
+card's agent is doing, so you can see where the work stands, and what needs
+you, without opening a tab.
+
+- **Seven rows, one for each step**, in two columns: `define`, `plan`,
+  `breakdown` and `start`, then `build`, `review` and `pr`. A row has a dot
+  for each card that stands on its step, and how many there are: `0`, with
+  no dots, when there are none.
+- **A card stands where `ocnus task log <space>` has it**: on the step
+  that comes next after one that is done, or on the step that is asking
+  while it waits on you; and so on the step that was answered, or that
+  failed. Each card is counted once. A card whose pull requests have merged
+  is on no row, and neither is a card with no hand-offs.
+- **A dot's colour says how its card is doing:**
+
+  | Colour | The card |
+  |---|---|
+  | Amber | Needs you: it is waiting on you, or its agent is blocked on a prompt in its tab |
+  | Blue | Its agent is working: its step is under way |
+  | Green | Is ready to merge, at `pr`: its pull requests are all open, none is in conflict, and every check on them has passed |
+  | Red | `task log` says its agent is stuck or has stopped: it hit an error, stopped without handing off or is not running, or a pull request of the card's is closed, in conflict or unwatched. A card whose step failed is red too |
+
+  The first of these that holds gives the colour: an agent blocked on a
+  prompt is amber, whatever else holds; any other state `task log` gives
+  the agent (see [Hand-offs](#hand-offs)), or a step that failed, is red; a
+  card waiting on you is green when it is ready to merge and amber
+  otherwise; and anything else is blue. A row's dots come most urgent
+  first: red, amber, green, then blue.
+- **Green takes the place of amber at `pr`.** A card whose pull requests
+  wait on you to merge them is amber until they are ready, and green once
+  they are. ocnus's watch on the merges asks GitHub about them once a
+  minute, so a card turns green within about a minute of its last check
+  passing, and amber again within a minute of a new commit whose checks are
+  running. A pull request with no checks, as in a repo that has none, has
+  nothing to wait for and counts as passed. A review that the repo's rules
+  ask for is not a check, so green does not say that GitHub will let you
+  merge. The card is amber while a check is running or has failed, while
+  GitHub has not yet said whether a pull request can be merged, once one of
+  several has merged, and when the watch has not seen the card in the last 3
+  minutes. It stays amber, too, when GitHub will not say what a pull
+  request's checks came to, as when `gh`'s token may not read them.
+- **`start` has no dots**, since no agent runs that step. Its row says how
+  many cards are held there, as `2 held`: approved, with their work not yet
+  started. `task start` has recorded no start for them, as while a card that
+  blocks one is not done yet (see [Starting the work](#starting-the-work)).
+  Once it records the start, the card is on `build`.
+- **A row with more dots than fit** shows the ones that fit and `+N` for the
+  rest. Its count still says how many there are in all.
+- **It updates on its own** while Herdr's window is visible, with no click
+  or restart. It looks at Herdr's tabs in the space every 2 seconds, and
+  reads the counts again as soon as a tab opens, closes or is renamed, or
+  one of its terminals reports another status: a change in an agent's state
+  shows within 5 seconds, as in the Cards and Steps panels. It also reads
+  them again every 6 seconds, so a card's move to another step shows within
+  10.
+- **One line stands in place of the rows** when the space that is showing is
+  not an ocnus space, when the counts cannot be read, in which case it is
+  what `ocnus` said, and when the `ocnus` on the machine is too old to give
+  them. A read that failed is tried again. The rest of the sidebar works as
+  before. On the sidebar's rail, the section draws only its line.
+- **It works nothing out itself.** It draws the `counts` that
+  `ocnus task log <space> --json` prints, so the section and `task log`
+  always agree. When `ocnus` is not on Herdr's `PATH`, it runs the copy the
+  mod is linked from. Each entry of `counts` is a step: its name, how many
+  cards stand on it, a mark for each of them, and the text to show:
+
+  ```
+  "counts":[{"step":"define","count":0,"marks":[],"text":"0"},…,{"step":"start","count":2,"marks":[],"text":"2 held"},{"step":"build","count":3,"marks":["stuck","needs-human","working"],"text":"3"},…]
+  ```
+
+  A mark is `stuck`, which shows red, `needs-human`, amber, `ready`, green,
+  or `working`, blue.
+- **It needs `jq` to say how an agent is doing.** Without it, `task log`
+  reads no agent and no pull request, so a card is amber when it waits on
+  you, red when its step failed, and blue otherwise.
 
 ### Starting the work
 
@@ -1639,8 +1754,8 @@ ocnus billing key
 
 ### The Usage section
 
-On the `default` layout, the Usage section sits in the sidebar right above
-CPU, and is as small: how much of your Claude subscription's usage limits is
+On the `default` layout, the Usage section sits in the sidebar above Memory
+and CPU, and is as small: how much of your Claude subscription's usage limits is
 used, and when each resets, so you can pace the agents without leaving
 Herdr.
 
@@ -1698,7 +1813,7 @@ turn it on, and works on macOS only.
 ocnus host                    # whether recording is on, and what it has
 ocnus host on                 # turn recording on
 ocnus host off                # turn it off, and delete every reading
-ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
+ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, what used the most, and where the steps' time went
 ocnus tests run <command>     # run a test command, and record the test run
 ```
 
@@ -1927,8 +2042,7 @@ ocnus tests run <command>     # run a test command, and record the test run
   - **The fingerprint of its command.** Before the job starts,
     `/usr/bin/shasum -a 256` hashes the command's arguments, each ended by a
     NUL, and the first 15 hex digits of the hash, as a number, are the run's
-    `cmd`. The same arguments give the same number, so `host report` can set
-    runs of the same command in the same repo against each other, and the
+    `cmd`. The same arguments give the same number, and the
     command's text cannot be read back from it. It is all that is kept of
     the command line. `shasum` runs as part of watching the run, so its CPU
     is in the run's `watch_secs`; without it, `cmd` is empty and the run is
@@ -2042,68 +2156,6 @@ figures.
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
 
-Then come the agents working at once, under `Agents working at once:`, to
-tell how many agents to run at once:
-
-- **A line for each number of agents working** in the period, from none
-  up: how long that many were working, and how long and how much of that
-  time the CPU or the memory was at its limit. Each reading counts for the
-  part of it in the period, as above.
-- **Readings from before the agents working were counted** hold no count.
-  They are left out of these lines, never counted as none working, and
-  their time is on a line of its own, `not counted`.
-- **How much slower test runs were.** Under each number from 2 up comes
-  how much slower test runs were than with one agent working, as
-  `test runs 30% slower than with 1 working, from 3 runs of 1 command
-  against 3 with 1 working`, or as `faster` when they were faster:
-  - **A test run counts at one number of agents working**: the one that
-    covers most of its time, from when it started for as long as it took,
-    over the readings that counted them, and the larger number on a tie. A
-    run under 10 seconds, shorter than a reading, counts at the number of
-    the reading that holds most of it. Runs that started in the period
-    count, but a run cut short, one still going, one with no `cmd`, from
-    before the fingerprints were kept, and one that overlaps no reading
-    with a count of the agents working are left out.
-  - **A command is a repo and a `cmd`**, so only runs of the same command
-    in the same repo are set against each other. A command counts at a
-    number when it ran at least 3 times with that many working and 3 times
-    with one. Its ratio is the median time of its runs at that number over
-    the median of its runs at one, and the figure is the median of those
-    commands' ratios, with the runs and the commands it rests on, and the
-    runs with one working. Medians keep one odd run, such as one that
-    failed early, from moving the figure.
-  - **With no such command**, it says it cannot tell yet for that number.
-  - **A store from before the fingerprints** has no `cmd`, and the report
-    leaves these lines out. It never alters the store: the next test run or
-    recorder start adds the column.
-- **The last line names the number from which the host was the limit**:
-  the fewest working at which the CPU or memory was at its limit for at
-  least a quarter of the time. With no such number, it says the host was
-  not the limit at any number of working agents in the period, and with no
-  reading that counted them, it says so.
-
-Then come the longest stretches when the CPU or the memory was at its limit:
-
-- **A stretch** is readings in a row, each starting where the one before
-  ended, each with the CPU or memory at its limit. A reading under the
-  limit, or time with no reading, ends it. Each reading counts for the part
-  of it in the period.
-- **The 5 longest** in the period are listed, longest first, or fewer when
-  there are fewer. Each says when it started, how long it lasted, and
-  whether the CPU, the memory or both were at their limit in it.
-- **Under each, the work going then**: every card, with its step, or its
-  phase when its card was in none of that phase's steps, then every test
-  run, by its card, its repo and when it started. Each has its share of all
-  cores over the stretch, each reading's share counted for that reading's
-  seconds, and the most memory it held in one reading. Each card also says
-  for how much of the stretch its agent was working, as `working 50% of
-  it`, or `working not read` for shares from before that was read. A share
-  that names no card is left out, and a stretch with no card or test run
-  going says so.
-- **With none**, the report says the host was never at its limit for CPU or
-  memory in the period. Disk is not among the stretches: under 10% free is
-  not caused by a moment's work.
-
 Then come the steps, the phases and the test runs that used the most:
 
 - **The 10 steps and the 10 phases that used the most CPU time** in the
@@ -2137,66 +2189,6 @@ Then comes where the steps' time went:
   With no split in the period, or a store made before the splits, the
   report says no step was split.
 
-Then, after a blank line, it says whether the network may be the cause, as
-a slow wait on the model can be the network rather than the host:
-
-- **A slow wait** took over twice the median of every wait in
-  `model_waits`, so 90 days at most. The median is the wait halfway in order
-  of length, the later of the two for an even count. A wait of exactly twice
-  it is not slow.
-- **It counts for the network** when there is a reading over it, in whole or
-  in part, and every reading over it had the CPU, memory and disk below
-  their limit, as above. A slow wait with no reading over it does not count.
-- **The period's waits** are those that ended in it, whenever they started.
-- **With any that count**, it says how many of the period's waits on the
-  model were slow while the host was below its limit, and the median, to a
-  tenth of a second under a minute: `The network may be the cause: 14 of 412
-  waits on the model were slow (over twice the median of 6.2s) while CPU,
-  memory and disk were below their limit.` With none, or a store made before
-  the waits on the model, it says nothing.
-- **It cannot tell a slow network from a slow model**: the line says only
-  that the network may be the cause.
-
-Last comes the verdict on the host, one line after a blank one, with the
-numbers behind it, so that money goes on what slows the agents' work on the
-host. It is the first of these that holds:
-
-- **Too little data yet**, with fewer than 10 steps with their time split in
-  the period, each one card's own, or under 1 hour of the agents' time on
-  the host. It says how many steps and how long, against the 10 and the
-  hour. With no split in the period, or a store made before the splits,
-  both are none.
-- **The one to upgrade first**: of CPU, memory and disk, the one at its
-  limit, as above, for the most of the agents' time on the host, when that
-  is at least 10% of it; the CPU before memory, and memory before the disk,
-  when two were at their limit as long. The line gives its share of the
-  agents' time on the host, that time, and the other two's shares:
-  `upgrade memory first: it was at its limit for 23.0% of the agents' 6h
-  10m on the host (CPU 8.0%, disk 0.0%)`.
-- **The power state was the limit**, in place of an upgrade, when over half
-  of that one's time at its limit was on battery, in Low Power Mode, or with
-  the thermal state at serious or critical: plugging in, turning Low Power
-  Mode off or letting the machine cool costs nothing. The line gives how
-  much of that time it was, too. At exactly half it is an upgrade. A
-  reading from before the power state was read counts as on power.
-- **The network was the limit**, when none of the three was at its limit
-  for 10% of the agents' time on the host, and the slow waits that count for
-  the network, as above, are at least 10% of the period's waits on the
-  model: `the network was the limit: 12.0% of the 100 waits on the model
-  were slow (over twice the median of 6.2s) while CPU, memory and disk were
-  below their limit, and each was at its limit for under 10% of the agents'
-  2h 46m on the host (CPU 0.0%, memory 4.0%, disk 0.0%)`. Then no host
-  upgrade is bought that would not have helped. A store made before the
-  waits on the model never has it.
-- **No upgrade is needed**, otherwise, with the three shares.
-
-The agents' time on the host is the seconds their tools ran, from the
-splits, an agent's second each: two agents on the host for a second are two
-seconds of it. A reading counts for the verdict by the agents' time on the
-host in it, each split counted for the part of its reading in the period,
-so time at the limit while the agents waited on the model or on you, or
-with no split, counts for none of it.
-
 ```
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   recorded   9h 41m of 7d 00h
@@ -2208,15 +2200,6 @@ The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
 
 By day:
   ...
-
-Longest stretches with CPU or memory at its limit:
-  2026-11-29 14:02:40 for 12m 30s, CPU at its limit
-    LAB-150 build step                           CPU 61.4%, memory 3412 MB
-    LAB-151 write-up phase                       CPU 4.2%, memory 1204 MB
-    LAB-150 ocnus test run 2026-11-29 14:02  CPU 52.8%, memory 1830 MB
-  2026-11-28 10:41:10 for 4m 20s, CPU and memory at their limit
-    LAB-149 review step                          CPU 48.0%, memory 1890 MB
-    LAB-149 ocnus test run 2026-11-28 10:41  CPU 41.5%, memory 1795 MB
 
 Steps that used the most CPU time:
   LAB-150 build step       CPU time 1h 12m, ran 2h 40m
@@ -2242,10 +2225,6 @@ Where the steps' time went:
   LAB-150 build step       open 2h 40m: on the host 51m 20s, waiting on the model 1h 22m, the rest 26m 40s
   LAB-149 review step      open 51m 10s: on the host 10m 40s, waiting on the model 27m 00s, the rest 13m 30s
   1 step had no split, as an agent's time is split only when it starts in Claude Code while recording is on
-
-The network may be the cause: 14 of 412 waits on the model were slow (over twice the median of 6.2s) while CPU, memory and disk were below their limit.
-
-Verdict: too little data yet: 2 steps had their time split, with 1h 02m of the agents' time on the host, and a verdict takes at least 10 steps and 1h 00m.
 ```
 
 - **In a worktree**, `./cli/ocnus host` and `./cli/ocnus host report`
