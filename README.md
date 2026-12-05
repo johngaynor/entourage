@@ -278,9 +278,10 @@ ocnus billing subscription     # run them on the subscription again
 the Linear key: it is never an argument, the file is left readable by you
 alone, and a linked env file, or one in a git repo, is left alone. Only a key
 that starts `sk-ant-` is taken, and it is not checked with Anthropic. On
-`api`, `claude` starts with an `apiKeyHelper` in `--settings=`, a command it
-runs to ask ocnus for the key, so the key is in no argument and in no
-agent's environment, and the agent starts without asking whether to use it.
+`api`, `claude` starts with an `apiKeyHelper` in `--settings=`, beside its
+`statusLine`, a command it runs to ask ocnus for the key, so the key is in
+no argument and in no agent's environment, and the agent starts without
+asking whether to use it.
 An `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` you export is still kept from
 it, and is never taken for the saved key. On `api` with no key saved, `task
 new` and `task build` stop before an agent starts, and say how to save one. A
@@ -311,16 +312,34 @@ resets.
 ocnus usage          # say the same in words (--json for programs, which the section reads every 30 seconds)
 ```
 
-The reading comes from the agents ocnus starts: on the subscription,
+The reading comes from the agents ocnus starts. On either account,
 `claude` starts with a `statusLine` in `--settings=` that runs
-`ocnus usage record`, which saves the limits Claude Code hands it to
-`~/.config/ocnus/usage.json` and prints nothing, so the agents' status line
-is blank. So it is as fresh as the last turn of such an agent. Older than ten
+`ocnus usage record` with the agent's space, card, phase and account. It
+saves the limits Claude Code hands it to `~/.config/ocnus/usage.json`, adds
+what the agent's session has used to `~/.config/ocnus/cost.db` for
+`task log` (see [Tasks](#tasks)), and prints nothing, so the agents' status
+line is blank. An agent on `api` has no limits to hand it, so the reading is
+as fresh as the last turn of an agent on the subscription. Older than ten
 minutes, it says how old it is, and a limit whose reset has passed since
 shows no number. With no reading, or one that cannot be read, the section
 shows one line saying so. Claude Code sessions you start yourself are not
-read, and an agent on `api` has no limits to read. See
-[herdr/README.md](herdr/README.md#the-usage-section).
+read. See [herdr/README.md](herdr/README.md#the-usage-section).
+
+With billing on `api`, `ocnus usage` also says what the agents ocnus
+started on an Anthropic API key have spent: today, from midnight, with the
+card that has spent the most today, and this week, from Monday at midnight,
+with how many cards that is for and how many of them have merged, both in
+this machine's time:
+
+```
+Spent on the API key today: $4.45, most of it on ABC-1 in my-space ($3.10)
+Spent on the API key this week, from Monday 2026-11-30: $6.95, on 5 cards, 1 of them merged
+```
+
+It is the cost Claude Code reports for each agent's session, added up by the
+day each part of it was recorded. Work an agent did on the subscription is
+in none of it, and on the subscription `usage` gives no spend. `--json`
+gives it as `spend`, which is `null` on the subscription.
 
 ## Spaces
 
@@ -468,8 +487,59 @@ row has a line under it that says the setting approved it:
     approved: by the setting (ocnus approval --breakdown off), not the human
 ```
 
+Under each row, `task log` also says what the card's agents used in the
+step that row ended. At the end it says what the step the card is in has
+used so far, and what the card has used in all:
+
+```
+2026-11-30T10:30:11Z  plan       done, then breakdown   12m 04s
+    tokens: 410k in (93% from cache), 21k out, ≈$1.42 at API prices
+...
+2026-11-30T11:52:40Z  build      done, then review      38m 15s
+    tokens: 2.1M in (95% from cache), 64k out, ≈$4.80 at API prices
+    so far in review: 320k in (97% from cache), 9k out, ≈$0.41 at API prices
+    in all: 3.2M in (94% from cache), 120k out, ≈$7.95 at API prices
+```
+
+- **What is counted.** Each model turn of the Claude Code sessions the card's
+  agents ran in, the turns of the subagents they started included, each
+  counted once. A step's figures are those of the turns after the row
+  before it, up to its own row. The write-up agent's last words, after
+  `task start` has recorded its row, count on that row, and the build
+  phase's agent's words after its merge is recorded count on the merge's
+  row.
+- **The tokens.** `in` is all that went into the model: new input, and
+  what was read from the prompt cache and written to it. The share in
+  brackets is the cache share: how much of what went in was read from the
+  cache. `out` is what the model wrote. `--json` gives each of the four,
+  input, output, cache read and cache write, and their total.
+- **The cost.** It is the cost Claude Code reports for each agent's session,
+  which it works out at API prices. On the Claude subscription that is not
+  money paid, and it says so: `≈$1.42 at API prices`. On an Anthropic API
+  key, with billing on `api`, it is money spent: `$1.42 spent on the API
+  key`. A step or a card with some of each says both:
+  `≈$1.42 at API prices, $0.40 of it spent on the API key`. Which it is goes
+  by the account the agent ran on, whatever `ocnus billing` says when you
+  read it.
+- **Not recorded.** The figures come from the agents' status line, so a step
+  whose agent ran before this version, or whose figures could not be
+  recorded, such as with no `sqlite3`, says `not recorded`, never 0. A card
+  with none says `tokens: not recorded for this card` once. A total that
+  leaves a step out says `not the whole card` and how many steps are not
+  recorded. A step that used nothing, such as a `start` row after which the
+  write-up agent said nothing more, says 0.
+- **When they move.** Each time an agent's status line updates, which Claude
+  Code does as the agent works, so the step under way shows what it has used
+  so far. They are kept in `~/.config/ocnus/cost.db`, which `task log`
+  only reads, so they stay once the card has merged, its task is finished
+  and Claude Code no longer keeps the session's transcript.
+- **What is not in it.** Claude Code sessions you start yourself, and, for a
+  card that was sliced, its slices' figures: each slice has its own.
+
 Leave the card out to see every card in the space that has hand-offs,
-newest first, with where each stands, such as waiting on you, or merged:
+newest first, with where each stands, such as waiting on you, or merged,
+and what it has used in all, or `tokens not recorded`. `--json` gives every
+card's total in one call:
 
 ```sh
 ocnus task log my-space

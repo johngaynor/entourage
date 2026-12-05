@@ -14,9 +14,9 @@ A run shows only the cases that fail, each with all it printed, and its last
 line says how many cases passed and how many failed, so one run tells you
 everything: keep its output, in a file if it is long, rather than run it
 again.
-The `handoff`, `host`, `install` and `task` tests use the real `sqlite3`
-and `jq`, the `host` tests the real `git`, `perl` and `shasum` too, the `linear`,
-`skills`, `profile` and `usage` tests the real `jq`, the `release` tests the real
+The `handoff`, `host`, `install`, `task` and `usage` tests use the real
+`sqlite3` and `jq`, the `host` tests the real `git`, `perl` and `shasum` too,
+the `linear`, `skills` and `profile` tests the real `jq`, the `release` tests the real
 `git` and `jq`, the `guard` tests all three, the `after-merge` tests the
 real `git`, and the `runner` tests the real `perl` and `jq`; they have to be
 in `/usr/bin` or `/bin`.

@@ -183,8 +183,9 @@ billing_is_refused_in_a_worktree() {
   refused billing nonsense
 }
 
-# Saving a usage reading changes the usage file, so `usage record`, which
-# only an agent's statusLine runs, is refused, whatever is on stdin, and so
+# Saving a usage reading changes the usage file, and with its agent's words
+# the cost file too, so `usage record`, which only an agent's statusLine
+# runs, is refused, with the words or without, whatever is on stdin, and so
 # is anything else after `usage`. Only `usage` alone, or with --json, reads.
 usage_record_is_refused_in_a_worktree() {
   guard_machine
@@ -193,10 +194,13 @@ usage_record_is_refused_in_a_worktree() {
   status_json 12 $((now + 3600)) 34 $((now + 86400)) > "$TMP/status.json"
   refused usage record < "$TMP/status.json"
   refused usage record < /dev/null
+  refused usage record demo ABC-122 build subscription < "$TMP/status.json"
+  refused usage record demo ABC-122 write-up api < "$TMP/status.json"
   refused usage --json record
   refused usage record --json
   refused usage nonsense
   [ ! -e "$(usage_file)" ] || fail "a refused usage record saved a reading: $(cat "$(usage_file)")"
+  [ ! -e "$(cost_file)" ] || fail "a refused usage record made a cost file: $(cost_q 'select * from sessions;')"
 }
 
 # The guard lists what may run, so a command it does not know is refused,
@@ -265,7 +269,8 @@ task log demo ABC-122 --json'
 
 # Run every read, and print what each printed and how it exited. How long a
 # card has stood where it is, and how old the usage reading is, count on
-# from now, so they are left out.
+# from now, so they are left out. In the list of cards the card's total
+# follows the time.
 all_reads() {
   local r code
   while IFS= read -r r; do
@@ -273,8 +278,8 @@ all_reads() {
     # shellcheck disable=SC2086
     "$E" $r 2>&1 && code=0 || code=$?
     printf '[exit %s]\n' "$code"
-  done <<< "$READS" |
-    sed -E -e 's/ for [0-9][0-9dhms ]*$/ for (time)/' -e 's/"for":"[^"]*","seconds":[0-9]+/"for":(time)/g' \
+  done <<< "${1:-$READS}" |
+    sed -E -e 's/ for [0-9][0-9dhms ]*(, |$)/ for (time)\1/' -e 's/"for":"[^"]*","seconds":[0-9]+/"for":(time)/g' \
       -e 's/read [0-9][0-9dhms ]* ago/read (time) ago/' -e 's/"age":"[^"]*"/"age":(time)/'
 }
 
@@ -318,6 +323,46 @@ guard_runs_the_reads_and_changes_nothing() {
   grep -qx 'server status --json' "$TMP/hc-calls.log" 2>/dev/null || fail "status did not ask herdr-core whether it is running: $(hc_calls)"
   ! grep -Evx 'get t1 --json|ls --json --label ocnus\.space=demo|server status --json' "$TMP/hc-calls.log" >/dev/null 2>&1 ||
     fail "a read asked hc for more than what a terminal is doing: $(grep -Evx 'get t1 --json|ls --json --label ocnus\.space=demo|server status --json' "$TMP/hc-calls.log")"
+}
+
+# What the agents used is read in a worktree as the usual copy reads it: the
+# figures in a card's log, in its JSON and in the space's list, and, with
+# billing on api, the spend `usage` gives. The cost file is opened
+# read-only, and the machine is left exactly as it was.
+guard_reads_what_the_agents_used() {
+  guard_machine
+  printf '%s\n' sk-ant-api03-Guarded0123 | "$E" billing key >/dev/null || fail "could not save an Anthropic key"
+  "$E" billing api >/dev/null || fail "billing api exited non-zero"
+  # ABC-7's build agent, on the key, with one turn in its build step.
+  sqlite3 "$HOME/.config/ocnus/ocnus.db" "insert into handoffs (at, space, card, step, status, next) values
+    ('2026-01-01T10:00:00Z', 'demo', 'ABC-7', 'start', 'done', 'build');" || fail "could not put ABC-7's start in"
+  reading ABC-7 build api s1 0
+  first_read s1 2026-01-01T10:00:05Z
+  turn_line "$(transcript s1)" msg_a 2026-01-01T10:01:00Z 10 100 1000 500
+  reading ABC-7 build api s1 1.25
+  sqlite3 "$HOME/.config/ocnus/ocnus.db" "insert into handoffs (at, space, card, step, status, next) values
+    ('2026-01-01T10:10:00Z', 'demo', 'ABC-7', 'build', 'done', 'review');" || fail "could not put ABC-7's build in"
+  local reads='task log demo
+task log demo --json
+task log demo ABC-7
+task log demo ABC-7 --json
+usage
+usage --json' usual worktree before
+  usual=$(all_reads "$reads")
+  as_worktree
+  before=$(machine_snapshot)
+  worktree=$(all_reads "$reads")
+  [ "$(machine_snapshot)" = "$before" ] ||
+    fail "the reads changed the machine: $(diff <(printf '%s\n' "$before") <(machine_snapshot))"
+  [ "$worktree" = "$usual" ] ||
+    fail "a worktree's copy read otherwise: $(diff <(printf '%s\n' "$usual") <(printf '%s\n' "$worktree"))"
+  case $worktree in *'ABC-7      agent not running            for (time), 2k tokens, $1.25 spent on the API key'*) ;;
+    *) fail "the list does not give ABC-7's total: $worktree" ;; esac
+  case $worktree in *'    tokens: 2k in (66% from cache), 100 out, $1.25 spent on the API key'*) ;;
+    *) fail "ABC-7's log does not give its build step's figures: $worktree" ;; esac
+  case $worktree in *'"spent":{"tokens":{"total":1610,'*) ;; *) fail "ABC-7's JSON does not give its total: $worktree" ;; esac
+  case $worktree in *'Spent on the API key today: $1.25, most of it on ABC-7 in demo ($1.25)'*'"spend":{"today":{"usd":1.25,'*) ;;
+    *) fail "usage does not give what was spent on the key today: $worktree" ;; esac
 }
 
 # The space commands that read run in a worktree. Making a space is refused.
@@ -512,7 +557,7 @@ usage_record_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
 guard_lets_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made
-guard_runs_the_reads_and_changes_nothing guard_runs_the_space_reads guard_opens_the_store_read_only
+guard_runs_the_reads_and_changes_nothing guard_reads_what_the_agents_used guard_runs_the_space_reads guard_opens_the_store_read_only
 guard_runs_task_start_when_asked guard_records_a_handoff_when_asked
 guard_takes_only_1_as_asking guard_does_not_take_asking_from_the_env_file
 guard_never_stops_the_main_checkout guard_never_stops_an_npm_install guard_leaves_other_git_files_alone

@@ -48,7 +48,11 @@ is_worktree_copy() {
 # nothing, but it prints the saved key, so it is not a read either: it is for
 # an agent's apiKeyHelper, which runs the copy that started the agent.
 # `usage` alone, or with --json, reads the last reading of the Claude usage
-# limits; `usage record` writes it, and is for an agent's statusLine. `host`
+# limits, and with billing on api what the agents spent, from the cost file;
+# `usage record` writes the reading, and with an agent's space, card, phase
+# and account after it the cost file too, so it is refused with the words or
+# without, and is for an agent's statusLine. `task log` reads the cost file
+# beside the store, both read-only. `host`
 # alone says whether the host is recorded, and `host report` reads its
 # readings; `host on` and `host off` make and delete them, and `host record`
 # writes them.

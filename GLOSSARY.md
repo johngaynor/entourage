@@ -148,3 +148,23 @@ go in the host's readings, named by their card and repo. A test run is not
 a test case, one of the cases a run runs, and not an entry in the
 `test-runs` pool, through which the runs of ocnus's own tests share the
 processors.
+
+## Cost at API prices and spend
+
+What a card's agents cost, as Claude Code reports it for each session,
+which `task log` gives for each step and for the card. It is always worked
+out at API prices. An agent that ran on the Claude subscription paid no
+such money: its cost is what the work would cost at API prices, written
+with `≈`, as `≈$1.09 at API prices`. An agent that ran on an Anthropic API
+key, with billing on `api`, spent it: its cost is spend, as `$1.09 spent on
+the API key`. Which one a cost is goes by the account the agent ran on, not
+by what `ocnus billing` says when the figures are read. Spend alone is what
+`ocnus usage` adds up for today and this week.
+
+## Cache share
+
+How much of the tokens that went into the model was read from the prompt
+cache: the cache read tokens over the input, cache read and cache write
+tokens together, from 0 to 1. `task log` gives it beside each step's tokens,
+as `378k in (88% from cache)`. The rest of what went in was new input, or
+written to the cache.

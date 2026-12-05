@@ -522,6 +522,63 @@ status_json() {
 # The usage reading `usage record` saves, in the case's ocnus folder.
 usage_file() { printf '%s' "$HOME/.config/ocnus/usage.json"; }
 
+# --- what a card's agents used ----------------------------------------------
+
+# The cost file `usage record` adds to, in the case's ocnus folder.
+cost_file() { printf '%s' "$HOME/.config/ocnus/cost.db"; }
+# One statement against it, and its answer.
+cost_q() { sqlite3 -init /dev/null -batch "$(cost_file)" "$1" 2>&1; }
+
+# The transcript Claude Code keeps of the session $1, in the case's folder,
+# and that of the subagent $2 the session started.
+transcript() { printf '%s' "$TMP/claude/$1.jsonl"; }
+subagent() { printf '%s' "$TMP/claude/$1/subagents/agent-$2.jsonl"; }
+
+# One line of a model turn, added to the transcript file $1 as Claude Code
+# writes it: the message $2, written at $3, a time in UTC as a hand-off's is,
+# with what the turn used: $4 input tokens, $5 output tokens, $6 read from the
+# cache and $7 written to it. Claude Code writes a line for each part of a
+# message, all with the same usage, so a message of three parts is this three
+# times over.
+#   turn_line <file> <message ID> <time> <input> <output> <cache read> <cache write>
+turn_line() {
+  mkdir -p "${1%/*}"
+  jq -cn --arg id "$2" --arg at "${3%Z}.250Z" --argjson i "$4" --argjson o "$5" --argjson r "$6" --argjson w "$7" '{
+    parentUuid: null, isSidechain: false, type: "assistant", timestamp: $at, sessionId: "0b1c2d3e",
+    message: {id: $id, type: "message", role: "assistant", model: "claude-opus-5-5",
+      content: [{type: "text", text: "Done."}], stop_reason: "end_turn",
+      usage: {input_tokens: $i, output_tokens: $o, cache_read_input_tokens: $r,
+        cache_creation_input_tokens: $w, service_tier: "standard"}}}' >> "$1"
+}
+
+# A status line JSON, on one line, as Claude Code hands one to a statusLine
+# command: the session $1, whose transcript is the file $2 and which has cost
+# $3 dollars so far at API prices. It has no usage limits in it.
+session_json() {
+  jq -cn --arg s "$1" --arg t "$2" --argjson c "$3" '{
+    session_id: $s, transcript_path: $t, cwd: "/tmp",
+    model: {id: "claude-opus-5-5", display_name: "Opus"},
+    workspace: {current_dir: "/tmp", project_dir: "/tmp"}, version: "2.1.337",
+    cost: {total_cost_usd: $c, total_duration_ms: 1000}}'
+}
+
+# One reading of an agent's session, as its status line runs it: the agent of
+# the card $1 of demo, in the phase $2, on the account $3, whose session $4
+# has cost $5 dollars so far. Its transcript is transcript's file for the
+# session. It must exit zero and print nothing.
+#   reading <card> <phase> <account> <session> <cost so far>
+reading() {
+  local out
+  out=$(session_json "$4" "$(transcript "$4")" "$5" | "$E" usage record demo "$1" "$2" "$3" 2>&1) ||
+    fail "usage record exited non-zero for the session $4: $out"
+  [ -z "$out" ] || fail "usage record printed something for the session $4, which would show in the agent's status line: $out"
+}
+# Date the first reading of the session $1 at $2, a time in UTC as a
+# hand-off's is. A case puts its hand-offs in at set times in the past, and a
+# row's figures are recorded only when a session of its agent was first read
+# in the row's run and no later than the row, so the case says when that was.
+first_read() { cost_q "update sessions set first_at = '$2' where id = '$1';" >/dev/null; }
+
 # A machine where the key is already saved, as `linear key` leaves it.
 saved_key() {
   mkdir -p "$HOME/.config/ocnus"

@@ -53,13 +53,16 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # of that card's phase (host_hooks, in host.sh); when they cannot be given,
 # the agent starts without them.
 #
-# On the subscription, --settings= also gives claude a statusLine: the
-# command Claude Code hands the subscription's usage limits to each time it
-# updates the status line, `ocnus usage record` (usage.sh), which saves
-# them for the Usage section and prints nothing. With hooks, it goes in their
+# On either account, --settings= gives claude a statusLine: the command
+# Claude Code hands a JSON to each time it updates the status line, `ocnus
+# usage record` with the agent's space, card, phase and account after it
+# (usage_status_line, in usage.sh). It saves the subscription's usage limits
+# for the Usage section, adds what the session has used to the cost file, as
+# that card's (cost.sh), and prints nothing. With hooks, it goes in their
 # object, put together with jq, which the hooks need anyway; without, in an
-# object of its own, which needs no jq. It overrides a statusLine of the
-# human's own, for ocnus's agents alone.
+# object of its own, which needs no jq. Should jq fail to put them together,
+# the agent starts with the object that needs none, without the hooks. It
+# overrides a statusLine of the human's own, for ocnus's agents alone.
 #
 # It also leaves in AGENT_ENV the words claude is started after, which run it
 # without ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN, so that the agent runs
@@ -73,18 +76,21 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # Another harness gets no words, and starts as it always has.
 #
 # With billing on api (billing.sh), the agent runs on the Anthropic API key
-# the human saved instead: claude also gets --settings= holding an
-# apiKeyHelper, the command it runs to get the key, which comes before the
-# /login sign-in in Claude Code's order. The key itself is in no argument and
-# in no environment, and env's words still drop the exported variables,
-# which would come before the helper. With no key saved it stops, before an
-# agent is started. An agent on the API has no usage limits to read, so it
-# gets no statusLine. The profile's model and effort hold either way.
+# the human saved instead: the one --settings= also holds an apiKeyHelper,
+# the command claude runs to get the key, which comes before the /login
+# sign-in in Claude Code's order. So on api one --settings= holds the
+# apiKeyHelper, the statusLine and, while the host is recorded, the hooks.
+# The key itself is in no argument and in no environment, and env's words
+# still drop the exported variables, which would come before the helper.
+# With no key saved it stops, before an agent is started. An agent on the
+# API has no usage limits to read, and its statusLine records what its
+# session used all the same, as spend. The profile's model and effort hold
+# either way.
 #   $1 the profile   $2 its name in the settings file
 #   $3 the space     $4 the card   $5 the phase, write-up or build
 PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
-  local profile=$1 settings=$2 hooks line both
+  local profile=$1 settings=$2 hooks line helper='' given both=''
   PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
@@ -92,21 +98,19 @@ profile_args() {
   settings_check
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
-  hooks=$(host_hooks "$3" "$4" "$5") || hooks=''
-  if [ "$SET_BILLING" != api ]; then
-    line=$(usage_status_line)
-    if [ -z "$hooks" ]; then
-      hooks="{\"statusLine\":$line}"
-    elif both=$(jq -c --argjson line "$line" '.statusLine = $line' <<< "$hooks" 2>/dev/null) && [ -n "$both" ]; then
-      hooks=$both
-    fi
-  fi
-  [ -z "$hooks" ] || PROFILE_ARGS+=("--settings=$hooks")
   AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
+  line=$(usage_status_line "$3" "$4" "$5")
+  given="{\"statusLine\":$line}"
   if [ "$SET_BILLING" = api ]; then
     [ -n "$SAVED_ANTHROPIC_KEY" ] || die "$BILLING_NO_KEY"
-    PROFILE_ARGS+=("--settings={\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\"}")
+    helper=$(billing_helper)
+    given="{\"apiKeyHelper\":\"$(json_str "$helper")\",\"statusLine\":$line}"
   fi
+  if hooks=$(host_hooks "$3" "$4" "$5") && [ -n "$hooks" ]; then
+    both=$(jq -c --arg helper "$helper" --argjson line "$line" \
+      '(if $helper == "" then {} else {apiKeyHelper: $helper} end) + . + {statusLine: $line}' <<< "$hooks" 2>/dev/null) || both=''
+  fi
+  PROFILE_ARGS+=("--settings=${both:-$given}")
 }
 
 # Stop if Linear has no such card, before an agent is started on it: a

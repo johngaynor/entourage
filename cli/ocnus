@@ -49,8 +49,9 @@ Usage:
                                        launchd agent install writes does every minute)
   ocnus task handoff <space> <card>    record how a step ended: a handoff block on stdin
   ocnus task log <space> [<card>] [--json]
-                                       list a card's hand-offs and how long each step took,
-                                       or with no card the cards that have hand-offs and where each stands
+                                       list a card's hand-offs, how long each step took and what
+                                       its agents used in tokens and dollars, or with no card the
+                                       cards that have hand-offs, where each stands and its total
   ocnus linear key                     save your Linear API key, so ocnus can read and write Linear cards
                                        (it says when the key can read cards but not change them)
   ocnus linear read <card> [--json]    print a card whole: its head, with the cards that block it
@@ -88,7 +89,8 @@ Usage:
                                        on api
   ocnus usage [--json]                 say how much of your Claude subscription's five-hour and
                                        weekly usage limits is used, and when each resets, as the
-                                       agents ocnus starts last read it (--json for programs)
+                                       agents ocnus starts last read it, and with billing on api
+                                       what they spent today and this week (--json for programs)
   ocnus host                           say whether how hard this machine works is recorded
   ocnus host on                        record it every 10 seconds while an agent is open
   ocnus host off                       stop recording, and delete every reading
@@ -253,6 +255,17 @@ records it. `task log` lists what was recorded for a card, with how long each
 step took and how long it waited on the human. With no card it lists the
 space's cards that have hand-offs, newest first, each with where it stands
 and for how long: a card whose pull requests have merged stands at merged.
+Under each row it says what the agents used in the step that row ended: the
+tokens that went in, how much of them was read from the cache, the tokens
+out, and the cost Claude Code reported. On the subscription a cost is what
+the work would cost at API prices, not money paid, and starts with ≈; on an
+API key it is money spent. Then it says what the step the card is in has
+used so far, and the card in all, and the list gives each card's total. A
+step whose agent ran before this was recorded, or whose figures could not
+be recorded, says not recorded, never 0, and a total that leaves one out
+says it is not the whole card. The figures come from the agents' status
+line, in cost.db in ocnus's folder, so they move while an agent works and
+stay once the card has merged.
 With --json it prints the same view as one line, for
 programs: the Steps panel in Herdr draws it. Run
 `ocnus task handoff <space> <card>` with no block to see the rules.
@@ -430,8 +443,9 @@ On the subscription, claude starts without ANTHROPIC_API_KEY and
 ANTHROPIC_AUTH_TOKEN, so it runs on the Claude subscription it is signed in
 to with /login, even when your shell exports either. On api, it runs on the
 Anthropic API key `billing key` saved, which it asks ocnus for through an
-apiKeyHelper given with --settings=, so the key is in no argument and in no
-agent's environment; an exported key is still kept from it. `billing key`
+apiKeyHelper, given with its statusLine in --settings=, so the key is in no
+argument and in no agent's environment; an exported key is still kept from
+it. `billing key`
 asks for the key, or reads it from stdin, and saves it in the env file as
 `linear key` saves the Linear key; the key is never an argument, and it is not
 checked with Anthropic. On api with no key saved, `task new` and `task build`
@@ -443,14 +457,22 @@ Console API key uses that key whatever is set. The settings button switches
 it with `billing api` and `billing subscription`; the key is saved in a
 terminal.
 `usage` says how much of your Claude subscription's five-hour and weekly
-usage limits is used, and when each resets. On the subscription, claude
+usage limits is used, and when each resets. On either account, claude
 starts with a statusLine, given with --settings=, that runs
-`usage record`, which saves the limits Claude Code hands it to usage.json
-in ocnus's folder; it prints nothing, so the agents' status line is blank.
-So the reading is as fresh as the last turn of an agent ocnus started, and
-says how old it is; a limit whose reset has passed since is shown as reset.
-Claude Code sessions you start yourself are not read. The Usage section,
-above CPU in Herdr's sidebar, shows the same with `usage --json`.
+`usage record` with the agent's space, card, phase and account. It saves
+the limits Claude Code hands it to usage.json in ocnus's folder, and adds
+what the agent's session has used to cost.db there, for `task log`; it
+prints nothing, so the agents' status line is blank. An agent on an API key
+hands it no limits. So the reading is as fresh as the last turn of an agent
+ocnus started on the subscription, and says how old it is; a limit whose
+reset has passed since is shown as reset. With billing on api, `usage` also
+says what the agents ocnus started on an API key have spent today, from
+midnight, and this week, from Monday at midnight, in this machine's time,
+with the card that spent the most today, and how many cards the week's
+spend is for and how many of them have merged; work on the subscription is
+in none of it. Claude Code sessions you start yourself are not read. The
+Usage section, above CPU in Herdr's sidebar, shows the limits with
+`usage --json`.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/ocnus/.env, which
@@ -468,7 +490,9 @@ The copy of ocnus in a git worktree of the ocnus repo, run as
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
 --json, approval alone or with --json, billing alone or with --json, usage
-alone or with --json, task ls and task log. Every other command
+alone or with --json, task ls and task log. task log and usage read cost.db
+as they read the hand-off store, without changing either, and usage record,
+which writes the usage reading and cost.db, is refused. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 OCNUS_LIVE=1, set for that one run, runs it for real. The installed
 ocnus is never stopped, whatever folder it is run from.
@@ -623,7 +647,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing usage cost task finish close agents github merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null

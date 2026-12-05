@@ -397,9 +397,10 @@ ocnus task new <space> <card>
   `env` keeps the two variables out, so the agent runs on your Claude
   subscription (see [ocnus's variables](#ocnuss-variables)), and
   `--settings=` with a `statusLine` comes after `--effort=`, which saves
-  the subscription's usage limits for the Usage section (see
+  the subscription's usage limits for the Usage section and records what
+  the agent's session uses as the card's (see
   [The Usage section](#the-usage-section)). With billing on `api`, that
-  `--settings=` holds an `apiKeyHelper` instead, and the agent runs on the
+  `--settings=` holds an `apiKeyHelper` too, and the agent runs on the
   Anthropic API key you saved (see [Billing](#billing)).
   The profile gives the session only the tools the write-up phase uses, the
   MCP config gives it Linear's server alone, whatever your own sessions have,
@@ -802,9 +803,59 @@ ocnus task log <space> [<card>]
 - **With no card, it lists the space's cards.** `task log <space>` shows
   every card in the space that has hand-offs, newest first by its latest
   one, with where it stands (waiting on you, failed, the step it finished
-  and the one that comes next, or merged once its pull requests have) and
-  for how long. A card with no hand-offs is
-  not listed: `task ls` lists the cards in Linear.
+  and the one that comes next, or merged once its pull requests have), for
+  how long, and what its agents have used in all (see below). A card with
+  no hand-offs is not listed: `task ls` lists the cards in Linear.
+- **It says what each step's agents used,** in tokens and in dollars, from
+  `~/.config/ocnus/cost.db`, which each agent's status line adds to as it
+  works (see [The Usage section](#the-usage-section)). Under each row of a
+  card's log is a `tokens:` line: what its agents used in the step that row
+  ended, the turns after the row before it, as
+  `378k in (88% from cache), 42k out, ≈$1.09 at API prices`, or
+  `not recorded`. Then come `so far in <step>:`, what the step the card is
+  in has used since its latest row, and `in all:`, the card's total, which
+  says `not the whole card` and how many steps are not recorded when it
+  leaves one out. A card with nothing recorded says
+  `tokens: not recorded for this card` once. The list gives each card's
+  total after its time, as `685k tokens, ≈$1.09 at API prices`, or
+  `tokens not recorded`.
+  - **`--json` gives each of `steps` a `tokens` and a `cost`**, each null
+    when not recorded. `tokens` is
+    `{"total", "input", "output", "cache_read", "cache_write", "cache_share", "short", "text"}`:
+    `total` is the four added, `cache_share` the cache read over the input,
+    cache read and cache write together, from 0 to 1, `short` as `420k` or
+    `1.2M`, and `text` as `378k in (88% from cache), 42k out`. `cost` is
+    `{"usd", "spent", "kind", "text"}`: `usd` is the cost Claude Code
+    reported, at API prices, `spent` the part of it from sessions on an
+    Anthropic API key, `kind` `api-prices`, `spend` or `both`, and `text`
+    `≈$1.09 at API prices`, `$1.09 spent on the API key`, or
+    `≈$1.09 at API prices, $0.40 of it spent on the API key`. Which it is
+    goes by the account each agent ran on, not by what `ocnus billing`
+    says now. A step that used nothing says what the card's other steps
+    say.
+  - **The card's view adds `current` and `spent`.** `current` is
+    `{"step", "tokens", "cost"}`: what the step the card is in has used
+    since the latest row, null once the card has merged. `spent` is
+    `{"tokens", "cost", "partial"}`: the rows' and `current`'s figures
+    added, null when none is recorded, with `partial` true when a row or
+    `current` is not recorded. The rows and `current` add up to `spent`, in
+    tokens and in millionths of a dollar. Each of the list's `cards` has
+    `tokens`, `cost` and `partial`, that same total, from one query for the
+    space.
+  - **Which rows are recorded.** A row's figures are recorded when a session
+    of its phase had its first reading in the row's run and no later than
+    the row: the build phase's for `build`, `review` and `pr` rows, the
+    write-up phase's for `define`, `plan` and `breakdown` rows. A `new` or
+    `start` row goes by the row after it. So a step whose agent ran before
+    this version shows as not recorded, never as 0. The write-up agent's
+    turns after `task start` has recorded its row count on that row, and the
+    build phase's agent's turns after its merge is recorded count on the
+    merge's row.
+  - **The figures stay.** They are sums, by session, by the hand-off each
+    turn came after, by day and by account, so they are still given once
+    the card has merged, its task is finished and Claude Code no longer
+    keeps the session's transcript. `task log` attaches the file read-only,
+    in a worktree's copy too, and without it every row is not recorded.
 - **It says when a card's agent is stuck or has stopped,** with the Herdr
   app open or closed. A card's agent is the one running its current phase.
   That is the write-up phase, in the tab named after the card, until the
@@ -1539,10 +1590,12 @@ ocnus billing key
   say.
 - **On `api`, the agent runs on the saved key.** `claude` starts with
   `--settings={"apiKeyHelper":"OCNUS_HOME='…' '<repo>/cli/ocnus'
-  billing key --print"}` after its profile's flags. Claude Code runs that
-  command to get the key, and takes a key from it ahead of the `/login`
-  sign-in, so its `/status` shows the API key, and it starts without asking
-  whether to use it. The key is in no argument given to `claude`, `hc` or
+  billing key --print","statusLine":{…}}` after its profile's flags: one
+  `--settings=` holds the helper, the `statusLine` (see
+  [The Usage section](#the-usage-section)) and, while the host is
+  recorded, the hooks. Claude Code runs the helper to get the key, and
+  takes a key from it ahead of the `/login` sign-in, so its `/status` shows
+  the API key, and it starts without asking whether to use it. The key is in no argument given to `claude`, `hc` or
   `herdr-app`, and in no agent's environment: `billing key --print` prints it
   to Claude Code alone, read from the env file. `env` still keeps an exported
   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` out, since either would come
@@ -1552,6 +1605,8 @@ ocnus billing key
 - **A change reaches the next agent started.** One already running keeps the
   account it started on: the helper prints the saved key whatever is set when
   Claude Code asks, and an agent started on the subscription has no helper.
+  What its session uses is recorded as on the account it started on, so
+  `task log` says which each cost is: at API prices, or spent on the key.
 - **The profiles' model and effort hold either way.** The
   `ocnus-reviewer` and `ocnus-verifier` subagents bill as the session
   they run in. Another harness, named by `OCNUS_HARNESS`, starts as it
@@ -1591,14 +1646,30 @@ ocnus usage [--json]
   changes colour from 75% used, and again from 90%.
 - **The reading comes from the agents ocnus starts.** Claude Code hands a
   status line command the subscription's limits each time it updates the
-  status line, which it does as the agent works. With billing on the
-  subscription, `task new` and `task build` start `claude` with a
-  `statusLine` in `--settings=` that runs `ocnus usage record`, which
-  saves the two limits, and when it read them, to
-  `~/.config/ocnus/usage.json`. It prints nothing, so the agents' status
-  line is blank, and it takes the place of a status line of your own in
-  those agents alone. A status line with no limits in it, as before an
-  agent's first answer, leaves the last reading as it was.
+  status line, which it does as the agent works. On either account,
+  `task new` and `task build` start `claude` with a `statusLine` in
+  `--settings=` that runs `ocnus usage record <space> <card> <phase>
+  <account>`, which saves the two limits, and when it read them, to
+  `~/.config/ocnus/usage.json`, and adds what the session has used to
+  `~/.config/ocnus/cost.db`, as that card's, for `task log` (see
+  [Hand-offs](#hand-offs)). The account is what billing is on as the agent
+  starts. It prints nothing, so the agents' status line is blank, and it
+  takes the place of a status line of your own in those agents alone. A
+  status line with no limits in it, as before an agent's first answer or
+  on an API key, leaves the last reading as it was. It sets no
+  `refreshInterval`: a timer would save an idle agent's old limits as a new
+  reading.
+- **What a session used is counted from its transcript.** Each time, `usage
+  record` reads the whole lines Claude Code has added to the session's
+  transcript since the last time, and to its subagents' transcripts, and
+  counts each model turn's input, output, cache read and cache write tokens
+  once, whatever number of lines its message was written on. The cost is
+  the rise in `cost.total_cost_usd`, which Claude Code hands it with the
+  limits. A session's first reading counts nothing it did before, as when it
+  was continued or copied. A reading is saved whole, in one transaction,
+  and only when no other reading of the session was saved since it began.
+  Without `jq` or `sqlite3`, or when the file cannot be written, nothing is
+  recorded and the agent works as before.
 - **So it is as fresh as the last turn of an agent ocnus started**, and
   matches Claude Code's own `/usage` then. While no agent works it ages: a
   reading older than ten minutes says how old it is, as `read 12m ago`, and
@@ -1610,18 +1681,29 @@ ocnus usage [--json]
   that cannot be read, or both limits reset since the last reading. The rest
   of the sidebar works as before.
 - **On `api` there is none**: an agent on an Anthropic API key has no usage
-  limits, so it gets no `statusLine`, and the section keeps the last
-  reading, ageing. `ocnus usage` says billing is on the API.
+  limits to hand its `statusLine`, so the section keeps the last reading,
+  ageing. `ocnus usage` says billing is on the API, and what the agents
+  ocnus started on an API key have spent: today, from midnight, with the
+  card that has spent the most today and how much, and this week, from
+  Monday at midnight, both in this machine's time, with how many cards the
+  week's spend is for and how many of them have merged, their latest
+  hand-off `done` with `merged` next. It goes by the day each reading was
+  saved on. Work an agent did on the subscription is in none of it. The
+  section does not show it.
 - **It reads every 30 seconds** while the window can be seen, with
   `ocnus usage --json`, and works nothing out itself: each reset time, the
   reading's age and the line to show with no numbers come from the command.
   When `ocnus` is not on Herdr's `PATH`, it runs the copy the mod is linked
   from. `--json` prints one line for programs:
-  `{"file":"…/usage.json","read_at":…,"age":"3m","stale":false,"five_hour":{"used":42,"resets_at":…,"reset":false,"resets":"3:40pm"},"seven_day":{…},"note":null}`.
+  `{"file":"…/usage.json","read_at":…,"age":"3m","stale":false,"five_hour":{"used":42,"resets_at":…,"reset":false,"resets":"3:40pm"},"seven_day":{…},"note":null,"spend":null}`.
+  `spend` is null on the subscription, and on `api`
+  `{"today":{"usd","text","top":{"space","card","usd","text"}},"week":{"usd","text","from","cards","merged"}}`,
+  where `top` is null with nothing spent today and `from` is Monday's date.
 - **It needs `jq`.** Without it `ocnus usage` stops and says so, and an
   agent's `usage record` saves nothing.
 - **In a worktree**, `./cli/ocnus usage`, alone or with `--json`, reads as
-  the installed copy does; `usage record` is refused.
+  the installed copy does, the cost file attached read-only; `usage
+  record` is refused, with an agent's words or without.
 
 ## Recording the host
 
@@ -1702,9 +1784,9 @@ ocnus tests run <command>     # run a test command, and record the test run
 - **Each agent's time, split in three.** While recording is on, `task new`
   and `task build` start `claude` with Claude Code hooks in `--settings=`,
   which mark the agent's time, for the first start and for
-  `task build --continue`. On the subscription they are in the one
-  `--settings=` that holds the agent's `statusLine` (see
-  [The Usage section](#the-usage-section)); on `api`, in one of their own. Each hook runs
+  `task build --continue`. They are in the one `--settings=` that holds the
+  agent's `statusLine` (see [The Usage section](#the-usage-section)), and
+  on `api` its `apiKeyHelper` too. Each hook runs
   `cli/host-mark <mark> <file>`, which appends one line, `<mark> <time>`, to
   the file, with the time in seconds since 1970, to the millisecond, from
   `perl`'s `Time::HiRes`. The file is
