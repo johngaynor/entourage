@@ -12,6 +12,20 @@
 #   686 passed
 #   683 passed, 3 failed      and the run exits 1
 #
+# Asked to, a run also writes how long each case took, to find where a run's
+# time goes; test/TIMES.md says where it went. OCNUS_TEST_TIMES names the
+# file. The run empties it as it starts, and refuses a file it cannot write
+# before any case runs, with exit 2, as it refuses a bad OCNUS_TEST_JOBS.
+# Then it writes a line for each case as it counts the case, in the order
+# listed, and prints what it prints when it is not asked:
+#   <wall> <user> <sys> <passed|failed> <area> <case>
+#   1.204 0.311 0.402 passed install install_links_everything
+# The times are in seconds, as bash's time gives them: the case's own, from
+# the moment it has its slot to its end, with the CPU time of each process it
+# waited for. A time the case's worker left none of is -. Each case's setup
+# unsets the setting, so that no case, nor any run a case starts, writes to
+# the file.
+#
 # The test runs going on a machine share its
 # processors: together they run one case per processor. A run alone runs one
 # per processor, and while others are going each takes no more than its fair
@@ -160,7 +174,17 @@ if [ "${1:-}" = --worker ]; then
   trap '[ -z "$SLOT" ] || rm -f "$SLOT"' EXIT
   trap 'exit 143' TERM
   take_slot "$3" "$4" || exit 0
-  "$HERE/run.sh" --case "$6" "$7" "$2/$5.count"
+  # The case runs in a function, called with the worker's own arguments, so
+  # that what the shell says of a case that was killed goes with what the case
+  # printed, and says the same, whether the case is timed or not. Timed, the
+  # case's wall, user and sys times go in <number>.time, a line.
+  the_case() { "$HERE/run.sh" --case "$6" "$7" "$2/$5.count"; }
+  if [ -n "${OCNUS_TEST_TIMES:-}" ]; then
+    TIMEFORMAT='%R %U %S'
+    { time the_case "$@" 2>&3 3>&-; } 3>&2 2> "$2/$5.time"
+  else
+    the_case "$@"
+  fi
   : > "$2/$5.done"
   exit 0
 fi
@@ -191,6 +215,15 @@ else
   CPUS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || CPUS=
   case $CPUS in '' | *[!0-9]* | 0*) CPUS=4 ;; esac
   JOBS=$CPUS MODE=share
+fi
+
+# TIMES is the file each case's times are written to, when the run is asked
+# for them. It is emptied now, so that a file the run cannot write is refused
+# before any case runs.
+TIMES=${OCNUS_TEST_TIMES:-}
+if [ -n "$TIMES" ] && ! { : > "$TIMES"; } 2>/dev/null; then
+  echo "OCNUS_TEST_TIMES is the file to write each case's times to, and this run cannot write to '$TIMES'" >&2
+  exit 2
 fi
 
 # QUEUE is 1 when the runs go one at a time: "tests" in ocnus's settings
@@ -295,11 +328,23 @@ fi
 xargs -P "$JOBS" -L 1 "$HERE/run.sh" --worker "$OUT" "$$" "$CPUS" < "$OUT/list" &
 xpid=$!
 
+# timed <number> <passed|failed> <area> <case>: add the case's line to the
+# times file: the wall, user and sys times its worker left, or - for each when
+# it left none, then whether the case passed, its area and its name.
+TIME_RE='^[0-9]+\.[0-9]+ [0-9]+\.[0-9]+ [0-9]+\.[0-9]+$'
+timed() {
+  local t=
+  [ ! -f "$OUT/$1.time" ] || IFS= read -r t < "$OUT/$1.time"
+  [[ $t =~ $TIME_RE ]] || t='- - -'
+  printf '%s %s %s %s\n' "$t" "$2" "$3" "$4" >> "$TIMES"
+}
+
 # Wait for each case to be over, in the order listed. Count a case that
 # passed, and show one that failed with all it printed. A case passed when
 # its count of failures is 0 and it printed no FAIL line: a check that fails
 # in a subshell or a pipeline prints its line, but its count is lost. A case
-# with no count did not finish.
+# with no count did not finish. Asked for the times, write the case's line as
+# it is counted.
 passed=0 failed=0 waiting=
 while read -r n area c; do
   waiting=$c
@@ -312,11 +357,13 @@ while read -r n area c; do
   [ ! -f "$OUT/$n.count" ] || count=$(cat "$OUT/$n.count")
   if [ "$count" = 0 ] && ! grep -q '^FAIL: ' "$OUT/$n.out" 2>/dev/null; then
     passed=$((passed + 1))
+    [ -z "$TIMES" ] || timed "$n" passed "$area" "$c"
     continue
   fi
   [ ! -f "$OUT/$n.out" ] || cat "$OUT/$n.out"
   case $count in '' | *[!0-9]*) echo "FAIL: $c: did not finish" ;; esac
   failed=$((failed + 1))
+  [ -z "$TIMES" ] || timed "$n" failed "$area" "$c"
 done < "$OUT/list"
 waiting=
 wait "$xpid" 2>/dev/null

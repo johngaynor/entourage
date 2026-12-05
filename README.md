@@ -852,7 +852,10 @@ that together they still run one case per processor, or, after
 `ocnus tests queue`, go one at a time, each waiting its turn (see above).
 `OCNUS_TEST_JOBS=<n> npm test` runs n at a time however many other runs
 are going, though it still waits its turn when they go one at a time, and
-`OCNUS_TEST_JOBS=1 npm test` runs the cases one at a time. Once
+`OCNUS_TEST_JOBS=1 npm test` runs the cases one at a time.
+`OCNUS_TEST_TIMES=<file> npm test` also writes a line to the file for each
+case, with its wall, user and sys times, whether it passed, its area and its
+name; [test/TIMES.md](test/TIMES.md) says where a whole run's time goes. Once
 a pull request merges, `scripts/after-merge <name>`, run from the clone,
 removes the Claude Code worktree under `.claude/worktrees/` that the work was
 done in, deletes its branch and updates the clone; see

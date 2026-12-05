@@ -44,7 +44,9 @@ setup() {
   unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
-  unset OCNUS_HOME
+  # Nor may the file the run writes each case's times to (OCNUS_TEST_TIMES
+  # in test/run.sh), or a run the case starts would write to it too.
+  unset OCNUS_HOME OCNUS_TEST_TIMES
   P=$HOME/.config/ocnus/spaces
   mkdir -p "$APP/mods" "$APP/layouts" "$TMP/bin"
   # Stub herdr-app: logs calls, and the environment each one sees in
