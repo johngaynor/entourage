@@ -149,8 +149,8 @@ guard_refuses_task_changes() {
 
 # Setting how the test runs use the processors changes the settings file, so
 # `tests share` and `tests queue` are refused, and so is anything else after
-# it. Only `tests` alone, or with --json, reads. `tests run` records a test
-# run in the host's readings, so it is refused too.
+# it. Only `tests` and `tests ls`, each alone or with --json, read. `tests
+# run` records a test run in the host's readings, so it is refused too.
 tests_is_refused_in_a_worktree() {
   guard_machine
   refused tests share
@@ -159,6 +159,8 @@ tests_is_refused_in_a_worktree() {
   refused tests --json queue
   refused tests --json --json
   refused tests nonsense
+  refused tests ls share
+  refused tests ls --json --json
   refused tests run true
   refused tests run
 }
@@ -276,6 +278,8 @@ linear archive
 linear archive --json
 tests
 tests --json
+tests ls
+tests ls --json
 approval
 approval --json
 billing
@@ -344,6 +348,7 @@ options: CSV | JSON' || fail "could not record a question to start from"
   case $usual in *'$ ocnus linear archive'$'\n''Archiving is off'*'"archive":false'*) ;; *) fail "linear archive did not say archiving is off: $usual" ;; esac
   case $usual in *'build     opus     high'*'"name":"build","model":"opus","effort":"high"'*) ;; *) fail "profile ls did not show the build at high: $usual" ;; esac
   case $usual in *'$ ocnus tests'$'\n''Test runs share the processors'*'"tests":"share"'*) ;; *) fail "tests did not say the test runs share: $usual" ;; esac
+  case $usual in *'$ ocnus tests ls'$'\n''No test runs going. Test runs share'*'"note":"No test runs going","runs":[]'*) ;; *) fail "tests ls did not say no test run is going: $usual" ;; esac
   case $usual in *'$ ocnus approval'$'\n''The breakdown approval is on'*'"approval":{"breakdown":true}'*) ;; *) fail "approval did not say the breakdown approval is on: $usual" ;; esac
   case $usual in *'$ ocnus billing'$'\n''Billing is on the subscription'*'"billing":"subscription","key":false'*) ;; *) fail "billing did not say it is on the subscription: $usual" ;; esac
   case $usual in *'$ ocnus chain'$'\n''The chain is on'*'"chain":true'*) ;; *) fail "chain did not say the chain is on: $usual" ;; esac

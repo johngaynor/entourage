@@ -43,7 +43,9 @@ is_worktree_copy() {
 # alone, or with --json, reads whether archiving is on; with on or off it
 # changes the settings file. `tests` alone, or with --json, reads how the
 # test runs use the processors; with share or queue it changes the settings
-# file too.
+# file too. `tests ls`, alone or with --json, reads the test runs going from
+# the pool test/run.sh keeps, and removes nothing from it, not even an entry
+# whose process has gone.
 # `approval` alone, or with --json, reads whether the breakdown approval is
 # on; with --breakdown on or off it changes the settings file. `billing`
 # alone, or with --json, reads which account the agents run on, and whether
@@ -95,7 +97,8 @@ is_read() {
     tests)
       case $# in
         1) return 0 ;;
-        2) [ "$2" = --json ] ;;
+        2) [ "$2" = --json ] || [ "$2" = ls ] ;;
+        3) [ "$2" = ls ] && [ "$3" = --json ] ;;
         *) return 1 ;;
       esac
       ;;
@@ -150,7 +153,7 @@ guard_worktree() {
   [ "${OCNUS_LIVE:-}" != 1 ] || return 0
   GUARDED=1
   ! is_read "$@" || return 0
-  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, approval, billing, chain, usage, task ls, task log, task asks, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
+  die "this is the copy of ocnus in the worktree $REPO. It runs only the commands that read (help, status, space ls, space team <name>, profile ls, linear archive, tests, tests ls, approval, billing, chain, usage, task ls, task log, task asks, host and host report), so \`$(shell_words "$@")\` was not run: it could change this machine's Herdr, spaces and tasks, hand-offs, host readings, Linear key or cards, or Claude Code's skills, agents and trust file.
   - For the card's own steps, such as recording a hand-off, run plain \`ocnus\`: the copy this machine runs, not this one.
   - To try a command that changes the machine, write a test case for it, in test/.
   - To run it on this machine for real, only when that is wanted:

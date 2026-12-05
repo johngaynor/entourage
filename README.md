@@ -241,6 +241,7 @@ otherwise: with no `"tests"` in the file, or no file, and `install` and
 ocnus tests          # say which is set (--json for programs)
 ocnus tests queue    # have test runs go one at a time
 ocnus tests share    # have them share the processors again
+ocnus tests ls       # list the test runs going, and how each uses the processors (--json for programs)
 ```
 
 Sharing, runs going at the same time run one case per processor between
@@ -256,6 +257,16 @@ already going or waiting keeps to the one it started with. `share` and
 refused, naming both, with the file left as it was; a `"tests"` that is not
 `"share"` or `"queue"` makes the file not valid settings. A test run reads
 the file with `jq` alone, and shares when it does not find `"queue"` there.
+
+`ocnus tests ls` lists the runs going, in the order they started, under a
+line that says which is set. Each line names its run's card, such as
+`LAB-241`, when the run was started in a task's folder, and its folder's
+name otherwise, then says whether it is sharing the processors, waiting its
+turn, having its turn or running with `OCNUS_TEST_JOBS`, how long ago it
+started, and how many processors it holds, such as `5/10`. A run that
+started before a switch and still goes the way it started, sharing though the
+runs now queue, or waiting though they now share, is marked `old mode`. With
+no run going it says so in one line.
 
 The file also says whether breakdown, the last step of the write-up phase,
 asks you to approve each card, as `"approval": {"breakdown": true}` or
@@ -1198,10 +1209,10 @@ A git worktree of the repo, such as the one `task start` makes for one of
 ocnus's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/ocnus` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
-with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
-`--json`), `billing` (alone or with `--json`), `chain` (alone or with
-`--json`), `usage` (alone or with `--json`), `task ls`, `task log`,
-`task asks`, `host` and `host report`.
+with `--json`), `tests` and `tests ls` (each alone or with `--json`),
+`approval` (alone or with `--json`), `billing` (alone or with `--json`),
+`chain` (alone or with `--json`), `usage` (alone or with `--json`),
+`task ls`, `task log`, `task asks`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `OCNUS_LIVE=1 ./cli/ocnus …`, for that one run. The installed `ocnus` is never stopped, whatever folder
