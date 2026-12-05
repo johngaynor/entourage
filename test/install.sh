@@ -168,24 +168,104 @@ default_layout_places_ocnus_panels() {
     fail "herdr/mods/ocnus-spaces/mod.json is not titled Ocnus spaces and placed by the layouts alone: $(cat "$ROOT/herdr/mods/ocnus-spaces/mod.json" 2>&1)"
 }
 
-# ocnus has two layouts: default, and showcase, which places every mod
-# ocnus links. The package ships herdr/ whole, so what the repo holds is what
-# the package holds, and install links both and nothing else. status lists
-# each as linked, as Herdr's Layout dropdown lists each layout Herdr holds.
+# The vibe layout sets ocnus's mods out in three columns of the root row, so
+# each is the window's full height. The left one is the sidebar, as wide as
+# default's and with nothing between its children: the brand with the names
+# mod beside it, which draws nothing and runs only while a layout places it,
+# the Layout dropdown, which is how the human goes back to default, the Ocnus
+# spaces panel, and at the bottom the step-counts section, the Usage section,
+# the Memory mod and the CPU mod, each the size default gives it. The middle
+# one holds the places for the card list and for Brainstorm, and the right
+# one the place for Needs you: columns with nothing in them, which each of
+# those mods' cards swaps for its block. So vibe names no mod that is not
+# here, which Herdr would count as missing. It has no Files panel, no Changes
+# panel, no tab bar and no block for a tab's terminals, shown or hidden. Its
+# picture for Herdr's Settings is the .svg beside it.
+vibe_layout_places_ocnus_mods() {
+  local layout=$ROOT/herdr/layouts/vibe.json default=$ROOT/herdr/layouts/default.json mod size
+  [ -f "$layout" ] || { fail "there is no herdr/layouts/vibe.json"; return; }
+  jq -e 'type == "object"' "$layout" >/dev/null 2>&1 || { fail "herdr/layouts/vibe.json is not a JSON object"; return; }
+  jq -e '
+    .type == "row" and (has("padding") | not) and ([.children[].id] == ["sidebar", "middle", "right"])
+      and all(.children[]; .type == "column" and (.hidden | not))' \
+    "$layout" >/dev/null ||
+    fail "vibe.json's root is not a row, with no padding, of three shown columns, sidebar, middle and right: $(jq -c '[.type, .padding, [.children[]? | [.id, .type]]]' "$layout")"
+  jq -e '
+    .children[0] | .size == {px: 268} and has("gap") == false and has("padding") == false and has("divider") == false' \
+    "$layout" >/dev/null ||
+    fail "vibe.json's sidebar is not 268px wide with no gap, padding or divider: $(jq -c '.children[0] | del(.children)' "$layout")"
+  [ "$(jq -c '[.children[0].children[-4:][] | .id]' "$layout")" = '["step-counts","usage","memory","cpu"]' ] ||
+    fail "vibe.json's sidebar does not end with step-counts, usage, memory and cpu: $(jq -c '[.children[0].children[]?.id]' "$layout")"
+  for mod in step-counts usage memory cpu; do
+    size=$(jq -c --arg id "$mod" '[.. | objects | select(.id? == $id)][0].size' "$default")
+    jq -e --arg mod "$mod" --argjson size "$size" '
+      [.children[0].children[-4:][] | select(.id == $mod)][0]
+      | .type == "block" and .content.mod == $mod and (.hidden | not)
+        and $size != null and ($size | has("px")) and .size == $size' \
+      "$layout" >/dev/null ||
+      fail "vibe.json's $mod is not a shown block of the $mod mod with the px size default.json gives its own, $size: $(jq -c --arg mod "$mod" '[.. | objects | select(.id? == $mod)][0]' "$layout")"
+  done
+  jq -e '
+    .children[0].children[-5]
+    | .id == "ocnus-spaces" and .type == "block" and .content.mod == "ocnus-spaces" and (.hidden | not)' \
+    "$layout" >/dev/null ||
+    fail "vibe.json's sidebar does not have the Ocnus spaces panel, shown, right above step-counts: $(jq -c '[.children[0].children[]?.id]' "$layout")"
+  # Placed once in the whole layout, in a block that shows: neither it nor
+  # anything it is in is hidden.
+  for mod in ocnus-spaces layout-switch names; do
+    jq -e --arg mod "$mod" '
+      def nodes: ., (.children[]? | nodes);
+      def shown: select(.hidden | not) | ., (.children[]? | shown);
+      ([nodes | select(.content.mod? == $mod)] | length) == 1
+        and ([.children[0] | shown | select(.type == "block" and .content.mod? == $mod)] | length) == 1' \
+      "$layout" >/dev/null || fail "vibe.json does not place the $mod mod once, in a shown block of the sidebar"
+  done
+  jq -e '
+    def nodes: ., (.children[]? | nodes);
+    [nodes | select(.content.mod? == "names")][0] | .id == "names" and .size == {px: 1}' \
+    "$layout" >/dev/null || fail "vibe.json's names block is not 1px wide, as small as a block can be"
+  jq -e '.place == "none"' "$ROOT/herdr/mods/names/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/names/mod.json is not placed by the layouts alone: $(cat "$ROOT/herdr/mods/names/mod.json" 2>&1)"
+  jq -e '
+    def places: [.children[] | [.id, .type, .children, (.hidden | not)]];
+    (.children[1] | places) == [["card-list", "column", [], true], ["brainstorm", "column", [], true]]
+      and (.children[2] | places) == [["needs-you", "column", [], true]]' \
+    "$layout" >/dev/null ||
+    fail "vibe.json's middle is not the empty columns card-list then brainstorm, and its right the empty column needs-you: $(jq -c '[.children[1:][] | .children]' "$layout")"
+  # A mod that is not installed is a missing mod to Herdr, unless its block
+  # is hidden. workspace-chrome is Herdr's own.
+  for mod in $(jq -r '[.. | objects | select(has("content") and (.hidden | not)) | .content.mod? | strings] | unique[]' "$layout"); do
+    [ "$mod" = workspace-chrome ] || [ -f "$ROOT/herdr/mods/$mod/mod.json" ] ||
+      fail "vibe.json names the $mod mod in a block that is not hidden, and there is no herdr/mods/$mod/mod.json"
+  done
+  [ "$(jq -c '[.. | objects | select(has("content")) | select(.content.mod? == "files" or .content.mod? == "changes" or .content.mod? == "tabs" or (.content | objects | has("tab"))) | .id]' "$layout")" = '[]' ] ||
+    fail "vibe.json has a Files panel, a Changes panel, a tab bar or a block for a tab's terminals: $(jq -c '[.. | objects | select(has("content")) | {id, content}]' "$layout")"
+  [ "$(jq -r '.preview' "$layout")" = layouts/vibe.svg ] ||
+    fail "vibe.json's preview is not layouts/vibe.svg: $(jq -c '.preview' "$layout")"
+  [ -f "$ROOT/herdr/layouts/vibe.svg" ] || { fail "there is no herdr/layouts/vibe.svg"; return; }
+  case $(head -c 4 "$ROOT/herdr/layouts/vibe.svg") in '<svg') ;;
+    *) fail "herdr/layouts/vibe.svg does not open with <svg: $(head -c 40 "$ROOT/herdr/layouts/vibe.svg")" ;; esac
+}
+
+# ocnus has three layouts: default; showcase, which places every mod ocnus
+# links; and vibe, with its picture for Herdr's Settings. The package ships
+# herdr/ whole, so what the repo holds is what the package holds, and install
+# links those four files alone. status lists each as linked, as Herdr's Layout
+# dropdown lists each layout Herdr holds.
 the_repo_ships_its_layouts() {
-  local out
-  [ "$(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')" = 'default.json showcase.json ' ] ||
-    fail "herdr/layouts does not hold default.json and showcase.json alone: $(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')"
+  local want='default.json showcase.json vibe.json vibe.svg ' f out
+  [ "$(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')" = "$want" ] ||
+    fail "herdr/layouts does not hold default.json, showcase.json, vibe.json and vibe.svg alone: $(ls -A "$ROOT/herdr/layouts" | tr '\n' ' ')"
   rm -rf "$REPO/herdr/layouts"
   cp -R "$ROOT/herdr/layouts" "$REPO/herdr/layouts"
   "$E" install >/dev/null || fail "install exited non-zero"
-  [ "$(ls -A "$APP/layouts" | tr '\n' ' ')" = 'default.json showcase.json ' ] ||
-    fail "install did not leave default.json and showcase.json alone in Herdr's layouts: $(ls -A "$APP/layouts" | tr '\n' ' ')"
-  is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "default layout not linked"
-  is_link_to "$APP/layouts/showcase.json" "$REPO/herdr/layouts/showcase.json" || fail "showcase layout not linked"
+  [ "$(ls -A "$APP/layouts" | tr '\n' ' ')" = "$want" ] ||
+    fail "install did not leave default.json, showcase.json, vibe.json and vibe.svg alone in Herdr's layouts: $(ls -A "$APP/layouts" | tr '\n' ' ')"
   out=$("$E" status 2>&1)
-  grep -qx '  linked     layouts/default.json' <<<"$out" || fail "status does not list layouts/default.json as linked: $out"
-  grep -qx '  linked     layouts/showcase.json' <<<"$out" || fail "status does not list layouts/showcase.json as linked: $out"
+  for f in $want; do
+    is_link_to "$APP/layouts/$f" "$REPO/herdr/layouts/$f" || fail "layouts/$f is not linked"
+    grep -qx "  linked     layouts/$f" <<<"$out" || fail "status does not list layouts/$f as linked: $out"
+  done
 }
 
 # A machine installed before the showcase, with default alone, gets its link
@@ -204,6 +284,35 @@ update_links_the_showcase() {
   is_link_to "$APP/layouts/showcase.json" "$REPO/herdr/layouts/showcase.json" || fail "update did not link the showcase layout: $out"
   case $out in *"  linked   layouts/showcase.json"*) ;; *) fail "update did not say it linked layouts/showcase.json: $out" ;; esac
   is_link_to "$APP/layouts/default.json" "$REPO/herdr/layouts/default.json" || fail "update left default unlinked: $out"
+}
+
+# A layout's picture, the .svg its "preview" names, is beside it in
+# herdr/layouts, where Herdr looks for it, and is linked as the layout is:
+# by install, listed by status, and its link removed by update once the file
+# is gone. A file there that is neither a layout nor a picture is not linked.
+install_links_a_layouts_picture() {
+  stub_core
+  echo '<svg xmlns="http://www.w3.org/2000/svg"/>' > "$REPO/herdr/layouts/test.svg"
+  echo notes > "$REPO/herdr/layouts/notes.txt"
+  out=$("$E" install) || fail "install exited non-zero: $out"
+  is_link_to "$APP/layouts/test.svg" "$REPO/herdr/layouts/test.svg" || fail "the layout's picture is not linked"
+  case $out in *"  linked   layouts/test.svg"*) ;; *) fail "install did not say it linked the picture: $out" ;; esac
+  [ ! -e "$APP/layouts/notes.txt" ] && [ ! -L "$APP/layouts/notes.txt" ] ||
+    fail "install linked a file that is neither .json nor .svg"
+  [ "$(ls -A "$APP/layouts" | tr '\n' ' ')" = 'default.json test.json test.svg ' ] ||
+    fail "install did not leave the two layouts and the picture alone in Herdr's layouts: $(ls -A "$APP/layouts" | tr '\n' ' ')"
+  out=$("$E" status) || fail "status exited non-zero with the picture linked: $out"
+  case $out in *"  linked     layouts/test.svg"*) ;; *) fail "status did not list the picture as linked: $out" ;; esac
+  case $out in *notes.txt*) fail "status listed a file that is neither .json nor .svg: $out" ;; esac
+  rm "$REPO/herdr/layouts/test.svg"
+  out=$("$E" update --no-pull) || fail "update exited non-zero: $out"
+  [ ! -L "$APP/layouts/test.svg" ] && [ ! -e "$APP/layouts/test.svg" ] ||
+    fail "the picture's link is still there once the file is gone"
+  case $out in *"  removed  layouts/test.svg (no longer in the repo)"*) ;;
+    *) fail "update did not say it removed the picture's link: $out" ;; esac
+  is_link_to "$APP/layouts/test.json" "$REPO/herdr/layouts/test.json" || fail "update removed the link of a layout that is still there"
+  out=$("$E" status) || fail "status exited non-zero once the picture was gone: $out"
+  case $out in *layouts/test.svg*) fail "status still lists the picture once it is gone: $out" ;; esac
 }
 
 # install ends by telling the human to switch Herdr to default, and that
@@ -225,13 +334,15 @@ install_says_to_pick_default() {
     *) fail "install's last line with Herdr running does not say to pick default, with ctrl-shift-l from Herdr's own layout: $last" ;; esac
 }
 
-# The READMEs describe ocnus's layouts: herdr/README.md's table has a row
-# for the showcase that says it places every mod, nothing says ocnus has one
-# layout, and nothing names the test layout, which is gone. Their set-up steps
-# send the human to default. A phrase may wrap onto the next line, so each
-# file is read as one.
+# The READMEs describe ocnus's layouts, default, showcase and vibe: nothing
+# says ocnus has one layout, and nothing names the test layout, which is gone.
+# Their set-up steps send the human to default. herdr/README.md's table of
+# what is here has a row for the showcase that says it places every mod, and
+# a row for vibe that names what its columns hold: the Ocnus spaces panel, and
+# the places for the card list, Brainstorm and Needs you. A phrase may wrap
+# onto the next line, so each file is read as one.
 readmes_name_the_layouts() {
-  local f row
+  local f row want
   : >"$TMP/wrong-layouts"
   for f in "$ROOT/README.md" "$ROOT/herdr/README.md"; do
     tr '\n' ' ' <"$f" |
@@ -248,6 +359,13 @@ readmes_name_the_layouts() {
     fail "herdr/README.md's Set up a clean machine does not name the default layout"
   grep -qF '`default`' <<<"$(awk '/^## / { on = ($0 == "## Setting up a machine") } on' "$ROOT/README.md")" ||
     fail "README.md's Setting up a machine does not name the default layout"
+  # A row of a table is one line.
+  row=$(awk '/^## / { on = ($0 == "## What'"'"'s here") } on' "$ROOT/herdr/README.md" | grep -F '| `layouts/vibe.json` |')
+  [ "$(printf '%s' "$row" | grep -c '')" = 1 ] ||
+    { fail "herdr/README.md's What's here does not have one row for layouts/vibe.json: $row"; return; }
+  for want in 'Ocnus spaces panel' 'card list' 'Brainstorm' 'Needs you'; do
+    case $row in *"$want"*) ;; *) fail "herdr/README.md's row for layouts/vibe.json does not name $want: $row" ;; esac
+  done
 }
 
 # The value of the attribute $2 in the tag $1, or nothing when the tag has none.
@@ -1484,7 +1602,9 @@ CASES="install_links_everything install_is_repeatable works_through_the_path_lin
   update_links_what_is_new update_removes_stale_links
   update_drops_a_mod_left_without_mod_json status_does_not_call_a_mod_without_mod_json_linked
   update_swaps_the_projects_mod_for_ocnus_spaces default_layout_places_ocnus_panels
-  the_repo_ships_its_layouts update_links_the_showcase install_says_to_pick_default readmes_name_the_layouts
+  vibe_layout_places_ocnus_mods
+  the_repo_ships_its_layouts update_links_the_showcase install_links_a_layouts_picture
+  install_says_to_pick_default readmes_name_the_layouts
   readme_opens_with_the_banner
   default_layout_places_names showcase_places_every_mod showcase_names_a_mod_it_does_not_place
   showcase_layout_shows_the_mods_working showcase_says_what_names_does update_leaves_other_links_alone

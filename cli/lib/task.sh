@@ -8,7 +8,10 @@
 #               own, which runs `task build` to start the agent that builds
 #               the card. The write-up agent runs it as soon as the card is
 #               approved. It makes nothing for a card that a card not done
-#               yet blocks, and the human runs it again once that is done.
+#               yet blocks, and puts its write-up session away: the chain
+#               starts it once that is done (chain.sh).
+#   task ready  `task start` for every card of the space's Linear teams that
+#               waits and is ready, which the watch runs each half hour
 # The agent runs `task handoff` as each step ends, and `task log` shows what
 # it recorded. Both are in handoff.sh. While the pull requests wait on the
 # human, `task merges`, ocnus's watch on the merges, watches them on
@@ -48,17 +51,24 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # not read. Each flag holds its value after an =, because --mcp-config takes
 # several values and would take the first message as one of them. --model=
 # and --effort= beat the profile's own model and the human's own Claude Code
-# settings; only CLAUDE_CODE_EFFORT_LEVEL beats --effort=. While recording
-# is on, --settings= gives claude the hooks that mark the time of the agent
-# of that card's phase (host_hooks, in host.sh); when they cannot be given,
-# the agent starts without them.
+# settings; only CLAUDE_CODE_EFFORT_LEVEL beats --effort=.
 #
-# On the subscription, --settings= also gives claude a statusLine: the
-# command Claude Code hands the subscription's usage limits to each time it
-# updates the status line, `ocnus usage record` (usage.sh), which saves
-# them for the Usage section and prints nothing. With hooks, it goes in their
-# object, put together with jq, which the hooks need anyway; without, in an
-# object of its own, which needs no jq. It overrides a statusLine of the
+# One --settings= holds everything else claude is given, as one object. It
+# always has the hook behind the agent's permission prompts (ask_hooks, in
+# asks.sh), which lets the human see a prompt with `task asks` and answer it
+# with `task answer`. While recording is on, it has the hooks that mark the
+# time of the agent of that card's phase too (host_hooks, in host.sh), the
+# permission hook beside theirs; when they cannot be given, the agent starts
+# without them. They are put together with jq, which those hooks need
+# anyway; the rest needs no jq, so an agent starts on a machine that has
+# none.
+#
+# On either account, the object also gives claude a statusLine: the command
+# Claude Code hands a JSON to each time it updates the status line, `ocnus
+# usage record` with the agent's space, card, phase and account after it
+# (usage_status_line, in usage.sh). It saves the subscription's usage limits
+# for the Usage section, adds what the session has used to the cost file, as
+# that card's (cost.sh), and prints nothing. It overrides a statusLine of the
 # human's own, for ocnus's agents alone.
 #
 # It also leaves in AGENT_ENV the words claude is started after, which run it
@@ -73,18 +83,19 @@ PROFILE_MCP=$REPO/agents/linear-mcp.json
 # Another harness gets no words, and starts as it always has.
 #
 # With billing on api (billing.sh), the agent runs on the Anthropic API key
-# the human saved instead: claude also gets --settings= holding an
-# apiKeyHelper, the command it runs to get the key, which comes before the
-# /login sign-in in Claude Code's order. The key itself is in no argument and
-# in no environment, and env's words still drop the exported variables,
-# which would come before the helper. With no key saved it stops, before an
-# agent is started. An agent on the API has no usage limits to read, so it
-# gets no statusLine. The profile's model and effort hold either way.
+# the human saved instead: the object also holds an apiKeyHelper, the
+# command claude runs to get the key, which comes before the /login sign-in
+# in Claude Code's order. The key itself is in no argument and in no
+# environment, and env's words still drop the exported variables, which
+# would come before the helper. With no key saved it stops, before an agent
+# is started. An agent on the API has no usage limits to read, and its
+# statusLine records what its session used all the same, as spend. The
+# profile's model and effort hold either way.
 #   $1 the profile   $2 its name in the settings file
 #   $3 the space     $4 the card   $5 the phase, write-up or build
 PROFILE_ARGS=() AGENT_ENV=()
 profile_args() {
-  local profile=$1 settings=$2 hooks line both
+  local profile=$1 settings=$2 hooks ask more both
   PROFILE_ARGS=() AGENT_ENV=()
   [ "${HARNESS##*/}" = claude ] || return 0
   [ -f "$AGENTS_HOME/$profile.md" ] ||
@@ -92,21 +103,25 @@ profile_args() {
   settings_check
   PROFILE_ARGS=("--agent=$profile" --strict-mcp-config "--mcp-config=$PROFILE_MCP"
     "--model=$(profile_model "$settings")" "--effort=$(profile_effort "$settings")")
-  hooks=$(host_hooks "$3" "$4" "$5") || hooks=''
-  if [ "$SET_BILLING" != api ]; then
-    line=$(usage_status_line)
-    if [ -z "$hooks" ]; then
-      hooks="{\"statusLine\":$line}"
-    elif both=$(jq -c --argjson line "$line" '.statusLine = $line' <<< "$hooks" 2>/dev/null) && [ -n "$both" ]; then
-      hooks=$both
-    fi
-  fi
-  [ -z "$hooks" ] || PROFILE_ARGS+=("--settings=$hooks")
   AGENT_ENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN)
+  more="{\"statusLine\":$(usage_status_line "$3" "$4" "$5")}"
   if [ "$SET_BILLING" = api ]; then
     [ -n "$SAVED_ANTHROPIC_KEY" ] || die "$BILLING_NO_KEY"
-    PROFILE_ARGS+=("--settings={\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\"}")
+    more="{\"apiKeyHelper\":\"$(json_str "$(billing_helper)")\",${more#\{}"
   fi
+  ask=$(ask_hooks "$3" "$4") || ask=''
+  hooks=$(host_hooks "$3" "$4" "$5") || hooks=''
+  if [ -n "$hooks" ] && both=$(jq -c --argjson ask "${ask:-null}" --argjson more "$more" '
+      (if $ask == null then . else .hooks.PermissionRequest += $ask.hooks.PermissionRequest end) + $more' \
+      <<< "$hooks" 2>/dev/null) && [ -n "$both" ]; then
+    hooks=$both
+  elif [ -n "$ask" ]; then
+    # Each is one object on a line, so the two are joined as one, without jq.
+    hooks="${ask%\}},${more#\{}"
+  else
+    hooks=$more
+  fi
+  PROFILE_ARGS+=("--settings=$hooks")
 }
 
 # Stop if Linear has no such card, before an agent is started on it: a
@@ -277,6 +292,9 @@ task_new() {
       die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: ocnus update"
   done
   profile_args "$CARD_PROFILE" "$CARD_SETTINGS" "$name" "$card" write-up
+  # claude is told the ID of its session, so that ocnus knows which
+  # conversation is this card's write-up agent's (sessions.sh).
+  session_new
   [ -f "$CARD_PROMPT" ] || die "the agent's first message is missing from $CARD_PROMPT"
   prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$CARD_PROMPT")
   check_card "$card"
@@ -287,12 +305,15 @@ task_new() {
   # tab, because the agent meets the trust question the moment it starts.
   trust_space "$name"
   # The tab is named after the card, in the space's folder. The argv is env's
-  # words, the harness and its profile's flags, then the agent's first message.
+  # words, the harness and its profile's flags, the session's flag, then the
+  # agent's first message.
   open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
+    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
+  session_record "$name" "$card" write-up "$HARNESS" "$SESSION"
   # An agent is open now, so recording, when it is on, starts (host.sh), and
-  # ocnus's watch on the merges, while a card waits on one (merges.sh).
+  # ocnus's watch on the merges, while a card waits on one or its catch-up
+  # is due (merges.sh).
   host_wake
   merges_wake
   if [ "$AGENT_IN_APP" = 1 ]; then
@@ -579,18 +600,66 @@ parse_targets() {
   done
 }
 
+# How `task start` starts what it says of a card it holds, after the card's
+# ID. The chain tells a card that was held from a start that stopped by it
+# (chain_start in chain.sh).
+HELD_SAYS='is held: a card that blocks it is not done yet'
+
 # What `task start` says when it holds a card, from CARD_OPEN and
 # CARD_STATUS (card_branch): each card that blocks it, or the card it was
-# sliced from, and is not done yet, and that the card stays where it is.
+# sliced from, and is not done yet, that the card stays where it is, and what
+# starts it once they are done: ocnus's watch, with the chain on (chain.sh),
+# or the human, with it off or with settings that cannot be read.
 #   held_message <card ID>
 held_message() {
-  local card=$1 where='where it is in Linear'
+  local card=$1 where='where it is in Linear' next='Run this again once the cards that block it are done.'
   [ -z "$CARD_STATUS" ] || where="in $CARD_STATUS"
-  printf '%s is held: a card that blocks it is not done yet, so no task was made for it.\n' "$card"
+  if settings_load 2>/dev/null; then
+    if [ "$SET_CHAIN" = true ]; then
+      next="ocnus's watch starts it once the cards that block it are done."
+    else
+      next="The chain is off, so ocnus's watch will not start it: run this again once the cards that block it are done, or turn the chain on with: ocnus chain on"
+    fi
+  fi
+  printf '%s %s, so no task was made for it.\n' "$card" "$HELD_SAYS"
   printf '%s' "$CARD_OPEN" | jq -r --arg card "$card" '.[]
     | "  blocker   \(.id)\(if .status == "" then "" else ", in \(.status)," end) blocks "
       + (if .of == $card then $card else "\(.of), the card \($card) was sliced from" end)'
-  printf '%s stays %s. Run this again once the cards that block it are done.' "$card" "$where"
+  printf '%s stays %s. %s' "$card" "$where" "$next"
+}
+
+# The write-up sessions `task start` puts away for a card (close.sh), into
+# WRITEUPS: the card's own, and for a sub-issue its parent's, whose tab it
+# was written up in (CARD_PARENT, from card_branch). Only one with a tab open
+# in the space: a card started with no write-up session starts as before.
+#   writeups_open <space> <the space's folder> <card ID>
+WRITEUPS=()
+writeups_open() {
+  local name=$1 dir=$2 card=$3 writeup sep=$'\x1f' name_seen rest
+  WRITEUPS=()
+  agents_read "$name" "$dir"
+  for writeup in "$card" ${CARD_PARENT:+"$CARD_PARENT"}; do
+    while IFS=$sep read -r name_seen rest; do
+      [ "$name_seen" != "$writeup" ] || { WRITEUPS+=("$writeup"); break; }
+    done <<< "$AGENT_TABS"
+  done
+}
+
+# ocnus task ready <space>: start every card of the space's Linear teams
+# that waits and is ready, and say what became of each card that waits
+# (ready_cards in chain.sh). It is the catch-up for a start the watch missed
+# at a merge, and what the watch itself runs for every space each half hour.
+# It starts them whether the chain is on or off, since the human ran it, and
+# exits non-zero when a card that was ready could not be started.
+task_ready() {
+  local name=${1:-} dir
+  [ "$#" -le 1 ] || die "usage: ocnus task ready <space>, like: ocnus task ready $name"
+  dir=$(space_dir "$name")
+  # Each card's agent runs in a herdr-core terminal, so herdr-core has to be
+  # running before Linear is asked anything.
+  core_ready
+  ready_cards "$name" "$dir" named
+  [ "$CHAIN_FAILED" = 0 ] || exit 1
 }
 
 # What `task start` takes after the card.
@@ -668,8 +737,17 @@ task_start() {
   # once everything here has been checked.
   card_branch "$name" "$card" "$given_type" "$given_title"
   # A card waits until every card that blocks it, or the card it was sliced
-  # from, is done, so it is held before anything is fetched or made.
-  [ -z "$CARD_OPEN" ] || die "$(held_message "$card")"
+  # from, is done, so it is held before anything is fetched or made. All
+  # there is to know of a held card is in Linear, its status and its
+  # blockers, and the watch opens a new build tab when it starts it, so its
+  # write-up session is put away now, as it is once a build tab opens.
+  local writeup
+  if [ -n "$CARD_OPEN" ]; then
+    printf 'ocnus: %s\n' "$(held_message "$card")" >&2
+    writeups_open "$name" "$dir" "$card"
+    for writeup in ${WRITEUPS[@]+"${WRITEUPS[@]}"}; do start_close "$name" "$writeup" "$dir"; done
+    exit 1
+  fi
   branch=$BRANCH
   task=$(task_name "$branch")
   tdir=$dir/tasks/$task
@@ -734,18 +812,10 @@ task_start() {
   setup_line "$tdir" "${repos[@]}"
   build="ocnus task build $name $card"
   line=${SETUP_LINE:+$SETUP_LINE && }$build
-  # The write-up sessions to put away once the build tab is open (close.sh):
-  # the card's own, and for a sub-issue its parent's, whose tab it was written
-  # up in. Only one with a tab open in the space: a card started with no
-  # write-up session starts as before. They are looked for before the build
-  # tab opens, which is the last thing the app is asked to do.
-  local writeups=() writeup sep=$'\x1f' name_seen rest
-  agents_read "$name" "$dir"
-  for writeup in "$card" ${CARD_PARENT:+"$CARD_PARENT"}; do
-    while IFS=$sep read -r name_seen rest; do
-      [ "$name_seen" != "$writeup" ] || { writeups+=("$writeup"); break; }
-    done <<< "$AGENT_TABS"
-  done
+  # The write-up sessions to put away once the build tab is open. They are
+  # looked for before the build tab opens, which is the last thing the app is
+  # asked to do.
+  writeups_open "$name" "$dir" "$card"
   # The task exists now. If no tab can be opened for it, keep it, and say
   # where it is and how to start its agent.
   open_agent_tab "$name" "$dir" "$folder" "$task" "$card" '' /bin/sh -c "$line" ||
@@ -778,7 +848,7 @@ task_start() {
   record_start "$name" "$card" start "$notes"
   # The build phase has started, so the write-up sessions found above are put
   # away. This comes last, so that a task start that stops leaves them open.
-  for writeup in ${writeups[@]+"${writeups[@]}"}; do start_close "$name" "$writeup" "$dir"; done
+  for writeup in ${WRITEUPS[@]+"${WRITEUPS[@]}"}; do start_close "$name" "$writeup" "$dir"; done
   say "Opened task '$task' on branch $branch"
 }
 
@@ -788,14 +858,21 @@ task_start() {
 # request. Run it again in the tab to start a new agent when the first one
 # has stopped.
 #
-# With --continue and a message, it continues claude's last session in this
-# folder instead, with that message: ocnus's watch on the merges types
+# With --continue and a message, it continues the card's build session
+# instead, with that message: ocnus's watch on the merges types
 # it into the tab's shell to wake an agent that has exited (merges.sh). The
 # session comes back with the build profile, model and effort, which a bare
 # `claude --continue` would not give it. Only claude has --continue.
+#
+# A new agent is told the ID of its session, which is recorded as the card's
+# newest build session (sessions.sh). --continue continues that one by its
+# ID, with --resume=<ID>, while Claude Code keeps its transcript. With none
+# recorded, as for an agent started before sessions were, it is claude's
+# last session in this folder, with claude's own --continue. Either way it is
+# the same conversation, so no session is recorded for it.
 TASK_BUILD_USAGE='usage: ocnus task build <space> <card> [--continue <message>]'
 task_build() {
-  local name=${1:-} card=${2:-} dir here low skill prompt again=''
+  local name=${1:-} card=${2:-} dir here low skill prompt again='' resume=--continue newest
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
     die "which card? Usage: ocnus task build $name <card>, like: ocnus task build $name ABC-122"
@@ -808,7 +885,7 @@ task_build() {
     *) [ "$#" -le 2 ] || die "$TASK_BUILD_USAGE" ;;
   esac
   [ -z "$again" ] || [ "${HARNESS##*/}" = claude ] ||
-    die "--continue is Claude Code's: it continues claude's last session in this folder, and the harness here is '$HARNESS'. Nothing was started."
+    die "--continue is Claude Code's: it continues the card's build session in claude, and the harness here is '$HARNESS'. Nothing was started."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
   # The agent works in the folder it starts in, so that has to be this card's
@@ -829,22 +906,33 @@ task_build() {
   if [ -z "$again" ]; then
     [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
     prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")
+    session_new
+  else
+    # The session ID is the last value of the card's newest build row.
+    newest=$(newest_session "$name" "$card" build 2>/dev/null) || newest=''
+    newest=${newest##*"$SESSION_SEP"}
+    [ -z "$newest" ] || ! session_transcript "$newest" >/dev/null || resume="--resume=$newest"
   fi
   # The agent is about to start in this tab, so recording, when it is on,
   # starts too, as it does when the build agent is started again here, and
-  # so does ocnus's watch on the merges, while a card waits on one.
+  # so does ocnus's watch on the merges, while a card waits on one or its
+  # catch-up is due.
   host_wake
   merges_wake
   # Every command the agent runs is named its space and card, so that
   # `ocnus tests run` records its test runs as this card's (tests.sh).
   export OCNUS_SPACE=$name OCNUS_CARD=$card
-  # The first message goes last, after the profile's flags, and so does the
-  # message a session continued with, after --continue. Either way claude
-  # starts through env's words, without the variables that would put it on
-  # the API (profile_args).
+  # The first message goes last, after the profile's flags and the session's,
+  # and so does the message a session continued with, after --continue or
+  # --resume=<ID>. Either way claude starts through env's words, without the
+  # variables that would put it on the API (profile_args).
   [ -z "$again" ] ||
-    exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --continue "$again"
-  exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
+    exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$resume" "$again"
+  # Recorded before the agent takes this command's place, since nothing runs
+  # after it.
+  session_record "$name" "$card" build "$HARNESS" "$SESSION"
+  exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} \
+    ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} "$prompt"
 }
 
 # List the open cards of a space's Linear teams, grouped by status: the
@@ -890,12 +978,19 @@ cmd_task() {
     new) shift; task_new "$@" ;;
     ls | list) shift; task_ls "$@" ;;
     start) shift; task_start "$@" ;;
+    ready) shift; task_ready "$@" ;;
     build) shift; task_build "$@" ;;
     finish) shift; task_finish "$@" ;;
     close) shift; task_close "$@" ;;
     merges) shift; task_merges "$@" ;;
     handoff) shift; task_handoff "$@" ;;
     log) shift; task_log "$@" ;;
-    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json] (see: ocnus help)" ;;
+    asks) shift; task_asks "$@" ;;
+    answer) shift; task_answer "$@" ;;
+    # The hook behind a permission prompt, which Claude Code runs (asks.sh).
+    # It decides nothing when anything goes wrong, so it never fails.
+    hold) shift; task_hold "$@" || true ;;
+    brief) shift; task_brief "$@" ;;
+    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task ready <space>, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json], or: ocnus task asks <space> [--json], or: ocnus task answer <space> <card> <question> <answer>, or: ocnus task brief <space> <card> [--json] [--refresh] (see: ocnus help)" ;;
   esac
 }

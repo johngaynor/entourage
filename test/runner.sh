@@ -50,12 +50,6 @@ EOF
   } > "$R/test/install.sh"
 }
 
-# The machine has this many processors, as the runner sees it.
-stub_getconf() {
-  printf '#!/usr/bin/env bash\necho %s\n' "$1" > "$TMP/bin/getconf"
-  chmod +x "$TMP/bin/getconf"
-}
-
 # kit_cases <run> <kind>:<case>...: write cases of these kinds into the area
 # of the copy last made, for the run named <run>. Kinds:
 #   hold  notes $FAKE/held.<run>.<case>, then holds its slot until
@@ -685,6 +679,47 @@ runner_shares_unless_set_to_queue() {
   [ "$code" = 0 ] || fail "the run holding a slot failed: $out"
 }
 
+# `ocnus tests ls` lists the runs of run.sh going, each started in a folder
+# of the case's own and named by it: one at a time, the run holding a slot
+# has its turn, and the one behind it waits, holding none. Once the first has
+# ended, the one that waited has its turn, unmarked, and holds its slot.
+runner_lists_the_runs_going() {
+  local a b out
+  "$E" tests queue >/dev/null || fail "ocnus tests queue exited non-zero"
+  mkdir -p "$TMP/a" "$TMP/b"
+  cd "$TMP/a" || return
+  a_run_holds_a_slot
+  cd "$TMP/b" || return
+  fake_suite "$TMP/b"
+  kit_cases b busy:one
+  start_suite "$TMP/b" b
+  b=$started
+  cd "$TMP" || return
+  within 100 says_it_waits b 1 || fail "the second run did not say it is waiting: $(cat "$TMP/b.out")"
+  out=$("$E" tests ls --json 2>&1) || fail "tests ls --json exited non-zero: $out"
+  jq -e --argjson a "$a" --argjson b "$b" '.tests == "queue" and .cpus == 2 and
+    (.runs | map([.name, .pid, .state, .doing, .mark, .slots, .holds])) == [
+      ["a", $a, "turn", "its turn", null, 1, "1/2"],
+      ["b", $b, "wait", "waiting", null, 0, "0/2"]]' <<< "$out" >/dev/null ||
+    fail "tests ls --json did not list the run having its turn, then the one waiting: $out"
+  out=$("$E" tests ls 2>&1) || fail "tests ls exited non-zero: $out"
+  printf '%s\n' "$out" | grep -qE '^  a +its turn +[0-9][0-9dhms ]* ago +1/2 processors$' ||
+    fail "tests ls did not say the first run has its turn: $out"
+  printf '%s\n' "$out" | grep -qE '^  b +waiting +[0-9][0-9dhms ]* ago +0/2 processors$' ||
+    fail "tests ls did not say the second run is waiting: $out"
+  : > "$FAKE/release"
+  end_suite "$a" a
+  [ "$code" = 0 ] || fail "the first run failed: $out"
+  within 100 at_least 1 "$FAKE/live/*" || fail "the second run did not start its case once the first ended"
+  out=$("$E" tests ls --json 2>&1) || fail "tests ls --json exited non-zero: $out"
+  jq -e --argjson b "$b" '(.runs | map([.name, .pid, .state, .doing, .mark, .slots, .holds])) == [
+      ["b", $b, "turn", "its turn", null, 1, "1/2"]]' <<< "$out" >/dev/null ||
+    fail "once the first run ended, tests ls --json did not say the run that waited has its turn: $out"
+  : > "$FAKE/go"
+  end_suite "$b" b
+  [ "$code" = 0 ] || fail "the second run failed: $out"
+}
+
 CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_listed
   runner_counts_failures_and_exits_non_zero runner_hides_what_a_passing_case_prints
   runner_counts_a_fail_in_a_subshell runner_says_where_it_was_stopped
@@ -702,4 +737,4 @@ CASES="runner_runs_every_area_by_default runner_reports_cases_in_the_order_liste
   runner_runs_one_at_a_time_in_the_order_they_started runner_waits_its_turn_with_its_own_number
   runner_starts_the_next_run_once_the_one_ahead_is_killed
   runner_starts_the_next_run_once_the_one_ahead_is_stopped_with_ctrl_c
-  runner_shares_unless_set_to_queue"
+  runner_shares_unless_set_to_queue runner_lists_the_runs_going"

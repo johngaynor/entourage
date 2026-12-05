@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 92">
+  <rect width="144" height="92" rx="8" fill="black"/>
+  <rect width="144" height="92" rx="8" fill="white" opacity=".11"/>
+  <!-- the middle and right columns, beside the sidebar: the middle one is split in two -->
+  <path fill="white" opacity=".18" d="M34 0h102a8 8 0 0 1 8 8v76a8 8 0 0 1-8 8H34z"/>
+  <path fill="none" stroke="black" opacity=".45" d="M84 0v92M34 46h50"/>
+  <!-- the right column: a card for each question -->
+  <g fill="white" opacity=".11">
+    <rect x="89" y="16" width="49" height="20" rx="3"/>
+    <rect x="89" y="40" width="49" height="20" rx="3"/>
+    <rect x="89" y="64" width="49" height="20" rx="3"/>
+  </g>
+  <g fill="white" opacity=".5">
+    <!-- the sidebar: the brand, the spaces, then what the four bands at its bottom read -->
+    <rect x="6" y="6" width="23" height="6" rx="2"/>
+    <path d="M5 26h3v3H5zM10 27h14v2H10zM5 32h3v3H5zM10 33h17v2H10zM5 38h3v3H5zM10 39h11v2H10z"/>
+    <circle cx="6.5" cy="64" r="1.25"/>
+    <circle cx="10.5" cy="64" r="1.25"/>
+    <circle cx="14.5" cy="64" r="1.25"/>
+    <circle cx="18.5" cy="64" r="1.25"/>
+    <path d="M5 70.5h16v1.5H5zM5 73h9v1.5H5zM5 79h7v2H5zM5 87h7v2H5z"/>
+    <!-- the middle column: the card list's switch, and Brainstorm's heading -->
+    <rect x="40" y="7" width="16" height="4" rx="1.5"/>
+    <path d="M40 53h20v2H40z"/>
+    <!-- the right column: its heading, and each card's title and first button -->
+    <path d="M90 8h22v2H90zM93 20h26v2H93zM93 29h10v3H93zM93 44h22v2H93zM93 53h10v3H93zM93 68h28v2H93zM93 77h10v3H93z"/>
+  </g>
+  <g fill="white" opacity=".28">
+    <!-- the sidebar: the Layout dropdown, and the four bands with their bars -->
+    <rect x="5" y="16" width="24" height="5" rx="1.5"/>
+    <path d="M0 59h34v1H0zM0 68h34v1H0zM0 76h34v1H0zM0 84h34v1H0z"/>
+    <path d="M21 70.5h8v1.5h-8zM14 73h15v1.5H14z"/>
+    <path d="M15 81h1.5v2H15zM17 80h1.5v3H17zM19 80h1.5v3H19zM21 79h1.5v4H21zM23 80h1.5v3H23zM25 78h1.5v5H25zM27 79h1.5v4H27zM29 79h1.5v4H29z"/>
+    <path d="M15 90h1.5v1H15zM17 89h1.5v2H17zM19 87h1.5v4H19zM21 89h1.5v2H21zM23 88h1.5v3H23zM25 86h1.5v5H25zM27 89h1.5v2H27zM29 88h1.5v3H29z"/>
+    <!-- the middle column: the cards, then Brainstorm's lines and its input -->
+    <path d="M40 17h36v2H40zM40 23h30v2H40zM40 29h38v2H40zM40 35h26v2H40zM40 61h34v2H40zM40 67h28v2H40zM40 73h36v2H40z"/>
+    <rect x="39.5" y="80.5" width="39" height="6" rx="2" fill="none" stroke="white"/>
+    <!-- the right column: each card's question and second button -->
+    <path d="M93 24h38v2H93zM105 29h10v3h-10zM93 48h34v2H93zM105 53h10v3h-10zM93 72h36v2H93zM105 77h10v3h-10z"/>
+  </g>
+</svg>

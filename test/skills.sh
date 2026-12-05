@@ -72,7 +72,8 @@ breakdown_hands_on_to_start() {
 # approve or to change a section, with no choice to start later, and the agent
 # runs task start as soon as the card is approved, by the human or by the
 # setting. A card that a card not done yet blocks is held by task start, and
-# the skill says what to tell the human then.
+# the skill says what to tell the human then: that ocnus's watch starts it
+# once those cards are done, and what to run when the chain is off.
 approval_starts_the_build() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md prompt=$REPO/prompts/task-new.md section want
   grep -qxF 'question: Approve <card ID> as specified, planned and broken down, and start its build phase?' "$skill" ||
@@ -92,7 +93,8 @@ approval_starts_the_build() {
       'Whoever approved the card, the human or the setting, run that command yourself, once, after the hand-off above is recorded' \
       'every `agent` and `note` line' "If it stops, don't run it again." \
       'It held the card: it says `<ID> is held`' 'waits for those cards in Todo, with nothing made for it' \
-      'To run `ocnus task start <space> <ID>` once they are done, from any terminal' \
+      "ocnus's watch starts it once they are done: its build tab opens then, with no one running anything" \
+      'When its last line says the chain is off, that the watch will not start it: to run `ocnus task start <space> <ID>` once they are done, from any terminal, or to turn the chain on with `ocnus chain on`' \
       'Before it made the task, for any other reason' \
       'it says `made the task at <folder>`' 'run `ocnus task build <space> <ID>` there'; do
     case $section in *"$want"*) ;; *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;; esac
@@ -100,7 +102,7 @@ approval_starts_the_build() {
   ! grep -qF 'which the human runs' "$skill" || fail "sdlc-breakdown still says the human always runs task start"
   for want in 'approving it starts its build phase' \
       'Run it yourself as soon as the card is approved, by me or by the setting.' \
-      'it holds the card and makes nothing: tell me which cards it named, and give me the command to run once they are done'; do
+      "it holds the card and makes nothing: tell me which cards it named, and that ocnus's watch starts the card once they are done"; do
     grep -qF -- "$want" "$prompt" || fail "the task-new prompt does not say: $want"
   done
 }
@@ -163,18 +165,20 @@ breakdown_gives_the_type_and_title_without_a_key() {
 
 # Once task start has opened the build tab, it puts the write-up session
 # away when that session's turn ends, so the agent says everything in the
-# turn that ran it. When task start holds the card, or stops, the session
-# stays open, and a task start run later, from any terminal, puts it away.
+# turn that ran it. When task start holds the card, it puts the session
+# away too, since the watch opens the build tab once it starts the card. When
+# it stops for any other reason, the session stays open.
 breakdown_says_when_the_write_up_session_is_put_away() {
   local skill=$REPO/skills/sdlc-breakdown/SKILL.md section want
   section=$(sed -n '/^### Start the build phase/,/^## /p' "$skill")
   [ -n "$section" ] || { fail "sdlc-breakdown has no Start the build phase section"; return; }
   for want in 'it puts this write-up session away' "once this session's turn has ended" '`/exit`' \
       "archives the session in the Claude app's list" 'once a sub-issue is started' \
-      'from any terminal: that starts its build phase, and puts this session away' \
+      "It puts this session away in the same way when it holds the card: the card waits in Linear, and ocnus's watch opens its build tab once it starts it." \
       'Its `write-up` line says this session is put away once this turn ends.' \
       'say everything in this turn and ask nothing after it' \
-      'This session stays open, since `task start` puts it away only once it has opened the build tab.'; do
+      'Its `write-up` line says this session is put away once this turn ends, so say all of it in this turn and ask nothing after it' \
+      'Unless it held the card, this session stays open, since `task start` puts it away only once it has opened the build tab or held the card.'; do
     case $section in
       *"$want"*) ;;
       *) fail "sdlc-breakdown's Start the build phase does not say: $want" ;;
@@ -1561,6 +1565,50 @@ $examples
 EOF
 }
 
+# The section of the brief skill for a copy `ocnus task brief` made of an
+# agent's session, without its heading: nothing when it has none.
+copy_section() {
+  awk '$0 == "## In a copy made by `ocnus task brief`" { on = 1; next } on && /^## / { exit } on' \
+    "$REPO/skills/brief/SKILL.md"
+}
+
+# `ocnus task brief` has claude give a brief in a copy of an agent's
+# session, with no tools, starting from /brief and `ocnus task brief`, with
+# the card, its parent, its log and its commits after them. The skill says
+# that such a copy gives the brief alone, while the agent goes on: it uses
+# no tool, carries on with no step and asks no question again, and it reads
+# nothing, taking each part from what ocnus gave it. Now is where the
+# conversation ends: a tool call with no result is still running or waits on
+# a permission prompt, and the log's now: line is what ocnus sees.
+brief_in_a_copy_gives_the_brief_alone() {
+  local section want
+  section=$(copy_section)
+  [ -n "$section" ] || { fail "the brief skill has no section for a copy made by \`ocnus task brief\`"; return; }
+  for want in 'When the arguments start with `ocnus task brief`' 'You are that copy' \
+      'the agent goes on in its tab without you' 'nothing you write reaches it' \
+      'Give the brief and nothing else' 'Use no tool' "don't carry on with the step" \
+      "don't ask the agent's question again" 'Read nothing yourself' \
+      'The card, its parent card, the card'"'"'s `ocnus task log` and the commits on the task'"'"'s branch are in the arguments' \
+      'in place of the reads it asks for' 'what the agent was doing or asking when the copy was made' \
+      'A tool call with no result after it is still running there, or waiting on a permission prompt' \
+      'When the log'"'"'s last line is a `now:` line, it is what ocnus sees of the agent'; do
+    case $section in *"$want"*) ;; *) fail "the brief skill's section for a copy does not say: $want" ;; esac
+  done
+}
+
+# A merged card, whose task is finished, still gets a brief from a copy of
+# its build session. Its log ends with the merge, and the skill has the copy
+# say on Now that the card has merged.
+brief_in_a_copy_says_a_merged_card_has_merged() {
+  local section
+  section=$(copy_section)
+  [ -n "$section" ] || { fail "the brief skill has no section for a copy made by \`ocnus task brief\`"; return; }
+  case $section in
+    *'When the log'"'"'s last row is `done, then merged`, the card'"'"'s pull requests have merged'*'**Now:** says that the card has merged'*) ;;
+    *) fail "the brief skill's section for a copy does not say what Now says of a merged card: $section" ;;
+  esac
+}
+
 CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_writes_its_section_with_the_command no_skill_writes_a_section_itself
   each_skill_revises_its_section_with_replace each_skill_falls_back_without_a_key
@@ -1602,4 +1650,5 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_ocnus_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief
-  brief_places_a_slice_among_its_parents_slices brief_examples_fit_in_five_lines"
+  brief_places_a_slice_among_its_parents_slices brief_examples_fit_in_five_lines
+  brief_in_a_copy_gives_the_brief_alone brief_in_a_copy_says_a_merged_card_has_merged"
