@@ -324,8 +324,28 @@ ocnus task ls <space> [--json]
   `HTTPS_PROXY`, is still used.
 - **`--json` prints the list as one line for programs**: the space, under the
   key `space`, its teams, and each status with its `name`, its `type`
-  (`triage`, `backlog`, `unstarted` or `started`) and its `cards`, each with an
-  `id`, a `title` and a `url`. When it fails it prints nothing on stdout.
+  (`triage`, `backlog`, `unstarted` or `started`) and its `cards`. Each card
+  has an `id`, a `title` and a `url`, and then where it stands, which the
+  plain list does not show:
+
+  | Key | What it is |
+  |---|---|
+  | `parent` | The card it is a sub-issue of, as `{"id", "title", "subIssues", "done"}`, or `null` for a card with none. The parent is named whatever its status and its team: one that is done or canceled, or in a team the space does not list, is not in the list itself, and is still named here. `subIssues` is how many sub-issues the parent has, and `done` is how many of them are done. Every sub-issue counts towards `subIssues`, whatever its status and its team, a canceled one too. Only one in a completed status counts towards `done`, which is where a card is once its pull requests have merged. |
+  | `place` | Where the card comes among its parent's sub-issues, from 1, in the order they were made. That is the order `ocnus linear read` lists a card's sub-issues in, so the place agrees with the `slice N of M` a brief gives. It is `null` for a card with no parent, and for one that Linear's answer about the sub-issues no longer has, as when its parent changed while the list was read. With the parent's counts, a card can be shown as `place`/`subIssues`, and its parent as `done`/`subIssues` merged. |
+  | `blockedBy` | The cards that block it, each with its `id`, its `title` and its `status`, which is the `name` and the `type` of the status it is in: `[{"id", "title", "status": {"name", "type"}}]`, the form `linear read --json` gives them in. A blocker is listed done or not, and whatever team it is in. A card that is only related to it is not a blocker. A card nothing blocks has an empty list. |
+  | `held` | `true` when the card is in a not-started status, such as Todo, and a card that blocks it, or that blocks its parent, is not done. That is when `task start` holds a card (see [Starting the work](#starting-the-work)): a blocker that is canceled holds it, and one that is done does not. A card in any other status is never held, whatever blocks it. |
+  | `waitsOn` | For a card that is held, the blockers that are not done, its own and then its parent's, each once, in the form of `blockedBy`. Empty for a card that is not held. |
+  | `blockersCut` | `true` when the card may have blockers that were not read, so that `blockedBy` and `waitsOn` may not be all of them and `held` goes by the ones that were read. That is so when Linear has more than 20 relations from other cards to the card, or to the parent of a card in a not-started status, or when Linear's answer left the card or that parent out. |
+
+  To say this, `--json` asks Linear up to two more questions after the
+  list, each only when the list has something to ask about. The first is for
+  the sub-issues of every parent the cards name, all in one question. It is
+  read page by page to the last sub-issue, so a place or a count never stops
+  short. The second is for the blockers of the cards that another card is
+  related to, and of the parents of the cards in a not-started status, 50
+  cards at a time. When either fails, or cannot be read to its end, the
+  command fails rather than print a list without it. When it fails it prints
+  nothing on stdout.
 - **Two teams' cards share a group when their statuses have the same name and
   the same type**, such as a Backlog of type `backlog` in each. A status only
   one team has is a group of its own, and so is one whose name another team
