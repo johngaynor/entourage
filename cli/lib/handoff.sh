@@ -460,7 +460,8 @@ log_cards() {
 
 # List a card's hand-offs, oldest first, with how long each step took. With
 # no card, list the space's cards instead. With --json, the same view as
-# one line of JSON.
+# one line of JSON, which for a card also lists its agents' Claude Code
+# sessions.
 task_log() {
   local json=0 a
   local args=()
@@ -490,10 +491,20 @@ task_log() {
 
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
-      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[]}\n' \
+      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[],"sessions":[]}\n' \
         "$(json_str "$name")" "$(json_str "$card")"
       return
     fi
+    # The Claude Code sessions of the agents ocnus started on the card
+    # (sessions.sh), oldest first: the ones that have a session ID, each with
+    # its phase and when it started. A store made before sessions were
+    # recorded has no table for them, and the log never makes one, since it
+    # reads a store it cannot write too: the card has none then.
+    local sessions='json_array()'
+    ! store_has_sessions || sessions="(select json_group_array(json(entry)) from (
+        select json_object('session', session, 'phase', phase, 'at', at) as entry
+        from sessions where space = $(sql_str "$name") and card = $(sql_str "$card") and session is not null
+        order by id))"
     # SQLite builds the JSON, so no value is escaped by hand. A store that
     # cannot be read is an error, not an empty history.
     store "$STORE" "$view, $AGENTS_SQL
@@ -509,7 +520,8 @@ task_log() {
             'summary', summary, 'flags', flags, 'approved', approved,
             'question', question, 'options', options,
             'answer', answer, 'reason', reason) as entry
-          from shown order by id)));" ||
+          from shown order by id)),
+        'sessions', $sessions);" ||
       die "could not read the hand-offs in $STORE. It may not be ocnus's store."
     return
   fi

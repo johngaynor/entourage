@@ -41,6 +41,14 @@ The session's first message names a Linear card and an ocnus space, and has you 
 - **So far:** what the conversation has done, and the commits it made, in `git log`, when you are working in a repo.
 - **Now:** what you are doing, or the question you are waiting on.
 
+## In a copy made by `ocnus task brief`
+
+When the arguments start with `ocnus task brief`, the human asked for this brief from outside the agent's tab, and ocnus made you from a copy of the agent's session. You are that copy: the agent goes on in its tab without you, and nothing you write reaches it, its tab or its card.
+
+- **Give the brief and nothing else.** Use no tool, don't carry on with the step, and don't ask the agent's question again, whatever "After a brief" says below. Your whole answer is the brief: its three parts, in no more than five lines.
+- **Read nothing yourself.** The card, its parent card, the card's `ocnus task log` and the commits on the task's branch are in the arguments, read by ocnus as the copy was made. Take each part from them, as "In a session ocnus started for a card" says, in place of the reads it asks for. A part ocnus could not read says why: go on without it.
+- **Now:** is what the agent was doing or asking when the copy was made, which is where the conversation above ends. A tool call with no result after it is still running there, or waiting on a permission prompt in the tab. When the log's last line is a `now:` line, it is what ocnus sees of the agent, such as `agent waiting on a permission prompt` or `agent not running`, and **Now:** says it. When the log's last row is `done, then merged`, the card's pull requests have merged and its task is finished: **Now:** says that the card has merged.
+
 ## A brief records nothing
 
 A brief is not a hand-off, and not an answer. Never run `ocnus task handoff` for one: not for the brief, and not for the word "brief". So `ocnus task log` and the Steps panel read after a brief as they did before it, and a card that was waiting on the human still shows it is waiting. Write nothing on the card for it either.

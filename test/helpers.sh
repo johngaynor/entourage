@@ -40,8 +40,9 @@ setup() {
   # A key exported in the shell that runs the tests must not reach a case.
   unset CLAUDE_CONFIG_DIR OCNUS_HARNESS OCNUS_SETUP OCNUS_SQLITE LINEAR_API_KEY
   # Nor may a run asking a worktree's copy to act on the real machine, nor
-  # the card and space `task build` names to the agent running the tests.
-  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD
+  # the card and space `task build` names to the agent running the tests, nor
+  # a model the human has `task brief` make its briefs on.
+  unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD OCNUS_BRIEF_MODEL
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset OCNUS_HOME
@@ -288,8 +289,15 @@ EOF
   chmod +x "$TMP/bin/hc"
 }
 
-# The arguments of the last `hc run` after its --: the command it runs.
-hc_run_argv() { jq -c '.[(index("--") + 1):]' "$TMP/hc-run.json" 2>&1; }
+# The arguments of the last `hc run` after its --: the command it runs. The
+# session ID an agent's claude is given, as --session-id=<ID>, is new at each
+# start, so it is set aside: the ID alone goes in $TMP/hc-session, which is
+# empty when the command had none, and the arguments are printed without it.
+hc_run_argv() {
+  jq -r '.[(index("--") + 1):][] | select(startswith("--session-id=")) | ltrimstr("--session-id=")' \
+    "$TMP/hc-run.json" > "$TMP/hc-session" 2>/dev/null
+  jq -c '.[(index("--") + 1):] | map(select(startswith("--session-id=") | not))' "$TMP/hc-run.json" 2>&1
+}
 # Its arguments before the --: its options.
 hc_run_opts() { jq -c '.[:index("--")]' "$TMP/hc-run.json" 2>&1; }
 # The value of the label $1 that the last `hc run` gave, or nothing.
@@ -496,6 +504,72 @@ no_trust_litter() {
     [ -e "$f" ] || [ -L "$f" ] || continue
     fail "left behind: $f"
   done
+}
+
+# --- Claude Code's transcripts ----------------------------------------------
+
+# A version 4 UUID in lower case, as `claude --session-id` takes one: the
+# form of the session ID ocnus gives each claude it starts.
+UUID4='^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+
+# The transcript Claude Code keeps of the session $1, in the throwaway HOME
+# or in CLAUDE_CONFIG_DIR: <session ID>.jsonl, in a folder named after the
+# folder the session was started in, $2, with a - for each character that is
+# not a letter or a digit, so that its name starts with a -, as Claude Code
+# names it. It prints the file's path. A real one holds the conversation, a
+# line of JSON for each message; this one holds a first message.
+write_transcript() {
+  local dir
+  dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' "${2:-/tmp/demo}" | LC_ALL=C tr -c 'A-Za-z0-9' '-')
+  mkdir -p "$dir"
+  printf '{"type":"user","sessionId":"%s","message":{"role":"user","content":"Build the card."}}\n' "$1" > "$dir/$1.jsonl"
+  printf '%s\n' "$dir/$1.jsonl"
+}
+
+# A stand-in for `claude`, for tests of `task brief`, which runs it with -p
+# on a copy of an agent's session. Run with -p, it keeps what it was given,
+# each run's in place of the last's: its arguments, as a JSON list, in
+# brief-argv.json, its stdin, the prompt, in brief-prompt, its environment,
+# as env prints it, in brief-environ, and the folder it ran in, in
+# brief-folder. It adds a line to brief-runs for each run. Then it answers as
+# --output-format=json does, with one line of JSON whose result is what
+# $TMP/brief-answer holds, and whose is_error is false, or true while
+# $TMP/brief-is-error exists. While $TMP/brief-exit holds a number, it
+# prints what $TMP/brief-stderr holds on stderr instead, and exits with it.
+# Run without -p, as `task build` starts an agent, it adds its arguments to
+# claude-calls.log, a call a line, as `stub claude` does, and as a JSON list
+# to agent-calls.jsonl, and exits zero.
+stub_brief_claude() {
+  { printf '#!/usr/bin/env bash\nT=%q\n' "$TMP"; cat <<'EOF'; } > "$TMP/bin/claude"
+print=0
+for a in "$@"; do
+  case $a in -p | --print) print=1 ;; esac
+done
+if [ "$print" = 0 ]; then
+  echo "$*" >> "$T/claude-calls.log"
+  printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]' >> "$T/agent-calls.jsonl"
+  exit 0
+fi
+printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]' > "$T/brief-argv.json"
+cat > "$T/brief-prompt"
+env > "$T/brief-environ"
+pwd -P > "$T/brief-folder"
+echo run >> "$T/brief-runs"
+if [ -f "$T/brief-exit" ]; then
+  cat "$T/brief-stderr" >&2 2>/dev/null
+  exit "$(cat "$T/brief-exit")"
+fi
+error=false
+[ ! -e "$T/brief-is-error" ] || error=true
+jq -cn --rawfile result "$T/brief-answer" --argjson error "$error" \
+  '{type: "result", subtype: (if $error then "error_during_execution" else "success" end), is_error: $error,
+    result: ($result | rtrimstr("\n")), session_id: "5d0c4a8e-0000-4000-8000-00000000f0c4", num_turns: 1}'
+EOF
+  chmod +x "$TMP/bin/claude"
+}
+# How many times the stand-in claude was run with -p: the briefs it made.
+brief_runs() {
+  if [ -f "$TMP/brief-runs" ]; then grep -c '' "$TMP/brief-runs" || true; else echo 0; fi
 }
 
 # --- Linear -----------------------------------------------------------------

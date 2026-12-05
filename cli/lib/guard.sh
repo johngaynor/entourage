@@ -33,7 +33,9 @@ is_worktree_copy() {
 # read. Each of these leaves the machine as it was, the hand-off store
 # included; `task ls` asks Linear, and only reads. `task merges` asks
 # GitHub, but it records the merges it sees and moves their cards in Linear,
-# so it is not a read and is not here.
+# so it is not a read and is not here. Nor is `task brief`, though it leaves
+# the agent and its card alone: a new brief is a model call, paid for on the
+# human's account, and it writes the brief it keeps into the store.
 # `profile ls` reads the settings file; `profile set` changes it,
 # and the review subagents in Claude Code's agents folder. `linear archive`
 # alone, or with --json, reads whether archiving is on; with on or off it

@@ -35,7 +35,7 @@ Usage:
                                        where the agent builds the card
   ocnus task build <space> <card> [--continue <message>]
                                        start the agent that builds the card, in its task's tab
-                                       (--continue: continue claude's last session there, with the message)
+                                       (--continue: continue the agent's session there, with the message)
   ocnus task close <space> <card>      put away the card's write-up session once its agent's turn
                                        ends: end its Claude session with /exit, then close its tab
                                        (task start runs it once the build tab is open)
@@ -51,6 +51,11 @@ Usage:
   ocnus task log <space> [<card>] [--json]
                                        list a card's hand-offs and how long each step took,
                                        or with no card the cards that have hand-offs and where each stands
+  ocnus task brief <space> <card> [--json] [--refresh]
+                                       give the brief of the card's agent without going to its tab:
+                                       its task, what has happened so far and what it is doing now
+                                       (a model call; the last brief is kept until the card's next
+                                       hand-off, and --refresh makes a new one)
   ocnus linear key                     save your Linear API key, so ocnus can read and write Linear cards
                                        (it says when the key can read cards but not change them)
   ocnus linear read <card> [--json]    print a card whole: its head, with the cards that block it
@@ -175,8 +180,10 @@ and with the first message in prompts/task-build.md: build the card
 with the sdlc-build skill, review the build with the sdlc-review skill, then
 put it up as a pull request with the sdlc-pr skill.
 Run it again in the tab if the agent stops. With `--continue <message>` it
-continues claude's last session in the task instead, with that message, on
-the same profile, model and effort; another harness refuses it. The build step makes the change
+continues the card's build session instead, with that message, on the same
+profile, model and effort: the session of the build agent it started last,
+by the ID it gave claude, or claude's last session in the task when it has
+none recorded; another harness refuses it. The build step makes the change
 the card's Plan describes, runs the tests and commits on the task's branch.
 It first installs what the tests need, the way the repo's docs say, and
 starts no app, server or database. The review step runs the tests, unless
@@ -256,6 +263,24 @@ and for how long: a card whose pull requests have merged stands at merged.
 With --json it prints the same view as one line, for
 programs: the Steps panel in Herdr draws it. Run
 `ocnus task handoff <space> <card>` with no block to see the rules.
+`task new` and `task build` give claude the ID of its session, with
+--session-id=, and record it as the card's write-up or build session, so
+that `task log <space> <card> --json` lists a card's sessions, each with its
+phase. `task brief` gives the brief of the card's newest agent, as the
+agent would give it in its tab: Task, So far and Now, in no more than five
+lines. It leaves the agent alone: claude makes the brief in a copy of the
+agent's session, with the brief skill and no tools, so nothing is sent to
+the tab and the agent's conversation gains no message. It works once the
+card has merged and its task is finished too, while Claude Code keeps the
+session's transcript. A new brief is a model call, on haiku at low effort
+(OCNUS_BRIEF_MODEL picks another model), paid for as the agents are, so
+the last one is kept: asked again before the card's next hand-off, or its
+next agent, it gives the kept one, saying when it was made, with no model
+call. --refresh makes a new one. A card with no session recorded, one whose
+agent runs in another harness, and one whose transcript Claude Code no
+longer keeps get no brief: it says why, and exits non-zero, as it does when
+Claude Code could not make the brief. --json gives the brief, or why there
+is none, as one line for programs.
 
 `host on` turns on a record of how hard this machine, the host, works while
 ocnus's agents are open, and `host off` turns it off and deletes every
@@ -355,7 +380,8 @@ Your spaces are in ~/.config/ocnus/spaces (OCNUS_HOME picks
 another ~/.config/ocnus), each with a SPACE.md.
 A machine set up before keeps ~/.config/ocnus/projects and PROJECT.md.
 Hand-offs are recorded beside them, in ocnus.db, with sqlite3
-(OCNUS_SQLITE picks another command).
+(OCNUS_SQLITE picks another command), and so are the agents' sessions
+and the last brief of each card.
 
 A profile is a Claude Code agent definition: the tools a session has,
 whatever your own sessions have. claude starts with one, ocnus-write-up
@@ -623,7 +649,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff sessions brief host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null

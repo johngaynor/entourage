@@ -120,7 +120,8 @@ guard_refuses_linear_changes() {
 
 # Starting a card, starting its task, putting its write-up session away,
 # recording a hand-off, which leaves the store with the one it started with,
-# ocnus's watch on the merges, which records them, and starting the
+# ocnus's watch on the merges, which records them, the brief of a card's
+# agent, which is a model call and keeps the brief it makes, and starting the
 # task's agent, from the task's folder, as its tab does.
 guard_refuses_task_changes() {
   guard_machine
@@ -131,6 +132,10 @@ guard_refuses_task_changes() {
   refused task merges
   refused task merges --once
   refused task merges --wake
+  refused task brief demo ABC-122
+  refused task brief demo ABC-122 --json
+  refused task brief demo ABC-122 --refresh
+  refused task brief demo ABC-122 --json --refresh
   [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
   mkdir -p "$P/demo/tasks/abc-122-insert-task-here"
   cd "$P/demo/tasks/abc-122-insert-task-here" || return
