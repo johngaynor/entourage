@@ -2224,7 +2224,7 @@ turn it on, and works on macOS only.
 ocnus host                    # whether recording is on, and what it has
 ocnus host on                 # turn recording on
 ocnus host off                # turn it off, and delete every reading
-ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, what used the most, and where the steps' time went
+ocnus host report [<period>]  # the host's numbers summed up, what used the most, and where the steps' time went
 ocnus host report --card <space> <card> --json  # what the host recorded while each of a card's steps ran, as JSON for programs
 ocnus tests run <command>     # run a test command, and record the test run
 ```
@@ -2557,16 +2557,36 @@ ocnus tests run <command>     # run a test command, and record the test run
 
 Anything else, such as a day that does not exist like `2026-02-30`, is
 refused. It says how much of the period was recorded and how much was
-missing, then, for each of CPU, memory and disk, how long and how much of the
-recorded time it was at its limit. A line for each day follows, with the same
-figures.
+missing, then the same for each day.
 
-- **At its limit** means the CPU was at least 90% busy across all cores,
-  memory pressure was at warning or critical, or under 10% of the home
-  folder's disk was free.
 - **Time with no reading is shown as missing, never as idle.** That is the
   time no agent was open, as well as when the machine slept or recording was
   off. A period with no readings at all says so.
+
+Then come the host's numbers, under five headings: CPU, memory, disk,
+network, and power and heat. Each is what the readings in the period hold
+of it, summed up as what it is, and none is judged:
+
+- **A level**, such as how busy the CPU was or the memory used, has its
+  average and the most it was in one reading, or the least for the disk's
+  free space and the Wi-Fi's signal. The average weighs each reading by its
+  seconds in the period, over the readings that hold the number. The CPU's
+  levels are shares of all cores' time, but for the performance and the
+  efficiency cores, each a share of its own cores' time.
+- **An amount**, such as the bytes read from the disk or received, or the
+  pages swapped in, has its total. A reading on the period's edge counts in
+  proportion to its seconds in the period.
+- **A state**, such as memory pressure, the interface the traffic went by,
+  being on battery, Low Power Mode or the thermal state, has how long each
+  value lasted, and how long it was not read when it was not, offline
+  included for the interface. They add up to the recorded time.
+- **Recording** is how much of the CPU recording used. Its average adds
+  what watching the test runs that started in the period used, which no
+  reading holds, so its most in one reading is the recorder's own.
+- **Not read** stands in place of a number's figures when no reading in the
+  period holds it, as on a Mac whose cores have no type, a wired host, which
+  has no Wi-Fi signal, or readings from before the network and the power and
+  heat were recorded. It is never shown as 0.
 
 Then come the steps, the phases and the test runs that used the most:
 
@@ -2605,13 +2625,47 @@ Then comes where the steps' time went:
 The host from 2026-11-22 17:20 to 2026-11-29 17:20 (7d)
   recorded   9h 41m of 7d 00h
   missing    6d 14h, shown as missing, not idle: no reading was taken then
-  CPU        at its limit 2h 03m, 21.2% of the recorded time (at least 90% busy across all cores)
-  memory     at its limit 0s, 0.0% of the recorded time (memory pressure at warning or critical)
-  disk       at its limit 0s, 0.0% of the recorded time (under 10% free on the disk holding the home folder)
-  recording  used 0.22% of the CPU, all cores together, on average
 
 By day:
   ...
+  2026-11-29  recorded 7h 41m, missing 9h 39m
+
+CPU, as a share of all cores' time:
+  busy               31.2% on average, 98.7% at most
+  system             6.1% on average, 22.4% at most
+  the agents         12.4% on average, 81.0% at most
+  the rest           18.5% on average, 64.2% at most
+  recording          0.22% on average, 0.91% at most
+  performance cores  44.0% busy on average, 100.0% at most
+  efficiency cores   18.3% busy on average, 97.1% at most
+
+Memory:
+  pressure           normal 9h 20m, warning 20m 10s, critical 50s
+  used               11204 MB on average, 15872 MB at most
+  the agents         2210 MB on average, 6034 MB at most
+  the rest           8994 MB on average, 12001 MB at most
+  compressed         1320 MB on average, 4096 MB at most
+  swap used          512 MB on average, 2048 MB at most
+  swapped in         1204 pages
+  swapped out        88210 pages
+
+Disk:
+  read               12408.3 MB
+  written            3120.0 MB
+  free               41.2% on average, 38.9% at the lowest
+
+Network:
+  received           820.4 MB
+  sent               96.1 MB
+  interface          Wi-Fi 9h 30m, another 0s, offline or not read 11m 00s
+  sent again         0.4% of TCP bytes on average, 12.0% at most
+  Wi-Fi signal       -58 dBm on average, -71 dBm at the lowest
+  Wi-Fi noise        -92 dBm on average, -84 dBm at most
+
+Power and heat:
+  power              on battery 1h 02m, on power 8h 39m
+  Low Power Mode     on 0s, off 9h 41m
+  thermal state      nominal 9h 12m, fair 25m 00s, serious 4m 00s, critical 0s
 
 Steps that used the most CPU time:
   LAB-150 build step       CPU time 1h 12m, ran 2h 40m

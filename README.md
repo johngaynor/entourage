@@ -1275,7 +1275,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 ocnus host on                 # turn recording on
-ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, what used the most, and where the steps' time went
+ocnus host report [<period>]  # the host's numbers summed up, what used the most, and where the steps' time went
 ocnus host report --card <space> <card> --json  # what the host recorded while each of a card's steps ran, as JSON for programs
 ocnus host off                # turn it off, and delete every reading
 ocnus host                    # whether recording is on, and what it has
@@ -1342,12 +1342,19 @@ waits on the model are kept for 90 days, in `~/.config/ocnus/host`, and
 recording uses well under 1% of the CPU.
 
 `host report` takes the last 7 days, `<n>d` or `<n>h` back from now, a day
-such as `2026-11-29`, or `2026-11-01..2026-11-29`. For each of CPU, memory
-and disk it says how much of the recorded time it was at its limit: the CPU
-at least 90% busy across all cores, memory pressure at warning or critical,
-or under 10% of the home folder's disk free. Time with no reading, such as
-when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used, watching the test runs included. Then it lists the
+such as `2026-11-29`, or `2026-11-01..2026-11-29`. It says how much of the
+period was recorded, in all and on each day. Time with no reading, such as
+when no agent was open, is shown as missing, never as idle. Then it sums up
+each number the readings hold of the host, under CPU, memory, disk, network,
+and power and heat, and judges none of them: a total for an amount, such as
+the bytes read from the disk; an average and the most in one reading for a
+level, such as how busy the CPU was, or the least for the disk's free space
+and the Wi-Fi's signal; and how long each state lasted, such as each level
+of memory pressure. An average weighs each reading by its seconds in the
+period. One of the levels is how much of the CPU recording used, its
+average with watching the test runs included. A number that no reading in
+the period holds, as on a Mac without it or in readings from before it was
+recorded, is shown as not read, never as 0. Then it lists the
 10 steps and the 10 phases that used the most CPU time in the period, and
 the 10 of each that held the most memory at once, each one card's own, such
 as LAB-150's build step, with how long it ran. Then come the 10 test runs
