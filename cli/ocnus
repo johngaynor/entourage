@@ -101,6 +101,11 @@ Usage:
                                        waits on the model, and a verdict on what to upgrade first:
                                        <n>d or <n>h back from now (7d when none is given), a day
                                        YYYY-MM-DD, or <day>..<day>
+  ocnus host report --card <space> <card> --json
+                                       what the host recorded while each of a card's steps ran, as
+                                       one line of JSON for programs: each step's start and end,
+                                       and its readings of the CPU, the memory used and the memory
+                                       pressure, 60 points a step at most
   ocnus help
 
 A space groups repos that belong together, with a SPACE.md saying what
@@ -331,6 +336,40 @@ critical: then the power state was the limit. With none at 10%, the network
 was the limit when at least 10% of the period's waits on the model were
 slow while CPU, memory and disk were below their limit, and otherwise no
 upgrade is needed.
+
+`host report --card <space> <card> --json` gives what the host recorded
+while each of a card's steps ran, as one line of JSON for programs, so that
+a slow step can be set beside how busy the host was then. `steps` lists
+each time the card was in a step, oldest first: hand-offs of one step in a
+row, from the hand-off before the first to the last, timed as `task log`
+times them, so the time it waited on you is inside it. `task new` and
+`task start` take no time there, so they have no entry. Each entry has its
+`run` and `step`, its `start` and `end` in UTC, its `seconds`, and `open`,
+true for the step the card is in now, which runs to now: the one whose
+question waits on you or was just answered, or the one the latest hand-off
+names as next, when an agent runs it. It also has `readings`, how many
+readings have seconds inside the step, `recorded`, the seconds they cover,
+and `points`, the readings themselves, oldest first. A point has the
+`start` and `end` of the time it stands for, the recorded `seconds` in it,
+`cpu_busy`, how busy the CPU was across all cores, as a percentage,
+`mem_used_mb`, the memory used, and `mem_pressure`: normal, warning or
+critical. They are the whole host's figures, not the card's own share. A
+step with 60 readings or fewer comes back reading by reading. One with more
+is cut into 60 equal parts, and each part with a reading in it gives one
+point: the average of the CPU and of the memory over the part's recorded
+seconds, and the worst memory pressure in it, so every reading counts and
+none is dropped. Time with no reading has no point, so it is never given as
+idle or as 0: a step with no reading has `readings` 0 and no points, and a
+figure no reading in a point had is null. With recording off, `recording`
+is false, and the steps are still listed, each with no readings. A card
+with no hand-offs has no steps. It can be asked at any point in a card's
+life, after its task is finished too, for as long as the readings are kept.
+A request it cannot make sense of is refused with a message on stderr, exit
+1 and nothing on stdout, so that a program never reads words as JSON:
+--card without a space and a card, --card without --json or --json without
+--card, a period or any other word beside them, a space that does not
+exist, a card that is not a card ID, and hand-offs or readings that cannot
+be read.
 
 `tests run <command> [<arg>...]` runs a repo's test command, whole suite or
 part, as in `ocnus tests run npm test`: its output goes straight

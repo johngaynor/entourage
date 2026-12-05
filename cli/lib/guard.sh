@@ -50,9 +50,13 @@ is_worktree_copy() {
 # `usage` alone, or with --json, reads the last reading of the Claude usage
 # limits; `usage record` writes it, and is for an agent's statusLine. `host`
 # alone says whether the host is recorded, and `host report` reads its
-# readings; `host on` and `host off` make and delete them, and `host record`
-# writes them.
+# readings: alone, with a period, or as `host report --card <space> <card>
+# --json`, a card's readings, which is six words with --card and --json
+# among them. Any other number of words is refused, as `host report 7d 1h`
+# is. `host on` and `host off` make and delete the readings, and `host
+# record` writes them.
 is_read() {
+  local word card=0 json=0
   case ${1:-help} in
     help | -h | --help | status) return 0 ;;
     space)
@@ -100,7 +104,14 @@ is_read() {
     host)
       case ${2:-} in
         '') [ "$#" -le 1 ] ;;
-        report) [ "$#" -le 3 ] ;;
+        report)
+          [ "$#" -gt 3 ] || return 0
+          [ "$#" -eq 6 ] || return 1
+          for word in "${@:3}"; do
+            case $word in --card) card=1 ;; --json) json=1 ;; esac
+          done
+          [ "$card$json" = 11 ]
+          ;;
         *) return 1 ;;
       esac
       ;;

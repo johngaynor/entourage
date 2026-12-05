@@ -878,6 +878,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 ```sh
 ocnus host on                 # turn recording on
 ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
+ocnus host report --card <space> <card> --json  # what the host recorded while each of a card's steps ran, as JSON for programs
 ocnus host off                # turn it off, and delete every reading
 ocnus host                    # whether recording is on, and what it has
 ocnus tests run <command>     # run a test command, and record the test run
@@ -1010,8 +1011,34 @@ at its limit for 10%, the network was the limit when at least 10% of the
 period's waits on the model were slow while CPU, memory and disk were below
 their limit, so that no host upgrade is bought that would not have helped.
 Otherwise no upgrade is needed.
+
+`ocnus host report --card <space> <card> --json` gives a program what
+the host recorded while each of a card's steps ran, as one line of JSON, so
+that a slow step can be set beside how busy the host was then. Its `steps`
+are each time the card was in a step, oldest first, with the start and end
+`task log` gives it, the time it waited on you included. The step the card
+is in now runs to now and is marked `open`. Each step has its `points`,
+one for each reading, with the time it covers, how busy the CPU was across
+all cores, the memory used, and the memory pressure as `normal`, `warning`
+or `critical`. They are the whole host's figures, not the card's own share.
+
+A step with 60 readings or fewer comes back reading by reading. One with
+more comes back as 60 points at most: its time is cut into 60 equal parts,
+and each part with a reading in it gives one point, with the average of
+its readings' CPU and memory and the worst of their memory pressure, so
+every reading counts and none is dropped. Time with no reading has no
+point, so it is never given as idle or as 0. Each step says how many
+readings it has and how many of its seconds they cover, and with recording
+off the JSON says `"recording": false` and still lists the steps, so a
+program can show "not recorded" in place of an empty chart. It can be asked
+at any point in a card's life, and after its task is finished, for as long
+as the readings are kept. A request it cannot make sense of, such as a
+period beside `--card` or a card that is not a card ID, is refused with a
+message on stderr, exit 1 and nothing on stdout, so a program never reads
+words as JSON.
+
 See [herdr/README.md](herdr/README.md#recording-the-host) for what a
-reading holds.
+reading holds, and for every key of a card's JSON.
 
 ## Releasing
 

@@ -388,6 +388,63 @@ guard_lets_host_report_run() {
   case $usual in "Recording is on"*'  recorded   10s of 7d 00h'*'  recorded   10s of 1h 00m'*) ;; *) fail "the reads did not show the reading: $usual" ;; esac
 }
 
+# A card's readings, step by step, are read in a worktree as the usual copy
+# reads them: `host report --card <space> <card> --json`, with --json before
+# --card too. Both copies find the same steps and readings, the worktree's
+# opens the hand-off store read-only, and the machine is left as it was. A
+# report with other words than those is still refused.
+guard_lets_a_cards_host_report_run() {
+  guard_machine
+  local now=1795953600 usual worktree before form
+  # Now is the same for both copies, so that the step under way ends at one
+  # time in both.
+  printf '#!/usr/bin/env bash\n[ "$*" != +%%s ] || { echo %s; exit 0; }\nexec /bin/date "$@"\n' "$now" > "$TMP/bin/date"
+  chmod +x "$TMP/bin/date"
+  # ABC-122's task started 10 minutes before now, and its build step handed
+  # on 5 minutes later to the review step, which is under way.
+  sqlite3 "$HOME/.config/ocnus/ocnus.db" "delete from handoffs;
+    insert into handoffs (at, space, card, step, status, next) values
+      (strftime('%Y-%m-%dT%H:%M:%SZ', $((now - 600)), 'unixepoch'), 'demo', 'ABC-122', 'start', 'done', 'build'),
+      (strftime('%Y-%m-%dT%H:%M:%SZ', $((now - 300)), 'unixepoch'), 'demo', 'ABC-122', 'build', 'done', 'review');" ||
+    fail "could not put the hand-offs to start from"
+  mkdir -p "$HOME/.config/ocnus/host"
+  sqlite3 "$HOME/.config/ocnus/host/readings.db" "create table readings (at integer not null, secs integer not null,
+    agents integer not null, cpu_busy real, mem_pressure integer, mem_used_mb integer);
+    insert into readings values ($((now - 590)), 10, 1, 95.5, 1, 3000), ($((now - 290)), 10, 1, 40.5, 2, 3100),
+      ($((now - 10)), 10, 1, 12.5, 4, 3200);" ||
+    fail "could not make readings to start from"
+  spy_sqlite
+  usual=$("$E" host report --card demo ABC-122 --json 2>&1; "$E" host report --json --card demo abc-122 2>&1)
+  ! grep -qx ro "$TMP/sqlite3-calls.log" || fail "the usual copy opened the store read-only"
+  rm -f "$TMP/sqlite3-calls.log"
+  as_worktree
+  before=$(machine_snapshot)
+  worktree=$("$E" host report --card demo ABC-122 --json 2>&1 && "$E" host report --json --card demo abc-122 2>&1) ||
+    fail "a worktree's host report for a card exited non-zero: $worktree"
+  [ "$(machine_snapshot)" = "$before" ] ||
+    fail "a card's host report changed the machine: $(diff <(printf '%s\n' "$before") <(machine_snapshot))"
+  [ "$worktree" = "$usual" ] || fail "a worktree's copy read otherwise: $(diff <(printf '%s\n' "$usual") <(printf '%s\n' "$worktree"))"
+  [ -s "$TMP/sqlite3-calls.log" ] || fail "a worktree's copy did not open the store"
+  ! grep -qx rw "$TMP/sqlite3-calls.log" || fail "a worktree's copy opened the store to write: $(cat "$TMP/sqlite3-calls.log")"
+  # Both forms gave the card's two steps, each with its own readings.
+  [ "$(printf '%s\n' "$usual" | wc -l | tr -d ' ')" = 2 ] || fail "the two forms did not print a line each: $usual"
+  [ "$(printf '%s\n' "$usual" | sort -u | wc -l | tr -d ' ')" = 1 ] || fail "the two forms printed otherwise: $usual"
+  form=$(printf '%s\n' "$usual" | head -n 1 |
+    jq -c '[.space, .card, .recording, [.steps[] | [.step, .open, .seconds, .readings, [.points[] | [.cpu_busy, .mem_used_mb, .mem_pressure]]]]]' 2>&1)
+  [ "$form" = '["demo","ABC-122",true,[["build",false,300,1,[[95.5,3000,"normal"]]],["review",true,300,2,[[40.5,3100,"warning"],[12.5,3200,"critical"]]]]]' ] ||
+    fail "the reads did not give the card's steps and readings: $form, from: $usual"
+  for log in herdr hc curl claude; do
+    [ ! -s "$TMP/$log-calls.log" ] || fail "a card's host report called $log: $(cat "$TMP/$log-calls.log")"
+  done
+  # A period beside the form, a word in place of --json, and a form cut short.
+  refused host report --card demo ABC-122 --json 7d
+  refused host report 7d --card demo ABC-122 --json
+  refused host report --card demo ABC-122 7d
+  refused host report --card demo ABC-122 --jsno
+  refused host report --card demo ABC-122
+  refused host report --card demo --json
+}
+
 # Turning recording on or off makes or deletes the readings, and the
 # recorder writes them.
 guard_refuses_host_on() {
@@ -510,7 +567,7 @@ guard_refuses_profile_changes guard_refuses_linear_changes guard_refuses_task_ch
 tests_is_refused_in_a_worktree approval_is_refused_in_a_worktree billing_is_refused_in_a_worktree
 usage_record_is_refused_in_a_worktree
 guard_refuses_a_command_it_does_not_know
-guard_lets_host_report_run guard_refuses_host_on
+guard_lets_host_report_run guard_lets_a_cards_host_report_run guard_refuses_host_on
 guard_knows_a_worktree_git_made
 guard_runs_the_reads_and_changes_nothing guard_runs_the_space_reads guard_opens_the_store_read_only
 guard_runs_task_start_when_asked guard_records_a_handoff_when_asked
