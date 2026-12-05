@@ -112,7 +112,15 @@ by the trust question. It needs jq; without it Claude Code asks once.
 A task is one piece of work in a space, usually a Linear card.
 `task ls` lists the cards `task new` can be given: every card of the
 space's Linear teams that is not done, cancelled or a duplicate, under its
-status. It needs two things set once. `linear key` asks for a Linear API key
+status. With --json, for programs, each card also says where it stands: its
+parent card, with how many sub-issues the parent has and how many of them
+are done, its place among them in the order they were made, the cards that
+block it, and whether it is held, with the cards it waits on. A card is held
+when it is in a not-started status and a card that blocks it, or its parent,
+is not done, which is when `task start` holds it. That asks Linear up to two
+more questions, for the sub-issues and for the blockers; the plain list asks
+for neither.
+`task ls` needs two things set once. `linear key` asks for a Linear API key
 and saves it (make one in Linear, under Settings, Account, Security & access,
 Personal API keys; Read permission is enough to list cards and for
 `linear read`, which the card skills read a card with, and the card skills'

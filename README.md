@@ -379,6 +379,13 @@ ocnus space team my-space ABC     # once: the team whose cards are ABC-122
 ocnus task ls my-space
 ```
 
+With `--json`, for programs, the list also says which cards are held and
+which cards each of them waits on: a card is held while it is in a
+not-started status, such as Todo, and a card that blocks it, or its parent,
+is not done, which is when `task start` holds it. Each card names its parent
+there too, with its place among the parent's sub-issues and how many of them
+are done.
+
 It asks Linear itself, with no agent running. `ocnus status` checks the
 saved key with Linear each time it runs: it says whose the key is when it
 works, notes when no key is saved or when the key could not be checked, and
