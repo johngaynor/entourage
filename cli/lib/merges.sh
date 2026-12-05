@@ -81,8 +81,9 @@
 # more than one watch.
 #
 # What it saw is left for `task log`, which says when nothing can see a
-# card's pull requests (merges_seen, read by card_agent in agents.sh), and
-# for `ocnus status`, which says whether the watch runs (merges_status).
+# card's pull requests, and counts the card as ready to merge once every one
+# of them is open and ready (merges_seen, read by card_agent in agents.sh),
+# and for `ocnus status`, which says whether the watch runs (merges_status).
 # As a pass begins it writes the time to merges/.alive, and after each card's
 # turn it writes merges/<space>/<card>: on one line, the time, then what it
 # saw (merges_saw). A pass whose call to GitHub failed as a whole writes
@@ -506,9 +507,12 @@ ready_pass() {
 # What a check of a card's pull requests saw, as MERGES_SAW, for the card's
 # file: closed and the URL of each closed without merging, as a closed one
 # comes first; else conflict and each in conflict; else failed and why
-# GitHub could not be asked about one; else open while one is open, merged
-# once all have, or none when the card has none. It is none too for a card
-# the pass did not check, as one whose task is not on this machine.
+# GitHub could not be asked about one; else ready when every pull request of
+# the card is open and ready to merge, as GitHub said of each (GITHUB_READ),
+# or open while one is open and that does not hold, as when another has
+# merged; else merged once all have, or none when the card has none. It is
+# none too for a card the pass did not check, as one whose task is not on
+# this machine.
 #   merges_saw <the check's lines>
 MERGES_SAW=none
 merges_saw() {
@@ -522,6 +526,7 @@ merges_saw() {
   if [ -n "$closed" ]; then MERGES_SAW="closed $closed"
   elif [ -n "$conflict" ]; then MERGES_SAW="conflict $conflict"
   elif [ "$CHECK_FAILED" -gt 0 ]; then MERGES_SAW="failed $(plain_note "$CHECK_WHY")"
+  elif [ "$CHECK_OPEN" -gt 0 ] && [ "$CHECK_READY" = "$CHECK_OPEN" ] && [ "$CHECK_MERGED" = 0 ]; then MERGES_SAW=ready
   elif [ "$CHECK_OPEN" -gt 0 ]; then MERGES_SAW=open
   elif [ "$CHECK_MERGED" -gt 0 ]; then MERGES_SAW=merged
   else MERGES_SAW=none
@@ -560,8 +565,8 @@ MERGES_NOW='' MERGES_CORE=''
 # is:
 #   ''                 ocnus's watch is watching them, or nothing is
 #                      known: it ran a pass within MERGES_FRESH seconds and
-#                      saw them open, merged or none, or has not seen the
-#                      card in that time
+#                      saw them ready, open, merged or none, or has not seen
+#                      the card in that time
 #   closed, conflict   ocnus's watch is running and, within MERGES_FRESH
 #                      seconds, saw one closed without merging or in
 #                      conflict: MERGES_PULLS are their URLs, a space between
@@ -570,13 +575,15 @@ MERGES_NOW='' MERGES_CORE=''
 #                      ocnus's watch has not begun a pass within
 #                      MERGES_FRESH seconds, or GitHub could not be asked, as
 #                      its last pass saw
-# Whether an agent runs to be woken is card_agent's to say.
+# MERGES_READY is 1 when ocnus's watch is running and, within MERGES_FRESH
+# seconds, saw every pull request of the card open and ready to merge, and 0
+# otherwise. Whether an agent runs to be woken is card_agent's to say.
 #   merges_seen <space> <card ID, in upper case>
 MERGES_FRESH=$((3 * MERGES_PAUSE))
-MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
+MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY='' MERGES_READY=0
 merges_seen() {
   local space=$1 card=$2 at what rest
-  MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY=''
+  MERGES_SEEN='' MERGES_PULLS='' MERGES_WHY='' MERGES_READY=0
   MERGES_SEEN=unwatched
   have_hc || { MERGES_WHY="Herdr's hc not installed"; return 0; }
   if [ -z "$MERGES_CORE" ]; then
@@ -596,6 +603,7 @@ merges_seen() {
   case $what in
     closed | conflict) [ -z "$rest" ] || MERGES_SEEN=$what MERGES_PULLS=$rest ;;
     failed) MERGES_SEEN=unwatched MERGES_WHY=${rest:-gh failed} ;;
+    ready) MERGES_READY=1 ;;
   esac
 }
 
@@ -785,7 +793,9 @@ merge_wake_agent() {
 
 # What GitHub said of a card's pull requests, from the card's lines of
 # github_pulls: a line for each pull request, merged, open, closed or
-# conflict, then its URL, and the CHECK_* counts. A branch with no pull request is skipped, since the work
+# conflict, then its URL, and the CHECK_* counts. An open one that GitHub
+# called ready is open here too, and is counted in CHECK_READY as well. A
+# branch with no pull request is skipped, since the work
 # did not change that repo. One that GitHub could not be asked about is
 # counted in CHECK_FAILED, with the first why in CHECK_WHY, and said on
 # stderr; CHECK_SIGN_IN is 1 for it when gh needs signing in.
@@ -793,13 +803,14 @@ merge_wake_agent() {
 merges_pulls() {
   local key state rest
   CHECK_OPEN=0 CHECK_CLOSED=0 CHECK_MERGED=0 CHECK_CONFLICT=0 CHECK_FAILED=0
-  CHECK_SIGN_IN=0 CHECK_WHY=''
+  CHECK_READY=0 CHECK_SIGN_IN=0 CHECK_WHY=''
   while read -r key state rest; do
     case $state in
       merged) CHECK_MERGED=$((CHECK_MERGED + 1)); say "merged $rest" ;;
       closed) CHECK_CLOSED=$((CHECK_CLOSED + 1)); say "closed $rest" ;;
       conflict) CHECK_CONFLICT=$((CHECK_CONFLICT + 1)); say "conflict $rest" ;;
       open) CHECK_OPEN=$((CHECK_OPEN + 1)); say "open $rest" ;;
+      ready) CHECK_OPEN=$((CHECK_OPEN + 1)); CHECK_READY=$((CHECK_READY + 1)); say "open $rest" ;;
       none) ;;
       *)
         CHECK_FAILED=$((CHECK_FAILED + 1))
