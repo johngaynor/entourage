@@ -100,7 +100,7 @@ Breakdown is the last step of the write-up phase, so it ends with the whole card
 First read the breakdown approval, with `ocnus approval --json`. Read it when you get to the approval, not before: the human may turn it on or off while the card is written up, and the setting as it is now is the one that counts. It prints one line, such as `{"file":"…/settings.json","approval":{"breakdown":true}}`.
 
 - **`"breakdown": true`**: ask the human, as below. With nothing set, no setting in the file or no file, it is `true`.
-- **`"breakdown": false`, and you have no doubt to raise**: don't ask. The setting approves the card, and its approval is one to start now. When the card is sliced, go on to part 2, then hand off. When it is one piece, hand off. Both are described below.
+- **`"breakdown": false`, and you have no doubt to raise**: don't ask. The setting approves the card, which starts it as the human's approval does. When the card is sliced, go on to part 2, then hand off. When it is one piece, hand off. Both are described below.
 - **`"breakdown": false`, and you have a doubt to raise**: ask the human, as below, and put the doubt in the summary. A doubt is what this skill says to raise when you ask the human to approve: a sub-issue that looks too big to stay one piece, more than six slices, which makes the card look like several cards, or a card that can't be cut and is large.
 - **The command fails, or prints anything else**, such as when the settings file is not valid settings or this machine's `ocnus` has no `approval` command: ask the human, as below, and say in the summary that the breakdown approval could not be read, and why, in the command's words.
 
@@ -113,14 +113,14 @@ When you ask, give them a summary they can answer from without opening Linear:
 - The approach, in a sentence or two.
 - Whether it is one piece or several, and why. If several, the slice names in order.
 
-Then ask them to approve or say what to change. An approval also says when the build phase starts: now, or later, when they start it themselves. Record the ask as a hand-off with this block, then end your message with the summary and, below it, the block the command printed:
+Then ask them to approve or say what to change. Approving the card starts its build phase: once the approval is recorded, you run `task start` on it. Record the ask as a hand-off with this block, then end your message with the summary and, below it, the block the command printed:
 
 ```
 ocnus task handoff <space> <card ID> <<'EOF'
 step: breakdown
 status: needs-human
-question: Approve <card ID> as specified, planned and broken down, and start its build phase now?
-options: approve and start | approve, start later | change breakdown | change plan | change specification
+question: Approve <card ID> as specified, planned and broken down, and start its build phase?
+options: approve | change breakdown | change plan | change specification
 EOF
 ```
 
@@ -133,7 +133,7 @@ Wait for their answer.
 | Approve, and the card is one piece | The card is ready to build. Hand off, as described below |
 | Approve, and the card is sliced | Go on to part 2 |
 
-Approve and start, and approve, start later, are both an approval: everything above and below is the same for each, and only what follows the hand-off differs. Go by what they mean, not by the exact words. An approval that does not hold the build phase back, such as `approve` or `yes`, is one to start now. One that holds it back in any words, such as later, not yet or I'll start it, is one to start later. If you can't tell which, ask. When you record their answer, say which they chose, so that `ocnus task log` shows it. An approval by the setting, with the breakdown approval off, is one to start now, and since no one was asked, there is no answer to record.
+Go by what they mean, not by the exact words: `approve`, `yes` or `go ahead` approves the card. An approval always starts the build phase: none holds it back. When they approve the card but want its start held back, in any words, such as not yet or I'll start it, tell them that approving starts it, and ask again: a card they want to hold stays unapproved, in Backlog, until they approve it. A card that another card blocks needs no holding back: `task start` holds it by itself until every card that blocks it, or the card it was sliced from, is done. An approval by the setting, with the breakdown approval off, starts the card in the same way, and since no one was asked, there is no answer to record.
 
 ## Part 2: Create the sub-issues
 
@@ -171,7 +171,7 @@ ocnus task handoff <space> <card ID> <<'EOF'
 step: breakdown
 status: done
 next: start
-summary: <that the card is approved, by the human or by the setting, to start now or later; whether it is one piece or sliced; if sliced, the sub-issues in order with their IDs, and which one is first>
+summary: <that the card is approved, by the human or by the setting; whether it is one piece or sliced; if sliced, the sub-issues in order with their IDs, and which one is first>
 flags: <anything that didn't go to plan, such as a blocking relation that couldn't be set>
 EOF
 ```
@@ -209,16 +209,14 @@ Put the title between single quotes as Linear has it, and write each `'` in it a
 
 Once `task start` has opened the build tab, it puts this write-up session away: once this session's turn has ended, it ends the Claude session with `/exit` and closes this tab, which archives the session in the Claude app's list. For a sliced card it does the same once a sub-issue is started, since this tab is named after the card the sub-issue was sliced from.
 
-An approval by the setting is one to start now. Run the command as for the human's approval to start now, below.
-
-- **The human chose to start later:** give them the command, `ocnus task start <space> <ID>`, and run nothing. This session stays open until that command is run, from any terminal, and that puts it away.
-- **The human chose to start now:** run that command yourself, once, after the hand-off above is recorded, or written in your message when it could not be recorded. Then tell the human the tab it opened, and pass on every `agent` and `note` line it printed: those say what still needs them, such as an agent it could not start, a repo Claude Code will ask about trusting, or a card it did not move in Linear. Its `write-up` line says this session is put away once this turn ends. So say everything in this turn and ask nothing after it: once the turn ends, this session is gone.
+Whoever approved the card, the human or the setting, run that command yourself, once, after the hand-off above is recorded, or written in your message when it could not be recorded. Then tell the human the tab it opened, and pass on every `agent` and `note` line it printed: those say what still needs them, such as an agent it could not start, a repo Claude Code will ask about trusting, or a card it did not move in Linear. Its `write-up` line says this session is put away once this turn ends. So say everything in this turn and ask nothing after it: once the turn ends, this session is gone.
 
 If it stops, don't run it again. This session stays open, since `task start` puts it away only once it has opened the build tab. Tell the human what it said, and what to do next:
 
 | It stopped | Then tell the human |
 |---|---|
-| Before it made the task: what it said has no `made the task at` | To run `ocnus task start <space> <ID>` once what it named is fixed |
+| It held the card: it says `<ID> is held`, and names each card that blocks it, or the card it was sliced from, and is not done yet | That the card is approved and waits for those cards in Todo, with nothing made for it. To run `ocnus task start <space> <ID>` once they are done, from any terminal: that starts its build phase, and puts this session away |
+| Before it made the task, for any other reason: what it said has no `made the task at` | To run `ocnus task start <space> <ID>` once what it named is fixed |
 | After it made the task: it says `made the task at <folder>` | That the task is made and a second `task start` would be refused, so to open that folder in the space, in Herdr, and run `ocnus task build <space> <ID>` there |
 
 ## The handoff block

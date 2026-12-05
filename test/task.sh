@@ -927,6 +927,110 @@ task_start_refuses_bad_given_ones() {
   [ ! -s "$TMP/herdr-calls.log" ] || fail "asked Herdr: $(cat "$TMP/herdr-calls.log")"
 }
 
+# --- tasks: a card held for the cards that block it -------------------------
+
+# Fail if task start made anything for ABC-122's task or moved a card: no
+# tasks folder, branch, worktree, tab or start row, and Linear asked once,
+# for the card, and asked to change nothing.
+made_nothing() {
+  [ ! -e "$T" ] || fail "made a tasks folder: $(ls -R "$T" 2>&1)"
+  [ -z "$(git -C "$API" branch --list 'feat/*')" ] || fail "made a branch: $(git -C "$API" branch --list)"
+  [ "$(git -C "$API" worktree list | grep -c '')" = 1 ] || fail "made a worktree: $(git -C "$API" worktree list)"
+  ! grep -q '^do tab\.new ' "$TMP/herdr-calls.log" 2>/dev/null || fail "asked Herdr for a tab: $(cat "$TMP/herdr-calls.log")"
+  [ "$(hc_runs)" = 0 ] || fail "started a terminal in herdr-core: $(hc_calls)"
+  [ "$(curl_count)" = 1 ] || fail "asked Linear $(curl_count) times, not once for the card: $(curl_calls)"
+  [ -z "$(changes_sent)" ] || fail "asked Linear to change a card: $(changes_sent)"
+  ! "$E" task log demo "$1" 2>/dev/null | grep -q '  start ' || fail "recorded a start: $("$E" task log demo "$1" 2>&1)"
+}
+
+# A card that a card not done yet blocks is held: task start makes nothing,
+# exits non-zero, names each blocker that is not done, with its status, and
+# says the card stays in its status. A blocker that is done, and a card that
+# is only related, hold nothing and are not named.
+task_start_holds_a_card_a_card_blocks() {
+  task_demo api
+  linear_answers "$(blocked_card_answer ABC-122 'Insert task here' feat Todo \
+    '{"ABC-121":"In Progress","ABC-120":"Done","ABC-119":"Backlog"}')"
+  out=$("$E" task start demo ABC-122 2>&1) && fail "task start exited zero for a held card: $out"
+  case $out in
+    *"ABC-122 is held: a card that blocks it is not done yet, so no task was made for it."*) ;;
+    *) fail "did not say the card is held: $out" ;;
+  esac
+  case $out in
+    *"  blocker   ABC-121, in In Progress, blocks ABC-122"$'\n'"  blocker   ABC-119, in Backlog, blocks ABC-122"$'\n'*) ;;
+    *) fail "did not name each blocker that is not done, with its status: $out" ;;
+  esac
+  case $out in *"ABC-122 stays in Todo."*) ;; *) fail "did not say the card stays in Todo: $out" ;; esac
+  case $out in *ABC-120* | *ABC-999*) fail "named a card that holds nothing: $out" ;; esac
+  case $out in *"Making task"* | *"Opened task"*) fail "spoke of making the task: $out" ;; esac
+  made_nothing ABC-122
+}
+
+# A card whose parent, the card it was sliced from, is blocked by a card not
+# done yet is held too, even when its own blockers are done.
+task_start_holds_a_card_whose_parent_is_blocked() {
+  task_demo api
+  linear_answers "$(blocked_card_answer ABC-122 'Insert task here' feat Todo '{"ABC-121":"Done"}' \
+    ABC-100 '{"ABC-90":"In Review","ABC-91":"Done"}')"
+  out=$("$E" task start demo ABC-122 2>&1) && fail "task start exited zero for a card whose parent is blocked: $out"
+  case $out in
+    *"ABC-122 is held"*"  blocker   ABC-90, in In Review, blocks ABC-100, the card ABC-122 was sliced from"$'\n'*"ABC-122 stays in Todo."*) ;;
+    *) fail "did not name the parent's open blocker: $out" ;;
+  esac
+  case $out in *ABC-121* | *ABC-91*) fail "named a blocker that is done: $out" ;; esac
+  made_nothing ABC-122
+}
+
+# A card whose blockers, and whose parent's, are all done starts as before,
+# with no note about them, and moves to In Progress. After it, a second
+# card's answers.
+task_start_starts_a_card_whose_blockers_are_done() {
+  task_demo api
+  linear_answers "$(blocked_card_answer ABC-122 'Insert task here' feat Todo '{"ABC-121":"Done"}' \
+    ABC-100 '{"ABC-90":"Done"}')" "$(move_answer ABC-122 Todo)" "$(moved_answer 'In Progress')" \
+    "$(blocked_card_answer ABC-123 Y feat Todo '{"ABC-121":"Done"}' '' '' cut)" "$(move_answer ABC-123 Todo)" \
+    "$(moved_answer 'In Progress')"
+  out=$("$E" task start demo ABC-122 2>&1) || fail "task start exited non-zero: $out"
+  [ "$(branch_of "$T/abc-122-insert-task-here/api" 2>&1)" = feat/abc-122-insert-task-here ] ||
+    fail "no task on feat/abc-122-insert-task-here: $(ls "$T" 2>&1)"
+  [ "$(last_call)" = "$(start_tab abc-122-insert-task-here "$T/abc-122-insert-task-here/api" 'ocnus task build demo ABC-122')" ] ||
+    fail "did not open the tab: $(last_call)"
+  case $out in *held* | *blocker* | *"not checked"*) fail "spoke of blockers: $out" ;; esac
+  case $(changes_sent) in *'"stateId":"s-progress"'*) ;; *) fail "did not move the card to In Progress: $(changes_sent)" ;; esac
+  # A card with more relations than were read starts too, saying its
+  # blockers may not all have been checked.
+  out=$("$E" task start demo ABC-123 2>&1) || fail "task start exited non-zero for a card with more relations: $out"
+  [ -d "$T/abc-123-y/api" ] || fail "no worktree for a card with more relations: $(ls "$T" 2>&1)"
+  case $out in
+    *"note      ABC-123 or the card it was sliced from has more relations in Linear than ocnus reads, so a card that blocks it may not have been checked"*) ;;
+    *) fail "did not say its blockers may not all have been checked: $out" ;;
+  esac
+}
+
+# When Linear is not asked, the card starts from the type and title given,
+# with a note that its blockers were not checked, kept in the start's row.
+task_start_says_the_blockers_were_not_checked() {
+  task_demo api
+  unset LINEAR_API_KEY
+  local note="ABC-1's blockers were not checked, since Linear was not asked: it starts whether or not a card that blocks it is done"
+  out=$("$E" task start demo ABC-1 --type feat --title X 2>&1) || fail "task start exited non-zero with no key: $out"
+  [ -d "$T/abc-1-x/api" ] || fail "no worktree with no key: $(ls "$T" 2>&1)"
+  case $out in *"note      $note"$'\n'*) ;; *) fail "did not say the blockers were not checked with no key: $out" ;; esac
+  case $("$E" task log demo ABC-1 2>&1) in *"$note"*) ;; *) fail "the log does not keep the note: $("$E" task log demo ABC-1 2>&1)" ;; esac
+  # The same when a key is saved but Linear cannot be reached.
+  export LINEAR_API_KEY=$KEY
+  echo 6 > "$TMP/linear/exit"
+  out=$("$E" task start demo ABC-2 --type feat --title Y 2>&1) || fail "task start exited non-zero with Linear out of reach: $out"
+  [ -d "$T/abc-2-y/api" ] || fail "no worktree with Linear out of reach: $(ls "$T" 2>&1)"
+  case $out in
+    *"note      ABC-2's blockers were not checked, since Linear was not asked"*) ;;
+    *) fail "did not say the blockers were not checked with Linear out of reach: $out" ;;
+  esac
+}
+
+HELD_CASES="task_start_holds_a_card_a_card_blocks task_start_holds_a_card_whose_parent_is_blocked
+  task_start_starts_a_card_whose_blockers_are_done task_start_says_the_blockers_were_not_checked"
+
 GIVEN_CASES="task_start_names_the_branch_from_the_given_type_and_title task_start_takes_a_title_quoted_for_the_shell
   task_start_takes_targets_with_the_given_type_and_title task_start_prefers_linears_type_and_title
   task_start_says_nothing_when_the_given_ones_match task_start_keeps_linears_checks_with_the_given_ones
@@ -3052,8 +3156,9 @@ task_start_puts_the_write_up_away() {
   close_started "$(sed -n 2p "$TMP/hc-runs.jsonl")" ABC-122
 }
 
-# With start later, the write-up agent is idle when `task start` is run, in
-# any terminal: it starts the same `task close`.
+# When `task start` held the card for a card that blocks it, the write-up
+# agent is idle when the human runs `task start` again, once that card is
+# done, in any terminal: it starts the same `task close`.
 task_start_later_puts_the_write_up_away() {
   task_demo api
   linear_answers "$(card_answer ABC-122 'Insert task here' feat)"
@@ -3143,9 +3248,9 @@ kill t1' ] || fail "did not wait for the turn, send /exit, wait for the shell, t
 }
 
 # With the app closed, the write-up tab is its terminals in herdr-core. An
-# agent whose turn has ended, as with start later, gets /exit at once, with
-# no wait, and its terminal is ended once its shell is back. The app is
-# asked nothing.
+# agent whose turn has ended, as with a card task start held, gets /exit at
+# once, with no wait, and its terminal is ended once its shell is back. The
+# app is asked nothing.
 task_close_ends_the_terminals_with_the_app_closed() {
   close_demo idle
   close_term t1 shell after-send
@@ -4384,7 +4489,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $PROFILE_CASES $BILLING_CASES
+CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $HELD_CASES $PROFILE_CASES $BILLING_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

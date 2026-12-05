@@ -332,34 +332,62 @@ linear_open_cards() {
   printf '%s' "$list" | jq -c 'del(.missing)'
 }
 
+# How many of a card's relations, and of its parent's, the card's question
+# reads, to find the cards that block it. A card with more than that has
+# blockers that were not read, which CARD_SHAPE says.
+CARD_RELATIONS=50
+# A card's relations of every kind that name it as the related card. Those of
+# the kind "blocks" name a card that blocks it, its blocker, as their issue.
+CARD_BLOCKERS_READ='inverseRelations(first: '$CARD_RELATIONS') {
+        nodes { type issue { identifier state { name type } } } pageInfo { hasNextPage } }'
 # Find a card by its team's key and its number, as Linear keeps them: ABC-122
-# is team ABC, number 122. Its title, its labels and the card it was sliced
-# from, its parent, come with it.
+# is team ABC, number 122. Its title, its status, its labels, the card it was
+# sliced from, its parent, and the cards that block either of them, come with
+# it.
 CARD_QUERY='query($team: String!, $number: Float!) {
   issues(first: 1, filter: {team: {key: {eq: $team}}, number: {eq: $number}}) {
-    nodes { identifier title labels { nodes { name parent { name } } } parent { identifier } }
+    nodes { identifier title state { name } labels { nodes { name parent { name } } }
+      '$CARD_BLOCKERS_READ'
+      parent { identifier
+        '$CARD_BLOCKERS_READ' } }
   }
 }'
 # The label group a card's type is in. sdlc-define sets the type there.
 TYPE_GROUP=Type
-# Turn Linear's answer to CARD_QUERY into the card, {id, title, type,
-# parent}, or "none" when Linear has no such card. type is null when the card
-# has no label in the Type group ($group), and parent, the parent's ID, when
-# it has no parent. An answer with no list of cards in it is not Linear
-# saying it has none, so it is an error.
+# Turn Linear's answer to CARD_QUERY into the card, {id, title, type, parent,
+# status, blockers, blockersCut}, or "none" when Linear has no such card. type
+# is null when the card has no label in the Type group ($group), parent, the
+# parent's ID, when it has no parent, and status, the name of its status,
+# when the answer has none. blockers are the cards that block it and those
+# that block its parent, each as {id, status, type, of}: its ID, the name and
+# kind of its status (completed for a card that is done), and the ID of the
+# card it blocks. blockersCut is true when the card or its parent has more
+# relations than were read, so that blockers may not be all of them. An
+# answer with no list of cards in it is not Linear saying it has none, so it
+# is an error.
 CARD_SHAPE='
+  def blockers: (.identifier? | strings) as $of
+    | [.inverseRelations.nodes[]? | select(.type? == "blocks") | .issue
+       | select(.identifier? | strings)
+       | {id: .identifier, status: ((.state.name? | strings) // ""), type: ((.state.type? | strings) // ""), of: $of}];
+  def cut: .inverseRelations.pageInfo.hasNextPage? == true;
   if (.issues.nodes | type) != "array" then error("no list of cards")
   elif (.issues.nodes | length) == 0 then "none"
   else .issues.nodes[0]
     | {id: .identifier, title: (.title // ""),
        type: ([.labels.nodes[]? | select(.parent.name? == $group) | .name] | first),
-       parent: ((.parent.identifier? | strings) // null)}
+       parent: ((.parent.identifier? | strings) // null),
+       status: ((.state.name? | strings) // null),
+       blockers: (blockers + (if (.parent | type) == "object" then (.parent | blockers) else [] end)),
+       blockersCut: (cut or ((.parent | type) == "object" and (.parent | cut)))}
   end'
 
 # Print one card as one line of JSON, or stop and say why:
-#   {"id":"ABC-122","title":"Export orders as CSV","type":"feat","parent":"ABC-100"}
-# type is null when the card has no label in the Type group, and parent when
-# it has no parent.
+#   {"id":"ABC-122","title":"Export orders as CSV","type":"feat","parent":"ABC-100","status":"Todo",
+#    "blockers":[{"id":"ABC-121","status":"In Progress","type":"started","of":"ABC-122"}],"blockersCut":false}
+# type is null when the card has no label in the Type group, parent when it
+# has no parent, and status when Linear did not say it. blockers are the
+# cards that block it or its parent, done or not (CARD_SHAPE).
 #   linear_card <card ID, in upper case>
 linear_card() {
   local card=$1 key vars data found

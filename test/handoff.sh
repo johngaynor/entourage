@@ -1218,8 +1218,8 @@ reason: Could not create the sub-issues.'; do
   [ "$(curl_count)" = 0 ] || fail "asked Linear: $(curl_calls)"
 }
 
-# Recording the approval puts no write-up session away, with the build phase
-# started now or later: `task start` does, once the build tab is open. So it
+# Recording the approval puts no write-up session away, for a card of one
+# piece or a sliced one: `task start` does, once the build tab is open. So it
 # asks neither herdr-core nor the app anything.
 handoff_approval_puts_nothing_away() {
   demo
@@ -1229,7 +1229,7 @@ handoff_approval_puts_nothing_away() {
   for block in "$APPROVE_BLOCK" 'step: breakdown
 status: done
 next: start
-summary: Approved as one piece; the human starts the build phase later.'; do
+summary: Approved, and sliced into ABC-123 and ABC-124; ABC-123 is first.'; do
     hand "$block" >/dev/null 2>"$TMP/err" || fail "task handoff refused the approval: $(cat "$TMP/err")"
   done
   [ "$(rows)" = 2 ] || fail "expected two rows, got $(rows)"
@@ -1425,11 +1425,11 @@ next: breakdown
 summary: Appended the Plan.
 approved: setting' 'step: breakdown
 status: needs-human
-question: Approve ABC-122 as specified, planned and broken down, and start its build phase now?
-options: approve and start | approve, start later
+question: Approve ABC-122 as specified, planned and broken down, and start its build phase?
+options: approve | change breakdown | change plan | change specification
 approved: setting' 'step: breakdown
 status: answered
-answer: approve and start
+answer: approve
 approved: setting' 'step: breakdown
 status: failed
 reason: Could not create the sub-issues.

@@ -123,7 +123,7 @@ with jq.
 `task new` takes the card's ID, like ABC-122. It opens a tab in the space,
 in Herdr, and starts an agent there, which writes the card up with the
 sdlc-define, sdlc-plan and sdlc-breakdown skills and asks you to approve it.
-Once you do, it runs task start, unless you hold the build phase for later.
+Once you do, it runs task start: approving a card starts it.
 With the breakdown approval off (see `approval` below), it asks only about a
 card it has a doubt about, and approves and starts any other by itself.
 The Herdr app need not be open: with it closed, the agent starts in a
@@ -138,11 +138,15 @@ Linear for the card and names the branch from it, <type>/<card-id>-<short-name>
 group, and the short name is the first four words of its title, leaving out
 a, an and the, like feat/abc-122-export-orders-as-csv. It stops before it
 makes anything when Linear has no such card, the card has no type, no key is
-saved, or Linear cannot be asked. Without a key Linear accepts, give the
+saved, or Linear cannot be asked. It also holds a card, making nothing and
+leaving it in Todo, while a card that blocks it, or the card it was sliced
+from, is not done yet: it names each such card, and you run it again once
+they are done. Without a key Linear accepts, give the
 card's type and title after it, as the command the write-up phase runs or
 gives you then does: `--type feat --title 'Export orders as CSV'` names the
 branch Linear's would. They are used only when no key is saved or Linear cannot be
-asked (a rejected key, the network, no curl or jq), with a note saying why.
+asked (a rejected key, the network, no curl or jq), with a note saying why,
+and a note that the card's blockers were not checked.
 With a key Linear accepts, Linear's type and title win, with a note naming
 each given one that differs. Both are given or neither, and a type that is
 not a branch type stops it. It makes a folder in the space's tasks/ folder
@@ -224,9 +228,9 @@ from: it starts `task close` for it in herdr-core, detached, with no tab.
 session with /exit, which archives it in the Claude app's list, then closes
 its tab, or with the Herdr app closed ends its terminal. It never kills a
 live agent: one that has not exited 30 seconds after /exit, or a program in
-the tab that reports no status, leaves the tab open. With start later, the
-session stays open until task start is run, and a task start that stops
-leaves it open. Run in the write-up tab itself, task close refuses.
+the tab that reports no status, leaves the tab open. A task start that
+stops, or holds the card, leaves the write-up session open until task start
+is run again and opens the build tab. Run in the write-up tab itself, task close refuses.
 `task finish` ends a task once its work has merged: it removes the task's
 worktrees, deletes its branch in each repo, deletes its folder and closes its
 tab, or with the Herdr app closed ends the tab's terminals in herdr-core. It
