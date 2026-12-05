@@ -1342,9 +1342,12 @@ exit($status);'
 # such as \003 for Ctrl-C. Any other stdin types nothing: a test run gives a
 # case /dev/null, and macOS's `script` will not start on a socket, which an
 # agent's shell may give a case run by hand. What the terminal was sent is
-# left in $TMP/terminal, without the carriage return a terminal puts before
+# left in $TMP/terminal, without the carriage returns a terminal puts before
 # each newline, and the function returns as the command exited, or with 125
-# when it could not be run.
+# when it could not be run. A terminal puts one there, and macOS's now and
+# then two, which show as one: it sent two before lines 284 and 349 of
+# help, every time, once help had grown to them. A command's own carriage
+# return before a newline would go too, and none that a case runs prints one.
 #
 # While the command runs, $TMP/terminal.raw holds what the terminal has
 # passed on so far, carriage returns and all. A case that types Ctrl-C waits
@@ -1372,7 +1375,7 @@ in_terminal() {
   if [ -p /dev/stdin ]; then TERM=${TERM:-xterm-256color} "${run[@]}" > "$TMP/terminal.raw"
   else TERM=${TERM:-xterm-256color} "${run[@]}" < /dev/null > "$TMP/terminal.raw"
   fi
-  LC_ALL=C sed -e $'s/\\^D\b\b//g' -e $'s/\r$//' "$TMP/terminal.raw" > "$TMP/terminal"
+  LC_ALL=C sed -e $'s/\\^D\b\b//g' -e $'s/\r*$//' "$TMP/terminal.raw" > "$TMP/terminal"
   code=$(cat "$TMP/terminal.code" 2>/dev/null) || code=
   case $code in '' | *[!0-9]*) return 125 ;; esac
   return "$code"
