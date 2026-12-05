@@ -345,8 +345,10 @@ task_brief_is_of_the_newest_agent() {
 # --- a merged card ----------------------------------------------------------
 
 # A card that has merged, with its task finished, still gets a brief, of its
-# build agent's session, while Claude Code keeps its transcript. The prompt's
-# log ends with the merge, and says there is no task folder for the commits.
+# build agent's session, while Claude Code keeps its transcript. The last row
+# of the prompt's log is the merge, as the brief skill says: only what the
+# agents used comes under it, on indented lines. The prompt says there is no
+# task folder for the commits.
 task_brief_gives_a_merged_cards_brief() {
   brief_demo
   brief_q "insert into handoffs (at, space, card, step, status, question, options) values
@@ -360,8 +362,8 @@ task_brief_gives_a_merged_cards_brief() {
   [ "$code" = 0 ] || { fail "task brief exited $code for a merged card: $err"; return; }
   brief_given "--resume=$BUILD" || fail "claude did not resume the build session: $(brief_argv)"
   [ "$(printf '%s\n' "$out" | sed -n 4p)" = "Now: $BRIEF_NOW" ] || fail "no brief was given: $out"
-  prompt_part 'ocnus task log demo ABC-122' | tail -n 1 | grep -Eq '  pr +done, then merged( |$)' ||
-    fail "the prompt's log does not end with the merge: $(prompt_part 'ocnus task log demo ABC-122')"
+  prompt_part 'ocnus task log demo ABC-122' | grep -v '^ ' | tail -n 1 | grep -Eq '  pr +done, then merged( |$)' ||
+    fail "the last row of the prompt's log is not the merge: $(prompt_part 'ocnus task log demo ABC-122')"
   case $(prompt_part "The commits on the task's branch") in
     *'ABC-122 has no task on this machine'*) ;;
     *) fail "the prompt does not say the task is not there: $(prompt_part "The commits on the task's branch")" ;;

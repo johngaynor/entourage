@@ -63,6 +63,11 @@
 # From the same marks, each wait on the model is kept too, as its start and
 # end alone, by the reading it ended in.
 #
+# `host report --card <space> <card> --json` gives a program the readings
+# taken while each of a card's steps ran, as one line of JSON (host_card):
+# the whole host's CPU and memory, with each step's start and end from the
+# hand-off store, which it only reads.
+#
 # A share's card, phase and step, a split's, a wait's, and a test run's card
 # and repo, are the only text the readings hold, and only the values
 # ocnus gives them: a card ID, a phase, a step of it, and the name of
@@ -203,7 +208,7 @@ host_table() {
   [ -z "$sql" ] || store "$HOST_DB" "begin; ${sql}commit;"
 }
 
-HOST_USAGE='usage: ocnus host [on|off|report [<period>]] (see: ocnus help)'
+HOST_USAGE='usage: ocnus host [on|off|report [<period>]|report --card <space> <card> --json] (see: ocnus help)'
 HOST_PERIODS='a period is <n>d or <n>h back from now, like 7d or 12h; a day, like 2026-11-29; or two days and every day between, like 2026-11-01..2026-11-29'
 
 # --- on and off -------------------------------------------------------------
@@ -1211,6 +1216,10 @@ host_day() {
 # the steps' time went (host_split_sql).
 host_report() {
   local period=${1:-7d} now start end n first last row works splits
+  # A card's readings, as JSON, are a form of their own.
+  for n in "$@"; do
+    case $n in --card | --json) host_card "$@"; return ;; esac
+  done
   [ "$#" -le 1 ] || die "$HOST_USAGE"
   now=$(date +%s)
   case $period in
@@ -1458,6 +1467,168 @@ with
     union all select 0, '  no step was split, as ' || $why where not exists (select 1 from sp))
 select line from lines order by k;
 EOF
+}
+
+# The readings taken while each of a card's steps ran, as one line of JSON:
+# `host report --card <space> <card> --json`. Anything else it is asked is
+# refused on stderr, with nothing on stdout, so that a program never reads
+# words as JSON.
+#
+# A step is each time the card was in it: hand-offs of one step in a row,
+# from the hand-off before the first to the last, so the time it waited on
+# the human is inside it. The times are log_view's, as `task log` shows
+# them, so the two cannot disagree. A `new` or a `start` row has no time
+# there, so it has no entry here. The step under way runs to now and is
+# open: the one the log counts as under way (card_agent in agents.sh), or
+# one whose question still waits.
+#
+# A reading counts for its seconds inside the step, as the report counts
+# one in a period. A step with more than HOST_CARD_POINTS readings is cut
+# into that many equal parts, to the second, and each part with a reading in
+# it gives one point: the average CPU and memory over its recorded seconds,
+# and the worst memory pressure in it. Time with no reading gives no point,
+# so it is never a number. With recording off, or with no readings kept, the
+# steps are still listed, each with none.
+HOST_CARD_POINTS=60
+HOST_CARD_FORM='ocnus host report --card <space> <card> --json'
+host_card() {
+  local name='' card='' json=0 asked=0
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --json)
+        [ "$json" = 0 ] || die "--json is given once: $HOST_CARD_FORM"
+        json=1
+        ;;
+      --card)
+        [ "$asked" = 0 ] || die "--card is given once, for one card: $HOST_CARD_FORM"
+        asked=1
+        case ${2:-} in '' | --*) die "--card takes a space and a card: $HOST_CARD_FORM" ;; esac
+        case ${3:-} in '' | --*) die "--card takes a space and a card: $HOST_CARD_FORM" ;; esac
+        name=$2 card=$3
+        shift 2
+        ;;
+      *)
+        [ "$asked" = 1 ] || case " $* " in *' --card '*) asked=1 ;; esac
+        [ "$asked" = 1 ] ||
+          die "--json needs --card: only a card's readings come as JSON, with $HOST_CARD_FORM. The report on a period is in words."
+        die "'$1' does not go with --card: a card's readings are those of its steps, whatever the period. Ask with: $HOST_CARD_FORM"
+        ;;
+    esac
+    shift
+  done
+  [ "$asked" = 1 ] ||
+    die "--json needs --card: only a card's readings come as JSON, with $HOST_CARD_FORM. The report on a period is in words."
+  [ "$json" = 1 ] || die "--card needs --json: a card's readings come as JSON alone. Ask with: $HOST_CARD_FORM"
+  space_named "$name" || die "there is no ocnus space called '$name'. See: ocnus space ls"
+  [[ $card =~ $CARD_RE ]] || die "'$card' is not a card ID like ABC-122."
+  card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
+  have_sqlite || die "$SQLITE is not installed, and the hand-offs and the readings are kept with it."
+
+  local recording=false now uri attach='' out
+  [ ! -d "$HOST_DIR" ] || recording=true
+  # As `task log --json` with no store: the same keys, and no steps.
+  if [ ! -e "$STORE" ]; then
+    printf '{"space":"%s","card":"%s","recording":%s,"steps":[]}\n' "$(json_str "$name")" "$(json_str "$card")" "$recording"
+    return
+  fi
+  now=$(date +%s)
+  # With no readings kept, a table with none stands in for them.
+  local readings='(select 0 as at, 0 as secs, null as cpu_busy, null as mem_used_mb, null as mem_pressure where 0)'
+  if [ -e "$HOST_DB" ]; then
+    # In a URI, % starts an escape, ? the options and # the end.
+    uri=${HOST_DB//\%/%25}; uri=${uri//\?/%3F}; uri=${uri//\#/%23}
+    attach="attach $(sql_str "file:$uri?mode=ro") as host;"
+    readings=host.readings
+  fi
+  # Each table is worked out once, whatever the card's length:
+  #   flagged, grouped  the card's rows, numbered by the time it was in a step
+  #   spans, latest     each of those times' first and last row, and the
+  #                     card's latest row with the step under way, if any
+  #   ended, steps      the steps, in order, the one under way running to now
+  #   inside, counts    each reading's seconds inside each step, and how
+  #                     many readings a step has
+  #   spread, pieces    for a step to thin, each reading's seconds in each of
+  #                     the equal parts it reaches: the first and the last of
+  #                     them are worked out, so no reading is tried against
+  #                     every part
+  #   points, drawn     each step's points, and all of them as one array
+  # SQLite builds the JSON, so no value is escaped by hand.
+  out=$(store "$STORE" "$attach
+    $(log_view "$name" "$card"),
+    flagged(id, run, step, kind, status, next, after, t, prev_t, first) as (
+      select id, run, step, kind, status, next, after,
+        cast(strftime('%s', at) as integer), cast(strftime('%s', prev_at) as integer),
+        case when lag(step) over (order by id) is step then 0 else 1 end
+      from shown),
+    grouped(id, run, step, kind, status, next, after, t, prev_t, g) as (
+      select id, run, step, kind, status, next, after, t, prev_t,
+        sum(first) over (order by id rows between unbounded preceding and current row)
+      from flagged),
+    spans(g, first_id, last_id) as (
+      select g, min(id), max(id) from grouped where kind != 'start' group by g),
+    latest(run, step, t, under) as (
+      select run, step, t, case when status in ('answered', 'needs-human') then step
+        when status = 'done' and coalesce(next, '') not in ('', 'start', 'setup', 'merged') then next end
+      from grouped where after is null),
+    ended(o, run, step, s, e, open) as (
+      select sp.g, l.run, l.step, coalesce(f.prev_t, f.t), l.t, l.after is null and l.step is u.under
+      from spans sp join grouped f on f.id = sp.first_id join grouped l on l.id = sp.last_id left join latest u on 1
+      union all
+      select (select max(g) from grouped) + 1, run, under, t, t, 1 from latest
+      where under is not null and under is not step),
+    steps(n, run, step, s, e, open) as (
+      select row_number() over (order by o), run, step, s, case when open then max($now, e) else e end, open from ended),
+    inside(n, at, a, b, cpu, mem, pressure) as (
+      select st.n, g.at, max(g.at - g.secs, st.s), min(g.at, st.e), g.cpu_busy, g.mem_used_mb, g.mem_pressure
+      from steps st cross join $readings g
+        on g.at > st.s and g.at < st.e + $HOST_GAP and g.at - g.secs < st.e
+      where min(g.at, st.e) > max(g.at - g.secs, st.s)),
+    counts(n, readings, recorded) as (select n, count(*), sum(b - a) from inside group by n),
+    spread(n, k, last, s, len, a, b, cpu, mem, pressure) as (
+      select p.n, ($HOST_CARD_POINTS * (p.a - st.s + 1) - 1) / (st.e - st.s), ($HOST_CARD_POINTS * (p.b - st.s) - 1) / (st.e - st.s),
+        st.s, st.e - st.s, p.a, p.b, p.cpu, p.mem, p.pressure
+      from inside p join counts c on c.n = p.n and c.readings > $HOST_CARD_POINTS join steps st on st.n = p.n
+      union all
+      select n, k + 1, last, s, len, a, b, cpu, mem, pressure from spread where k < last),
+    pieces(n, k, lo, hi, d, cpu, mem, pressure) as (
+      select n, k, lo, hi, min(b, hi) - max(a, lo), cpu, mem, pressure from (
+        select n, k, s + len * k / $HOST_CARD_POINTS as lo, s + len * (k + 1) / $HOST_CARD_POINTS as hi, a, b, cpu, mem, pressure
+        from spread)
+      where min(b, hi) > max(a, lo)),
+    points(n, o, a, b, d, cpu, mem, pressure) as (
+      select p.n, p.at, p.a, p.b, p.b - p.a, p.cpu, p.mem, p.pressure
+      from inside p join counts c on c.n = p.n and c.readings <= $HOST_CARD_POINTS
+      union all
+      select n, k, lo, hi, sum(d), 1.0 * sum(cpu * d) / sum(case when cpu is not null then d end),
+        cast(round(1.0 * sum(mem * d) / sum(case when mem is not null then d end)) as integer), max(pressure)
+      from pieces group by n, k),
+    drawn(n, i, points) as (
+      select n, row_number() over (partition by n order by o),
+        json_group_array(json_object(
+          'start', strftime('%Y-%m-%dT%H:%M:%SZ', a, 'unixepoch'),
+          'end', strftime('%Y-%m-%dT%H:%M:%SZ', b, 'unixepoch'), 'seconds', d,
+          'cpu_busy', round(cpu, 1), 'mem_used_mb', mem,
+          'mem_pressure', case when pressure >= 4 then 'critical' when pressure >= 2 then 'warning'
+            when pressure is not null then 'normal' end))
+          over (partition by n order by o rows between unbounded preceding and unbounded following)
+      from points)
+    select json_object('space', $(sql_str "$name"), 'card', $(sql_str "$card"), 'recording', json('$recording'),
+      'steps', json((select json_group_array(json(entry)) from (
+        select json_object('run', st.run, 'step', st.step,
+          'start', strftime('%Y-%m-%dT%H:%M:%SZ', st.s, 'unixepoch'),
+          'end', strftime('%Y-%m-%dT%H:%M:%SZ', st.e, 'unixepoch'),
+          'seconds', max(st.e - st.s, 0), 'open', json(case when st.open then 'true' else 'false' end),
+          'readings', coalesce(c.readings, 0), 'recorded', coalesce(c.recorded, 0),
+          'points', json(coalesce(d.points, '[]'))) as entry
+        from steps st left join counts c on c.n = st.n left join drawn d on d.n = st.n and d.i = 1
+        order by st.n))));") || {
+    # Which of the two it could not read: the hand-offs alone are tried again.
+    [ -n "$attach" ] && store "$STORE" 'select count(*) from handoffs where 0;' >/dev/null ||
+      die "could not read the hand-offs in $STORE. It may not be ocnus's store."
+    die "could not read the readings in $HOST_DB. They may not be the ones ocnus host records."
+  }
+  [ -n "$out" ] || die "could not read the hand-offs in $STORE. It may not be ocnus's store."
+  say "$out"
 }
 
 cmd_host() {

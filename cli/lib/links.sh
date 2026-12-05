@@ -17,7 +17,10 @@ is_linkable() {
 }
 
 # The mods and layouts, each (source, destination) pair one per line,
-# tab-separated. They go in Herdr's folder.
+# tab-separated. They go in Herdr's folder. A layout's picture goes with it:
+# the .svg beside it that its "preview" names, which Herdr's Settings shows
+# for the layout and looks for in its own layouts folder. Nothing else in
+# herdr/layouts is linked.
 herdr_wanted() {
   local m l
   for m in "$REPO"/herdr/mods/*/; do
@@ -25,7 +28,7 @@ herdr_wanted() {
     is_linkable "$m" || continue
     printf '%s\t%s\n' "$m" "$APP_HOME/mods/${m##*/}"
   done
-  for l in "$REPO"/herdr/layouts/*.json; do
+  for l in "$REPO"/herdr/layouts/*.json "$REPO"/herdr/layouts/*.svg; do
     [ -f "$l" ] || continue
     printf '%s\t%s\n' "$l" "$APP_HOME/layouts/${l##*/}"
   done
@@ -60,7 +63,7 @@ state_of() {
 }
 
 # A short name for a destination: mods/cpu, layouts/default.json,
-# skills/sdlc-plan, agents/ocnus-build.md.
+# layouts/vibe.svg, skills/sdlc-plan, agents/ocnus-build.md.
 label() {
   local dst=$1
   case $dst in

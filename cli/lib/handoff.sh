@@ -23,7 +23,7 @@ HANDOFF_KEYS='step status next summary flags approved question options answer re
 # start (record_start). Breakdown hands on to it once the human approves the
 # card, or the setting does, but it is only ever what comes next in a block, since it is a command
 # that records its own row, not a skill: the write-up agent runs it, or the
-# human does again once it has held a card for a card that blocks it. A review that finds the work done hands on to pr, the step that pushes
+# chain does once it has held a card for a card that blocks it (chain.sh). A review that finds the work done hands on to pr, the step that pushes
 # the task's branch, opens its pull requests and waits for the human to merge
 # them. merged is where a card ends: pr hands on to it once every pull request
 # has merged. It too is only ever what comes next, since nothing runs after it.
@@ -345,6 +345,13 @@ merge_linear() {
 # card's pull requests. They are never rows in the store, and nothing in the
 # log reads them but the agent, and the counts in the list's JSON, which mark
 # each card from the same table (counts_sql).
+#
+# What each step's agents used, in tokens and in dollars, is not in the store
+# either: it is in the cost file, which the agents' status lines add to
+# (cost.sh). The log attaches it read-only for each run, when there is one,
+# and reads each row's figures beside the row (cost_view): those of the turns
+# that follow the row before it. With no cost file, or one that cannot be
+# read, every row is not recorded, and the rest of the log is as it was.
 
 # SQL for a number of seconds as text: 50s, 1m 44s, 1h 02m, 3d 04h. @ stands
 # for the column that holds the seconds.
@@ -358,6 +365,8 @@ sql_took() {
 
 # SQL that starts a query on one card's view, or on every card's in the
 # space, as the table `shown`. Each card's rows are worked out on their own.
+# prev is the id of the row before each row, which the row's figures are
+# read by (cost_view, in cost.sh), and after the id of the row after it.
 # A store made before the approved line has no column for it until a
 # hand-off is recorded in it, and the log never adds one, since it reads a
 # store it cannot write too: its rows are read with approved null.
@@ -370,6 +379,7 @@ log_view() {
       select id, at, card, step, status, next, summary, flags, question, options,
         answer, reason, %s,
         lag(at) over w as prev_at, lag(status) over w as before, lead(id) over w as after,
+        lag(id) over w as prev,
         sum(case when step = 'new' then 1 else 0 end) over w as run
       from handoffs where space = %s %s
       window w as (partition by card order by id)),
@@ -413,6 +423,24 @@ log_view() {
 }
 
 LOG_USAGE='usage: ocnus task log <space> [<card>] [--json]'
+
+# Run one select on the log's view with what the agents used beside it, as
+# the table told (cost_view, in cost.sh), and print its answer. The cost file
+# is attached read-only when there is one. When it cannot be read, the select
+# is run again without it, as with no cost file, so that a cost file that is
+# not one never hides the hand-offs. It fails only when the store cannot be
+# read.
+#   log_read <space> <the view's SQL> <the select> [<sqlite3 flag>...]
+log_read() {
+  local space=$1 view=$2 select=$3 out
+  shift 3
+  if [ -f "$COST_DB" ] &&
+    out=$(store ${@+"$@"} "$STORE" "$(cost_attach "$COST_DB" c) $view$(cost_view "$space" 1) $select"); then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  store ${@+"$@"} "$STORE" "$view$(cost_view "$space" 0) $select"
+}
 
 # The steps a card can stand on, in the order a card goes through them: the
 # seven that the Step counts section in Herdr lists. merged is not one of
@@ -490,10 +518,13 @@ counts_none() {
 
 # The space's cards that have hand-offs, newest first by their latest row:
 # where each stands and how long it has stood there, or what its agent is
-# doing when Herdr says it is stuck or has stopped. With --json, the same as
-# one line of JSON, with the agent beside where the card stands, and then
-# counts: the seven steps in order, each with how many cards stand on it, a
-# mark for each card and its text (counts_sql).
+# doing when Herdr says it is stuck or has stopped, then what the card's
+# agents have used in all, or that it is not recorded. With --json, the same
+# as one line of JSON, with the agent beside where the card stands, and the
+# card's total as tokens and cost, each null when nothing is recorded, and
+# partial, true when a step of the card is not recorded; and then counts:
+# the seven steps in order, each with how many cards stand on it, a mark for
+# each card and its text (counts_sql).
 #   log_cards <space> <json: 1 or 0> <view>
 log_cards() {
   local name=$1 json=$2 list
@@ -506,14 +537,16 @@ log_cards() {
       printf '{"space":"%s","cards":[],"counts":%s}\n' "$(json_str "$name")" "$(counts_none)"
       return
     fi
-    store "$STORE" "$list, $(counts_sql)
+    log_read "$name" "$list, $(counts_sql)" "
       select json_object('space', $(sql_str "$name"),
         'cards', (select json_group_array(json(c)) from (
-          select json_object('card', card, 'at', at, 'state', state,
+          select json_object('card', latest.card, 'at', at, 'state', state,
             'waiting', nullif(waiting, ''), 'for', $(sql_took since), 'seconds', since,
-            'run', run, 'step', step, 'status', status, 'next', next,
-            'agent', json(agent)) as c
-          from latest left join agents using (card) order by at desc, id desc)),
+            'run', run, 'step', latest.step, 'status', status, 'next', next,
+            'agent', json(agent), 'tokens', json(t.tokens), 'cost', json(t.cost),
+            'partial', json(case when t.missing > 0 then 'true' else 'false' end)) as c
+          from latest left join agents using (card) join told t on t.part = 2 and t.card = latest.card
+          order by at desc, latest.id desc)),
         'counts', (select json_group_array(json(c)) from (
           select json_object('step', step, 'count', count, 'marks', json(marks),
             'text', case when step = 'start' then count || ' held' else '' || count end) as c
@@ -522,26 +555,37 @@ log_cards() {
     return
   fi
 
-  local sep=$'\x1f' found='' count=0 card state for
+  local sep=$'\x1f' found='' count=0 card state for total
   if [ -e "$STORE" ]; then
-    found=$(store -separator "$sep" "$STORE" "$list
-      select card, coalesce(json_extract(agent, '\$.label'), state),
-        coalesce(json_extract(agent, '\$.for'), $(sql_took since))
-      from latest left join agents using (card) order by at desc, id desc;") ||
+    found=$(log_read "$name" "$list" "
+      select latest.card, coalesce(json_extract(agent, '\$.label'), state),
+        coalesce(json_extract(agent, '\$.for'), $(sql_took since)),
+        case when t.recorded then t.short || ' tokens, ' || t.cost_text
+          || case when t.missing > 0 then ', not the whole card' else '' end
+          else 'tokens not recorded' end
+      from latest left join agents using (card) join told t on t.part = 2 and t.card = latest.card
+      order by at desc, latest.id desc;" -separator "$sep") ||
       die "could not read the hand-offs in $STORE. It may not be ocnus's store."
   fi
-  while IFS=$sep read -r card state for; do
+  while IFS=$sep read -r card state for total; do
     [ -n "$card" ] || continue
     [ "$count" -gt 0 ] || say "Cards in '$name' with hand-offs, newest first"
     count=$((count + 1))
-    printf '%-10s %-28s for %s\n' "$card" "$state" "$for"
+    printf '%-10s %-28s for %s, %s\n' "$card" "$state" "$for" "$total"
   done <<< "$found"
   [ "$count" -gt 0 ] || say "No hand-offs recorded in '$name'."
 }
 
-# List a card's hand-offs, oldest first, with how long each step took. With
-# no card, list the space's cards instead. With --json, the same view as
-# one line of JSON, which for a card also lists its agents' Claude Code
+# List a card's hand-offs, oldest first, with how long each step took and
+# what its agents used: a tokens line under each row, then what the step the
+# card is in has used so far, and the card in all, which says when it is not
+# the whole card's. A card with nothing recorded says so once. With no card,
+# list the space's cards instead. With --json, the same view as one line of
+# JSON: each of steps has tokens and cost, each null when not recorded;
+# current is the step the card is in and what it has used since the latest
+# row, null once the card has merged; spent is the rows' figures and
+# current's added, null when none is recorded, with partial true when a row
+# or current is not recorded; and sessions lists its agents' Claude Code
 # sessions.
 task_log() {
   local json=0 a
@@ -572,7 +616,7 @@ task_log() {
 
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
-      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[],"sessions":[]}\n' \
+      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[],"current":null,"spent":null,"sessions":[]}\n' \
         "$(json_str "$name")" "$(json_str "$card")"
       return
     fi
@@ -580,15 +624,17 @@ task_log() {
     # (sessions.sh), oldest first: the ones that have a session ID, each with
     # its phase and when it started. A store made before sessions were
     # recorded has no table for them, and the log never makes one, since it
-    # reads a store it cannot write too: the card has none then.
+    # reads a store it cannot write too: the card has none then. The table is
+    # named with its schema, main, since the cost file log_read attaches has a
+    # sessions table of its own.
     local sessions='json_array()'
     ! store_has_sessions || sessions="(select json_group_array(json(entry)) from (
         select json_object('session', session, 'phase', phase, 'at', at) as entry
-        from sessions where space = $(sql_str "$name") and card = $(sql_str "$card") and session is not null
+        from main.sessions where space = $(sql_str "$name") and card = $(sql_str "$card") and session is not null
         order by id))"
     # SQLite builds the JSON, so no value is escaped by hand. A store that
     # cannot be read is an error, not an empty history.
-    store "$STORE" "$view, $AGENTS_SQL
+    log_read "$name" "$view, $AGENTS_SQL" "
       select json_object('space', $(sql_str "$name"), 'card', $(sql_str "$card"),
         'state', (select state from shown order by id desc limit 1),
         'waiting', (select nullif(waiting, '') from shown order by id desc limit 1),
@@ -596,12 +642,18 @@ task_log() {
         'agent', json((select agent from agents limit 1)),
         'steps', (select json_group_array(json(entry)) from (
           select json_object('run', run, 'at', at, 'clock', strftime('%H:%M', at, 'localtime'),
-            'step', step, 'status', status, 'next', next, 'kind', kind, 'label', label,
-            'took', took, 'short', short, 'seconds', seconds, 'waiting', nullif(waiting, ''),
+            'step', shown.step, 'status', status, 'next', next, 'kind', kind, 'label', label,
+            'took', took, 'short', shown.short, 'seconds', seconds, 'waiting', nullif(waiting, ''),
             'summary', summary, 'flags', flags, 'approved', approved,
             'question', question, 'options', options,
-            'answer', answer, 'reason', reason) as entry
-          from shown order by id)),
+            'answer', answer, 'reason', reason,
+            'tokens', json(t.tokens), 'cost', json(t.cost)) as entry
+          from shown join told t on t.part = 0 and t.id = shown.id order by shown.id)),
+        'current', json((select json_object('step', step, 'tokens', json(tokens), 'cost', json(cost))
+          from told where part = 1)),
+        'spent', json((select case when recorded then json_object('tokens', json(tokens), 'cost', json(cost),
+            'partial', json(case when missing > 0 then 'true' else 'false' end)) end
+          from told where part = 2)),
         'sessions', $sessions);" ||
       die "could not read the hand-offs in $STORE. It may not be ocnus's store."
     return
@@ -611,16 +663,26 @@ task_log() {
   # `read` run two empty fields together.
   local sep=$'\x1f' count=0 key
   local at step what took summary flags approved question options answer reason waiting
+  # What the agents used: tokens is each row's line, sofar that of the step
+  # the card is in, with the step, and inall the card's. sofar is empty once
+  # the card has merged, and inall when nothing is recorded for the card.
+  local tokens sofar inall so_far='' in_all=''
   if [ -e "$STORE" ]; then
-    found=$(store -separator "$sep" "$STORE" "$view
-      select at, step, what, took, coalesce(summary, ''), coalesce(flags, ''),
+    found=$(log_read "$name" "$view" "
+      select shown.at, shown.step, what, took, coalesce(summary, ''), coalesce(flags, ''),
         coalesce(approved, ''), coalesce(question, ''), coalesce(options, ''),
-        coalesce(answer, ''), coalesce(reason, ''), waiting
-      from shown order by id;") ||
+        coalesce(answer, ''), coalesce(reason, ''), waiting, t.line,
+        coalesce((select 'so far in ' || step || ': ' || line from told where part = 1), ''),
+        coalesce((select case when recorded then line || case when missing = 0 then ''
+            else ', not the whole card: ' || missing || case when missing = 1 then ' step' else ' steps' end
+              || ' not recorded' end end
+          from told where part = 2), '')
+      from shown join told t on t.part = 0 and t.id = shown.id order by shown.id;" -separator "$sep") ||
       die "could not read the hand-offs in $STORE. It may not be ocnus's store."
   fi
-  while IFS=$sep read -r at step what took summary flags approved question options answer reason waiting; do
+  while IFS=$sep read -r at step what took summary flags approved question options answer reason waiting tokens sofar inall; do
     [ -n "$at" ] || continue
+    so_far=$sofar in_all=$inall
     [ "$count" -gt 0 ] || say "$card in '$name'"
     count=$((count + 1))
     if [ -n "$took" ]; then printf '%s  %-10s %-22s %s\n' "$at" "$step" "$what" "$took"
@@ -632,9 +694,19 @@ task_log() {
     for key in summary flags approved question options answer reason; do
       [ -z "${!key}" ] || printf '    %s: %s\n' "$key" "${!key}"
     done
+    # With nothing recorded for the card, that is said once, below.
+    [ -z "$inall" ] || printf '    tokens: %s\n' "$tokens"
     [ -z "$waiting" ] || printf '    %s\n' "$waiting"
   done <<< "$found"
   [ "$count" -gt 0 ] || say "No hand-offs recorded for $card in '$name'."
+  if [ "$count" -gt 0 ]; then
+    if [ -z "$in_all" ]; then
+      printf '    tokens: not recorded for this card\n'
+    else
+      [ -z "$so_far" ] || printf '    %s\n' "$so_far"
+      printf '    in all: %s\n' "$in_all"
+    fi
+  fi
   # Last, what the card's agent is doing, when Herdr says it is stuck or has
   # stopped, or what can see its pull requests, as the list says it
   # (agents_table). An agent is only ever worked out with jq to hand.
