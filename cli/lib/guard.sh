@@ -37,7 +37,9 @@ is_worktree_copy() {
 # wait on the human, from the store, the files beside it and hc. `task
 # answer` types into an agent's terminal or merges pull requests on GitHub,
 # and `task hold`, the hook behind a permission prompt, writes its question
-# and can allow a tool, so neither is a read.
+# and can allow a tool, so neither is a read. Nor is `task brief`, though it
+# leaves the agent and its card alone: a new brief is a model call, paid for
+# on the human's account, and it writes the brief it keeps into the store.
 # `profile ls` reads the settings file; `profile set` changes it,
 # and the review subagents in Claude Code's agents folder. `linear archive`
 # alone, or with --json, reads whether archiving is on; with on or off it

@@ -122,7 +122,8 @@ guard_refuses_linear_changes() {
 # recording a hand-off, which leaves the store with the one it started with,
 # ocnus's watch on the merges, which records them, answering a question,
 # which types into an agent's terminal or merges on GitHub, the hook behind a
-# permission prompt, which writes its question, and starting the task's
+# permission prompt, which writes its question, the brief of a card's agent,
+# which is a model call and keeps the brief it makes, and starting the task's
 # agent, from the task's folder, as its tab does.
 guard_refuses_task_changes() {
   guard_machine
@@ -141,6 +142,10 @@ guard_refuses_task_changes() {
   HC_TERMINAL_ID=t1 refused task hold demo ABC-122 \
     <<< '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm test"}}'
   refused task hold
+  refused task brief demo ABC-122
+  refused task brief demo ABC-122 --json
+  refused task brief demo ABC-122 --refresh
+  refused task brief demo ABC-122 --json --refresh
   [ "$(handoff_rows)" = 1 ] || fail "the store has $(handoff_rows) hand-offs, not the one it started with"
   mkdir -p "$P/demo/tasks/abc-122-insert-task-here"
   cd "$P/demo/tasks/abc-122-insert-task-here" || return

@@ -41,8 +41,11 @@ task_new_starts_an_agent() {
   card_demo
   "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
   call=$(last_call)
+  # The argv ends with the session ID, which is new at each start, so the
+  # call is matched with the one it holds.
+  sid=$(printf '%s' "$call" | sed -n 's/.*"--session-id=\([0-9a-f-]*\)".*/\1/p')
   case $call in
-    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json demo ABC-122 write-up subscription)],\"task\":\""*"\"}") ;;
+    "do tab.new {\"name\":\"ABC-122\",\"folder\":\"$P/demo\",\"argv\":[\"env\",\"-u\",\"ANTHROPIC_API_KEY\",\"-u\",\"ANTHROPIC_AUTH_TOKEN\",\"claude\",\"--agent=ocnus-write-up\",\"--strict-mcp-config\",\"--mcp-config=$REPO/agents/linear-mcp.json\",\"--model=opus\",\"--effort=xhigh\",$(usage_settings_json demo ABC-122 write-up subscription),\"--session-id=$sid\"],\"task\":\""*"\"}") ;;
     *) fail "wrong last call: $call" ;;
   esac
   # The first message has several lines; the call must still be one line of JSON.
@@ -1837,8 +1840,15 @@ task_new_starts_anyway_with_a_key_linear_rejects() {
 
 # --- tasks: the profile's model and effort ----------------------------------
 
-# The argv of the last tab task new opened, as one line of JSON.
-tab_argv() { last_call | sed 's/^do tab\.new //' | jq -c '.argv' 2>&1; }
+# The argv of the last tab task new opened, as one line of JSON. The session
+# ID it gives claude, as --session-id=<ID>, is new at each start, so it is
+# set aside: the ID alone goes in $TMP/tab-session, which is empty when the
+# argv had none, and the argv is printed without it.
+tab_argv() {
+  last_call | sed 's/^do tab\.new //' |
+    jq -r '.argv[] | select(startswith("--session-id=")) | ltrimstr("--session-id=")' > "$TMP/tab-session" 2>/dev/null
+  last_call | sed 's/^do tab\.new //' | jq -c '.argv | map(select(startswith("--session-id=") | not))' 2>&1
+}
 
 # The write-up runs on the write-up's model and effort from the settings
 # file, the defaults when there is no file, and never on the build's.
@@ -1885,8 +1895,12 @@ task_new_needs_jq_only_for_a_settings_file() {
   [ "$(tab_calls)" = 0 ] || fail "opened a tab"
   rm "$HOME/.config/ocnus/settings.json"
   "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with no settings file and no jq: $(cat "$TMP/err")"
-  # The permission hook and the statusLine are put together without jq too.
-  case $(last_call) in *'"--model=opus","--effort=xhigh",'"$(usage_settings_json demo ABC-122 write-up subscription)]"*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
+  # The permission hook and the statusLine are put together without jq too,
+  # and so is the session ID after them, which is new at each start: the call
+  # is matched with the one it holds.
+  local sid
+  sid=$(last_call | sed -n 's/.*"--session-id=\([0-9a-f-]*\)".*/\1/p')
+  case $(last_call) in *'"--model=opus","--effort=xhigh",'"$(usage_settings_json demo ABC-122 write-up subscription),\"--session-id=$sid\"]"*) ;; *) fail "did not start on the defaults: $(last_call)" ;; esac
 }
 
 PROFILE_CASES="task_new_starts_with_the_write_up_settings task_new_stops_on_a_broken_settings_file
@@ -2514,6 +2528,12 @@ agent_ran() { [ -e "$TMP/agent-folder" ]; }
 # that would put it on the API, as ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN, in
 # agent-anthropic, and the whole environment it sees, as env prints it, in
 # agent-environ.
+#
+# The session ID claude is given, as --session-id=<ID>, is new at each start,
+# so it is set aside: it is not counted or kept among the arguments. The ID
+# alone goes in agent-session, and where the flag stood, with how many
+# arguments there were with it, in agent-session-at, as `7 8` for the seventh
+# of eight. An agent given none leaves neither file.
 agent_stub() {
   cat > "$TMP/bin/$1" <<EOF
 #!/usr/bin/env bash
@@ -2521,10 +2541,19 @@ pwd -P > "$TMP/agent-folder"
 env > "$TMP/agent-environ"
 printf '%s|%s' "\${OCNUS_SPACE-unset}" "\${OCNUS_CARD-unset}" > "$TMP/agent-env"
 printf '%s|%s' "\${ANTHROPIC_API_KEY-unset}" "\${ANTHROPIC_AUTH_TOKEN-unset}" > "$TMP/agent-anthropic"
-rm -f "$TMP"/agent-arg.*
-echo "\$#" > "$TMP/agent-argc"
-n=0
-for a in "\$@"; do n=\$((n + 1)); printf '%s' "\$a" > "$TMP/agent-arg.\$n"; done
+rm -f "$TMP"/agent-arg.* "$TMP/agent-session" "$TMP/agent-session-at"
+n=0 i=0
+for a in "\$@"; do
+  i=\$((i + 1))
+  case \$a in
+    --session-id=*)
+      printf '%s' "\${a#--session-id=}" > "$TMP/agent-session"
+      echo "\$i \$#" > "$TMP/agent-session-at"
+      continue ;;
+  esac
+  n=\$((n + 1)); printf '%s' "\$a" > "$TMP/agent-arg.\$n"
+done
+echo "\$n" > "$TMP/agent-argc"
 printf '%s' "\$a" > "$TMP/agent-message"
 EOF
   chmod +x "$TMP/bin/$1"
@@ -2561,8 +2590,8 @@ task_build_starts_the_agent() {
   done
 }
 
-# With --continue and a message, task build continues claude's last session
-# in the task, with that message: the build profile, the Linear server alone,
+# With --continue and a message, and no build session recorded, task build
+# continues claude's last session in the task, with that message: the build profile, the Linear server alone,
 # the build's model and effort, the statusLine, then --continue and the
 # message, as
 # ocnus's watch has the tab's shell run it to wake an agent that has
@@ -2730,6 +2759,162 @@ BUILD_CASES="task_start_starts_the_agent_in_the_tab task_start_says_how_to_start
   task_build_refuses_outside_the_cards_task task_build_needs_a_harness task_build_needs_the_skills_linked
   task_build_needs_the_build_profile_linked task_build_starts_another_harness_with_no_profile
   task_build_takes_the_harness_from_the_env_file"
+
+# --- tasks: the agent's Claude Code session ---------------------------------
+
+# The sessions recorded for the card $1 of demo, oldest first, a line each:
+# the phase, the harness and the session ID, or - for a row with none.
+# Nothing when the store, or its sessions table, is not there.
+sessions_of() {
+  local db=$HOME/.config/ocnus/ocnus.db
+  [ -e "$db" ] || return 0
+  sqlite3 -init /dev/null -batch "$db" \
+    "select phase || ' ' || harness || ' ' || coalesce(session, '-') from sessions where card = '$1' order by id" 2>/dev/null
+}
+
+# task new chooses the session ID of the claude it starts: a new version 4
+# UUID in lower case, given as --session-id=<ID>, the last flag before the
+# first message, in the tab the app opens and in the terminal herdr-core
+# starts. Each start gets an ID of its own, and each is recorded as a
+# write-up session of its card, in the order they started.
+task_new_gives_claude_a_session_id() {
+  card_demo
+  local raw first second third
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  raw=$(last_call | sed 's/^do tab\.new //')
+  # Herdr puts the first message, tab.new's task, after the argv.
+  first=$(jq -r '.argv[-1]' <<< "$raw")
+  case $first in --session-id=*) ;; *) fail "the tab's last flag before the first message is not --session-id=: $raw" ;; esac
+  first=${first#--session-id=}
+  [[ $first =~ $UUID4 ]] || fail "the session ID is not a version 4 UUID in lower case: $first"
+  [ "$(jq '[.argv[] | select(startswith("--session-id"))] | length' <<< "$raw")" = 1 ] ||
+    fail "the tab's claude was not given one --session-id=: $raw"
+  jq -e '.argv[-2] | startswith("--settings=")' <<< "$raw" >/dev/null ||
+    fail "the session ID does not come after the profile's flags: $raw"
+  tab_argv >/dev/null
+  [ "$(cat "$TMP/tab-session")" = "$first" ] || fail "tab_argv did not set the session ID aside: $(cat "$TMP/tab-session" 2>&1)"
+  "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "a second task new exited non-zero: $(cat "$TMP/err")"
+  second=$(last_call | sed 's/^do tab\.new //' | jq -r '.argv[-1] | ltrimstr("--session-id=")')
+  [[ $second =~ $UUID4 ]] || fail "the second session ID is not a version 4 UUID in lower case: $second"
+  [ "$second" != "$first" ] || fail "two starts were given one session ID: $first"
+  app_closed
+  "$E" task new demo ABC-123 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero with the app closed: $(cat "$TMP/err")"
+  jq -e --arg msg "$(first_message ABC-123)" \
+    '.[-1] == $msg and (.[-2] | startswith("--session-id=")) and (.[-3] | startswith("--settings="))
+     and ([.[] | select(startswith("--session-id"))] | length) == 1' "$TMP/hc-run.json" >/dev/null ||
+    fail "herdr-core's claude was not given --session-id= as its last flag before the first message: $(cat "$TMP/hc-run.json")"
+  third=$(jq -r '.[-2] | ltrimstr("--session-id=")' "$TMP/hc-run.json")
+  [[ $third =~ $UUID4 ]] || fail "herdr-core's session ID is not a version 4 UUID in lower case: $third"
+  hc_run_argv >/dev/null
+  [ "$(cat "$TMP/hc-session")" = "$third" ] || fail "hc_run_argv did not set the session ID aside: $(cat "$TMP/hc-session" 2>&1)"
+  [ "$(sessions_of ABC-122)" = "write-up claude $first
+write-up claude $second" ] || fail "ABC-122's write-up sessions were not recorded in order: $(sessions_of ABC-122)"
+  [ "$(sessions_of ABC-123)" = "write-up claude $third" ] ||
+    fail "ABC-123's write-up session was not recorded: $(sessions_of ABC-123)"
+}
+
+# task build chooses the session ID of the claude it starts too, given as the
+# last flag before the first message. A build agent started again gets an ID
+# of its own, and each is recorded as a build session of the card.
+task_build_gives_claude_a_session_id() {
+  build_demo
+  local first second
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || { fail "the agent did not start"; return; }
+  first=$(cat "$TMP/agent-session" 2>/dev/null)
+  [[ $first =~ $UUID4 ]] || fail "the session ID is not a version 4 UUID in lower case: '$first'"
+  # Seven arguments without it: it is the seventh of eight, before the first message.
+  [ "$(cat "$TMP/agent-session-at" 2>/dev/null)" = '7 8' ] ||
+    fail "--session-id= is not the last flag before the first message: argument $(cat "$TMP/agent-session-at" 2>&1)"
+  [ "$(agent_arg 6 | cut -c1-11)" = --settings= ] && [ "$(agent_arg 7)" = "$(cat "$TMP/agent-message")" ] ||
+    fail "the session ID is not between the profile's flags and the first message: $(agent_args)"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "a second task build exited non-zero"
+  second=$(cat "$TMP/agent-session" 2>/dev/null)
+  [[ $second =~ $UUID4 ]] || fail "the second session ID is not a version 4 UUID in lower case: '$second'"
+  [ "$second" != "$first" ] || fail "a build agent started again was given the session ID of the one before: $first"
+  [ "$(sessions_of ABC-1)" = "build claude $first
+build claude $second" ] || fail "the build sessions were not recorded in order: $(sessions_of ABC-1)"
+}
+
+# --session-id= is Claude Code's, so another harness is given none, by task
+# new or by task build. Its start is recorded with no session ID.
+task_gives_another_harness_no_session_id() {
+  card_demo
+  agent_stub codex
+  WT=$P/demo/tasks/abc-1-x/api
+  mkdir -p "$WT"
+  OCNUS_HARNESS=codex "$E" task new demo ABC-122 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  case $(last_call) in *'"argv":["codex"],'*) ;; *) fail "codex was not started alone: $(last_call)" ;; esac
+  case $(last_call) in *session-id*) fail "task new gave codex a session ID: $(last_call)" ;; esac
+  (cd "$WT" && OCNUS_HARNESS=codex "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  agent_ran || fail "the harness did not start"
+  [ ! -e "$TMP/agent-session" ] || fail "task build gave codex a session ID: $(cat "$TMP/agent-session")"
+  [ "$(cat "$TMP/agent-argc")" = 1 ] || fail "codex was given $(cat "$TMP/agent-argc") arguments, not the first message alone"
+  [ "$(sessions_of ABC-122)" = 'write-up codex -' ] || fail "task new's start was not recorded with no session ID: $(sessions_of ABC-122)"
+  [ "$(sessions_of ABC-1)" = 'build codex -' ] || fail "task build's start was not recorded with no session ID: $(sessions_of ABC-1)"
+}
+
+# task build --continue continues the card's newest build session by its ID,
+# with --resume=<ID> where --continue stood, once ocnus has recorded one and
+# Claude Code still keeps its transcript. With none recorded, as for an agent
+# started before sessions were, or with its transcript gone, it is given
+# --continue, as it always was. Either way it is given no new session ID, and
+# no session is recorded: it is the same conversation.
+task_build_continues_the_recorded_session() {
+  build_demo; stub_core
+  local first second
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero with no session recorded"
+  [ "$(cat "$TMP/agent-argc")" = 8 ] && [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] ||
+    fail "with no session recorded the agent was not given --continue and the message: $(agent_args)"
+  [ ! -e "$TMP/agent-session" ] || fail "a continued session was given a new session ID: $(cat "$TMP/agent-session")"
+  [ -z "$(sessions_of ABC-1)" ] || fail "--continue recorded a session: $(sessions_of ABC-1)"
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "task build exited non-zero"
+  first=$(cat "$TMP/agent-session")
+  (cd "$WT" && "$E" task build demo ABC-1) || fail "a second task build exited non-zero"
+  second=$(cat "$TMP/agent-session")
+  # Claude Code keeps neither transcript: there is nothing to continue by ID.
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero with no transcript"
+  [ "$(agent_arg 7)" = --continue ] && [ "$(agent_arg 8)" = msg ] ||
+    fail "with no transcript the agent was not given --continue and the message: $(agent_args)"
+  write_transcript "$first" "$WT" >/dev/null
+  write_transcript "$second" "$WT" >/dev/null
+  # Another card's session, and this card's write-up session, are not its
+  # build session, however new.
+  "$E" task new demo ABC-1 >/dev/null 2>"$TMP/err" || fail "task new exited non-zero: $(cat "$TMP/err")"
+  write_transcript "$(last_call | sed 's/^do tab\.new //' | jq -r '.argv[-1] | ltrimstr("--session-id=")')" "$P/demo" >/dev/null
+  rm -f "$TMP/agent-folder"
+  (cd "$WT" && "$E" task build demo ABC-1 --continue msg) || fail "task build --continue exited non-zero"
+  agent_ran || fail "the agent did not start"
+  [ "$(cat "$TMP/agent-argc")" = 8 ] || fail "the agent was given $(cat "$TMP/agent-argc") arguments, not 8: $(agent_args)"
+  [ "$(agent_arg 6)" = "$(usage_settings demo ABC-1 build subscription)" ] || fail "the sixth argument is '$(agent_arg 6)', not the settings"
+  [ "$(agent_arg 7)" = "--resume=$second" ] ||
+    fail "the agent was not given --resume= with the newest build session, $second, where --continue stood: $(agent_args)"
+  [ "$(agent_arg 8)" = msg ] || fail "the last argument is '$(agent_arg 8)', not the message"
+  case $(agent_args) in *--continue*) fail "the agent was given --continue too: $(agent_args)" ;; esac
+  [ ! -e "$TMP/agent-session" ] || fail "a continued session was given a new session ID: $(cat "$TMP/agent-session")"
+  [ "$(sessions_of ABC-1 | grep -c '^build ')" = 2 ] || fail "--continue recorded a session: $(sessions_of ABC-1)"
+}
+
+# A session that cannot be recorded never stops the agent: with no sqlite3,
+# or a store that cannot be written, task build says so and starts it all the
+# same, with its session ID.
+task_build_starts_when_the_session_cannot_be_recorded() {
+  build_demo
+  local out
+  out=$(cd "$WT" && OCNUS_SQLITE=no-such-sqlite3 "$E" task build demo ABC-1 2>&1) || fail "task build exited non-zero without sqlite3: $out"
+  agent_ran || fail "the agent did not start without sqlite3"
+  [[ $(cat "$TMP/agent-session" 2>/dev/null) =~ $UUID4 ]] || fail "the agent was given no session ID without sqlite3"
+  case $out in *"session is not recorded"*) ;; *) fail "did not say the session is not recorded: $out" ;; esac
+  rm -f "$TMP/agent-folder"
+  mkdir -p "$HOME/.config/ocnus/ocnus.db"
+  out=$(cd "$WT" && "$E" task build demo ABC-1 2>&1) || fail "task build exited non-zero with a store it cannot write: $out"
+  agent_ran || fail "the agent did not start with a store it cannot write"
+  case $out in *"could not record the agent's session"*) ;; *) fail "did not say the session was not recorded: $out" ;; esac
+}
+
+SESSION_CASES="task_new_gives_claude_a_session_id task_build_gives_claude_a_session_id
+  task_gives_another_harness_no_session_id task_build_continues_the_recorded_session
+  task_build_starts_when_the_session_cannot_be_recorded"
 
 # --- tasks: targets ---------------------------------------------------------
 
@@ -5535,7 +5720,7 @@ FINISH_CASES="task_finish_removes_the_task task_finish_removes_a_task_of_two_rep
   task_finish_refuses_a_locked_or_moved_worktree task_finish_refusal_changes_nothing
   task_finish_from_its_own_tab task_finish_kills_the_terminals_with_the_app_closed task_finish_with_no_task"
 
-CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $HELD_CASES $PROFILE_CASES $BILLING_CASES $USAGE_LINE_CASES
+CASES="$MERGES_CASES $WAKE_CASES $SEEN_CASES $FINISH_CASES $CLOSE_CASES $TARGET_CASES $SETUP_CASES $BUILD_CASES $SESSION_CASES $CORE_START_CASES $HOST_WAKE_CASES $CARD_CASES $CARD_START_CASES $CARD_MOVE_CASES $GIVEN_CASES $HELD_CASES $PROFILE_CASES $BILLING_CASES $USAGE_LINE_CASES
   task_start_refuses_a_repo_with_no_commits task_start_undoes_an_interrupted_run
   task_start_keeps_the_task_when_the_space_fails task_start_branch_has_no_upstream
   task_start_over_a_folder_deleted_by_hand task_start_leaves_other_worktrees_alone

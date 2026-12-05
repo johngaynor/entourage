@@ -98,9 +98,14 @@ The short catch-up the `brief` skill gives in a Claude Code session, in no
 more than five lines and three parts: the original task, what has happened so
 far, and what the agent is working on right now. The human gets one by saying
 "brief" or `/brief`, and every `needs-human` stop opens with one, with the
-question as what is happening now. A brief is in the session only. It is
-never a hand-off and never an answer to a question, and it never stops a run.
-The `brief` skill is not a step, so it is the one skill not named `sdlc-…`.
+question as what is happening now. `ocnus task brief <space> <card>` gets
+the human the brief of a card's agent from outside its tab: `claude` gives
+it in a copy of the agent's session that is never saved, so the agent is
+left alone and its conversation gains no message. That brief is the agent's
+too, as it would give it in its tab, and ocnus keeps the last one of each
+card until the card's next hand-off. A brief is never a hand-off and never
+an answer to a question, and it never stops a run. The `brief` skill is not
+a step, so it is the one skill not named `sdlc-…`.
 
 ## Question
 

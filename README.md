@@ -28,7 +28,7 @@ Six skills do the work, one for each step an agent runs, and a seventh,
 | `sdlc-build` | The build step: builds an approved card in its task, making the change the Plan describes, running the tests and committing, pushing nothing |
 | `sdlc-review` | The review step: checks the build step's work against the card's Done when, writes what it found on the card as its Review, and sends what is not met back to the build step |
 | `sdlc-pr` | The pr step: pushes a reviewed card's branch, opens its pull requests, moves the card to In Review and waits while you merge them, running no watch of its own: ocnus's watch records the merge and finishes the task. It never merges |
-| `brief` | Not a step: a catch-up on the session, in no more than five lines and three parts: the original task, what has happened so far, and what the agent is working on right now. In a session ocnus started for a card, it reads the card, with its parent card and Linear project, `task log` and the branch's commits. For a slice it reads the parent card too, and gives the card's place among its slices, as slice 2 of 4, and which of them have shipped; for a card with slices of its own, which of those have. Say "brief" or `/brief` in any Claude Code session for one. It records nothing, is never an answer to a question, and never stops a run |
+| `brief` | Not a step: a catch-up on the session, in no more than five lines and three parts: the original task, what has happened so far, and what the agent is working on right now. In a session ocnus started for a card, it reads the card, with its parent card and Linear project, `task log` and the branch's commits. For a slice it reads the parent card too, and gives the card's place among its slices, as slice 2 of 4, and which of them have shipped; for a card with slices of its own, which of those have. Say "brief" or `/brief` in any Claude Code session for one, or run `ocnus task brief <space> <card>` for the brief of a card's agent without going to its tab. It records nothing, is never an answer to a question, and never stops a run |
 
 They live in [skills/](skills/). `ocnus install` links them into
 `~/.claude/skills`, so any Claude Code session on the machine can run one by
@@ -44,8 +44,10 @@ the Steps panel in Herdr shows the same for the card whose tab is selected.
 With no card, both list the space's cards and where each stands.
 A `needs-human` stop opens with a brief, above its block, with the question
 as what is happening now, and "brief" or `/brief` gets one at any time. A
-brief is in the session only: it is never recorded, so the log and the Steps
-panel read after it as they did before.
+brief is never a hand-off: it is never recorded, so the log and the Steps
+panel read after it as they did before. `ocnus task brief <space> <card>`
+gives you the brief of a card's agent from outside its tab, and leaves the
+agent alone (see [Tasks](#tasks)).
 
 **What a machine needs.** ocnus runs on macOS or Linux. It needs:
 
@@ -768,6 +770,44 @@ by its own id. One of them answered in the tab stays in the list until the
 other is answered too, since the terminal stays blocked until then, and an
 answer to it does nothing.
 
+To catch up on a card's agent without going to its tab, ask for its brief:
+the one the `brief` skill gives in the tab, with the original task, what has
+happened so far and what the agent is doing now, in no more than five lines.
+
+```sh
+ocnus task brief my-space ABC-122
+```
+
+It leaves the agent alone. `task new` and `task build` give `claude` the ID
+of the session they start it in, and record it as the card's, so `claude`
+makes the brief in a copy of the card's newest session: its build agent's
+once `task build` has started one, the one started last, or else its
+write-up agent's. The copy has no tools and is never saved, and nothing is
+sent to the agent's tab, so an agent in the middle of a turn keeps working,
+and a question it is waiting on, in a hand-off or on a permission prompt,
+stays unanswered. The brief says what the agent was doing or asking when the
+copy was made. It is given whatever the agent is doing, with its tab open or
+closed, and once the card has merged and its task is finished, for as long
+as Claude Code keeps the session's transcript.
+
+A new brief is a model call, so it runs on `haiku` at low effort, since it
+reads the agent's whole conversation (`OCNUS_BRIEF_MODEL` picks another
+model), and it is paid for as the agents are: on your Claude subscription, or
+on the saved Anthropic key when `ocnus billing` is on `api`, where it stops
+before the call with no key saved. So ocnus keeps the last brief of each
+card. Asked again before another hand-off is recorded for the card, or
+another agent is started on it, it gives the kept one, saying when it was
+made, and makes no model call. `--refresh` makes a new one. `--json` gives
+the brief as one line for programs, with when it was made and whether it is
+the kept one.
+
+A card gets no brief when no session of its agent is recorded, as when no
+agent was started on it, or only before ocnus recorded sessions, when its
+agent runs in another harness, and when Claude Code no longer keeps the
+session's transcript. The command then says why and exits non-zero, as it
+does when Claude Code could not make the brief. See
+[herdr/README.md](herdr/README.md#hand-offs).
+
 `task start` starts the work, once you have approved the card. It takes the
 card too, makes a branch and a git worktree of it in every repo of the
 space, opens a tab for it, and starts the agent there that runs the build
@@ -889,10 +929,13 @@ has it build the card with the `sdlc-build` skill, check that work with the
 `sdlc-review` skill, and then put it up as a pull request with the `sdlc-pr`
 skill. If the agent stops, run the same command again in the tab. It runs only
 in the card's own task folder. With `--continue <message>` after the card, it
-continues `claude`'s last session in the task instead, with that message, on
-the same profile, model and effort, which a bare `claude --continue` would
-not give it; ocnus's watch runs it to wake an agent that has exited (see
-below). Another harness refuses `--continue`. When a phase profile is not linked, `task new`
+continues the card's build session instead, with that message, on the same
+profile, model and effort, which a bare `claude --continue` would not give
+it. That is the session of the build agent `task build` started last, by the
+ID it gave `claude`, or `claude`'s last session in the task when none is
+recorded, as for an agent started before ocnus recorded sessions. ocnus's
+watch runs it to wake an agent that has exited (see below). Another harness
+refuses `--continue`. When a phase profile is not linked, `task new`
 and `task build` stop before they start anything, and say to run
 `ocnus update`. Both start the agent on the account `ocnus billing`
 sets, the subscription unless it is `api`; on `api` with no Anthropic key

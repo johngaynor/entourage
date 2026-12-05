@@ -292,6 +292,9 @@ task_new() {
       die "the $skill skill is not in $SKILLS_HOME, so the agent could not use it. Run: ocnus update"
   done
   profile_args "$CARD_PROFILE" "$CARD_SETTINGS" "$name" "$card" write-up
+  # claude is told the ID of its session, so that ocnus knows which
+  # conversation is this card's write-up agent's (sessions.sh).
+  session_new
   [ -f "$CARD_PROMPT" ] || die "the agent's first message is missing from $CARD_PROMPT"
   prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$CARD_PROMPT")
   check_card "$card"
@@ -302,10 +305,12 @@ task_new() {
   # tab, because the agent meets the trust question the moment it starts.
   trust_space "$name"
   # The tab is named after the card, in the space's folder. The argv is env's
-  # words, the harness and its profile's flags, then the agent's first message.
+  # words, the harness and its profile's flags, the session's flag, then the
+  # agent's first message.
   open_agent_tab "$name" "$dir" "$dir" "$card" "$card" "$prompt" ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} || die "$AGENT_ERROR"
+    "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} || die "$AGENT_ERROR"
   record_start "$name" "$card"
+  session_record "$name" "$card" write-up "$HARNESS" "$SESSION"
   # An agent is open now, so recording, when it is on, starts (host.sh), and
   # ocnus's watch on the merges, while a card waits on one or its catch-up
   # is due (merges.sh).
@@ -853,14 +858,21 @@ task_start() {
 # request. Run it again in the tab to start a new agent when the first one
 # has stopped.
 #
-# With --continue and a message, it continues claude's last session in this
-# folder instead, with that message: ocnus's watch on the merges types
+# With --continue and a message, it continues the card's build session
+# instead, with that message: ocnus's watch on the merges types
 # it into the tab's shell to wake an agent that has exited (merges.sh). The
 # session comes back with the build profile, model and effort, which a bare
 # `claude --continue` would not give it. Only claude has --continue.
+#
+# A new agent is told the ID of its session, which is recorded as the card's
+# newest build session (sessions.sh). --continue continues that one by its
+# ID, with --resume=<ID>, while Claude Code keeps its transcript. With none
+# recorded, as for an agent started before sessions were, it is claude's
+# last session in this folder, with claude's own --continue. Either way it is
+# the same conversation, so no session is recorded for it.
 TASK_BUILD_USAGE='usage: ocnus task build <space> <card> [--continue <message>]'
 task_build() {
-  local name=${1:-} card=${2:-} dir here low skill prompt again=''
+  local name=${1:-} card=${2:-} dir here low skill prompt again='' resume=--continue newest
   dir=$(space_dir "$name")
   [ -n "$card" ] ||
     die "which card? Usage: ocnus task build $name <card>, like: ocnus task build $name ABC-122"
@@ -873,7 +885,7 @@ task_build() {
     *) [ "$#" -le 2 ] || die "$TASK_BUILD_USAGE" ;;
   esac
   [ -z "$again" ] || [ "${HARNESS##*/}" = claude ] ||
-    die "--continue is Claude Code's: it continues claude's last session in this folder, and the harness here is '$HARNESS'. Nothing was started."
+    die "--continue is Claude Code's: it continues the card's build session in claude, and the harness here is '$HARNESS'. Nothing was started."
   card=$(printf '%s' "$card" | tr '[:lower:]' '[:upper:]')
   low=$(printf '%s' "$card" | tr '[:upper:]' '[:lower:]')
   # The agent works in the folder it starts in, so that has to be this card's
@@ -894,6 +906,12 @@ task_build() {
   if [ -z "$again" ]; then
     [ -f "$BUILD_PROMPT" ] || die "the agent's first message is missing from $BUILD_PROMPT"
     prompt=$(sed -e "s/{card}/$card/g" -e "s/{space}/$name/g" "$BUILD_PROMPT")
+    session_new
+  else
+    # The session ID is the last value of the card's newest build row.
+    newest=$(newest_session "$name" "$card" build 2>/dev/null) || newest=''
+    newest=${newest##*"$SESSION_SEP"}
+    [ -z "$newest" ] || ! session_transcript "$newest" >/dev/null || resume="--resume=$newest"
   fi
   # The agent is about to start in this tab, so recording, when it is on,
   # starts too, as it does when the build agent is started again here, and
@@ -904,13 +922,17 @@ task_build() {
   # Every command the agent runs is named its space and card, so that
   # `ocnus tests run` records its test runs as this card's (tests.sh).
   export OCNUS_SPACE=$name OCNUS_CARD=$card
-  # The first message goes last, after the profile's flags, and so does the
-  # message a session continued with, after --continue. Either way claude
-  # starts through env's words, without the variables that would put it on
-  # the API (profile_args).
+  # The first message goes last, after the profile's flags and the session's,
+  # and so does the message a session continued with, after --continue or
+  # --resume=<ID>. Either way claude starts through env's words, without the
+  # variables that would put it on the API (profile_args).
   [ -z "$again" ] ||
-    exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --continue "$again"
-  exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$prompt"
+    exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} "$resume" "$again"
+  # Recorded before the agent takes this command's place, since nothing runs
+  # after it.
+  session_record "$name" "$card" build "$HARNESS" "$SESSION"
+  exec ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} "$HARNESS" ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} \
+    ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} "$prompt"
 }
 
 # List the open cards of a space's Linear teams, grouped by status: the
@@ -968,6 +990,7 @@ cmd_task() {
     # The hook behind a permission prompt, which Claude Code runs (asks.sh).
     # It decides nothing when anything goes wrong, so it never fails.
     hold) shift; task_hold "$@" || true ;;
-    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task ready <space>, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json], or: ocnus task asks <space> [--json], or: ocnus task answer <space> <card> <question> <answer> (see: ocnus help)" ;;
+    brief) shift; task_brief "$@" ;;
+    *) die "usage: ocnus task ls <space> [--json], or: ocnus task new <space> <card>, or: ocnus task start <space> <card> $START_ARGS, or: ocnus task ready <space>, or: ocnus task build <space> <card> [--continue <message>], or: ocnus task close <space> <card>, or: ocnus task finish <space> <card>, or: ocnus task merges [--once | --wake], or: ocnus task handoff <space> <card>, or: ocnus task log <space> [<card>] [--json], or: ocnus task asks <space> [--json], or: ocnus task answer <space> <card> <question> <answer>, or: ocnus task brief <space> <card> [--json] [--refresh] (see: ocnus help)" ;;
   esac
 }

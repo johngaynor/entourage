@@ -1364,6 +1364,8 @@ log_reads_a_store_from_before_the_approved_line() {
   case $out in *approved:*) fail "the log shows an approval nothing recorded: $out" ;; esac
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store from before: $out"
   j_is '.steps | length' 2; j_is '.steps[1].approved' null
+  # Nor has it a sessions table: the card's sessions are an empty list.
+  j_is '.sessions | tojson' '[]'
   j_is '[.steps[] | has("approved")] | all' true
   out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store from before: $out"
   j_is '.cards[0].step' plan
@@ -1513,6 +1515,8 @@ log_reads_a_store_it_cannot_write() {
   log_has '^2026-01-01T10:00:00Z  define +done, then plan$'
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json failed on a store it cannot write: $out"
   j_is '.steps | length' 1; j_is '.steps[0].step' define; j_is '.steps[0].next' plan
+  # The store has no sessions table, and reading it makes none.
+  j_is '.sessions | tojson' '[]'
   out=$("$E" task log demo --json) || fail "task log --json with no card failed on a store it cannot write: $out"
   j_is '[.cards[] | select(.card == "ABC-122") | .step] | join(" ")' define
   [ "$(cksum < "$(STORE)")" = "$sum" ] || fail "task log changed a store it cannot write"
@@ -1658,12 +1662,56 @@ log_json_with_nothing_recorded() {
   none=$out
   # An empty list, not a missing one, and every key a reader looks for.
   j_is '.steps | type' array; j_is '.steps | length' 0; j_is .card ABC-122; j_is .state null
-  j_is '[has("space", "card", "state", "waiting", "run", "steps")] | all' true
+  j_is '.sessions | tojson' '[]'
+  j_is '[has("space", "card", "state", "waiting", "run", "steps", "sessions")] | all' true
   make_store
   out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero for a card with none"
   j_is '.steps | type' array; j_is '.steps | length' 0; j_is .space demo
+  # The store has no sessions table yet, as one made before sessions were
+  # recorded has none: the card's sessions are an empty list all the same.
+  j_is '.sessions | tojson' '[]'
   # No store and a store with nothing for this card look the same to a reader.
   [ "$(j -S .)" = "$(printf '%s' "$none" | jq -S .)" ] || fail "no store gives $none, an empty one gives $out"
+}
+
+# The Claude Code session of each agent ocnus starts on a card is recorded,
+# and task log --json lists them, oldest first: the write-up session task new
+# started, then each build session task build started, each with its session
+# ID, the one claude was given, its phase and when it started. A card with
+# none has an empty list, in a store that has other cards' too. An agent
+# started in another harness has no session ID, so it is not listed.
+log_json_lists_the_cards_sessions() {
+  started_demo
+  local wt=$P/demo/tasks/abc-122-x/api writeup builds re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+  mkdir -p "$wt"
+  "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero"
+  writeup=$(last_call | sed 's/^do tab\.new //' | jq -r '.argv[-1] | ltrimstr("--session-id=")')
+  (cd "$wt" && "$E" task build demo ABC-122 >/dev/null) || fail "task build exited non-zero"
+  (cd "$wt" && "$E" task build demo ABC-122 >/dev/null) || fail "a second task build exited non-zero"
+  # The stand-in claude logs its arguments: the two build sessions, in order.
+  builds=$(grep -o -- '--session-id=[0-9a-f-]*' "$TMP/claude-calls.log" | sed 's/^--session-id=//' | tr '\n' ' ')
+  # Another card's session, and a start in another harness.
+  "$E" task new demo ABC-9 >/dev/null || fail "task new exited non-zero for another card"
+  stub codex
+  OCNUS_HARNESS=codex "$E" task new demo ABC-122 >/dev/null || fail "task new exited non-zero for another harness"
+  out=$("$E" task log demo ABC-122 --json) || fail "task log --json exited non-zero"
+  j_is '.sessions | length' 3
+  j_is '[.sessions[].phase] | join(" ")' 'write-up build build'
+  j_is '[.sessions[].session] | join(" ") + " "' "$writeup $builds"
+  j_is '[.sessions[] | keys == ["at", "phase", "session"]] | all' true
+  j_is '[.sessions[].session] | unique | length' 3
+  local at
+  for at in $(j '.sessions[].at'); do
+    [[ $at =~ $re ]] || fail "a session's time is not UTC in ISO form: $at"
+  done
+  [[ $writeup =~ $UUID4 ]] || fail "the write-up session is not the ID claude was given: $writeup"
+  out=$("$E" task log demo ABC-9 --json) || fail "task log --json exited non-zero for another card"
+  j_is '.sessions | length' 1; j_is '.sessions[0].phase' write-up
+  out=$("$E" task log demo ABC-7 --json) || fail "task log --json exited non-zero for a card with no session"
+  j_is '.sessions | tojson' '[]'
+  # The list of cards and the plain log are as they were.
+  out=$("$E" task log demo --json) || fail "task log --json with no card exited non-zero"
+  j_is '[.cards[] | has("sessions")] | any' false
 }
 
 log_json_keeps_awkward_text() {
@@ -3156,7 +3204,7 @@ CASES="handoff_records_a_done_step handoff_prints_the_block_in_the_usual_order
   log_shows_a_pull_request_through_to_its_merge
   log_marks_a_step_that_includes_waiting
   log_shows_a_question_still_waiting
-  log_json_is_the_same_view_on_one_line log_json_with_nothing_recorded
+  log_json_is_the_same_view_on_one_line log_json_with_nothing_recorded log_json_lists_the_cards_sessions
   log_json_keeps_awkward_text
   a_start_row_shows_no_time a_task_start_row_keeps_the_run
   log_lists_the_spaces_cards_newest_first log_list_with_nothing_recorded

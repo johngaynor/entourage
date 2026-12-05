@@ -583,9 +583,10 @@ log_cards() {
 # list the space's cards instead. With --json, the same view as one line of
 # JSON: each of steps has tokens and cost, each null when not recorded;
 # current is the step the card is in and what it has used since the latest
-# row, null once the card has merged; and spent is the rows' figures and
+# row, null once the card has merged; spent is the rows' figures and
 # current's added, null when none is recorded, with partial true when a row
-# or current is not recorded.
+# or current is not recorded; and sessions lists its agents' Claude Code
+# sessions.
 task_log() {
   local json=0 a
   local args=()
@@ -615,10 +616,22 @@ task_log() {
 
   if [ "$json" = 1 ]; then
     if [ ! -e "$STORE" ]; then
-      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[],"current":null,"spent":null}\n' \
+      printf '{"space":"%s","card":"%s","state":null,"waiting":null,"run":null,"agent":null,"steps":[],"current":null,"spent":null,"sessions":[]}\n' \
         "$(json_str "$name")" "$(json_str "$card")"
       return
     fi
+    # The Claude Code sessions of the agents ocnus started on the card
+    # (sessions.sh), oldest first: the ones that have a session ID, each with
+    # its phase and when it started. A store made before sessions were
+    # recorded has no table for them, and the log never makes one, since it
+    # reads a store it cannot write too: the card has none then. The table is
+    # named with its schema, main, since the cost file log_read attaches has a
+    # sessions table of its own.
+    local sessions='json_array()'
+    ! store_has_sessions || sessions="(select json_group_array(json(entry)) from (
+        select json_object('session', session, 'phase', phase, 'at', at) as entry
+        from main.sessions where space = $(sql_str "$name") and card = $(sql_str "$card") and session is not null
+        order by id))"
     # SQLite builds the JSON, so no value is escaped by hand. A store that
     # cannot be read is an error, not an empty history.
     log_read "$name" "$view, $AGENTS_SQL" "
@@ -640,7 +653,8 @@ task_log() {
           from told where part = 1)),
         'spent', json((select case when recorded then json_object('tokens', json(tokens), 'cost', json(cost),
             'partial', json(case when missing > 0 then 'true' else 'false' end)) end
-          from told where part = 2)));" ||
+          from told where part = 2)),
+        'sessions', $sessions);" ||
       die "could not read the hand-offs in $STORE. It may not be ocnus's store."
     return
   fi

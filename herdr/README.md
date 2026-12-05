@@ -792,8 +792,8 @@ ocnus task answer <space> <card> <question> <answer>
   ask you whether to stop, as `sdlc-pr` says; with the agent exited
   and the tab's own shell in the foreground, the shell is sent
   `ocnus task build <space> <card> --continue '<message>'`, which starts
-  `claude` again on its last session, with its build profile, model and
-  effort. A busy agent, a program that reports no status, and a closed tab
+  `claude` again on the card's build session, with its build profile, model
+  and effort. A busy agent, a program that reports no status, and a closed tab
   get nothing: a later pass looks again. The agent then brings the pull
   request up to date, or asks you about the closed one, as `sdlc-pr` says;
   the watch records nothing and pushes nothing for it. It wakes the agent
@@ -1099,6 +1099,67 @@ ocnus task answer <space> <card> <question> <answer>
   herdr-core able to list its terminals nor the app open and able to list
   its tabs, every card shows as before but one whose pull requests wait on
   you, for which no agent is running then.
+- **It records each agent's Claude Code session.** `task new` and
+  `task build` choose the ID of the session they start `claude` in, give it
+  as `--session-id=<ID>`, the last flag before the first message, and record
+  it, with the card, its phase (`write-up` or `build`) and the harness, in
+  the store's `sessions` table, which the first such start makes. A build
+  agent started again gets a session of its own, and a row. Another harness
+  gets no flag, and its row has no session. A session that cannot be recorded,
+  with no `sqlite3` or a store that cannot be written, is a note, and the
+  agent starts all the same. `task build --continue` continues the card's
+  newest build session by its ID, with `--resume=<ID>`, while Claude Code
+  keeps its transcript, and records no row; with none recorded it is given
+  `--continue`, as before. `task log <space> <card> --json` gives the card's
+  `sessions`, oldest first, each with its `session` ID, its `phase` and `at`,
+  when it was started, for the rows that have a session: `[]` for a card
+  with none, with no store, and for a store made before sessions were, which
+  `task log` leaves as it is. The list with no card has none.
+- **`task brief` gives the brief of a card's agent, without a word to it.**
+
+  ```sh
+  ocnus task brief <space> <card> [--json] [--refresh]
+  ```
+
+  The card's newest session, its latest row in `sessions`, is the agent's:
+  `claude` makes the brief in a copy of it, as
+  `claude -p --resume=<ID> --fork-session --no-session-persistence --tools= --strict-mcp-config --model=haiku --effort=low --output-format=json`,
+  run in the space's folder, where it finds the session whatever folder the
+  agent ran in, the task's included once `task finish` has removed it. The
+  copy is a session of its own that is never saved, with no tools and no MCP
+  servers, so the agent's transcript and its tab are left as they were. Its
+  prompt, on stdin, starts `/brief ocnus task brief <space> <card>`, which
+  the `brief` skill's section for such a copy reads, then what the agent
+  would read for a brief in its tab, read by ocnus: `task log <space>
+  <card>`, `ocnus linear read` for the card and for its parent, and
+  `git log --oneline <default branch>..HEAD` in each of the task's
+  worktrees while its folder is there. A part that cannot be read says why,
+  and the brief is still made. `claude` starts as the agents do, without
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, with the `apiKeyHelper` on
+  `api` (see [Billing](#billing)), and without the variables of a Claude Code
+  session that ran the command. `OCNUS_BRIEF_MODEL` names another model.
+  ocnus takes the text after `**Task:**`, `**So far:**` and `**Now:**` out
+  of the answer, each part one line, and drops what comes before Task and
+  after Now's line, such as the agent's question asked again. It keeps the
+  card's last brief in the store's `briefs` table, with the hand-off and the
+  session it was made at, and gives it again, with no model call, until the
+  card has another hand-off or another agent, or `--refresh` is given; a
+  brief that cannot be kept is still given, with a note. In words it prints
+  a line naming the card, its agent's phase, when the brief was made and
+  whether it is the kept one, then `Task:`, `So far:` and `Now:`, a line
+  each. `--json` prints one line, with `space`, `card`, `phase` (`write-up`
+  or `build`), `session`, the session's ID, `at`, when the brief was made, in
+  UTC as `task log --json` gives times, `kept`, true for the kept brief,
+  `task`, `so_far`, `now` and `why`. With no brief, `task`, `so_far`, `now`
+  and `at` are null, `why` says why, and the command exits 1, as it does in
+  words, with the reason on stderr: no session of the card's agent is
+  recorded, its agent runs in another harness, Claude Code no longer keeps
+  the session's transcript, the `brief` skill is not installed, billing is on
+  `api` with no key saved, `OCNUS_BRIEF_MODEL` is not a model, or Claude Code
+  could not make it, when `claude` exits non-zero, marks its answer as an
+  error or gives no brief with all three parts, with what it said. Each of
+  them but the last is found before any model call. A worktree's copy of
+  ocnus refuses `task brief`, since it is a model call and keeps the brief.
 - **They are kept in `~/.config/ocnus/ocnus.db`,** a SQLite file
   beside your spaces, on this machine only, each one with its space. It
   needs `sqlite3`, which macOS ships; `OCNUS_SQLITE` picks another
@@ -1361,11 +1422,14 @@ ocnus task start <space> <card> [--type <type> --title <title>] [<repo>[:<group>
   refuses to run outside the card's own task folder, with no harness on your
   `PATH`, with the skills not linked, or, for `claude`, with the build phase
   profile not linked or a settings file that is not valid settings. If the agent stops, run the same command again in the
-  tab. `task build <space> <card> --continue <message>` continues `claude`'s
-  last session in the task instead, with the message, after the build
-  profile's flags: ocnus's watch types it into the tab's shell to wake an
-  agent that has exited, so that it comes back with its profile, model and
-  effort, which a bare `claude --continue` would lose. Another harness
+  tab. `task build <space> <card> --continue <message>` continues the card's
+  build session instead, with the message, after the build profile's flags.
+  That is the session of the build agent it started last, by the ID it gave
+  `claude`, with `--resume=<ID>`, or `claude`'s last session in the task,
+  with `--continue`, when none is recorded or Claude Code no longer keeps its
+  transcript (see [Hand-offs](#hand-offs)). ocnus's watch types it into the
+  tab's shell to wake an agent that has exited, so that it comes back with its
+  profile, model and effort, which a bare `claude --continue` would lose. Another harness
   refuses `--continue`, starting nothing.
 - **The card moves to In Progress.** Once the tab is open, `task start` moves
   the card in Linear to its team's first started status: picked by its kind
@@ -2736,9 +2800,10 @@ shell, or written as a `NAME=value` line in ocnus's env file,
 | `ANTHROPIC_API_KEY` | The Anthropic API key every agent runs on with billing on `api` (see [Billing](#billing)). `ocnus billing key` writes this line for you. Read from the file alone: an `ANTHROPIC_API_KEY` you export is never taken for it. |
 | `OCNUS_HARNESS` | The harness: the command `task new` and `task build` start the agent with. `claude` when it is not set, which starts with a phase profile. Another harness starts as it is, with no profile. |
 | `OCNUS_SQLITE` | The command that records hand-offs. `sqlite3` when it is not set. |
+| `OCNUS_BRIEF_MODEL` | The model `task brief` has `claude` make a new brief on, at low effort. `haiku` when it is not set. A value that is not a model stops `task brief` before any model call. |
 | `OCNUS_SETUP` | `1` makes `task start` run each repo's `setup` recipe. Off when it is not set, for now. |
 | `HERDR_APP_HOME` | Herdr's folder. `~/.config/herdr-app` when it is not set. |
-| `CLAUDE_CONFIG_DIR` | Claude Code's folder, where skills and phase profiles are linked and the dev profiles written. `~/.claude` when it is not set. |
+| `CLAUDE_CONFIG_DIR` | Claude Code's folder, where skills and phase profiles are linked and the dev profiles written, and where `task brief` finds the transcript of an agent's session. `~/.claude` when it is not set. |
 | `OCNUS_HOME` | ocnus's own folder. `~/.config/ocnus` when it is not set. Export only: it says where the env file is, so the file cannot set it. |
 | `OCNUS_LIVE` | `1` lets the copy of ocnus in a git worktree of its repo change the machine, for that run (see [Changing things](#changing-things)). Export only, best on the command line: the file cannot set it, so it is never left on. |
 | `OCNUS_SPACE`, `OCNUS_CARD` | The space and the card `task build` names to its agent, so that every command the agent runs has them, and `ocnus tests run` records its test runs as that card's (see [Recording the host](#recording-the-host)). Set by `task build`: the file cannot set them, so a test run outside an agent's tab is never named a card. |

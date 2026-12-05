@@ -1565,6 +1565,50 @@ $examples
 EOF
 }
 
+# The section of the brief skill for a copy `ocnus task brief` made of an
+# agent's session, without its heading: nothing when it has none.
+copy_section() {
+  awk '$0 == "## In a copy made by `ocnus task brief`" { on = 1; next } on && /^## / { exit } on' \
+    "$REPO/skills/brief/SKILL.md"
+}
+
+# `ocnus task brief` has claude give a brief in a copy of an agent's
+# session, with no tools, starting from /brief and `ocnus task brief`, with
+# the card, its parent, its log and its commits after them. The skill says
+# that such a copy gives the brief alone, while the agent goes on: it uses
+# no tool, carries on with no step and asks no question again, and it reads
+# nothing, taking each part from what ocnus gave it. Now is where the
+# conversation ends: a tool call with no result is still running or waits on
+# a permission prompt, and the log's now: line is what ocnus sees.
+brief_in_a_copy_gives_the_brief_alone() {
+  local section want
+  section=$(copy_section)
+  [ -n "$section" ] || { fail "the brief skill has no section for a copy made by \`ocnus task brief\`"; return; }
+  for want in 'When the arguments start with `ocnus task brief`' 'You are that copy' \
+      'the agent goes on in its tab without you' 'nothing you write reaches it' \
+      'Give the brief and nothing else' 'Use no tool' "don't carry on with the step" \
+      "don't ask the agent's question again" 'Read nothing yourself' \
+      'The card, its parent card, the card'"'"'s `ocnus task log` and the commits on the task'"'"'s branch are in the arguments' \
+      'in place of the reads it asks for' 'what the agent was doing or asking when the copy was made' \
+      'A tool call with no result after it is still running there, or waiting on a permission prompt' \
+      'When the log'"'"'s last line is a `now:` line, it is what ocnus sees of the agent'; do
+    case $section in *"$want"*) ;; *) fail "the brief skill's section for a copy does not say: $want" ;; esac
+  done
+}
+
+# A merged card, whose task is finished, still gets a brief from a copy of
+# its build session. Its log ends with the merge, and the skill has the copy
+# say on Now that the card has merged.
+brief_in_a_copy_says_a_merged_card_has_merged() {
+  local section
+  section=$(copy_section)
+  [ -n "$section" ] || { fail "the brief skill has no section for a copy made by \`ocnus task brief\`"; return; }
+  case $section in
+    *'When the log'"'"'s last row is `done, then merged`, the card'"'"'s pull requests have merged'*'**Now:** says that the card has merged'*) ;;
+    *) fail "the brief skill's section for a copy does not say what Now says of a merged card: $section" ;;
+  esac
+}
+
 CASES="skills_share_one_handoff_block handoff_block_names_every_status
   each_skill_writes_its_section_with_the_command no_skill_writes_a_section_itself
   each_skill_revises_its_section_with_replace each_skill_falls_back_without_a_key
@@ -1606,4 +1650,5 @@ CASES="skills_share_one_handoff_block handoff_block_names_every_status
   brief_gives_three_parts_in_five_lines brief_reads_the_card_in_an_ocnus_session
   brief_records_nothing brief_is_never_an_answer brief_never_stops_a_run
   a_needs_human_stop_opens_with_a_brief
-  brief_places_a_slice_among_its_parents_slices brief_examples_fit_in_five_lines"
+  brief_places_a_slice_among_its_parents_slices brief_examples_fit_in_five_lines
+  brief_in_a_copy_gives_the_brief_alone brief_in_a_copy_says_a_merged_card_has_merged"
