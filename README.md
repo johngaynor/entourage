@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.gif">
+    <img src="https://raw.githubusercontent.com/johngaynor/ocnus-ai/main/assets/banner-light.gif" width="822" alt="OCNUS in block letters, beside Ocnus on his rock plaiting a rope that his donkey eats as fast as he makes it">
+  </picture>
+</p>
+
 # ocnus
 
 A software factory: agent skills, and the Herdr setup to run them, that take a
@@ -65,7 +73,8 @@ worked out. Until then the build step itself installs into each worktree what
 the tests need, and [`just`](https://just.systems) matters only once setup is
 on; see [what a repo provides](herdr/README.md#what-a-repo-provides). On
 Linux, the CPU mod in the `default` layout shows an error where its reading
-would be, since it reads macOS's `/usr/bin/top`.
+would be, since it reads macOS's `/usr/bin/top`, and so does the Memory mod
+above it, which reads macOS's `sysctl`, `vm_stat` and `ps`.
 
 ## Setting up a machine
 
@@ -80,8 +89,8 @@ and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds ocnus's panels: the Ocnus spaces panel, the Cards
-and Steps panels, the Usage section right above CPU, the Layout dropdown and
-the settings button. Herdr's own Agents section is not on it. Herdr starts on
+and Steps panels, the Usage section above Memory and CPU, the Layout dropdown
+and the settings button. Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
 
@@ -294,7 +303,7 @@ In Herdr, the settings button shows which is set and switches it with a
 click, through `billing subscription` and `billing api`; the key is saved in a
 terminal, with `billing key`.
 
-On the subscription, the Usage section, right above CPU in the `default`
+On the subscription, the Usage section, above Memory and CPU in the `default`
 layout's sidebar, shows how much of your Claude subscription's five-hour and
 weekly usage limits is used, as a percentage and a bar each, and when each
 resets.
@@ -369,6 +378,13 @@ ocnus linear key                  # once: save your Linear API key
 ocnus space team my-space ABC     # once: the team whose cards are ABC-122
 ocnus task ls my-space
 ```
+
+With `--json`, for programs, the list also says which cards are held and
+which cards each of them waits on: a card is held while it is in a
+not-started status, such as Todo, and a card that blocks it, or its parent,
+is not done, which is when `task start` holds it. Each card names its parent
+there too, with its place among the parent's sub-issues and how many of them
+are done.
 
 It asks Linear itself, with no agent running. `ocnus status` checks the
 saved key with Linear each time it runs: it says whose the key is when it
@@ -995,7 +1011,7 @@ read afterwards. It is off until you turn it on, and works on macOS only.
 
 ```sh
 ocnus host on                 # turn recording on
-ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, with how many agents working and how much slower test runs were, what was going then, what used the most, where the steps' time went, whether the network may be the cause, and what to upgrade first
+ocnus host report [<period>]  # how often CPU, memory and disk were at their limit, what used the most, and where the steps' time went
 ocnus host off                # turn it off, and delete every reading
 ocnus host                    # whether recording is on, and what it has
 ocnus tests run <command>     # run a test command, and record the test run
@@ -1066,31 +1082,7 @@ and disk it says how much of the recorded time it was at its limit: the CPU
 at least 90% busy across all cores, memory pressure at warning or critical,
 or under 10% of the home folder's disk free. Time with no reading, such as
 when no agent was open, is shown as missing, never as idle. It also says how
-much of the CPU recording used, watching the test runs included. Then, for
-each number of agents working at once, from none up, it says how long that
-many were working and how much of that time the CPU or memory was at its
-limit. It names the fewest working at which that was at least a quarter of
-the time, as the number from which the host was the limit, so you can tell
-how many agents to run at once, or says the host was not the limit at any
-number. Readings from before the agents working were counted are left out
-of these figures, and their time is counted on a line of its own. Under
-each number from 2 up, it says how much slower test runs were than with one
-agent working, as a percentage, such as `test runs 30% slower than with 1
-working, from 3 runs of 1 command against 3 with 1 working`. It sets only
-runs of the same command in the same repo against each other, and a command
-counts only once it has run at least 3 times with that many working and 3
-times with one; with none that has, it says it cannot tell yet. A test run
-counts at the number of agents working for most of its time. Runs cut
-short, runs from before the fingerprints were kept, and runs while no
-reading counted the agents working are left out. Then it names the 5
-longest stretches in the period when the CPU or memory was at its limit,
-longest first: when each started, how long it lasted and which of the two
-was at its limit, then every card going then, with its step, or its phase
-when it was in none, and every test run going then, each with its share of
-all cores over the stretch and the most memory it held. Each card also says
-for how much of the stretch its agent was working. With none, it says the
-host was never at its limit for CPU or memory. Disk is not among them: a
-full disk is not caused by a moment's work. Then it lists the
+much of the CPU recording used, watching the test runs included. Then it lists the
 10 steps and the 10 phases that used the most CPU time in the period, and
 the 10 of each that held the most memory at once, each one card's own, such
 as LAB-150's build step, with how long it ran. Then come the 10 test runs
@@ -1100,34 +1092,6 @@ Then it says where the steps' time went: the agents' time in all on the
 host, waiting on the model and the rest, then the same for the 10 steps open
 longest, each one card's own, such as LAB-152's build step, and how many
 steps had no split.
-
-Then it says whether the network may be the cause, as a slow wait on the
-model can be the network rather than the host. A wait is slow when it took
-over twice the median of every wait on the model recorded, up to 90 days.
-When waits that ended in the period were slow while CPU, memory and disk
-were all below their limit, in every reading over the wait, it says so:
-`The network may be the cause: 14 of 120 waits on the model were slow (over
-twice the median of 6.2s) while CPU, memory and disk were below their
-limit.` A slow wait with no reading over it does not count. With none, it
-says nothing. It cannot tell a slow network from a slow model.
-
-Last comes the verdict, one line with the numbers behind it, so that money
-goes on what slows the agents' work on the host. It weighs each reading by
-the agents' time on the host in it, the seconds their tools ran, an agent's
-second each, from the splits. With fewer than 10 steps with their time
-split in the period, or under 1 hour of the agents' time on the host, there
-is too little data yet, and it says how many and how long. Otherwise, of
-CPU, memory and disk, the one at its limit for the most of the agents' time
-on the host, when that is at least 10% of it, is the one to upgrade first:
-`upgrade memory first: it was at its limit for 23.0% of the agents' 6h 10m
-on the host (CPU 8.0%, disk 0.0%)`. When over half of its time at its limit
-was on battery, in Low Power Mode or with the thermal state at serious or
-critical, the verdict is that the power state was the limit, in place of an
-upgrade: plugging in, or letting the machine cool, costs nothing. With none
-at its limit for 10%, the network was the limit when at least 10% of the
-period's waits on the model were slow while CPU, memory and disk were below
-their limit, so that no host upgrade is bought that would not have helped.
-Otherwise no upgrade is needed.
 See [herdr/README.md](herdr/README.md#recording-the-host) for what a
 reading holds.
 
