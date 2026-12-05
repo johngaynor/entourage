@@ -416,7 +416,7 @@ pool shared the processors as two runs set to share do. `held.sh` does all of
 it, and `heldsum.sh` gives its numbers: each run's turn to end, from its
 first and last samples, or from `held.log` for TC, which has none; and what
 macOS's check did on the whole machine in the quiet half minute and while
-each step went, from the counters `asp.sh` wrote, between the times
+each part went, from the counters `asp.sh` wrote, between the times
 `held.log` gives.
 
 | Run | Turn to end | What | Wall | Cases | Programs checked: the run's own seen waiting, of all on the machine |
@@ -444,7 +444,7 @@ numbers from the files the runs here left, which this repo does not keep.
 Those runs had one `asp.sh` going for the whole session, from 01:27 to
 03:52, rather than one for each run and one for the held turn, and its log
 stands in for each run's `.asp` file and for `held.asp`. The held turn's
-steps were run with its two patches on two checkouts, one each, rather than
+parts were run with its two patches on two checkouts, one each, rather than
 both on one.
 
 <details>
@@ -1040,7 +1040,7 @@ awk '$1 == "sleep" { n[$2]++; s[$2] += $2; N++; T += $2 }
 # then <area> alone again, counting the programs its cases start
 # (count-starts.sh, with its wrappers in ./wrap and its log ./starts.log).
 # Then give the turn back. Everything goes in the current folder: held.log
-# says when each step began and ended, and asp.sh writes macOS's counters
+# says when each part began and ended, and asp.sh writes macOS's counters
 # into held.asp all the while, for heldsum.sh. The checkout needs
 # slot-waits.sh first. count-starts.sh is applied here, before the turn, so
 # that macOS checks its wrappers then, not in the counting run.
@@ -1112,7 +1112,7 @@ log "released; runs: $(ls "$HOME/.config/ocnus/test-runs/runs" | tr '\n' ' ')"
 #!/bin/bash
 # heldsum.sh: in the folder held.sh wrote its files in, the held turn's
 # numbers. What macOS's check did on the whole machine in the quiet half
-# minute and while each step's runs went, from held.asp between the times
+# minute and while each part's runs went, from held.asp between the times
 # held.log gives (checks.sh), and what the probe printed then. Then, for each
 # run: its turn to end, from its first and last samples, or from held.log for
 # the counting run, which has none; its result; its own programs seen waiting
