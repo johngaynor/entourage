@@ -915,7 +915,7 @@ install_without_launchctl_says_so() {
 }
 
 fails_without_herdr() {
-  rm "$TMP/bin/herdr-app"
+  hide_cmd herdr-app
   out=$("$E" install 2>&1) && fail "install exited zero without Herdr"
   case $out in *"releases.herdr.dev/app/install.sh"*) ;; *) fail "no install hint" ;; esac
   [ ! -e "$APP/mods/cpu" ] || fail "linked something without Herdr"
