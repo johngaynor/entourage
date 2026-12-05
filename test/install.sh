@@ -97,12 +97,13 @@ update_swaps_the_projects_mod_for_ocnus_spaces() {
 
 # The default layout holds ocnus's panels: the Ocnus spaces panel in
 # the sidebar, in place of Herdr's own list of spaces, the spaces mod, and
-# only a layout places it; the Layout dropdown, Cards, Steps, Usage, Memory
-# and CPU in the sidebar, with Usage right above Memory and Memory right
-# above CPU, all three as small, 64px, and Usage and Memory placed by the
-# layouts alone; and the settings button at the end of the tab bar, with only
-# the names mod, which draws nothing, after it. Herdr's Agents section, the
-# agents mod, is on it nowhere.
+# only a layout places it; the Layout dropdown, Cards, Steps, the step
+# counts, Usage, Memory and CPU in the sidebar, with the step counts right
+# above Usage, in a block of 72px, a line taller, Usage right above Memory
+# and Memory right above CPU, all three as small, 64px, and the step counts,
+# Usage and Memory placed by the layouts alone; and the settings button at
+# the end of the tab bar, with only the names mod, which draws nothing, after
+# it. Herdr's Agents section, the agents mod, is on it nowhere.
 default_layout_places_ocnus_panels() {
   local layout=$ROOT/herdr/layouts/default.json
   jq -e '
@@ -114,7 +115,7 @@ default_layout_places_ocnus_panels() {
     "$layout" >/dev/null ||
     fail "default.json does not place ocnus-spaces in the sidebar, once and with no projects or spaces mod"
   local mod
-  for mod in layout-switch cards steps usage memory cpu; do
+  for mod in layout-switch cards steps step-counts usage memory cpu; do
     jq -e --arg mod "$mod" '
       [.. | objects | select(.id? == "sidebar") | .. | objects | select(.content.mod? == $mod)] | length == 1' \
       "$layout" >/dev/null || fail "default.json does not place the $mod mod in the sidebar, once"
@@ -131,6 +132,17 @@ default_layout_places_ocnus_panels() {
       and $side[$memory].size == {px: 64}' \
     "$layout" >/dev/null ||
     fail "default.json does not place the usage mod in a block of 64px, as small as Memory, right above it in the sidebar"
+  # The step counts are the sidebar's own child right before Usage, so they
+  # show right above it, in a block of 72px.
+  jq -e '
+    [.. | objects | select(.id? == "sidebar")][0].children as $side
+    | ([$side[].id] | index("usage")) as $usage
+    | $usage != null and $usage > 0 and $side[$usage - 1].id == "step-counts" and $side[$usage - 1].type == "block"
+      and $side[$usage - 1].content.mod == "step-counts" and $side[$usage - 1].size == {px: 72}' \
+    "$layout" >/dev/null ||
+    fail "default.json does not place the step-counts mod in a block of 72px right above Usage in the sidebar"
+  jq -e '.place == "none" and .title == "Step counts"' "$ROOT/herdr/mods/step-counts/mod.json" >/dev/null 2>&1 ||
+    fail "herdr/mods/step-counts/mod.json is not titled Step counts and placed by the layouts alone: $(cat "$ROOT/herdr/mods/step-counts/mod.json" 2>&1)"
   [ "$(jq '[.. | objects | select(.content.mod? == "agents" or .id? == "agents")] | length' "$layout")" = 0 ] ||
     fail "default.json still places Herdr's agents mod"
   jq -e '.place == "none" and .title == "Usage"' "$ROOT/herdr/mods/usage/mod.json" >/dev/null 2>&1 ||
