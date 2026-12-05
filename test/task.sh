@@ -2367,7 +2367,7 @@ task_start_without_just() {
 task_start_without_hc() {
   setup_on
   stub_just; task_demo api; give_setup api
-  rm "$TMP/bin/hc"
+  hide_cmd hc
   "$E" task start demo ABC-1 >"$TMP/out" 2>"$TMP/err" && fail "task start exited zero without hc"
   grep -qF 'curl -fsSL https://releases.herdr.dev/app/install.sh | sh' "$TMP/err" || fail "did not give the install line: $(cat "$TMP/err")"
   nothing_started "no hc"
@@ -2671,7 +2671,7 @@ task_build_refuses_outside_the_cards_task() {
 
 task_build_needs_a_harness() {
   build_demo
-  rm "$TMP/bin/claude"
+  hide_cmd claude
   (cd "$WT" && "$E" task build demo ABC-1) >/dev/null 2>"$TMP/err" && fail "exited zero with no harness on PATH"
   grep -q OCNUS_HARNESS "$TMP/err" || fail "did not name the setting: $(cat "$TMP/err")"
 }
@@ -2721,7 +2721,7 @@ task_build_starts_another_harness_with_no_profile() {
 task_build_takes_the_harness_from_the_env_file() {
   build_demo
   agent_stub myharness
-  rm "$TMP/bin/claude"
+  hide_cmd claude
   echo 'OCNUS_HARNESS=myharness' > "$(env_file)"
   (cd "$WT" && "$E" task build demo ABC-1) 2>"$TMP/err" || fail "task build exited non-zero: $(cat "$TMP/err")"
   agent_ran || fail "the harness did not start"

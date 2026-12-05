@@ -855,7 +855,7 @@ EOF
 answer_merge_needs_gh() {
   asks_demo
   merge_task api
-  rm -f "$TMP/bin/gh"
+  hide_cmd gh
   merge_waits
   answer demo ABC-3 "$(row_id ABC-3)" merge
   refused_with 'no gh' 'gh is not installed'

@@ -2453,7 +2453,7 @@ log_says_when_nothing_watches_the_pull_requests() {
     : > "$TMP/core-stopped"
     says_of_pr unwatched 'nothing watching its pull requests: herdr-core not running' "$what, herdr-core stopped"
   done
-  rm -f "$TMP/bin/hc"
+  hide_cmd hc
   says_of_pr unwatched "nothing watching its pull requests: Herdr's hc not installed" 'no hc'
   pr_is 'no hc' .agent.tab null
 }
