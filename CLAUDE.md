@@ -8,14 +8,15 @@ machine running from a clone gets whatever `git pull` brings.
 
 Run the tests with `npm test`, or one area with `npm test -- task` (the areas
 are the files in `test/`: `install`, `space`, `task`, `skills`, `handoff`,
-`linear`, `runner`, `release`, `guard`, `after-merge`, `profile`, `host`).
+`linear`, `runner`, `release`, `guard`, `after-merge`, `profile`, `host`,
+`usage`).
 A run shows only the cases that fail, each with all it printed, and its last
 line says how many cases passed and how many failed, so one run tells you
 everything: keep its output, in a file if it is long, rather than run it
 again.
 The `handoff`, `host`, `install` and `task` tests use the real `sqlite3`
 and `jq`, the `host` tests the real `git`, `perl` and `shasum` too, the `linear`,
-`skills` and `profile` tests the real `jq`, the `release` tests the real
+`skills`, `profile` and `usage` tests the real `jq`, the `release` tests the real
 `git` and `jq`, the `guard` tests all three, the `after-merge` tests the
 real `git`, and the `runner` tests the real `perl` and `jq`; they have to be
 in `/usr/bin` or `/bin`.
@@ -72,6 +73,7 @@ being built. Which copy to run for what:
   `space ls`, `space team <name>` with no teams, `profile ls`,
   `linear archive` alone or with `--json`, `tests` alone or with `--json`,
   `approval` alone or with `--json`, `billing` alone or with `--json`,
+  `usage` alone or with `--json`,
   `task ls`, `task log`, `host` and `host report`. Any other
   command stops before it does anything and says so, and the hand-off store
   is opened read-only.

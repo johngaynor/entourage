@@ -80,7 +80,8 @@ and the two phase profiles in [agents/](agents/), which it links into
 `~/.claude/agents`; see [herdr/README.md](herdr/README.md) for the full
 walkthrough. `install` ends by telling you to switch Herdr to the `default`
 layout, which holds ocnus's panels: the Ocnus spaces panel, the Cards
-and Steps panels, the Layout dropdown and the settings button. Herdr starts on
+and Steps panels, the Usage section right above CPU, the Layout dropdown and
+the settings button. Herdr's own Agents section is not on it. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
 
@@ -292,6 +293,26 @@ place, saying to run `ocnus billing key`, and `status` exits non-zero.
 In Herdr, the settings button shows which is set and switches it with a
 click, through `billing subscription` and `billing api`; the key is saved in a
 terminal, with `billing key`.
+
+On the subscription, the Usage section, right above CPU in the `default`
+layout's sidebar, shows how much of your Claude subscription's five-hour and
+weekly usage limits is used, as a percentage and a bar each, and when each
+resets.
+
+```sh
+ocnus usage          # say the same in words (--json for programs, which the section reads every 30 seconds)
+```
+
+The reading comes from the agents ocnus starts: on the subscription,
+`claude` starts with a `statusLine` in `--settings=` that runs
+`ocnus usage record`, which saves the limits Claude Code hands it to
+`~/.config/ocnus/usage.json` and prints nothing, so the agents' status line
+is blank. So it is as fresh as the last turn of such an agent. Older than ten
+minutes, it says how old it is, and a limit whose reset has passed since
+shows no number. With no reading, or one that cannot be read, the section
+shows one line saying so. Claude Code sessions you start yourself are not
+read, and an agent on `api` has no limits to read. See
+[herdr/README.md](herdr/README.md#the-usage-section).
 
 ## Spaces
 
@@ -833,8 +854,8 @@ ocnus's own cards, holds a copy of the CLI that is a change being built.
 Its `./cli/ocnus` runs only the commands that read: `help`, `status`,
 `space ls`, `space team <name>`, `profile ls`, `linear archive` (alone or
 with `--json`), `tests` (alone or with `--json`), `approval` (alone or with
-`--json`), `billing` (alone or with `--json`), `task ls`, `task log`,
-`host` and `host report`.
+`--json`), `billing` (alone or with `--json`), `usage` (alone or with
+`--json`), `task ls`, `task log`, `host` and `host report`.
 Any other command stops before it does anything, says that it is a
 worktree's copy, and gives the command that runs it for real:
 `OCNUS_LIVE=1 ./cli/ocnus …`, for that one run. The installed `ocnus` is never stopped, whatever folder

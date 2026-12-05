@@ -86,6 +86,9 @@ Usage:
                                        or on an Anthropic API key, or set it (--json for programs)
   ocnus billing key                    save the Anthropic API key the agents run on with billing
                                        on api
+  ocnus usage [--json]                 say how much of your Claude subscription's five-hour and
+                                       weekly usage limits is used, and when each resets, as the
+                                       agents ocnus starts last read it (--json for programs)
   ocnus host                           say whether how hard this machine works is recorded
   ocnus host on                        record it every 10 seconds while an agent is open
   ocnus host off                       stop recording, and delete every reading
@@ -439,6 +442,15 @@ harness starts as it always has. A Claude Code signed in with /login to a
 Console API key uses that key whatever is set. The settings button switches
 it with `billing api` and `billing subscription`; the key is saved in a
 terminal.
+`usage` says how much of your Claude subscription's five-hour and weekly
+usage limits is used, and when each resets. On the subscription, claude
+starts with a statusLine, given with --settings=, that runs
+`usage record`, which saves the limits Claude Code hands it to usage.json
+in ocnus's folder; it prints nothing, so the agents' status line is blank.
+So the reading is as fresh as the last turn of an agent ocnus started, and
+says how old it is; a limit whose reset has passed since is shown as reset.
+Claude Code sessions you start yourself are not read. The Usage section,
+above CPU in Herdr's sidebar, shows the same with `usage --json`.
 
 These variables, and your Linear key as LINEAR_API_KEY, can be exported in
 your shell or written as NAME=value lines in ~/.config/ocnus/.env, which
@@ -455,8 +467,8 @@ The copy of ocnus in a git worktree of the ocnus repo, run as
 ./cli/ocnus, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
 profile ls, linear archive alone or with --json, tests alone or with
---json, approval alone or with --json, billing alone or with --json, task ls
-and task log. Every other command
+--json, approval alone or with --json, billing alone or with --json, usage
+alone or with --json, task ls and task log. Every other command
 stops before it does anything, says why, and leaves this machine as it was.
 OCNUS_LIVE=1, set for that one run, runs it for real. The installed
 ocnus is never stopped, whatever folder it is run from.
@@ -611,7 +623,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing task finish close agents github merges handoff host commands; do
+for part in common guard links recipes trust settings space linear archive tests approval billing usage task finish close agents github merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -632,6 +644,7 @@ case ${1:-help} in
   tests) shift; cmd_tests "$@" ;;
   approval) shift; cmd_approval "$@" ;;
   billing) shift; cmd_billing "$@" ;;
+  usage) shift; cmd_usage "$@" ;;
   host) shift; cmd_host "$@" ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;
