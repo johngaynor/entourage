@@ -58,17 +58,6 @@
               "min": 90
             },
             {
-              "id": "agents",
-              "type": "block",
-              "content": {
-                "mod": "agents"
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 90
-            },
-            {
               "id": "steps",
               "type": "block",
               "content": {
@@ -80,6 +69,16 @@
               "min": 90
             }
           ]
+        },
+        {
+          "id": "usage",
+          "type": "block",
+          "size": {
+            "px": 64
+          },
+          "content": {
+            "mod": "usage"
+          }
         },
         {
           "id": "cpu",
