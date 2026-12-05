@@ -42,6 +42,9 @@ setup() {
   # Nor may a run asking a worktree's copy to act on the real machine, nor
   # the card and space `task build` names to the agent running the tests.
   unset OCNUS_LIVE OCNUS_SPACE OCNUS_CARD
+  # Nor may what the banner reads: a case sets its own, for the terminal
+  # in_terminal gives it.
+  unset NO_COLOR TERM
   SK=$HOME/.claude/skills
   AG=$HOME/.claude/agents
   unset OCNUS_HOME
@@ -1286,4 +1289,75 @@ time_calls() { cat "$TMP/time-calls.log" 2>/dev/null; }
 host_test_run() {
   host_sql "insert into test_runs (card, repo, started, ended, secs, cpu_secs, mem_mb, watch_secs, pid, cut, cmd)
     values ('$1', '$2', $3, $3 + $4, $4, $5, $6, ${7:-NULL}, 99999, 0, ${8:-NULL});" >/dev/null
+}
+
+# --- a terminal -------------------------------------------------------------
+
+# What runs a command inside the terminal in_terminal makes, with perl:
+#   <columns> <rows> <code file> <command> [<arg>...]
+# It gives the terminal its size, with stty, and turns its echo off: macOS and
+# Linux do not show the same of what a case types. A case ignores Ctrl-C and
+# Ctrl-\, as all a test run starts does, and bash cannot undo that for what it
+# starts, so perl lets them through to the command, as a terminal a person
+# opened does. It ignores them itself, to stay and write how the command
+# ended into the code file: its exit code, or 128 and the signal's number
+# for one a signal stopped, as a shell gives it.
+IN_TERMINAL='my ($cols, $rows, $code, @cmd) = @ARGV;
+system("stty", "columns", $cols, "rows", $rows, "-echo") == 0
+  or die "in_terminal: stty could not give the terminal its size\n";
+$SIG{INT} = $SIG{QUIT} = "IGNORE";
+defined(my $pid = fork()) or die "in_terminal: $!\n";
+if (!$pid) {
+  $SIG{INT} = $SIG{QUIT} = "DEFAULT";
+  exec { $cmd[0] } @cmd or do { print STDERR "in_terminal: $cmd[0]: $!\n"; exit 127 };
+}
+waitpid($pid, 0);
+my $status = ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+open(my $out, ">", $code) or die "in_terminal: $code: $!\n";
+print $out "$status\n";
+close($out);
+exit($status);'
+
+# in_terminal <columns> <rows> <command> [<arg>...]: run a command in a
+# terminal of that size, as a person runs it in one: its stdin, stdout and
+# stderr are the terminal, and Ctrl-C reaches it. TERM is xterm-256color
+# unless the case gives another, as in `TERM=dumb in_terminal 100 40 "$E"
+# help`. What a case pipes into this function is typed into the terminal,
+# such as \003 for Ctrl-C. Any other stdin types nothing: a test run gives a
+# case /dev/null, and macOS's `script` will not start on a socket, which an
+# agent's shell may give a case run by hand. What the terminal was sent is
+# left in $TMP/terminal, without the carriage return a terminal puts before
+# each newline, and the function returns as the command exited, or with 125
+# when it could not be run.
+#
+# While the command runs, $TMP/terminal.raw holds what the terminal has
+# passed on so far, carriage returns and all. A case that types Ctrl-C waits
+# for what it expects there first: Ctrl-C makes a terminal drop whatever the
+# command has printed that has not been passed on yet.
+#
+# The terminal is the one `script` makes, which macOS and Linux both ship.
+# macOS's takes the command as its arguments and Linux's as one string after
+# -c, with -e to pass on how it ended, so the command goes in a file that
+# both can run. macOS's also shows a ^D when its stdin ends, which is dropped.
+in_terminal() {
+  local cols=$1 rows=$2 code run
+  shift 2
+  rm -f "$TMP/terminal" "$TMP/terminal.raw" "$TMP/terminal.code"
+  {
+    printf '#!/usr/bin/env bash\nexec perl -e %q' "$IN_TERMINAL"
+    printf ' %q' "$cols" "$rows" "$TMP/terminal.code" "$@"
+    printf '\n'
+  } > "$TMP/in-terminal"
+  chmod +x "$TMP/in-terminal"
+  case $(script --version 2>&1) in
+    *util-linux*) run=(script -qec "$(printf '%q' "$TMP/in-terminal")" /dev/null) ;;
+    *) run=(script -q /dev/null "$TMP/in-terminal") ;;
+  esac
+  if [ -p /dev/stdin ]; then TERM=${TERM:-xterm-256color} "${run[@]}" > "$TMP/terminal.raw"
+  else TERM=${TERM:-xterm-256color} "${run[@]}" < /dev/null > "$TMP/terminal.raw"
+  fi
+  LC_ALL=C sed -e $'s/\\^D\b\b//g' -e $'s/\r$//' "$TMP/terminal.raw" > "$TMP/terminal"
+  code=$(cat "$TMP/terminal.code" 2>/dev/null) || code=
+  case $code in '' | *[!0-9]*) return 125 ;; esac
+  return "$code"
 }

@@ -84,6 +84,20 @@ and Steps panels, the Layout dropdown and the settings button. Herdr starts on
 its own layout, which has no Layout dropdown, so the first switch is
 `ctrl-shift-l`, pressed until `default` shows.
 
+In a terminal, `ocnus install` and `ocnus help`, which `ocnus` with no
+command is too, open with a banner: OCNUS in block letters beside Ocnus on
+his rock, plaiting a rope that his donkey eats as fast as he makes it. A
+terminal at least 79 columns wide and 24 rows tall, whose `TERM` is not
+`dumb`, shows the whole banner. It moves once, for about three seconds, then
+stays, and the command goes on below it; Ctrl-C while it moves stops
+`ocnus` before the command runs. With `NO_COLOR` set, it is still and has no
+colour. Any other terminal at least 44 columns wide gets the OCNUS letters
+alone, six lines, in colour unless `NO_COLOR` is set or `TERM` is `dumb`.
+Piped or sent to a file, or in a terminal narrower than 44 columns, both
+print what they print without it, so `ocnus help | less` reads as it
+always has. No other command shows either, nor does the usage an unknown
+command gets.
+
 Neither `install` nor `update` needs the Herdr app open, or even opened
 before. The mods and layouts go in Herdr's folder, `~/.config/herdr-app`,
 which Herdr makes when it is first opened. Until then, both link the skills

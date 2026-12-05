@@ -447,6 +447,20 @@ mod's run of ocnus needs has to be in the file. OCNUS_HOME,
 OCNUS_LIVE, OCNUS_SPACE and OCNUS_CARD are the variables the
 file cannot set.
 
+In a terminal, `install` and `help`, which ocnus with no command is too,
+open with a banner: OCNUS in block letters beside Ocnus on his rock,
+plaiting a rope that his donkey eats as fast as he makes it. A terminal at
+least 79 columns wide and 24 rows tall, whose TERM is not dumb, shows the
+whole banner. It moves once, for about three seconds, then stays, and the
+command goes on below it; Ctrl-C while it moves stops ocnus before the
+command runs. With NO_COLOR set, it is still and has no colour. Any other
+terminal at least 44 columns wide gets the OCNUS letters alone, six lines,
+in colour unless NO_COLOR is set or TERM is dumb. Piped or sent to a file,
+or in a terminal narrower than 44 columns, both print what they print
+without it, with no banner and no letters. No other command shows either,
+nor does the usage an unknown command gets. NO_COLOR and TERM are read from
+the environment alone: the env file sets neither.
+
 The copy of ocnus in a git worktree of the ocnus repo, run as
 ./cli/ocnus, is a change being built. It runs only the commands that
 read: help, status, space ls, space team <name> with no teams,
@@ -607,7 +621,7 @@ TEMPLATE_MARK='<!-- ocnus:template -->'
 
 # Sourced, so every file shares the settings above and each other's functions.
 LIB=$REPO/cli/lib
-for part in common guard links recipes trust settings space linear archive tests approval billing task finish close agents github merges handoff host commands; do
+for part in common guard banner links recipes trust settings space linear archive tests approval billing task finish close agents github merges handoff host commands; do
   [ -f "$LIB/$part.sh" ] ||
     { printf 'ocnus: %s is missing; reinstall ocnus\n' "$LIB/$part.sh" >&2; exit 1; }
   # shellcheck source=/dev/null
@@ -617,8 +631,10 @@ done
 # A worktree's copy runs only the commands that read, unless asked (guard.sh).
 guard_worktree "$@"
 
+# install and help open with the banner, in a terminal that can show it
+# (banner.sh). The usage an unknown command gets does not.
 case ${1:-help} in
-  install) shift; cmd_install "$@" ;;
+  install) shift; banner; cmd_install "$@" ;;
   update) shift; cmd_update "$@" ;;
   status) shift; cmd_status "$@" ;;
   space) shift; cmd_space "$@" ;;
@@ -629,6 +645,6 @@ case ${1:-help} in
   approval) shift; cmd_approval "$@" ;;
   billing) shift; cmd_billing "$@" ;;
   host) shift; cmd_host "$@" ;;
-  help | -h | --help) usage ;;
+  help | -h | --help) banner; usage ;;
   *) usage >&2; exit 2 ;;
 esac
